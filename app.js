@@ -45,7 +45,7 @@ function dailyInitial(ts) {
 /* ---------- 预测 ---------- */
 const ROUND_MS = 5 * 60 * 1000;
 const DECIDE_AT = 150 * 1000; // 开盘后2分半
-const CUTOFF_AT = 180 * 1000; // 开盘后3分钟截止
+const CUTOFF_AT = 240 * 1000; // 开盘后4分钟截止
 let livePrice = null;
 let openPrice = null;
 let priceSourceName = "";
