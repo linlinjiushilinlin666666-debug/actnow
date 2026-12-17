@@ -136,3 +136,78 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
   .brand{font-size:19px}
   .countdown-box strong{font-size:28px}
 }
+
+/* ---------- 撸毛情报 ---------- */
+.deals-status{color:var(--muted);font-size:14px;margin-bottom:18px}
+.deals-status.err{color:var(--warn)}
+.deals-h2{font-size:21px;font-weight:900;margin:26px 0 14px}
+.top-deals{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.top-deal{
+  background:linear-gradient(160deg,rgba(139,92,246,.32),var(--panel));
+  border:1px solid var(--accent);border-radius:var(--radius);padding:18px;display:block;
+  transition:transform .18s;
+}
+.top-deal:hover{transform:translateY(-3px)}
+.top-deal .deal-title{font-size:16px}
+.expiring-list{display:flex;flex-direction:column;gap:10px}
+.expiring-item{
+  display:flex;justify-content:space-between;align-items:center;gap:14px;
+  background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.45);
+  border-radius:14px;padding:13px 16px;
+}
+.expiring-item .deal-title{font-size:15px}
+.exp-count{color:var(--warn);font-weight:900;white-space:nowrap;font-variant-numeric:tabular-nums}
+.deal-filters{display:flex;flex-direction:column;gap:12px;margin-bottom:14px}
+#dealSearch{
+  width:100%;padding:13px 16px;border-radius:14px;border:1px solid var(--line);
+  background:rgba(255,255,255,.04);color:var(--text);font-size:16px;outline:none;
+}
+#dealSearch:focus{border-color:var(--accent)}
+.chip-row{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.chip-row::-webkit-scrollbar{display:none}
+.chip{
+  padding:8px 15px;border-radius:999px;border:1px solid var(--line);background:transparent;
+  color:var(--muted);font-size:14px;white-space:nowrap;cursor:pointer;
+}
+.chip.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.filter-row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.toggle{color:var(--muted);font-size:15px;display:flex;gap:7px;align-items:center;cursor:pointer}
+.toggle input{width:18px;height:18px;accent-color:var(--accent)}
+#dealSort{
+  margin-left:auto;padding:9px 12px;border-radius:11px;border:1px solid var(--line);
+  background:var(--panel);color:var(--text);font-size:15px;
+}
+.deals-count{color:#7d74ad;font-size:13px;margin-bottom:12px}
+.deal-list{display:flex;flex-direction:column;gap:12px}
+.deal{
+  display:flex;gap:14px;background:linear-gradient(160deg,var(--panel2),var(--panel));
+  border:1px solid var(--line);border-radius:var(--radius);padding:16px;
+}
+.deal-thumb{width:76px;height:76px;border-radius:12px;object-fit:cover;flex-shrink:0;background:rgba(255,255,255,.05)}
+.deal-body{flex:1;min-width:0}
+.deal-title{font-size:16px;font-weight:700;line-height:1.5}
+.deal-title a:hover{color:var(--accent2)}
+.deal-meta{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+.badge{
+  font-size:12px;padding:3px 9px;border-radius:999px;background:rgba(139,92,246,.18);
+  color:var(--accent2);white-space:nowrap;
+}
+.badge.price{background:rgba(52,211,153,.16);color:var(--up);font-weight:800;font-size:13px}
+.badge.warn{background:rgba(251,191,36,.14);color:var(--warn)}
+.badge.grey{background:rgba(255,255,255,.07);color:var(--muted)}
+.deal-sub{color:#7d74ad;font-size:13px;margin-top:9px;line-height:1.6}
+.deal-go{color:var(--accent2);font-weight:800;white-space:nowrap;align-self:center;font-size:15px}
+.deals-more{display:block;margin:20px auto 6px;border:1px solid var(--line);background:transparent;color:var(--text);cursor:pointer}
+.deals-sources{margin-top:26px}
+.source-row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid rgba(139,92,246,.14);font-size:14px}
+.source-row:last-child{border-bottom:none}
+.source-ok{color:var(--up)} .source-bad{color:var(--warn)}
+.home-deals{margin-top:34px}
+.home-deals-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px}
+.home-deals-head h2{font-size:22px;font-weight:900}
+.home-deals-head a{color:var(--accent2);font-weight:700}
+.home-deals-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+@media (max-width:560px){
+  .deal{padding:14px}.deal-thumb{width:60px;height:60px}
+  .deal-go{display:none}
+}

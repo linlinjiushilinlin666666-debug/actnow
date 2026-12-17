@@ -312,6 +312,168 @@ function renderTutorials() {
     .join("");
 }
 
+/* ---------- 撸毛情报 ---------- */
+let dealsData = null;
+let dealCat = "全部";
+let dealShown = 30;
+const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function timeAgo(ts) {
+  if (!ts) return "";
+  const diff = Date.now() - ts;
+  if (diff < 60000) return "刚刚";
+  if (diff < 3600000) return Math.floor(diff / 60000) + " 分钟前";
+  if (diff < 86400000) return Math.floor(diff / 3600000) + " 小时前";
+  return Math.floor(diff / 86400000) + " 天前";
+}
+function expiryText(ts) {
+  if (!ts) return "";
+  const diff = ts - Date.now();
+  if (diff <= 0) return "已截止";
+  const bj = new Date(ts + 8 * 3600 * 1000);
+  const p = (x) => String(x).padStart(2, "0");
+  const when = (bj.getUTCMonth() + 1) + "月" + bj.getUTCDate() + "日 " + p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes());
+  if (diff < 3600000) return "剩 " + Math.max(1, Math.floor(diff / 60000)) + " 分钟截止";
+  if (diff < 86400000) return "剩 " + Math.floor(diff / 3600000) + " 小时截止（" + when + "）";
+  return when + " 截止";
+}
+function isTodayDeadline(ts) {
+  if (!ts) return false;
+  return bjDateStr(ts) === bjDateStr(Date.now()) && ts > Date.now();
+}
+function dealBadges(d) {
+  const b = [];
+  if (d.priceText) b.push('<span class="badge price">' + esc(d.priceText) + "</span>");
+  if (d.discountText) b.push('<span class="badge price">' + esc(d.discountText) + "</span>");
+  b.push('<span class="badge">' + esc(d.category) + "</span>");
+  if (d.platform && d.platform !== "其他") b.push('<span class="badge grey">' + esc(d.platform) + "</span>");
+  if (d.threshold) b.push('<span class="badge warn">' + esc(d.threshold) + "</span>");
+  if (d.expiresAt) b.push('<span class="badge warn">' + esc(expiryText(d.expiresAt)) + "</span>");
+  return b.join("");
+}
+function dealSub(d) {
+  const parts = [esc(d.source) + (d.sourceCount > 1 ? " 等 " + d.sourceCount + " 个来源" : "")];
+  if (d.publishedAt) parts.push(timeAgo(d.publishedAt));
+  parts.push("价值分 " + d.score);
+  return parts.join(" · ");
+}
+function topPicks(deals, n) {
+  // 今日必薅：按价值分取，同一分类最多 2 条，保证多样性
+  const picks = [], perCat = {};
+  for (const d of [...deals].sort((a, b) => b.score - a.score)) {
+    if ((perCat[d.category] || 0) >= 2) continue;
+    picks.push(d); perCat[d.category] = (perCat[d.category] || 0) + 1;
+    if (picks.length >= n) break;
+  }
+  return picks;
+}
+function renderDeals() {
+  if (!dealsData) return;
+  const deals = dealsData.deals;
+  const upd = new Date(dealsData.updatedAt + 8 * 3600 * 1000);
+  const p = (x) => String(x).padStart(2, "0");
+  const okCount = dealsData.sources.filter((s) => s.status === "正常").length;
+  $("dealsStatus").textContent =
+    "共 " + deals.length + " 条情报 · " + okCount + "/" + dealsData.sources.length +
+    " 个数据源正常 · 更新于北京时间 " + p(upd.getUTCHours()) + ":" + p(upd.getUTCMinutes());
+  $("dealsStatus").classList.remove("err");
+  $("dealsMain").hidden = false;
+
+  $("topDeals").innerHTML = topPicks(deals, 6).map((d) =>
+    '<a class="top-deal" href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
+    '<div class="deal-title">' + esc(d.title) + "</div>" +
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" +
+    '<div class="deal-sub">' + dealSub(d) + "</div></a>"
+  ).join("");
+
+  const expiring = deals.filter((d) => d.expiresAt && d.expiresAt > Date.now())
+    .sort((a, b) => a.expiresAt - b.expiresAt).slice(0, 6);
+  $("expiringWrap").hidden = !expiring.length;
+  $("expiringList").innerHTML = expiring.map((d) =>
+    '<a class="expiring-item" href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
+    '<span class="deal-title">' + esc(d.title) + "</span>" +
+    '<span class="exp-count">' + esc(expiryText(d.expiresAt)) + "</span></a>"
+  ).join("");
+
+  const cats = ["全部", ...new Set(deals.map((d) => d.category))];
+  $("dealCats").innerHTML = cats.map((c) =>
+    '<button class="chip' + (c === dealCat ? " active" : "") + '" data-cat="' + esc(c) + '">' + esc(c) + "</button>"
+  ).join("");
+  document.querySelectorAll("#dealCats .chip").forEach((el) =>
+    el.addEventListener("click", () => { dealCat = el.dataset.cat; dealShown = 30; renderDeals(); })
+  );
+
+  $("dealSources").innerHTML = dealsData.sources.map((s) =>
+    '<div class="source-row"><span>' + esc(s.name) + "</span>" +
+    (s.status === "正常"
+      ? '<span class="source-ok">正常 · ' + s.count + " 条</span>"
+      : '<span class="source-bad">抓取失败' + (s.error ? "（" + esc(s.error) + "）" : "") + "</span>") +
+    "</div>"
+  ).join("") +
+    '<p style="margin-top:12px">银行、外卖等定向券多在 APP 内发放，公开渠道抓不到；淘宝/京东/拼多多/美团联盟 API 需站长申请密钥后接入。</p>';
+
+  renderDealList();
+
+  // 首页今日必薅
+  const home = topPicks(deals, 3);
+  if (home.length) {
+    $("homeDeals").hidden = false;
+    $("homeDealsList").innerHTML = home.map((d) =>
+      '<a class="top-deal" href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
+      '<div class="deal-title">' + esc(d.title) + "</div>" +
+      '<div class="deal-meta">' + dealBadges(d) + "</div>" +
+      '<div class="deal-sub">' + dealSub(d) + "</div></a>"
+    ).join("");
+  }
+}
+function filteredDeals() {
+  const q = $("dealSearch").value.trim().toLowerCase();
+  let list = dealsData.deals.filter((d) => {
+    if (dealCat !== "全部" && d.category !== dealCat) return false;
+    if ($("dealFreeOnly").checked && !d.free) return false;
+    if ($("dealTodayOnly").checked && !isTodayDeadline(d.expiresAt)) return false;
+    if (q && !(d.title + d.platform + d.category + d.source + (d.summary || "")).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const sort = $("dealSort").value;
+  if (sort === "new") list.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+  else if (sort === "hot") list.sort((a, b) => (b.hot || 0) - (a.hot || 0) || b.score - a.score);
+  else list.sort((a, b) => b.score - a.score);
+  return list;
+}
+function renderDealList() {
+  const list = filteredDeals();
+  $("dealsCount").textContent = "筛选后 " + list.length + " 条";
+  $("dealList").innerHTML = list.slice(0, dealShown).map((d) =>
+    '<article class="deal">' +
+    (d.image ? '<img class="deal-thumb" src="' + esc(d.image) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") +
+    '<div class="deal-body"><div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
+    esc(d.title) + "</a></div>" +
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" +
+    '<div class="deal-sub">' + dealSub(d) + "</div></div>" +
+    '<a class="deal-go" href="' + esc(d.url) + '" target="_blank" rel="noopener">去看看 →</a></article>'
+  ).join("") || '<p class="deals-status">没有符合条件的情报，换个筛选试试。</p>';
+  $("dealsMore").hidden = list.length <= dealShown;
+}
+async function fetchDeals() {
+  try {
+    const res = await fetch("/api/deals");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    if (!data.ok || !data.deals || !data.deals.length) throw new Error("empty");
+    dealsData = data;
+    renderDeals();
+  } catch (e) {
+    if (!dealsData) {
+      $("dealsStatus").textContent = "情报接口暂时连不上，正在自动重试；不会用假数据填充。";
+      $("dealsStatus").classList.add("err");
+    }
+  }
+}
+["dealSearch", "dealFreeOnly", "dealTodayOnly", "dealSort"].forEach((id) =>
+  $(id).addEventListener("input", () => { dealShown = 30; if (dealsData) renderDealList(); })
+);
+$("dealsMore").addEventListener("click", () => { dealShown += 30; renderDealList(); });
+
 /* ---------- 启动 ---------- */
 applyRoute();
 renderTutorials();
@@ -321,3 +483,5 @@ fetchLongShort();
 setInterval(renderPredict, 250);
 setInterval(() => fetchLivePrice().then(renderPredict), 2000);
 setInterval(fetchLongShort, 30000);
+fetchDeals();
+setInterval(fetchDeals, 10 * 60 * 1000);

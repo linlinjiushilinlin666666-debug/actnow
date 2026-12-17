@@ -48,7 +48,7 @@
       <a class="card" href="#deals">
         <span class="card-icon">✦</span>
         <h2>撸毛情报</h2>
-        <p>免费领、满减、限免与活动情报汇总。数据源接入中，不编造具体优惠。</p>
+        <p>免费领、满减、限免与好价情报，公开数据源实时抓取、去重评分，标注来源与截止时间。</p>
         <span class="card-go">进入 →</span>
       </a>
       <a class="card" href="#tutorials">
@@ -57,6 +57,13 @@
         <p>基差、展期、保证金、资金费率、订单类型——把刷题里的问题讲成人话。</p>
         <span class="card-go">进入 →</span>
       </a>
+    </div>
+    <div class="home-deals" id="homeDeals" hidden>
+      <div class="home-deals-head">
+        <h2>今日必薅</h2>
+        <a href="#deals">全部情报 →</a>
+      </div>
+      <div class="home-deals-list" id="homeDealsList"></div>
     </div>
     <p class="fineprint">本站为信息与模拟工具，不构成投资建议；积分预测为彩池制，赔付不锁定。</p>
   </section>
@@ -152,13 +159,42 @@
   <section class="page" id="page-deals" hidden>
     <div class="section-head">
       <h1>撸毛情报</h1>
-      <p>中国大陆可参与的免费领、满减、限免与活动</p>
+      <p>快人一步的信息差：公开数据源实时抓取 · 去重评分 · 标注来源与截止</p>
     </div>
-    <div class="panel empty-panel">
-      <span class="card-icon big">✦</span>
-      <h2>数据源接入中</h2>
-      <p>情报将来自公开好价与活动信息源，接入后按分类（外卖券、银行满减、话费会员、游戏限免、国补等）每小时更新，并标注来源与截止时间。</p>
-      <p>在数据接通之前，这里不会出现编造的优惠。具体活动以各平台实际页面为准。</p>
+    <p class="deals-status" id="dealsStatus">情报加载中…</p>
+
+    <div id="dealsMain" hidden>
+      <h2 class="deals-h2">今日必薅</h2>
+      <div class="top-deals" id="topDeals"></div>
+
+      <div id="expiringWrap" hidden>
+        <h2 class="deals-h2">即将截止</h2>
+        <div class="expiring-list" id="expiringList"></div>
+      </div>
+
+      <h2 class="deals-h2">全部情报</h2>
+      <div class="deal-filters">
+        <input type="search" id="dealSearch" placeholder="搜索：红包 / 京东 / 免费 / 银行…" aria-label="搜索情报">
+        <div class="chip-row" id="dealCats"></div>
+        <div class="filter-row">
+          <label class="toggle"><input type="checkbox" id="dealFreeOnly"> 只看免费</label>
+          <label class="toggle"><input type="checkbox" id="dealTodayOnly"> 今日截止</label>
+          <select id="dealSort" aria-label="排序">
+            <option value="score">按价值</option>
+            <option value="new">按最新</option>
+            <option value="hot">按热度</option>
+          </select>
+        </div>
+      </div>
+      <p class="deals-count" id="dealsCount"></p>
+      <div class="deal-list" id="dealList"></div>
+      <button class="btn btn-ghost deals-more" id="dealsMore" hidden>加载更多</button>
+
+      <details class="panel fold deals-sources">
+        <summary>数据源状态（点开看）</summary>
+        <div class="fold-body" id="dealSources"></div>
+      </details>
+      <p class="fineprint">情报来自公开数据源自动抓取，价格与活动可能随时变化或售罄，下单前请以平台实际页面为准。银行/外卖等定向券多在 APP 内发放，公开渠道抓不到的部分不会编造。</p>
     </div>
   </section>
 
