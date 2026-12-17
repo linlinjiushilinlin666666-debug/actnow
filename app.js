@@ -1,0 +1,323 @@
+"use strict";
+
+/* ---------- 路由 ---------- */
+const routes = ["home", "predict", "longshort", "deals", "tutorials"];
+function applyRoute() {
+  let r = location.hash.replace("#", "") || "home";
+  if (!routes.includes(r)) r = "home";
+  routes.forEach((name) => {
+    document.getElementById("page-" + name).hidden = name !== r;
+  });
+  document.querySelectorAll("#nav a").forEach((a) => {
+    a.classList.toggle("active", a.dataset.route === r);
+  });
+  window.scrollTo({ top: 0 });
+}
+window.addEventListener("hashchange", applyRoute);
+
+/* ---------- 工具 ---------- */
+const $ = (id) => document.getElementById(id);
+const fmtUSD = (n) =>
+  n == null || !isFinite(n)
+    ? "—"
+    : n.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const fmtPct = (n, digits = 3) =>
+  n == null || !isFinite(n) ? "—" : (n >= 0 ? "+" : "") + n.toFixed(digits) + "%";
+function bjTime(ts) {
+  const d = new Date(ts + 8 * 3600 * 1000);
+  const p = (x) => String(x).padStart(2, "0");
+  return p(d.getUTCHours()) + ":" + p(d.getUTCMinutes());
+}
+function bjDateStr(ts) {
+  const d = new Date(ts + 8 * 3600 * 1000);
+  const p = (x) => String(x).padStart(2, "0");
+  return d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate());
+}
+/* 每日初始分：2026-12-14 起 50；12-15..20 每天50，12-21 为200；之后7天一轮（前6天50，第7天200） */
+function dailyInitial(ts) {
+  const dayMs = 86400000;
+  const bjDay = Math.floor((ts + 8 * 3600 * 1000) / dayMs);
+  const anchor = Math.floor(Date.UTC(2026, 11, 15) / dayMs); // 2026-12-15 为本轮第1天
+  if (bjDay < anchor) return 50;
+  return (bjDay - anchor) % 7 === 6 ? 200 : 50;
+}
+
+/* ---------- 预测 ---------- */
+const ROUND_MS = 5 * 60 * 1000;
+const DECIDE_AT = 150 * 1000; // 开盘后2分半
+const CUTOFF_AT = 180 * 1000; // 开盘后3分钟截止
+let livePrice = null;
+let openPrice = null;
+let priceSourceName = "";
+let openSourceName = "";
+let currentRoundStart = null;
+let lockedDecision = null; // {roundStart, deviation, dir}
+
+async function fetchHyperliquidPrice() {
+  const res = await fetch("https://api.hyperliquid.xyz/info", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "allMids" }),
+  });
+  if (!res.ok) throw new Error("hl " + res.status);
+  const data = await res.json();
+  const px = parseFloat(data.BTC);
+  if (!isFinite(px)) throw new Error("hl no btc");
+  return { price: px, source: "Hyperliquid BTC-PERP" };
+}
+async function fetchCoinbasePrice() {
+  const res = await fetch("https://api.coinbase.com/v2/prices/BTC-USD/spot");
+  if (!res.ok) throw new Error("cb " + res.status);
+  const data = await res.json();
+  const px = parseFloat(data.data.amount);
+  if (!isFinite(px)) throw new Error("cb no btc");
+  return { price: px, source: "Coinbase 现货" };
+}
+async function fetchKrakenPrice() {
+  const res = await fetch("https://api.kraken.com/0/public/Ticker?pair=XBTUSD");
+  if (!res.ok) throw new Error("kr " + res.status);
+  const data = await res.json();
+  const pair = data.result[Object.keys(data.result)[0]];
+  const px = parseFloat(pair.c[0]);
+  if (!isFinite(px)) throw new Error("kr no btc");
+  return { price: px, source: "Kraken 现货" };
+}
+async function fetchLivePrice() {
+  for (const fn of [fetchHyperliquidPrice, fetchCoinbasePrice, fetchKrakenPrice]) {
+    try {
+      const r = await fn();
+      livePrice = r.price;
+      priceSourceName = r.source;
+      return true;
+    } catch (e) { /* 试下一个源 */ }
+  }
+  livePrice = null;
+  priceSourceName = "";
+  return false;
+}
+
+async function fetchOpenPrice(roundStart) {
+  // Hyperliquid 1分钟K线回溯本局开盘价
+  try {
+    const res = await fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "candleSnapshot",
+        req: { coin: "BTC", interval: "1m", startTime: roundStart, endTime: roundStart + 60000 },
+      }),
+    });
+    if (res.ok) {
+      const candles = await res.json();
+      const c = candles.find((x) => x.t === roundStart) || candles[0];
+      if (c && isFinite(parseFloat(c.o))) {
+        openPrice = parseFloat(c.o);
+        openSourceName = "Hyperliquid 1分钟K线";
+        return true;
+      }
+    }
+  } catch (e) { /* 备源 */ }
+  try {
+    const start = new Date(roundStart).toISOString();
+    const end = new Date(roundStart + 60000).toISOString();
+    const res = await fetch(
+      "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60&start=" +
+        encodeURIComponent(start) + "&end=" + encodeURIComponent(end)
+    );
+    if (res.ok) {
+      const candles = await res.json();
+      const c = candles.find((x) => x[0] * 1000 === roundStart) || candles[candles.length - 1];
+      if (c && isFinite(c[3])) {
+        openPrice = c[3];
+        openSourceName = "Coinbase 1分钟K线";
+        return true;
+      }
+    }
+  } catch (e) { /* 无可用源 */ }
+  openPrice = null;
+  openSourceName = "";
+  return false;
+}
+
+function deviationPct() {
+  if (livePrice == null || openPrice == null || openPrice === 0) return null;
+  return ((livePrice - openPrice) / openPrice) * 100;
+}
+
+function renderPredict() {
+  const now = Date.now();
+  const roundStart = Math.floor(now / ROUND_MS) * ROUND_MS;
+  if (roundStart !== currentRoundStart) {
+    currentRoundStart = roundStart;
+    openPrice = null;
+    lockedDecision = null;
+    fetchOpenPrice(roundStart).then(renderPredict);
+  }
+  const elapsed = now - roundStart;
+  $("roundRange").textContent = bjTime(roundStart) + " – " + bjTime(roundStart + ROUND_MS);
+
+  const cdLabel = $("countdownLabel");
+  const cd = $("countdown");
+  const cdBox = cd.parentElement;
+  let remain, label;
+  if (elapsed < DECIDE_AT) { remain = DECIDE_AT - elapsed; label = "距决策（2分半）"; }
+  else if (elapsed < CUTOFF_AT) { remain = CUTOFF_AT - elapsed; label = "距下注截止"; }
+  else { remain = roundStart + ROUND_MS - now; label = "距下一局"; }
+  const rs = Math.ceil(remain / 1000);
+  cd.textContent = Math.floor(rs / 60) + ":" + String(rs % 60).padStart(2, "0");
+  cdLabel.textContent = label;
+  cdBox.classList.toggle("urgent", elapsed >= DECIDE_AT && elapsed < CUTOFF_AT);
+
+  $("livePrice").textContent = fmtUSD(livePrice);
+  $("openPrice").textContent = fmtUSD(openPrice);
+  const dev = deviationPct();
+  const devEl = $("deviation");
+  devEl.textContent = fmtPct(dev);
+  devEl.className = dev == null ? "" : dev >= 0 ? "pos" : "neg";
+
+  const initial = dailyInitial(now);
+  const stake = Math.round(initial * 0.1);
+  $("stake").textContent = stake + " 分（初始 " + initial + "）";
+
+  // 偏离仪表：±0.30% 映射到 0–100%
+  if (dev != null) {
+    const clamped = Math.max(-0.3, Math.min(0.3, dev));
+    $("meterNeedle").style.left = ((clamped + 0.3) / 0.6) * 100 + "%";
+  }
+
+  // 决策锁定：首次进入决策时点后按当时偏离锁定本局
+  if (elapsed >= DECIDE_AT && dev != null && (!lockedDecision || lockedDecision.roundStart !== roundStart)) {
+    lockedDecision = {
+      roundStart,
+      deviation: dev,
+      dir: Math.abs(dev) < 0.12 ? "skip" : dev > 0 ? "up" : "down",
+    };
+  }
+
+  const box = $("decisionBox");
+  const tag = $("decisionTag");
+  const main = $("decisionMain");
+  const sub = $("decisionSub");
+  box.className = "decision";
+  if (livePrice == null || openPrice == null) {
+    tag.textContent = "行情不可用";
+    main.textContent = "暂时拿不到价格";
+    sub.textContent = "公开行情接口连接失败，正在自动重试；没有价格就不给方向，不编造数据。";
+  } else if (elapsed < DECIDE_AT) {
+    tag.textContent = "等待决策时点";
+    main.textContent = "开盘后 2 分半出方向";
+    sub.textContent =
+      "当前偏离 " + fmtPct(dev) + "（预览，会变）。偏离绝对值 ≥0.12% 才建议押注，否则本局不押。";
+  } else if (lockedDecision) {
+    const d = lockedDecision;
+    box.classList.add(d.dir);
+    if (d.dir === "skip") {
+      tag.textContent = elapsed < CUTOFF_AT ? "本局建议" : "本局已截止";
+      main.textContent = "不押";
+      sub.textContent = "决策时点偏离 " + fmtPct(d.deviation) + "，未达 0.12% 门槛，这局放过。";
+    } else {
+      tag.textContent = elapsed < CUTOFF_AT ? "本局建议 · 截止前下注" : "本局已截止";
+      main.textContent = (d.dir === "up" ? "押涨 ↑" : "押跌 ↓") + " · " + stake + " 分";
+      sub.textContent =
+        "决策时点偏离 " + fmtPct(d.deviation) + "，顺偏离方向，固定押当日初始分 10%。";
+    }
+  }
+
+  $("priceSource").textContent =
+    livePrice == null
+      ? "行情不可用，自动重试中。"
+      : "数据源：" + priceSourceName + "（实时价）" +
+        (openSourceName ? " · " + openSourceName + "（开盘价）" : "") +
+        " · 更新于北京时间 " + bjTime(now) + " · " + bjDateStr(now);
+}
+
+/* ---------- 多空 ---------- */
+async function fetchLongShort() {
+  try {
+    const res = await fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "metaAndAssetCtxs" }),
+    });
+    if (!res.ok) throw new Error("hl " + res.status);
+    const [meta, ctxs] = await res.json();
+    const idx = meta.universe.findIndex((u) => u.name === "BTC");
+    const ctx = ctxs[idx];
+    const mark = parseFloat(ctx.markPx);
+    const oracle = parseFloat(ctx.oraclePx);
+    const funding = parseFloat(ctx.funding); // 每小时
+    const oi = parseFloat(ctx.openInterest);
+    const premium = parseFloat(ctx.premium);
+    const vol = parseFloat(ctx.dayNtlVlm);
+    $("lsMark").textContent = fmtUSD(mark);
+    $("lsOracle").textContent = fmtUSD(oracle);
+    const fEl = $("lsFunding");
+    fEl.textContent = fmtPct(funding * 100, 4);
+    fEl.className = funding >= 0 ? "pos" : "neg";
+    const f8El = $("lsFunding8");
+    f8El.textContent = fmtPct(funding * 8 * 100, 4);
+    f8El.className = funding >= 0 ? "pos" : "neg";
+    $("lsOi").textContent = isFinite(oi) ? oi.toLocaleString("en-US", { maximumFractionDigits: 1 }) : "—";
+    $("lsOiUsd").textContent = isFinite(oi * mark)
+      ? "$" + (oi * mark / 1e6).toFixed(1) + "M" : "—";
+    const pEl = $("lsPremium");
+    pEl.textContent = fmtPct(premium * 100, 4);
+    pEl.className = premium >= 0 ? "pos" : "neg";
+    $("lsVolume").textContent = isFinite(vol) ? "$" + (vol / 1e6).toFixed(1) + "M" : "—";
+    $("lsSource").textContent =
+      "数据源：Hyperliquid BTC-PERP 公开接口 · 更新于北京时间 " + bjTime(Date.now());
+  } catch (e) {
+    $("lsSource").textContent = "指标接口连接失败，自动重试中；不显示假数据。";
+  }
+  // 多空账户比（Binance 公开接口，拿不到就标注待接入）
+  try {
+    const res = await fetch(
+      "https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=5m&limit=1"
+    );
+    if (!res.ok) throw new Error("bn " + res.status);
+    const data = await res.json();
+    const row = data[data.length - 1];
+    const longPct = parseFloat(row.longAccount) * 100;
+    const shortPct = parseFloat(row.shortAccount) * 100;
+    $("lsRatio").textContent =
+      "多头账户 " + longPct.toFixed(1) + "% / 空头账户 " + shortPct.toFixed(1) +
+      "%（Binance BTCUSDT，5分钟）";
+  } catch (e) {
+    $("lsRatio").textContent = "待接入（公开接口暂不可达）";
+  }
+}
+
+/* ---------- 教程 ---------- */
+const tutorials = [
+  ["合约基差是什么？", "期货合约价格与对应现货价格之间的差额。合约价高于现货叫升水，低于现货叫贴水。基差会随到期临近收敛到零，展期成本本质上就是在为基差买单。"],
+  ["升水时多头展期为什么有成本？", "远月比近月贵（Contango）时，多头卖近买远等于低卖高买，差价就是正向展期成本。频繁展期还会累积手续费和买卖价差损耗。"],
+  ["逐仓和全仓有什么区别？", "逐仓：每个仓位单独分配保证金，爆仓只亏这个仓位的保证金，不牵连其他仓位。全仓：账户其他可用余额会被调用来维持仓位，强平价更远，但爆仓可能亏掉全部。"],
+  ["初始保证金和维持保证金？", "初始保证金管开仓门槛，维持保证金管持仓底线。账户权益降到维持保证金要求以下，就会触发强制平仓。追加保证金不增加持仓规模，只是提高抗亏损缓冲；加仓才是扩大敞口。"],
+  ["资金费率是干什么的？", "永续合约没有到期日，资金费率替代交割收敛，把合约价锚定在现货指数附近。费率为正时多头向空头付费（多头拥挤），为负时空头向多头付费。"],
+  ["标记价格为什么重要？", "标记价格基于现货指数计算，用于算未实现盈亏、保证金风险和强平触发，防止单个交易所插针把人误爆仓。最新成交价只代表最后一笔成交。"],
+  ["IOC、FOK、GTC 区别？", "GTC：撤销前一直有效，限价单默认，部分成交后剩余继续挂单。IOC：立即成交能成交的部分，剩余立刻撤销。FOK：必须立即全部成交，否则整单取消，不接受部分成交。"],
+  ["市价单和限价单怎么选？", "市价单保证成交、不保证价格，可能滑点；限价单保证价格、不保证成交。同价订单按挂单先后成交（价格优先、时间优先）。挂单方 Maker 费率更低，部分平台有返佣；吃单方 Taker 费率更高。"],
+  ["持仓量涨跌怎么读？", "持仓量上升说明新增未平仓头寸、参与度提升，多空同时增加，不代表方向。价格上涨但持仓量下降，通常是空头平仓推动，动力可能有限。"],
+  ["U 本位和币本位区别？", "U 本位用稳定币做保证金和结算，盈亏直观。币本位用加密资产做保证金和结算，盈亏是币的数量变化；做多下跌时仓位亏损叠加保证金本身贬值，强平来得更快。"],
+  ["交割合约和永续合约？", "交割合约有固定到期日，到期按结算价（通常取时间窗口内指数均价，防操纵）强制结算，临近到期价格自然收敛。永续合约无到期日，靠资金费率维持与现货贴近。"],
+  ["双向持仓模式？", "同一合约可同时保留多头和空头，不会自动抵消，适合锁仓对冲。单向模式下开反向仓会先平掉原有仓位。"],
+];
+function renderTutorials() {
+  $("tutorialList").innerHTML = tutorials
+    .map(
+      ([q, a]) =>
+        '<details class="panel fold"><summary>' + q + '</summary><div class="fold-body"><p>' +
+        a + "</p></div></details>"
+    )
+    .join("");
+}
+
+/* ---------- 启动 ---------- */
+applyRoute();
+renderTutorials();
+renderPredict();
+fetchLivePrice().then(renderPredict);
+fetchLongShort();
+setInterval(renderPredict, 250);
+setInterval(() => fetchLivePrice().then(renderPredict), 2000);
+setInterval(fetchLongShort, 30000);

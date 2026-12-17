@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ActNow｜预测 · 多空 · 撸毛情报 · 教程</title>
+<meta name="description" content="ActNow：BTC 5分钟预测、多空指标、撸毛情报与交易教程。先看清，再行动。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%237c3aed'/%3E%3Cpath d='M18 46 L32 16 L46 46 L39 46 L32 29 L25 46 Z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#home"><span class="brand-mark">A</span><span>Act<em>Now</em></span></a>
+  <nav class="nav" id="nav">
+    <a href="#home" data-route="home">首页</a>
+    <a href="#predict" data-route="predict">预测</a>
+    <a href="#longshort" data-route="longshort">多空</a>
+    <a href="#deals" data-route="deals">撸毛情报</a>
+    <a href="#tutorials" data-route="tutorials">教程</a>
+  </nav>
+</header>
+
+<main>
+  <!-- 首页 -->
+  <section class="page" id="page-home">
+    <div class="hero">
+      <p class="hero-kicker">先看清，再行动</p>
+      <h1>ActNow</h1>
+      <p class="hero-sub">预测、多空、撸毛情报、教程——把决策需要的信号放在一个地方，规则写在明处，数据来自公开接口。</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="#predict">看本局预测</a>
+        <a class="btn btn-ghost" href="#tutorials">先学规则</a>
+      </div>
+    </div>
+    <div class="cards">
+      <a class="card" href="#predict">
+        <span class="card-icon">◎</span>
+        <h2>预测</h2>
+        <p>BTC 5 分钟局：开盘后 2 分半顺偏离给方向，偏离 ≥0.12% 才建议押，固定押当日初始分 10%。</p>
+        <span class="card-go">进入 →</span>
+      </a>
+      <a class="card" href="#longshort">
+        <span class="card-icon">⇅</span>
+        <h2>多空</h2>
+        <p>资金费率、持仓量、标记价与现货溢价等公开指标，看多空哪边更拥挤。</p>
+        <span class="card-go">进入 →</span>
+      </a>
+      <a class="card" href="#deals">
+        <span class="card-icon">✦</span>
+        <h2>撸毛情报</h2>
+        <p>免费领、满减、限免与活动情报汇总。数据源接入中，不编造具体优惠。</p>
+        <span class="card-go">进入 →</span>
+      </a>
+      <a class="card" href="#tutorials">
+        <span class="card-icon">▤</span>
+        <h2>教程</h2>
+        <p>基差、展期、保证金、资金费率、订单类型——把刷题里的问题讲成人话。</p>
+        <span class="card-go">进入 →</span>
+      </a>
+    </div>
+    <p class="fineprint">本站为信息与模拟工具，不构成投资建议；积分预测为彩池制，赔付不锁定。</p>
+  </section>
+
+  <!-- 预测 -->
+  <section class="page" id="page-predict" hidden>
+    <div class="section-head">
+      <h1>BTC 5 分钟预测</h1>
+      <p>Top Win 积分局 · 2 分半决策轨 · 北京时间</p>
+    </div>
+
+    <div class="panel predict-panel">
+      <div class="round-row">
+        <div>
+          <span class="label">本局</span>
+          <strong id="roundRange">--:-- – --:--</strong>
+        </div>
+        <div class="countdown-box">
+          <span class="label" id="countdownLabel">距决策</span>
+          <strong id="countdown">--:--</strong>
+        </div>
+      </div>
+
+      <div class="decision" id="decisionBox">
+        <span class="decision-tag" id="decisionTag">等待决策时点</span>
+        <div class="decision-main" id="decisionMain">开盘后 2 分半出方向</div>
+        <div class="decision-sub" id="decisionSub">偏离绝对值 ≥0.12% 才建议押注，否则本局不押。</div>
+      </div>
+
+      <div class="stat-grid">
+        <div class="stat"><span class="label">实时价 (USD)</span><strong id="livePrice">—</strong></div>
+        <div class="stat"><span class="label">本局开盘价</span><strong id="openPrice">—</strong></div>
+        <div class="stat"><span class="label">偏离</span><strong id="deviation">—</strong></div>
+        <div class="stat"><span class="label">建议押分</span><strong id="stake">—</strong></div>
+      </div>
+
+      <div class="meter" aria-hidden="true">
+        <div class="meter-track">
+          <div class="meter-zone"></div>
+          <div class="meter-needle" id="meterNeedle"></div>
+        </div>
+        <div class="meter-scale"><span>-0.30%</span><span>-0.12%</span><span>0</span><span>+0.12%</span><span>+0.30%</span></div>
+      </div>
+
+      <p class="source-line" id="priceSource">行情连接中…</p>
+    </div>
+
+    <details class="panel fold">
+      <summary>规则说明（点开看）</summary>
+      <div class="fold-body">
+        <p><strong>时机：</strong>每 5 分钟一局，开盘后 3 分钟内截止下注。本页在开盘后 2 分半给出方向，留约 30 秒手动下注。</p>
+        <p><strong>方向：</strong>顺偏离——当前价高于本局开盘价押涨，低于押跌。</p>
+        <p><strong>门槛：</strong>偏离绝对值 &lt;0.12% 时不押。历史回测中 ≥0.12% 档胜率明显更高，但回测不等于实盘保证。</p>
+        <p><strong>押分：</strong>固定押当日初始分 10%，不复利放大。每日初始分排期：2026-12-14 为 50 分，12 月 15–20 日每天 50 分，12 月 21 日 200 分；之后 7 天一轮，前 6 天 50 分、第 7 天 200 分。即 50 分日押 5 分，200 分日押 20 分。</p>
+        <p><strong>赔付：</strong>彩池制（pari-mutuel），猜对者按份额瓜分总池，赔率随下注分布变化、不锁定，早下注不保证 2 倍。胜率不等于收益。</p>
+        <p><strong>声明：</strong>积分模拟建议，非投资建议。积分无货币价值、不可交易提现。</p>
+      </div>
+    </details>
+  </section>
+
+  <!-- 多空 -->
+  <section class="page" id="page-longshort" hidden>
+    <div class="section-head">
+      <h1>多空指标</h1>
+      <p>BTC 永续 · 公开接口实时数据</p>
+    </div>
+    <div class="panel">
+      <div class="stat-grid">
+        <div class="stat"><span class="label">标记价 (USD)</span><strong id="lsMark">—</strong></div>
+        <div class="stat"><span class="label">现货指数价</span><strong id="lsOracle">—</strong></div>
+        <div class="stat"><span class="label">资金费率（每小时）</span><strong id="lsFunding">—</strong></div>
+        <div class="stat"><span class="label">资金费率（8 小时折算）</span><strong id="lsFunding8">—</strong></div>
+        <div class="stat"><span class="label">未平仓量 (BTC)</span><strong id="lsOi">—</strong></div>
+        <div class="stat"><span class="label">未平仓量 (USD)</span><strong id="lsOiUsd">—</strong></div>
+        <div class="stat"><span class="label">合约溢价</span><strong id="lsPremium">—</strong></div>
+        <div class="stat"><span class="label">24h 成交额 (USD)</span><strong id="lsVolume">—</strong></div>
+      </div>
+      <p class="source-line" id="lsSource">指标连接中…</p>
+    </div>
+    <div class="panel">
+      <h2 class="panel-title">怎么读</h2>
+      <ul class="plain-list">
+        <li><strong>资金费率为正</strong>：多头付费给空头，说明多头更拥挤；为负则空头付费。</li>
+        <li><strong>持仓量上升</strong>：新资金进场开仓（多空同时增加），不代表方向；价涨而持仓量降，多为空头平仓推动，动力可能有限。</li>
+        <li><strong>合约溢价</strong>：标记价高于现货指数的幅度，溢价过高时多头情绪偏热。</li>
+        <li><strong>多空账户比</strong>：<span id="lsRatio">待接入</span></li>
+      </ul>
+    </div>
+    <p class="fineprint">指标为公开市场数据，仅供参考，不构成投资建议。</p>
+  </section>
+
+  <!-- 撸毛情报 -->
+  <section class="page" id="page-deals" hidden>
+    <div class="section-head">
+      <h1>撸毛情报</h1>
+      <p>中国大陆可参与的免费领、满减、限免与活动</p>
+    </div>
+    <div class="panel empty-panel">
+      <span class="card-icon big">✦</span>
+      <h2>数据源接入中</h2>
+      <p>情报将来自公开好价与活动信息源，接入后按分类（外卖券、银行满减、话费会员、游戏限免、国补等）每小时更新，并标注来源与截止时间。</p>
+      <p>在数据接通之前，这里不会出现编造的优惠。具体活动以各平台实际页面为准。</p>
+    </div>
+  </section>
+
+  <!-- 教程 -->
+  <section class="page" id="page-tutorials" hidden>
+    <div class="section-head">
+      <h1>教程</h1>
+      <p>合约与交易基础，简洁版</p>
+    </div>
+    <div id="tutorialList"></div>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>ActNow</span>
+  <span class="footer-dot">·</span>
+  <span>信息与模拟工具，非投资建议</span>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>
