@@ -52,6 +52,21 @@ let priceSourceName = "";
 let openSourceName = "";
 let currentRoundStart = null;
 let lockedDecision = null; // {roundStart, deviation, dir}
+/* EV 估算：胜率取第2分钟回测偏离分档（2分半无单独回测，近似偏保守）；
+   净赔付比率 0.542 为真实结算样本校准中位（赢净赚押注×0.542，输亏全部押注） */
+const NET_PAYOUT_RATIO = 0.542;
+function backtestWinRate(absDev) {
+  if (absDev >= 0.12) return 0.854;
+  if (absDev >= 0.08) return 0.755;
+  if (absDev >= 0.05) return 0.759;
+  if (absDev >= 0.02) return 0.598;
+  return 0.581;
+}
+function evEstimate(stake, absDev) {
+  return stake * (backtestWinRate(absDev) * (1 + NET_PAYOUT_RATIO) - 1);
+}
+const fmtSigned = (n, digits = 2) =>
+  n == null || !isFinite(n) ? "—" : (n >= 0 ? "+" : "") + n.toFixed(digits);
 
 async function fetchHyperliquidPrice() {
   const res = await fetch("https://api.hyperliquid.xyz/info", {
@@ -175,9 +190,30 @@ function renderPredict() {
   devEl.textContent = fmtPct(dev);
   devEl.className = dev == null ? "" : dev >= 0 ? "pos" : "neg";
 
-  const initial = dailyInitial(now);
+  const initial = dailyInitial(roundStart);
   const stake = Math.round(initial * 0.1);
   $("stake").textContent = stake + " 分（初始 " + initial + "）";
+
+  // EV 估算：决策前按当前偏离预览，锁定后按决策时点偏离；不押为 0
+  const evEl = $("evValue");
+  const evNote = $("evNote");
+  const evDev = lockedDecision && lockedDecision.roundStart === roundStart ? lockedDecision.deviation : dev;
+  if (evDev == null) {
+    evEl.textContent = "—";
+    evEl.className = "";
+    evNote.textContent = "期望值估算，非已证实收益";
+  } else if (Math.abs(evDev) < 0.12) {
+    evEl.textContent = "0 分（不押）";
+    evEl.className = "";
+    evNote.textContent = "未达 0.12% 门槛，本局不押";
+  } else {
+    const ev = evEstimate(stake, Math.abs(evDev));
+    evEl.textContent = fmtSigned(ev) + " 分";
+    evEl.className = ev >= 0 ? "pos" : "neg";
+    evNote.textContent =
+      "估算：押 " + stake + " 分 ×（回测胜率 " + (backtestWinRate(Math.abs(evDev)) * 100).toFixed(1) +
+      "% × 1.542 − 1），非已证实收益";
+  }
 
   // 偏离仪表：±0.30% 映射到 0–100%
   if (dev != null) {
@@ -207,19 +243,23 @@ function renderPredict() {
     tag.textContent = "等待决策时点";
     main.textContent = "开盘后 2 分半出方向";
     sub.textContent =
-      "当前偏离 " + fmtPct(dev) + "（预览，会变）。偏离绝对值 ≥0.12% 才建议押注，否则本局不押。";
+      "当前偏离 " + fmtPct(dev) + "（预览，会变）。偏离绝对值 ≥0.12% 才模拟押 " + stake +
+      " 分，否则本局不押、EV 为 0。";
   } else if (lockedDecision) {
     const d = lockedDecision;
     box.classList.add(d.dir);
     if (d.dir === "skip") {
       tag.textContent = elapsed < CUTOFF_AT ? "本局建议" : "本局已截止";
       main.textContent = "不押";
-      sub.textContent = "决策时点偏离 " + fmtPct(d.deviation) + "，未达 0.12% 门槛，这局放过。";
+      sub.textContent = "决策时点偏离 " + fmtPct(d.deviation) + "，未达 0.12% 门槛，这局放过，模拟押 0 分、EV 0。";
     } else {
       tag.textContent = elapsed < CUTOFF_AT ? "本局建议 · 截止前下注" : "本局已截止";
-      main.textContent = (d.dir === "up" ? "押涨 ↑" : "押跌 ↓") + " · " + stake + " 分";
+      main.textContent = (d.dir === "up" ? "押涨 ↑" : "押跌 ↓") + " · 模拟押 " + stake + " 分";
       sub.textContent =
-        "决策时点偏离 " + fmtPct(d.deviation) + "，顺偏离方向，固定押当日初始分 10%。";
+        "决策时点偏离 " + fmtPct(d.deviation) + "，顺偏离方向，固定押当日初始分 10%。" +
+        "本局 EV 估算 " + fmtSigned(evEstimate(stake, Math.abs(d.deviation))) +
+        " 分（回测胜率 " + (backtestWinRate(Math.abs(d.deviation)) * 100).toFixed(1) +
+        "%、净比率 0.542 假设，非已证实收益）。";
     }
   }
 
@@ -229,6 +269,137 @@ function renderPredict() {
       : "数据源：" + priceSourceName + "（实时价）" +
         (openSourceName ? " · " + openSourceName + "（开盘价）" : "") +
         " · 更新于北京时间 " + bjTime(now) + " · " + bjDateStr(now);
+}
+
+/* ---------- 每局记录（1分钟K线回溯重建，默认折叠） ---------- */
+const RECORD_ROUNDS = 48;
+let recordsForRound = null;
+let recordsLoading = false;
+
+async function fetchCandles1m(start, end) {
+  // Hyperliquid 优先，Coinbase 备源；返回 Map<分钟起始ms, {o, c}> 与来源名
+  try {
+    const res = await fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "candleSnapshot",
+        req: { coin: "BTC", interval: "1m", startTime: start, endTime: end },
+      }),
+    });
+    if (!res.ok) throw new Error("hl " + res.status);
+    const candles = await res.json();
+    const map = new Map();
+    candles.forEach((c) => {
+      const o = parseFloat(c.o), cl = parseFloat(c.c);
+      if (isFinite(o) && isFinite(cl)) map.set(c.t, { o, c: cl });
+    });
+    if (map.size < RECORD_ROUNDS * 4) throw new Error("hl candles too few");
+    return { map, source: "Hyperliquid 1分钟K线" };
+  } catch (e) { /* 备源 */ }
+  const res = await fetch(
+    "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60&start=" +
+      encodeURIComponent(new Date(start).toISOString()) +
+      "&end=" + encodeURIComponent(new Date(end).toISOString())
+  );
+  if (!res.ok) throw new Error("cb " + res.status);
+  const candles = await res.json(); // [time, low, high, open, close, volume]
+  const map = new Map();
+  candles.forEach((c) => {
+    if (isFinite(c[3]) && isFinite(c[4])) map.set(c[0] * 1000, { o: c[3], c: c[4] });
+  });
+  if (map.size < RECORD_ROUNDS * 4) throw new Error("cb candles too few");
+  return { map, source: "Coinbase 1分钟K线" };
+}
+
+function buildRecords(map, currentRoundStart) {
+  const rows = [];
+  for (let i = RECORD_ROUNDS; i >= 1; i--) {
+    const start = currentRoundStart - i * ROUND_MS;
+    const m0 = map.get(start);
+    const m1 = map.get(start + 60000);
+    const m2 = map.get(start + 120000);
+    const m4 = map.get(start + 240000);
+    if (!m0 || !m1 || !m2 || !m4) continue; // 数据缺失的局不编造，直接跳过
+    const open = m0.o;
+    // 决策价：用第2、3根1分钟K线收盘（开盘后2分钟、3分钟）线性插值近似2分半价格
+    const decidePx = (m1.c + m2.c) / 2;
+    const dev = ((decidePx - open) / open) * 100;
+    const close = m4.c;
+    const stake = Math.round(dailyInitial(start) * 0.1);
+    let dir = "skip", result = "不押", pnl = 0, ev = 0, betStake = 0;
+    if (Math.abs(dev) >= 0.12) {
+      dir = dev > 0 ? "up" : "down";
+      betStake = stake;
+      ev = evEstimate(stake, Math.abs(dev));
+      if (close === open) { result = "平"; pnl = 0; }
+      else if ((dir === "up") === (close > open)) { result = "胜"; pnl = stake * NET_PAYOUT_RATIO; }
+      else { result = "负"; pnl = -stake; }
+    }
+    rows.push({ start, open, dev, dir, stake: betStake, ev, result, pnl });
+  }
+  return rows;
+}
+
+async function fetchRecords() {
+  const roundStart = Math.floor(Date.now() / ROUND_MS) * ROUND_MS;
+  if (recordsLoading || recordsForRound === roundStart) return;
+  recordsLoading = true;
+  try {
+    const start = roundStart - RECORD_ROUNDS * ROUND_MS;
+    const { map, source } = await fetchCandles1m(start, roundStart);
+    const rows = buildRecords(map, roundStart);
+    if (!rows.length) throw new Error("no rows");
+    recordsForRound = roundStart;
+    renderRecords(rows, source);
+  } catch (e) {
+    $("recordsSummary").textContent = "记录（数据暂不可用）";
+    $("recordsStats").textContent = "记录数据暂时拿不到（公开 K 线接口连接失败），自动重试中；不编造记录。";
+    $("recordsList").innerHTML = "";
+    $("recordsNote").textContent = "";
+  } finally {
+    recordsLoading = false;
+  }
+}
+
+function renderRecords(rows, source) {
+  const bets = rows.filter((r) => r.dir !== "skip");
+  const wins = bets.filter((r) => r.result === "胜").length;
+  const decided = bets.filter((r) => r.result === "胜" || r.result === "负").length;
+  const winRate = decided ? (wins / decided) * 100 : null;
+  const totalStake = bets.reduce((s, r) => s + r.stake, 0);
+  const totalPnl = bets.reduce((s, r) => s + r.pnl, 0);
+  const totalEv = bets.reduce((s, r) => s + r.ev, 0);
+
+  $("recordsSummary").textContent =
+    "记录（近 " + rows.length + " 局 · 押 " + bets.length + " 局" +
+    (winRate != null ? " · 胜率 " + winRate.toFixed(1) + "%" : "") +
+    " · 模拟盈亏 " + fmtSigned(totalPnl, 1) + " 分）";
+
+  $("recordsStats").innerHTML =
+    '<div class="stat"><span class="label">押分局数</span><strong>' + bets.length + " / " + rows.length + "</strong></div>" +
+    '<div class="stat"><span class="label">胜率</span><strong>' + (winRate != null ? winRate.toFixed(1) + "%（" + wins + "/" + decided + "）" : "—") + "</strong></div>" +
+    '<div class="stat"><span class="label">总模拟押分</span><strong>' + totalStake + " 分</strong></div>" +
+    '<div class="stat"><span class="label">模拟总盈亏（估算）</span><strong class="' + (totalPnl >= 0 ? "pos" : "neg") + '">' + fmtSigned(totalPnl, 1) + " 分</strong></div>" +
+    '<div class="stat"><span class="label">EV 合计（估算）</span><strong class="' + (totalEv >= 0 ? "pos" : "neg") + '">' + fmtSigned(totalEv, 1) + " 分</strong></div>";
+
+  const dirText = { up: "押涨 ↑", down: "押跌 ↓", skip: "不押" };
+  $("recordsList").innerHTML = [...rows].reverse().map((r) => {
+    const resCls = r.result === "胜" ? "pos" : r.result === "负" ? "neg" : "";
+    return '<div class="record-row">' +
+      '<div class="record-main"><strong>' + bjTime(r.start) + " – " + bjTime(r.start + ROUND_MS) + "</strong>" +
+      '<span class="record-dir ' + r.dir + '">' + dirText[r.dir] +
+      (r.dir !== "skip" ? " · 模拟押 " + r.stake + " 分" : "") + "</span></div>" +
+      '<div class="record-sub">开盘 ' + fmtUSD(r.open) + " · 决策偏离 " + fmtPct(r.dev) +
+      (r.dir !== "skip" ? " · EV估算 " + fmtSigned(r.ev) + " 分" : " · EV 0") + "</div>" +
+      '<div class="record-result ' + resCls + '">' + r.result +
+      (r.dir !== "skip" ? " · " + fmtSigned(r.pnl) + " 分" : "") + "</div>" +
+      "</div>";
+  }).join("");
+
+  $("recordsNote").textContent =
+    "口径：" + source + " 回溯重建最近 " + rows.length + " 局已结束的 5 分钟局；决策价用第 2、3 根 1 分钟 K 线收盘线性插值近似开盘后 2 分半价格，与实时记录可能有细微差异。模拟盈亏按净赔付比率 0.542 估算（赢 +" +
+    "押分×0.542，输 −押分），EV 按回测胜率分档估算，均为估算、非已证实收益；彩池制实际赔付不锁定。";
 }
 
 /* ---------- 多空 ---------- */
@@ -485,3 +656,5 @@ setInterval(() => fetchLivePrice().then(renderPredict), 2000);
 setInterval(fetchLongShort, 30000);
 fetchDeals();
 setInterval(fetchDeals, 10 * 60 * 1000);
+fetchRecords();
+setInterval(fetchRecords, 30000); // 跨局后自动刷新记录（同局内不重复抓）

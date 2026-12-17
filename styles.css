@@ -211,3 +211,21 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
   .deal{padding:14px}.deal-thumb{width:60px;height:60px}
   .deal-go{display:none}
 }
+
+/* ---------- 预测 EV 与每局记录 ---------- */
+.stat-note{display:block;color:#7d74ad;font-size:12px;line-height:1.6;margin-top:6px}
+.records-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:16px}
+.records-stats .stat strong{font-size:clamp(17px,4vw,21px)}
+.records-list{display:flex;flex-direction:column}
+.record-row{
+  display:grid;grid-template-columns:1fr auto;gap:3px 14px;
+  padding:11px 2px;border-bottom:1px solid rgba(139,92,246,.14);
+}
+.record-row:last-child{border-bottom:none}
+.record-main{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.record-main strong{font-variant-numeric:tabular-nums}
+.record-dir{font-size:14px;font-weight:800;color:var(--muted)}
+.record-dir.up{color:var(--up)} .record-dir.down{color:var(--down)} .record-dir.skip{color:var(--warn)}
+.record-sub{grid-column:1;color:#7d74ad;font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums}
+.record-result{grid-row:1 / span 2;align-self:center;font-weight:900;white-space:nowrap;font-variant-numeric:tabular-nums}
+.records-note{margin-top:14px;font-size:13px}
