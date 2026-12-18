@@ -52,15 +52,16 @@ let priceSourceName = "";
 let openSourceName = "";
 let currentRoundStart = null;
 let lockedDecision = null; // {roundStart, deviation, dir}
-/* EV 估算：胜率取第2分钟回测偏离分档（2分半无单独回测，近似偏保守）；
+let openFetchAt = 0;
+/* EV 估算：胜率取正确结算口径回测（959局，2026-12-15 15:37 至 12-18 23:37，
+   决策价用第2、3根K线收盘均值近似2分半，基准为起始K线收盘价）；
    净赔付比率 0.542 为真实结算样本校准中位（赢净赚押注×0.542，输亏全部押注） */
 const NET_PAYOUT_RATIO = 0.542;
 function backtestWinRate(absDev) {
-  if (absDev >= 0.12) return 0.854;
-  if (absDev >= 0.08) return 0.755;
-  if (absDev >= 0.05) return 0.759;
-  if (absDev >= 0.02) return 0.598;
-  return 0.581;
+  if (absDev >= 0.15) return 0.899; // 138局
+  if (absDev >= 0.12) return 0.849; // ≥0.12% 共212局
+  if (absDev >= 0.08) return 0.802; // ≥0.08% 共374局
+  return 0.5; // 门槛以下不押，EV 不展示此档
 }
 function evEstimate(stake, absDev) {
   return stake * (backtestWinRate(absDev) * (1 + NET_PAYOUT_RATIO) - 1);
@@ -112,7 +113,7 @@ async function fetchLivePrice() {
 }
 
 async function fetchOpenPrice(roundStart) {
-  // Hyperliquid 1分钟K线回溯本局开盘价
+  // TopNod开盘价 = 本局起始分钟1分钟K线收盘价（开盘后1分钟的价格），开盘1分钟后才定格
   try {
     const res = await fetch("https://api.hyperliquid.xyz/info", {
       method: "POST",
@@ -124,10 +125,10 @@ async function fetchOpenPrice(roundStart) {
     });
     if (res.ok) {
       const candles = await res.json();
-      const c = candles.find((x) => x.t === roundStart) || candles[0];
-      if (c && isFinite(parseFloat(c.o))) {
-        openPrice = parseFloat(c.o);
-        openSourceName = "Hyperliquid 1分钟K线";
+      const c = candles.find((x) => x.t === roundStart);
+      if (c && isFinite(parseFloat(c.c))) {
+        openPrice = parseFloat(c.c);
+        openSourceName = "Hyperliquid 起始K线收盘价";
         return true;
       }
     }
@@ -141,10 +142,10 @@ async function fetchOpenPrice(roundStart) {
     );
     if (res.ok) {
       const candles = await res.json();
-      const c = candles.find((x) => x[0] * 1000 === roundStart) || candles[candles.length - 1];
-      if (c && isFinite(c[3])) {
-        openPrice = c[3];
-        openSourceName = "Coinbase 1分钟K线";
+      const c = candles.find((x) => x[0] * 1000 === roundStart);
+      if (c && isFinite(c[4])) {
+        openPrice = c[4];
+        openSourceName = "Coinbase 起始K线收盘价";
         return true;
       }
     }
@@ -166,6 +167,10 @@ function renderPredict() {
     currentRoundStart = roundStart;
     openPrice = null;
     lockedDecision = null;
+  }
+  // 开盘价要等起始K线收盘（开盘后1分钟）才定格，之前不取、之后重试直到拿到
+  if (openPrice == null && now - roundStart >= 60000 && now - openFetchAt > 3000) {
+    openFetchAt = now;
     fetchOpenPrice(roundStart).then(renderPredict);
   }
   const elapsed = now - roundStart;
@@ -235,10 +240,14 @@ function renderPredict() {
   const main = $("decisionMain");
   const sub = $("decisionSub");
   box.className = "decision";
-  if (livePrice == null || openPrice == null) {
+  if (livePrice == null) {
     tag.textContent = "行情不可用";
     main.textContent = "暂时拿不到价格";
     sub.textContent = "公开行情接口连接失败，正在自动重试；没有价格就不给方向，不编造数据。";
+  } else if (openPrice == null) {
+    tag.textContent = "等待开盘价定格";
+    main.textContent = "开盘后 2 分半出方向";
+    sub.textContent = "TopNod 开盘价取起始 1 分钟 K 线收盘价，开盘后 1 分钟定格；定格后显示偏离。";
   } else if (elapsed < DECIDE_AT) {
     tag.textContent = "等待决策时点";
     main.textContent = "开盘后 2 分半出方向";
@@ -319,21 +328,22 @@ function buildRecords(map, currentRoundStart) {
     const m0 = map.get(start);
     const m1 = map.get(start + 60000);
     const m2 = map.get(start + 120000);
-    const m4 = map.get(start + 240000);
-    if (!m0 || !m1 || !m2 || !m4) continue; // 数据缺失的局不编造，直接跳过
-    const open = m0.o;
-    // 决策价：用第2、3根1分钟K线收盘（开盘后2分钟、3分钟）线性插值近似2分半价格
+    const m5 = map.get(start + 300000);
+    if (!m0 || !m1 || !m2 || !m5) continue; // 数据缺失的局不编造，直接跳过
+    if (start + 360000 > Date.now()) continue; // 结束K线还没收盘，未结算不入记录
+    const open = m0.c; // TopNod开盘价 = 起始K线收盘价
+    // 决策价：第2、3根1分钟K线收盘均值（价格时点开盘后2分钟、3分钟）近似2分半价格
     const decidePx = (m1.c + m2.c) / 2;
     const dev = ((decidePx - open) / open) * 100;
-    const close = m4.c;
+    const close = m5.c; // 结算价 = 结束K线收盘价，实际窗口比标注晚1分钟
     const stake = Math.round(dailyInitial(start) * 0.1);
     let dir = "skip", result = "不押", pnl = 0, ev = 0, betStake = 0;
     if (Math.abs(dev) >= 0.12) {
       dir = dev > 0 ? "up" : "down";
       betStake = stake;
       ev = evEstimate(stake, Math.abs(dev));
-      if (close === open) { result = "平"; pnl = 0; }
-      else if ((dir === "up") === (close > open)) { result = "胜"; pnl = stake * NET_PAYOUT_RATIO; }
+      // 相同以涨结算
+      if ((dir === "up") === (close >= open)) { result = "胜"; pnl = stake * NET_PAYOUT_RATIO; }
       else { result = "负"; pnl = -stake; }
     }
     rows.push({ start, open, dev, dir, stake: betStake, ev, result, pnl });
@@ -347,7 +357,7 @@ async function fetchRecords() {
   recordsLoading = true;
   try {
     const start = roundStart - RECORD_ROUNDS * ROUND_MS;
-    const { map, source } = await fetchCandles1m(start, roundStart);
+    const { map, source } = await fetchCandles1m(start, roundStart + 60000);
     const rows = buildRecords(map, roundStart);
     if (!rows.length) throw new Error("no rows");
     recordsForRound = roundStart;
@@ -398,7 +408,7 @@ function renderRecords(rows, source) {
   }).join("");
 
   $("recordsNote").textContent =
-    "口径：" + source + " 回溯重建最近 " + rows.length + " 局已结束的 5 分钟局；决策价用第 2、3 根 1 分钟 K 线收盘线性插值近似开盘后 2 分半价格，与实时记录可能有细微差异。模拟盈亏按净赔付比率 0.542 估算（赢 +" +
+    "口径（TopNod 结算规则）：" + source + " 回溯重建最近 " + rows.length + " 局；开盘价为起始 1 分钟 K 线收盘价，结算比较起始与结束两根 K 线收盘价（相同判涨），实际价格窗口比标注窗口晚 1 分钟。决策价用第 2、3 根 K 线收盘均值近似开盘后 2 分半价格，与实时记录可能有细微差异。模拟盈亏按净赔付比率 0.542 估算（赢 +" +
     "押分×0.542，输 −押分），EV 按回测胜率分档估算，均为估算、非已证实收益；彩池制实际赔付不锁定。";
 }
 
