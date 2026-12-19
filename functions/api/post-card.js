@@ -1,4 +1,9 @@
-// ActNow 推送配图：观点卡 SVG，供 WxPusher HTML 消息 <img> 引用。
+// ActNow 推送配图：观点卡 PNG，供 WxPusher HTML 消息 <img> 引用。
+// 2026-12-20 实测 WxPusher 详情不显示 SVG，故默认输出 PNG：内部先生成 SVG，
+// 服务端经 wsrv.nl 图片代理转 PNG 后以本站域名返回（图片 URL 不变，Worker 无需重粘）；
+// ?format=svg 返回 SVG 源（供转换服务抓取，也可调试）；转换失败回退 SVG 不中断推送。
+// 评估过 resvg-wasm：本站无构建配置、还需内嵌中文字体，落地成本高；纯 JS 自绘需字形图集。
+// wsrv.nl 实测中文渲染正常（Noto CJK），且有边缘缓存兜底降低依赖。
 // 设计（2026-12-20 用户定稿）：观点鲜明易懂、简要文本核心示意——
 // 大标题一句话核心判断 + 关键数字大字 + 方向箭头红绿 + 传导链条三格（事件→影响→应对），
 // 不堆小字。参数 headline/event/impact/action/stance 由 market-scan 草稿生成时同步产出；
@@ -18,7 +23,8 @@ function textLines(lines, x, y, size, lh, fill, weight, anchor="start") {
     `<text x="${x}" y="${y + i * lh}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="${size}"${weight ? ` font-weight="${weight}"` : ""} fill="${fill}" text-anchor="${anchor}">${esc(ln)}</text>`
   ).join("");
 }
-export async function onRequest({ request }) {
+export async function onRequest(context) {
+  const { request } = context;
   const u = new URL(request.url), q = u.searchParams;
   const coin = (q.get("coin") || "BTC").slice(0, 10);
   const headline = (q.get("headline") || q.get("title") || "消息先动情绪，价格确认再跟").slice(0, 30);
@@ -57,5 +63,27 @@ ${box(396, "影响", impact)}
 ${box(728, "应对", action)}
 <text x="64" y="586" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="24" fill="#8f86bd">个人观点，仓位自己管</text>
 </svg>`;
-  return new Response(svg, { headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=300" } });
+  const svgResp = () => new Response(svg, { headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=300" } });
+  if (q.get("format") === "svg") return svgResp();
+  // PNG：先查边缘缓存，未命中经 wsrv.nl 把本站 SVG 源转 PNG
+  const cacheKey = new Request(u.origin + u.pathname + "?" + new URLSearchParams([...q].filter(([k]) => k !== "format")).toString());
+  try {
+    const cache = caches.default;
+    const hit = await cache.match(cacheKey);
+    if (hit) return hit;
+    const src = new URL(u.pathname, u.origin);
+    for (const [k, v] of q) if (k !== "format") src.searchParams.set(k, v);
+    src.searchParams.set("format", "svg");
+    const conv = "https://wsrv.nl/?url=" + encodeURIComponent(src.host + src.pathname + src.search) + "&output=png";
+    const r = await fetch(conv, { signal: AbortSignal.timeout(10000) });
+    if (!r.ok) return svgResp();
+    const buf = new Uint8Array(await r.arrayBuffer());
+    // 校验 PNG 魔数，转换服务返回错误页时回退 SVG
+    if (buf.length < 8 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) return svgResp();
+    const resp = new Response(buf, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } });
+    if (context.waitUntil) context.waitUntil(cache.put(cacheKey, resp.clone()));
+    return resp;
+  } catch (e) {
+    return svgResp();
+  }
 }
