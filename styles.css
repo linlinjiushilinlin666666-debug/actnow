@@ -244,3 +244,6 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
 .auto-textarea{line-height:1.7;resize:vertical;font-family:inherit}
 .auto-draft-btns{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
 @media (max-width:560px){.auto-config-row{grid-template-columns:1fr}}
+.auto-tabs{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+.auto-tab{flex:1;min-width:200px;padding:14px 16px;border-radius:14px;border:1px solid var(--border);background:var(--panel);color:var(--muted);font-size:15px;cursor:pointer;text-align:left}
+.auto-tab.active{color:var(--text);border-color:var(--accent);background:rgba(124,58,237,.14)}

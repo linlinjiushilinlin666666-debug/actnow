@@ -212,13 +212,26 @@
     </div>
   </section>
 
-  <!-- 自动化：币安广场自动发帖实验版 -->
+  <!-- 自动化：内容激励 UGC -->
   <section class="page" id="page-automation" hidden>
     <div class="section-head">
-      <h1>自动化运营</h1>
-      <p>币安广场自动发帖 · 实验版：自动抓信息生成帖子，你过目后一键发布</p>
+      <h1>内容激励 UGC</h1>
+      <p>没有固定发帖时间：市场动向触发发帖，每日只设保底下限</p>
     </div>
 
+    <div class="auto-tabs" role="tablist">
+      <button class="auto-tab active" id="tabApi" type="button">API 发帖 · 币安广场（已开通）</button>
+      <button class="auto-tab" id="tabManual" type="button">AI 手发帖 · X / B站 / 今日头条（规划中）</button>
+    </div>
+
+    <div id="subManual" hidden>
+      <div class="panel">
+        <h2 class="panel-title">AI 手发帖（规划中，未开通）</h2>
+        <p class="source-line">子集二面向非金融交易属性平台：X、B站、今日头条等。路线是 AI 按策略抓信息、生成内容、模拟手动发布。当前尚未开通，不能发帖；开通前不会假装可用。先用 API 发帖子集在币安广场验证触发规则与佣金对账，规则跑通后再扩到这边。</p>
+      </div>
+    </div>
+
+    <div id="subApi">
     <div class="panel">
       <h2 class="panel-title">① 连接币安广场</h2>
       <label class="label" for="sqKey">Square OpenAPI Key（在币安广场创作者中心生成）</label>
@@ -232,29 +245,41 @@
     </div>
 
     <div class="panel">
-      <h2 class="panel-title">② 策略配置</h2>
+      <h2 class="panel-title">② 保底与触发规则</h2>
+      <p class="source-line" id="sqFloorStatus">今日已发 — / 保底 —</p>
       <label class="label" for="sqCoins">关注币种（逗号分隔，会生成 $BTC 这类代币标签）</label>
       <input type="text" id="sqCoins" class="auto-input" value="BTC,ETH,SOL">
       <div class="auto-config-row">
         <div>
-          <label class="label" for="sqStyle">发帖风格</label>
+          <label class="label" for="sqCount">每日保底帖数（下限）</label>
+          <input type="number" id="sqCount" class="auto-input" value="3" min="0" max="100">
+        </div>
+        <div>
+          <label class="label" for="sqStyle">保底帖风格</label>
           <select id="sqStyle" class="auto-input">
             <option value="market">行情快讯</option>
             <option value="deals">撸毛情报</option>
             <option value="mixed" selected>综合</option>
           </select>
         </div>
-        <div>
-          <label class="label" for="sqCount">每日目标帖数（官方上限 100/天）</label>
-          <input type="number" id="sqCount" class="auto-input" value="3" min="1" max="100">
-        </div>
       </div>
-      <button class="btn btn-primary auto-gen" id="sqGenerate" type="button">生成今日帖子</button>
-      <p class="source-line" id="sqGenStatus">点生成后抓公开行情与站内情报，生成可编辑草稿。抓不到会如实报错，不编造数据。</p>
+      <div class="auto-config-row">
+        <div><label class="label" for="sqTh15">15分钟异动阈值 %</label><input type="number" id="sqTh15" class="auto-input" value="0.8" step="0.1" min="0.1"></div>
+        <div><label class="label" for="sqTh60">1小时异动阈值 %</label><input type="number" id="sqTh60" class="auto-input" value="1.5" step="0.1" min="0.1"></div>
+      </div>
+      <div class="auto-config-row">
+        <div><label class="label" for="sqThFunding">资金费率年化阈值 %</label><input type="number" id="sqThFunding" class="auto-input" value="50" step="5" min="5"></div>
+        <div><label class="label" for="sqScanMin">自动扫描间隔（分钟）</label><input type="number" id="sqScanMin" class="auto-input" value="5" step="1" min="1" max="60"></div>
+      </div>
+      <p class="source-line">保底是下限不是目标：触发帖不限量（受币安官方 100 帖/天上限约束）。没触发又没到保底时，用行情综述/情报精选补保底帖；触发帖发布后计入保底。页面打开时按间隔自动扫描并提示新触发，但不会后台偷偷发布，发布必须你点确认。</p>
+      <button class="btn btn-primary auto-gen" id="sqScan" type="button">立即扫描市场动向</button>
+      <button class="btn btn-ghost auto-gen" id="sqGenerate" type="button">生成保底帖</button>
+      <p class="source-line" id="sqGenStatus">扫描源：Hyperliquid 价格/费率/持仓、Cointelegraph+Decrypt 新闻、mempool.space 链上。抓不到的源会如实标注，不编造。</p>
+      <div id="sqSources"></div>
     </div>
 
     <div id="sqDraftsWrap" hidden>
-      <h2 class="deals-h2">帖子草稿（发布前请人工过目）</h2>
+      <h2 class="deals-h2">待发草稿（触发帖在前，发布前请人工过目）</h2>
       <div id="sqDrafts"></div>
     </div>
 
@@ -265,14 +290,23 @@
     </div>
 
     <details class="panel fold">
-      <summary>佣金规则说明（点开看）</summary>
+      <summary>触发规则与内容红线（点开看）</summary>
       <div class="fold-body">
-        <p>币安广场「内容挖矿」规则写的是：只有在广场平台<strong>手动发布</strong>的内容才算合格内容；同时「API 接口发起的<strong>交易</strong>」不计佣金——后者说的是读者下单方式，不是发帖方式。</p>
-        <p>「手动发布」包不包括官方 API 发帖，公告没有写明，关系尚不明确。实测：API 发的帖子已于 12 月 16 日结算到佣金；规则更新后是否仍计，以本工具发布记录一周后对账为准。</p>
-        <p>相似或重复的内容只会被计为一篇，低质内容无资格。工具生成的草稿请人工过目、改出自己的观点再发，不要原样批量发雷同内容。</p>
-        <p>本工具为信息与效率工具，帖子内容不构成投资建议。</p>
+        <p><strong>触发源（直接影响行情的根本原因）：</strong></p>
+        <ul class="plain-list">
+          <li>价格异动：关注币种 15 分钟涨跌 ≥ 阈值（默认 0.8%）或 1 小时 ≥ 阈值（默认 1.5%）；逼近/刷新 24h 新高新低。</li>
+          <li>合约拥挤度：资金费率年化绝对值 ≥ 阈值（默认 50%）；合约溢价 ≥0.3%；未平仓量较上次扫描快照变化 ≥5%（需两次扫描间隔 30 分钟以上）。</li>
+          <li>加密新闻：Cointelegraph、Decrypt 公开 RSS 近 24 小时标题命中 ETF/SEC/降息/加息/黑客/被盗/清算/解锁/上线/监管等关键词。</li>
+          <li>链上异动：mempool.space 扫描 BTC 大额转账（默认 ≥50 BTC）与手续费拥堵（≥50 sat/vB）。Whale Alert/Etherscan 无免费无 key 接口，待接入。</li>
+          <li>宏观日历 CPI/FOMC：待接入日历数据源，接入前不假装有。</li>
+        </ul>
+        <p><strong>去重冷却：</strong>同币种同类型触发 2 小时内不重复生成。相似或重复内容在币安只计一篇，低质内容无佣金资格。</p>
+        <p><strong>保底与上限：</strong>每日保底是下限，触发帖不限量，官方上限 100 帖/天。没有固定发帖时间，市场动了才发。</p>
+        <p><strong>内容红线：</strong>不喊单、不承诺收益、带具体数字和失效条件、带风险提示；草稿必须人工过目改出自己的观点，不要原样批量发雷同内容。</p>
+        <p><strong>佣金口径：</strong>规则写「手动发布才算合格」，「API 接口发起的交易」不计佣金说的是读者下单方式；API 发帖是否计佣公告未写明。实测 API 帖已于 12 月 16 日结算到佣金，更新规则后以发布记录一周对账为准。</p>
       </div>
     </details>
+    </div>
   </section>
 
   <!-- 教程 -->
