@@ -1031,14 +1031,14 @@ function sqMarkManual(i) {
   if (!sqDraftList.length) sqQueueAlert("");
 }
 
-/* ---------- 推送通知（ntfy 全文优先，QQ 极简备选） ---------- */
+/* ---------- 推送通知（ntfy 全文正常启用；QQ 已暂停保留，留待自媒体运营启用） ---------- */
 const SQ_PUSH = "actnow_push_config";
 function sqPushCfg() { try { return JSON.parse(localStorage.getItem(SQ_PUSH) || "{}"); } catch (e) { return {}; } }
 function sqPushStatus() {
   const c = sqPushCfg();
   $("pushStatus").textContent = c.qmsgKey
-    ? "已保存 QQ 极简提醒配置（QQ " + (c.qq || "未填") + "，Key " + c.qmsgKey.slice(0, 4) + "…），只存本机浏览器。云端推送需在 Cloudflare Worker 里配 NTFY_TOPIC 与 QMSG_KEY（见上方步骤）。"
-    : "尚未配置 QQ 极简提醒。Key 只存本机浏览器，不进代码仓库。";
+    ? "已保存 QQ 通道配置（QQ " + (c.qq || "未填") + "，Key " + c.qmsgKey.slice(0, 4) + "…），只存本机浏览器。QQ 已暂停保留、不会发送；ntfy 全文推送照常。"
+    : "尚未配置 QQ 通道（已暂停保留）。配置只存本机浏览器，不进代码仓库；ntfy 全文推送照常。";
   if (c.qq) $("pushQq").value = c.qq;
 }
 $("pushSave").addEventListener("click", () => {
@@ -1048,6 +1048,9 @@ $("pushSave").addEventListener("click", () => {
   $("pushQmsgKey").value = ""; sqPushStatus();
 });
 $("pushTest").addEventListener("click", async () => {
+  // 推送已暂停保留（QQ 通道留待自媒体运营启用）：测试按钮也不发送
+  $("pushStatus").textContent = "QQ 已暂停保留，留待日后自媒体运营启用，现在不推 QQ；ntfy 全文推送照常。";
+  return;
   const c = sqPushCfg();
   const key = $("pushQmsgKey").value.trim() || c.qmsgKey;
   const qq = $("pushQq").value.trim() || c.qq;
@@ -1069,7 +1072,7 @@ sqPushStatus();
 
 sqLoadCfg();
 
-/* ---------- PWA：添加到主屏幕像 app 一样打开（不推送，推送靠 ntfy） ---------- */
+/* ---------- PWA：添加到主屏幕像 app 一样打开 ---------- */
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }

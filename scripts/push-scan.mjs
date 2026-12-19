@@ -1,4 +1,7 @@
 // ActNow 内容激励 UGC 推送扫描：由 GitHub Actions 定时运行（见 .github/workflows/push-scan.yml）。
+// 【最终口径 2026-12-19】ntfy 全文推送正常启用（Telegram/Bark 备选照常）；QQ 通道
+// 保留但暂停不推（不做金融推送，留待日后其它自媒体运营再启用）。QQ 开关
+// QQ_PUSH_ENABLED：未设置或不为 1/true 时 QQ 不发送；日后启用设 QQ_PUSH_ENABLED=1。
 // 复用线上 /api/market-scan 的触发逻辑与草稿（与网站待发布队列同一份）。
 // 全文推送走 ntfy（无敏感词拦截、带可点链接），用户长按复制去币安广场手动发布
 // （API 发帖不计佣金，客服确认）。Qmsg 清洗两轮仍判违规 data:2，QQ 只推极简中性提醒备选。
@@ -20,7 +23,8 @@ const channels = {
   qmsgKey: (process.env.QMSG_KEY || "").trim(),
   qmsgQq: (process.env.QMSG_QQ || "").trim(),
 };
-const hasChannel = channels.qmsgKey || channels.ntfyTopic || (channels.tgToken && channels.tgChat) || channels.barkKey;
+const qqPushEnabled = process.env.QQ_PUSH_ENABLED === "1" || process.env.QQ_PUSH_ENABLED === "true";
+const hasChannel = (qqPushEnabled && channels.qmsgKey) || channels.ntfyTopic || (channels.tgToken && channels.tgChat) || channels.barkKey;
 
 function loadState() {
   try { return existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, "utf8")) : {}; }
@@ -71,7 +75,7 @@ const QQ_MINIMAL = "有新帖子待发布，打开网站待发布队列复制手
 const QQ_MINIMAL_FLOOR = "保底提醒：有新帖子待发布，打开网站待发布队列复制手动发。";
 async function sendAll(title, body, qqMinimal) {
   const results = [];
-  if (channels.qmsgKey) {
+  if (qqPushEnabled && channels.qmsgKey) {
     // Qmsg酱 v3：POST 表单 msg。qq 参数可选，不传推给后台绑定的 QQ（最稳）；
     // 传了 qq 则指定接收号必须在后台 QQ 列表中，填错号会假成功不落地，故一律不传。
     // 同 key 每 3 秒限 1 条，调用方已错开。
@@ -149,7 +153,7 @@ try {
   process.exit(0); // 扫描源故障不让 Actions 标红，下轮重试
 }
 const triggers = Array.isArray(data.triggers) ? data.triggers : [];
-console.log(`扫描完成 ${data.scannedAt}，触发 ${triggers.length} 条，通道${hasChannel ? "已配置" : "未配置"}`);
+console.log(`扫描完成 ${data.scannedAt}，触发 ${triggers.length} 条，通道${hasChannel ? "已配置" : "未配置"}（QQ ${qqPushEnabled ? "已启用" : "已暂停保留"}）`);
 
 let pushed = 0;
 for (const t of triggers) {
@@ -163,7 +167,7 @@ for (const t of triggers) {
   if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL)); pushed++; }
   else console.log("[未配置通道，仅记录]", title);
   if (pushed >= 5) break; // 单轮最多推 5 条防轰炸
-  if (channels.qmsgKey) await new Promise((r) => setTimeout(r, 3200)); // Qmsg 限流错开
+  if (qqPushEnabled && channels.qmsgKey) await new Promise((r) => setTimeout(r, 3200)); // Qmsg 限流错开
 }
 
 // 保底提醒：北京时间 22:00 后每天推一次（脚本不知道本机发布记录，只提醒检查）

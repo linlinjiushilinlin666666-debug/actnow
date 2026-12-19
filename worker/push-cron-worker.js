@@ -1,4 +1,8 @@
-// ActNow 内容激励 UGC：Cloudflare Worker Cron 版推送扫描（ntfy 全文优先，QQ 极简提醒备选）
+// ActNow 内容激励 UGC：Cloudflare Worker Cron 版推送扫描
+// 【最终口径 2026-12-19】ntfy 全文推送正常启用；QQ 通道保留但暂停不推（不做金融
+// 推送，留待日后其它自媒体运营再启用）。QQ 开关 QQ_PUSH_ENABLED：未设置或不为
+// 1/true 时 QQ 不发送；日后启用 QQ 在 Worker Settings → Variables and Secrets 加
+// 变量 QQ_PUSH_ENABLED=1 即可。ntfy 不受此开关影响。
 // Qmsg 清洗两轮仍判违规 data:2（金融帖全文推不过去），故全文改走 ntfy（无敏感词拦截、
 // 带可点链接），QQ 只推极简中性提醒。
 // 为什么不用 GitHub Actions schedule：GitHub 定时任务经常延迟数十分钟甚至整轮丢弃，
@@ -13,6 +17,9 @@
 // 手动测试：浏览器打开 Worker 网址 + /?test=1 （ntfy 推全文测试 + QQ 推极简测试，状态分别显示）
 
 const SITE = "https://actnow-cwi.pages.dev";
+// QQ 推送开关：默认关（暂停保留）。显式设置 QQ_PUSH_ENABLED=1（或 true）才推 QQ；
+// ntfy 全文推送照常，不受此开关影响。
+function qqPushEnabled(env) { return env.QQ_PUSH_ENABLED === "1" || env.QQ_PUSH_ENABLED === "true"; }
 const COOLDOWN_SEC = 2 * 3600;
 
 // Qmsg 内容合规：URL、IPv4、连续长数字串、敏感词会被判违规拦截且假报成功。
@@ -52,6 +59,7 @@ function sanitizeQmsg(s) {
 }
 
 async function sendQmsg(env, text) {
+  if (!qqPushEnabled(env)) return "QQ 已暂停保留（QQ_PUSH_ENABLED 未开启），未发送";
   if (!env.QMSG_KEY) return "未配置 QMSG_KEY secret";
   const form = new URLSearchParams({ msg: sanitizeQmsg(text) });
   // 不传 qq 参数：推给 Qmsg 后台绑定的 QQ（传错号会假成功不落地）
@@ -172,7 +180,7 @@ export default {
         return new Response("扫描失败：" + e.message, { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8" } });
       }
     }
-    return new Response("ActNow 推送 Worker 运行中（ntfy 全文 + QQ 极简）。/?test=1 测试推送，/?run=1 立即扫描。", {
+    return new Response("ActNow 推送 Worker 运行中（ntfy 全文正常启用；QQ 已暂停保留，留待自媒体运营启用）。/?test=1 测试推送，/?run=1 立即扫描。", {
       headers: { "Content-Type": "text/plain; charset=utf-8" },
     });
   },
