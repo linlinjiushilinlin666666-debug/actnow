@@ -220,20 +220,30 @@
     </div>
 
     <div class="auto-tabs" role="tablist">
-      <button class="auto-tab active" id="tabApi" type="button">API 发帖 · 币安广场（已开通）</button>
+      <button class="auto-tab active" id="tabApi" type="button">币安广场 · 手动发布（主流程）</button>
       <button class="auto-tab" id="tabManual" type="button">AI 手发帖 · X / B站 / 今日头条（规划中）</button>
     </div>
 
     <div id="subManual" hidden>
       <div class="panel">
         <h2 class="panel-title">AI 手发帖（规划中，未开通）</h2>
-        <p class="source-line">子集二面向非金融交易属性平台：X、B站、今日头条等。路线是 AI 按策略抓信息、生成内容、模拟手动发布。当前尚未开通，不能发帖；开通前不会假装可用。先用 API 发帖子集在币安广场验证触发规则与佣金对账，规则跑通后再扩到这边。</p>
+        <p class="source-line">子集二面向非金融交易属性平台：X、B站、今日头条等。路线是 AI 按策略抓信息、生成内容、模拟手动发布。当前尚未开通，不能发帖；开通前不会假装可用。先用币安广场手动发布子集验证触发规则与佣金，规则跑通后再扩到这边。</p>
       </div>
     </div>
 
     <div id="subApi">
-    <div class="panel">
-      <h2 class="panel-title">① 连接币安广场</h2>
+    <div class="panel sq-queue-head">
+      <h2 class="panel-title">待发布队列 <span class="sq-badge" id="sqQueueBadge">0</span></h2>
+      <p class="source-line" id="sqQueueStatus">触发扫描和保底生成的草稿会进入这里。点「复制帖子」，去币安广场粘贴手动发布，再回来点「标记已手动发布」。</p>
+      <p class="sq-alert" id="sqQueueAlert" hidden></p>
+      <p class="source-line"><strong>佣金口径（币安客服确认）：</strong>通过 API 自动发帖产生的交易不计入内容挖矿佣金，手动发布才计。所以本板块以手动发布为主流程；API 通道保留但不计佣金。此前 API 帖曾结算到佣金，规则已更新，以客服口径为准。</p>
+      <p class="source-line">目前草稿队列存在这台设备的浏览器里，需要打开本页面查看；真正的跨设备推送（账号 + 云端队列 + 通知）是下一步，尚未实现。</p>
+    </div>
+
+    <details class="panel fold">
+      <summary>API 通道（保留，不计佣金）— Square OpenAPI Key 设置</summary>
+      <div class="fold-body">
+      <p class="source-line">API 发帖不计佣金（客服确认），仅在你明确不需要佣金时使用。</p>
       <label class="label" for="sqKey">Square OpenAPI Key（在币安广场创作者中心生成）</label>
       <div class="auto-key-row">
         <input type="password" id="sqKey" placeholder="粘贴你的 Square OpenAPI Key" autocomplete="off">
@@ -242,10 +252,11 @@
       </div>
       <p class="source-line" id="sqKeyStatus">尚未保存 Key。</p>
       <p class="source-line">Key 只存在你这台设备的浏览器 localStorage 里，ActNow 服务器不保存、不记录；发布时经本站代理转发给币安。这把 Key 只能发帖，动不了你的资金（和交易 API Key 是两回事，交易 Key 永远不要填到任何网站）。</p>
-    </div>
+      </div>
+    </details>
 
     <div class="panel">
-      <h2 class="panel-title">② 保底与触发规则</h2>
+      <h2 class="panel-title">保底与触发规则</h2>
       <p class="source-line" id="sqFloorStatus">今日已发 — / 保底 —</p>
       <label class="label" for="sqCoins">关注币种（逗号分隔，会生成 $BTC 这类代币标签）</label>
       <input type="text" id="sqCoins" class="auto-input" value="BTC,ETH,SOL">
@@ -271,7 +282,7 @@
         <div><label class="label" for="sqThFunding">资金费率年化阈值 %</label><input type="number" id="sqThFunding" class="auto-input" value="50" step="5" min="5"></div>
         <div><label class="label" for="sqScanMin">自动扫描间隔（分钟）</label><input type="number" id="sqScanMin" class="auto-input" value="5" step="1" min="1" max="60"></div>
       </div>
-      <p class="source-line">保底是下限不是目标：触发帖不限量（受币安官方 100 帖/天上限约束）。没触发又没到保底时，用行情综述/情报精选补保底帖；触发帖发布后计入保底。页面打开时按间隔自动扫描并提示新触发，但不会后台偷偷发布，发布必须你点确认。</p>
+      <p class="source-line">保底是下限不是目标：触发帖不限量（受币安官方 100 帖/天上限约束）。没触发又没到保底时，用行情综述/情报精选补保底帖；触发帖发布后计入保底。页面打开时按间隔自动扫描，新触发草稿进入待发布队列并在页面顶部醒目提示；不会自动发布，需你复制后去币安广场手动发布。</p>
       <button class="btn btn-primary auto-gen" id="sqScan" type="button">立即扫描市场动向</button>
       <button class="btn btn-ghost auto-gen" id="sqGenerate" type="button">生成保底帖</button>
       <p class="source-line" id="sqGenStatus">扫描源：Hyperliquid 价格/费率/持仓、Cointelegraph+Decrypt 新闻、mempool.space 链上。抓不到的源会如实标注，不编造。</p>
@@ -279,14 +290,14 @@
     </div>
 
     <div id="sqDraftsWrap" hidden>
-      <h2 class="deals-h2">待发草稿（触发帖在前，发布前请人工过目）</h2>
+      <h2 class="deals-h2">待发布队列（触发帖在前，复制前请人工过目）</h2>
       <div id="sqDrafts"></div>
     </div>
 
     <div class="panel">
       <h2 class="panel-title">发布记录（对账佣金用）</h2>
       <div id="sqRecords"><p class="source-line">还没有发布记录。</p></div>
-      <p class="source-line">记录只存本机浏览器。一周结算后对照币安创作者中心，看 API 发的帖子有没有佣金。</p>
+      <p class="source-line">记录只存本机浏览器。手动发布计入保底进度；API 发布单独标注、不计佣金。</p>
     </div>
 
     <details class="panel fold">
@@ -303,7 +314,7 @@
         <p><strong>去重冷却：</strong>同币种同类型触发 2 小时内不重复生成。相似或重复内容在币安只计一篇，低质内容无佣金资格。</p>
         <p><strong>保底与上限：</strong>每日保底是下限，触发帖不限量，官方上限 100 帖/天。没有固定发帖时间，市场动了才发。</p>
         <p><strong>内容红线：</strong>不喊单、不承诺收益、带具体数字和失效条件、带风险提示；草稿必须人工过目改出自己的观点，不要原样批量发雷同内容。</p>
-        <p><strong>佣金口径：</strong>规则写「手动发布才算合格」，「API 接口发起的交易」不计佣金说的是读者下单方式；API 发帖是否计佣公告未写明。实测 API 帖已于 12 月 16 日结算到佣金，更新规则后以发布记录一周对账为准。</p>
+        <p><strong>佣金口径（币安客服确认）：</strong>通过 API 自动发帖产生的交易不计入内容挖矿佣金，手动发布才计。此前 API 帖曾结算到佣金，规则已更新，以客服口径为准。</p>
       </div>
     </details>
     </div>

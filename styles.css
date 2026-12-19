@@ -247,3 +247,8 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
 .auto-tabs{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
 .auto-tab{flex:1;min-width:200px;padding:14px 16px;border-radius:14px;border:1px solid var(--border);background:var(--panel);color:var(--muted);font-size:15px;cursor:pointer;text-align:left}
 .auto-tab.active{color:var(--text);border-color:var(--accent);background:rgba(124,58,237,.14)}
+.sq-badge{display:inline-block;min-width:26px;padding:2px 8px;border-radius:999px;background:var(--accent);color:#fff;font-size:14px;text-align:center;vertical-align:middle}
+.sq-alert{margin:10px 0;padding:12px 14px;border-radius:12px;border:1px solid var(--accent);background:rgba(124,58,237,.16);color:var(--text);font-weight:600}
+.sq-api-fold{margin-top:10px}
+.sq-api-fold summary{color:var(--muted);font-size:13px;cursor:pointer}
+.sq-api-btn{margin-top:8px;opacity:.75;font-size:13px}

@@ -655,9 +655,9 @@ async function fetchDeals() {
 );
 $("dealsMore").addEventListener("click", () => { dealShown += 30; renderDealList(); });
 
-/* ---------- 自动化：内容激励 UGC（API发帖子集） ---------- */
+/* ---------- 自动化：内容激励 UGC（币安广场手动发布子集） ---------- */
 const SQ_KEY = "actnow_sq_key", SQ_CFG = "actnow_sq_config", SQ_REC = "actnow_sq_records";
-const SQ_COOL = "actnow_sq_cooldown", SQ_OI = "actnow_sq_oi_snapshot";
+const SQ_COOL = "actnow_sq_cooldown", SQ_OI = "actnow_sq_oi_snapshot", SQ_QUEUE = "actnow_sq_queue";
 let sqDraftList = []; // {kind:'trigger'|'floor', title, why, score, text}
 let sqScanTimer = null;
 
@@ -673,7 +673,7 @@ function sqLoadCfg() {
     if (c.thFunding) $("sqThFunding").value = c.thFunding;
     if (c.scanMin) $("sqScanMin").value = c.scanMin;
   } catch (e) {}
-  sqKeyStatus(); sqRenderRecords(); sqFloorStatus(); sqStartAutoScan();
+  sqLoadQueue(); sqKeyStatus(); sqRenderRecords(); sqFloorStatus(); sqRenderDrafts(); sqStartAutoScan();
 }
 function sqSaveCfg() {
   localStorage.setItem(SQ_CFG, JSON.stringify({
@@ -710,13 +710,18 @@ function sqRecords() {
   try { return JSON.parse(localStorage.getItem(SQ_REC) || "[]"); } catch (e) { return []; }
 }
 function sqTodayCount() {
+  // 保底进度只计手动发布（API 发帖不计佣金，客服确认）
+  const today = bjDateStr(Date.now());
+  return sqRecords().filter((r) => (r.time || "").startsWith(today) && r.method === "手动").length;
+}
+function sqTodayAllCount() {
   const today = bjDateStr(Date.now());
   return sqRecords().filter((r) => (r.time || "").startsWith(today)).length;
 }
 function sqFloor() { return Math.max(0, Math.min(100, parseInt($("sqCount").value, 10) || 0)); }
 function sqFloorStatus() {
   const done = sqTodayCount(), floor = sqFloor();
-  $("sqFloorStatus").textContent = "今日已发 " + done + " / 保底 " + floor +
+  $("sqFloorStatus").textContent = "今日手动已发 " + done + " / 保底 " + floor +
     (done >= floor ? "（保底已达，触发帖照发不限量）" : "（还差 " + (floor - done) + " 帖保底）") +
     " · 官方上限 100 帖/天";
 }
@@ -752,7 +757,27 @@ function sqInCooldown(key) {
   return t && Date.now() - t < 2 * 3600e3;
 }
 
+function sqLoadQueue() {
+  try { sqDraftList = JSON.parse(localStorage.getItem(SQ_QUEUE) || "[]"); } catch (e) { sqDraftList = []; }
+  if (!Array.isArray(sqDraftList)) sqDraftList = [];
+}
+function sqSaveQueue() {
+  localStorage.setItem(SQ_QUEUE, JSON.stringify(sqDraftList.slice(0, 100)));
+  sqQueueBadge();
+}
+function sqQueueBadge() {
+  const n = sqDraftList.length;
+  $("sqQueueBadge").textContent = n;
+  $("sqQueueStatus").textContent = n
+    ? "队列里有 " + n + " 条待发布。点「复制帖子」，去币安广场粘贴手动发布，再回来点「标记已手动发布」。"
+    : "队列为空。触发扫描和保底生成的草稿会进入这里，复制后去币安广场手动发布。";
+}
+function sqQueueAlert(msg) {
+  const el = $("sqQueueAlert");
+  el.textContent = msg; el.hidden = !msg;
+}
 function sqRenderDrafts() {
+  sqSaveQueue();
   $("sqDraftsWrap").hidden = !sqDraftList.length;
   $("sqDrafts").innerHTML = sqDraftList.map((d, i) =>
     '<div class="panel sq-draft"><label class="label">' +
@@ -761,14 +786,21 @@ function sqRenderDrafts() {
     (d.why ? '<p class="source-line">为什么影响行情：' + esc(d.why) + "</p>" : "") +
     '<textarea class="auto-textarea" id="sqDraft' + i + '" rows="4">' + esc(d.text) + "</textarea>" +
     '<div class="auto-draft-btns">' +
-    '<button class="btn btn-primary auto-btn" type="button" data-sq-publish="' + i + '">API 发布</button>' +
-    '<button class="btn btn-ghost auto-btn" type="button" data-sq-copy="' + i + '">复制手动发</button>' +
-    '</div><p class="source-line" id="sqDraftStatus' + i + '"></p></div>'
+    '<button class="btn btn-primary auto-btn" type="button" data-sq-copy="' + i + '">复制帖子</button>' +
+    '<button class="btn btn-ghost auto-btn" type="button" data-sq-mark="' + i + '">标记已手动发布</button>' +
+    '</div>' +
+    '<details class="sq-api-fold"><summary>API 发布（不计佣金，客服确认）</summary>' +
+    '<button class="btn btn-ghost auto-btn sq-api-btn" type="button" data-sq-publish="' + i + '">仍用 API 发布（不计佣金）</button></details>' +
+    '<p class="source-line" id="sqDraftStatus' + i + '"></p></div>'
   ).join("");
   document.querySelectorAll("[data-sq-publish]").forEach((b) =>
     b.addEventListener("click", () => sqPublish(parseInt(b.dataset.sqPublish, 10))));
   document.querySelectorAll("[data-sq-copy]").forEach((b) =>
     b.addEventListener("click", () => sqCopy(parseInt(b.dataset.sqCopy, 10))));
+  document.querySelectorAll("[data-sq-mark]").forEach((b) =>
+    b.addEventListener("click", () => sqMarkManual(parseInt(b.dataset.sqMark, 10))));
+  document.querySelectorAll(".auto-textarea").forEach((ta, i) =>
+    ta.addEventListener("input", () => { if (sqDraftList[i]) { sqDraftList[i].text = ta.value; sqSaveQueue(); } }));
 }
 
 async function sqScan(auto) {
@@ -829,18 +861,21 @@ async function sqScan(auto) {
   const newDrafts = fresh.map((t) => ({
     kind: "trigger", title: t.title, why: t.why, score: t.score, text: t.draft, coolKey: t.coolKey,
   }));
-  // 触发草稿置顶，保底草稿保留
-  sqDraftList = [...newDrafts, ...sqDraftList.filter((d) => d.kind === "floor")];
+  // 新触发进入待发布队列置顶，已有队列保留；同 coolKey/同文案不重复入队
+  const seen = new Set(sqDraftList.map((d) => d.coolKey || d.text));
+  const added = newDrafts.filter((d) => !seen.has(d.coolKey || d.text));
+  sqDraftList = [...added, ...sqDraftList];
   sqRenderDrafts();
+  if (added.length) sqQueueAlert("⚡ 有 " + added.length + " 条新草稿进入待发布队列，请复制后去币安广场手动发布。");
   $("sqSources").innerHTML = (j.sources || []).map((s) =>
     '<p class="source-line">' + (s.ok ? "✓ " : "✗ ") + esc(s.name) + "：" + esc(s.note || "") + "</p>").join("");
   const need = Math.max(0, sqFloor() - sqTodayCount());
   status.textContent = "扫描完成（" + bjTime(Date.now()) + "）：新触发 " + fresh.length + " 条" +
     (cooled.length ? "，冷却中跳过 " + cooled.length + " 条" : "") +
-    "。今日已发 " + sqTodayCount() + "/保底 " + sqFloor() +
+    "。今日手动已发 " + sqTodayCount() + "/保底 " + sqFloor() +
     (!fresh.length && need > 0 ? "。无触发且未达保底，可点「生成保底帖」补 " + need + " 条。" : "。") +
-    "发布需你点确认，不会自动发。";
-  if (auto && fresh.length) status.textContent = "⚡ 自动扫描发现新触发 " + fresh.length + " 条，已生成草稿待你确认。" + status.textContent;
+    "草稿在待发布队列，复制后手动发布，不会自动发。";
+  if (auto && fresh.length) status.textContent = "⚡ 自动扫描发现新触发 " + fresh.length + " 条，已进入待发布队列待手动发布。" + status.textContent;
 }
 $("sqScan").addEventListener("click", () => sqScan(false));
 function sqStartAutoScan() {
@@ -932,18 +967,22 @@ $("sqGenerate").addEventListener("click", async () => {
     status.textContent = "没生成出保底草稿。" + (errs.join("；") || "检查关注币种是否正确。");
     return;
   }
-  sqDraftList = [...sqDraftList.filter((d) => d.kind === "trigger"), ...floorDrafts];
+  const seenF = new Set(sqDraftList.map((d) => d.text));
+  const addedF = floorDrafts.filter((d) => !seenF.has(d.text));
+  sqDraftList = [...sqDraftList, ...addedF];
   sqRenderDrafts();
-  status.textContent = "已生成 " + floorDrafts.length + " 条保底草稿。" + (errs.length ? "注意：" + errs.join("；") : "");
+  if (addedF.length) sqQueueAlert("有 " + addedF.length + " 条保底草稿进入待发布队列，请复制后去币安广场手动发布。");
+  status.textContent = "已生成 " + addedF.length + " 条保底草稿进入待发布队列。" + (errs.length ? "注意：" + errs.join("；") : "");
 });
 async function sqPublish(i) {
   const st = $("sqDraftStatus" + i);
   const key = localStorage.getItem(SQ_KEY) || "";
   const text = $("sqDraft" + i).value.trim();
   const d = sqDraftList[i] || {};
-  if (!key) { st.textContent = "还没保存 Key，先在上面①里填好。"; return; }
+  if (!confirm("客服已确认：API 自动发帖产生的交易不计入内容挖矿佣金。确定仍用 API 发布吗？想计佣金请改用「复制帖子」手动发布。")) return;
+  if (!key) { st.textContent = "还没保存 Key，先在上面 API 通道里填好。"; return; }
   if (!text) { st.textContent = "草稿是空的。"; return; }
-  if (sqTodayCount() >= 100) { st.textContent = "今日已达官方 100 帖上限，不能再发。"; return; }
+  if (sqTodayAllCount() >= 100) { st.textContent = "今日已达官方 100 帖上限，不能再发。"; return; }
   st.textContent = "发布中…";
   try {
     const res = await fetch("/api/square-post", {
@@ -955,6 +994,7 @@ async function sqPublish(i) {
       st.innerHTML = '已发布：<a href="' + esc(j.url) + '" target="_blank" rel="noopener" style="color:var(--accent2)">' + esc(j.url) + "</a>";
       if (d.coolKey) sqMarkCooldown(d.coolKey);
       sqAddRecord({ time: bjDateStr(Date.now()) + " " + bjTime(Date.now()), method: "API", kind: d.kind, url: j.url, preview: text.slice(0, 60) });
+      sqDraftList.splice(i, 1); sqRenderDrafts();
     } else {
       st.textContent = "发布失败：" + (j.message || JSON.stringify(j.raw || j).slice(0, 200));
     }
@@ -965,15 +1005,22 @@ async function sqPublish(i) {
 async function sqCopy(i) {
   const st = $("sqDraftStatus" + i);
   const text = $("sqDraft" + i).value.trim();
-  const d = sqDraftList[i] || {};
+  if (!text) { st.textContent = "草稿是空的。"; return; }
   try {
     await navigator.clipboard.writeText(text);
-    st.textContent = "已复制，去币安广场手动粘贴发布。";
-    if (d.coolKey) sqMarkCooldown(d.coolKey);
-    sqAddRecord({ time: bjDateStr(Date.now()) + " " + bjTime(Date.now()), method: "手动", kind: d.kind, url: "", preview: text.slice(0, 60) });
+    st.textContent = "已复制 ✅ 去币安广场粘贴手动发布，发完回来点「标记已手动发布」。";
   } catch (e) {
-    st.textContent = "复制失败，请长按草稿手动复制。";
+    st.textContent = "复制失败，请长按草稿手动复制，再去币安广场粘贴发布。";
   }
+}
+function sqMarkManual(i) {
+  const d = sqDraftList[i] || {};
+  const text = ($("sqDraft" + i) ? $("sqDraft" + i).value : d.text || "").trim();
+  if (d.coolKey) sqMarkCooldown(d.coolKey);
+  sqAddRecord({ time: bjDateStr(Date.now()) + " " + bjTime(Date.now()), method: "手动", kind: d.kind, url: "", preview: text.slice(0, 60) });
+  sqDraftList.splice(i, 1);
+  sqRenderDrafts();
+  if (!sqDraftList.length) sqQueueAlert("");
 }
 sqLoadCfg();
 
