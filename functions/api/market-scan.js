@@ -471,15 +471,21 @@ function pick(arr, seed) {
 // 定稿骨架（2026-12-20 用户定稿）：发生时间 → 上次同类事件及后果 → 本质原因 →
 // 这很可能预示什么 → 对现在市场的影响（带真实数据）→ 我的应对。
 // 缺可核实的历史例子时用数据/传导路径补位，不编造具体历史数字。
+// 日期核对规则：相对时间（刚刚/今天下午）只有事件时间已核实且确为当天才写；
+// 跨天写真实日期，时间未知不冒充刚刚。
 function timeLabel(ts, now) {
-  if (!ts || !isFinite(ts)) return "刚刚";
+  if (!ts || !isFinite(ts)) return "";
   const ageH = (now - ts) / 3600e3;
-  if (ageH < 1) return "刚刚";
+  if (ageH >= 0 && ageH < 1) return "刚刚";
   const bj = new Date(ts + 8 * 3600e3);
-  const day = bj.getUTCDate(), today = new Date(now + 8 * 3600e3).getUTCDate();
+  const todayBj = new Date(now + 8 * 3600e3);
+  const dayKey = (d) => d.getUTCFullYear() + "-" + d.getUTCMonth() + "-" + d.getUTCDate();
   const h = bj.getUTCHours();
   const part = h < 6 ? "凌晨" : h < 12 ? "上午" : h < 14 ? "中午" : h < 18 ? "下午" : "晚上";
-  return (day === today ? "今天" : "昨天") + part;
+  if (dayKey(bj) === dayKey(todayBj)) return "今天" + part;
+  const yest = new Date(todayBj.getTime() - 24 * 3600e3);
+  if (dayKey(bj) === dayKey(yest)) return "昨天" + part;
+  return (bj.getUTCMonth() + 1) + " 月 " + bj.getUTCDate() + " 日";
 }
 function impactData(coin, metrics) {
   const m = metrics && metrics[coin];
@@ -490,7 +496,7 @@ function impactData(coin, metrics) {
   return t + "。";
 }
 const HISTORY_NOTES = [
-  [/japan|日本|日元|日经/i, "上一次日本动利率还是 2024 年 8 月。那一天日经单日暴跌 12%，全球股市跟着跳水，套息交易踩踏平仓。"],
+  [/japan|日本|日元|日经/i, "上一次日本加息引发全球踩踏，是 2024 年 7 月底。几天后日经单日暴跌 12.4%，套息资金集体平仓逃命，全球股市跟着跳水。"],
   [/rate hike|加息|interest rate/i, "以往加息预期升温时，风险资产通常先被砸，美元和美债收益率先动，加密这种高贝塔资产往往跌得更急。"],
   [/rate cut|降息|federal reserve|美联储/i, "以往降息预期升温时，流动性先松，风险资产容易先冲一波；但预期打满后，利好落地反而容易回落。"],
   [/cpi|inflation|通胀/i, "以往通胀数据超预期时，市场第一反应是推迟降息预期，美元走强，风险资产短线承压。"],
@@ -507,7 +513,7 @@ function historyNote(text) {
 }
 function newsDraft(coin, seed, o, metrics) {
   return makeDraft(coin, seed, [
-    "就在" + o.when + "，" + o.headline + "。",
+    (o.when ? (/^(刚刚|今天|昨天)/.test(o.when) ? "就在" + o.when : o.when) + "，" : "") + o.headline + "。",
     historyNote(o.headline + " " + (o.essence || "")),
     "这事的本质是：" + o.essence + "。消息本身不重要，重要的是它改变了谁的资金成本和风险偏好。",
     "这很可能预示着，" + o.implication + "。",
