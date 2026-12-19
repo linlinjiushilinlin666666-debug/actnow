@@ -198,6 +198,7 @@ export async function onRequestGet({ request }) {
       let hit = 0;
       for (const [, block] of items) {
         const title = clean(tag(block, "title"));
+        const desc = clean(tag(block, "description")).replace(/<[^>]+>/g, " ");
         const link = clean(tag(block, "link"));
         const pub = Date.parse(tag(block, "pubDate") || "");
         if (!title || (pub && now - pub > 24 * 3600e3)) continue;
@@ -205,14 +206,15 @@ export async function onRequestGet({ request }) {
         const kw = KEYWORDS.find(([k]) => low.includes(k.toLowerCase()));
         if (!kw) continue;
         const coin = coins.find((c) => (COIN_NAMES[c] || [c.toLowerCase()]).some((n) => low.includes(n))) || coins[0] || "BTC";
+        const cls = classifyNews(title, desc);
         hit++;
         triggers.push({
           type: "news", coin, score: 65, link, source: feed.name,
           title: "新闻触发：" + title,
-          why: "命中「" + kw[0] + "」：" + kw[1] + "。新闻先动情绪、后动价格，看 $ " + coin + " 关键位是否被有效突破/跌破再下结论。",
+          why: "命中「" + kw[0] + "」：" + kw[1] + (cls.kind === "report" ? "；这是报告/累计统计口径（" + cls.period + "），不是刚发生的新事件" : "") + "。新闻先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
           draft: newsDraft(coin, "news" + title.slice(0, 20), {
-            when: timeLabel(pub, now), headline: title.slice(0, 100),
-            essence: kw[1],
+            when: timeLabel(pub, now), headline: zhHeadline(title, kw[1]), kind: cls.kind, period: cls.period,
+            essence: cls.kind === "report" ? "累计数字反映的是统计期内的总暴露，不是单日新增；" + kw[1] : kw[1],
             implication: "资金会先按这个方向重新定价 $" + coin + "，但持续性要看后续数据和价格确认",
             impact: "价格和量能跟上，这条消息才算真变量；不跟，就是一闪而过的噪音。",
             response: pick(["我先看 $" + coin + " 关键位有没有被有效突破或跌破。没确认我不动，确认了再谈仓位——消息面交易，慢半拍比追错强。",
@@ -255,7 +257,7 @@ export async function onRequestGet({ request }) {
         title: "金十快讯：" + headline,
         why: "命中「" + kw[0] + "」：" + kw[1] + (item.important ? "；金十标为重要快讯" : "") + "。快讯先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
         draft: newsDraft(coin, "jin10" + headline.slice(0, 16), {
-          when: timeLabel(pub, now), headline,
+          when: timeLabel(pub, now), headline, ...classifyNews(headline, content),
           essence: kw[1],
           implication: "短线资金会先交易这个预期，$" + coin + " 的方向要等价格和量能确认",
           impact: "快讯先动情绪、后动价格，量能跟上才算真变量，不跟就是噪音。",
@@ -299,7 +301,7 @@ export async function onRequestGet({ request }) {
           title: celeb.name + " 发声：" + title.slice(0, 60),
           why: celeb.name + " 是能左右市场情绪的人，其加密/市场相关发言常引发跟随交易；先看 $" + coin + " 价格是否跟随，名人喊话不等于趋势。",
           draft: newsDraft(coin, "celeb" + celeb.handle + title.slice(0, 14), {
-            when: timeLabel(pub, now), headline: celeb.name + " 开口了：" + title.slice(0, 90),
+            when: timeLabel(pub, now), headline: zhHeadline(title, "", celeb.name).startsWith(celeb.name) ? zhHeadline(title, "", celeb.name) : celeb.name + "开口了：" + zhHeadline(title, "", celeb.name), kind: "event",
             essence: "这种级别的人发言，动的是市场情绪和跟随资金，不是基本面本身",
             implication: "跟随资金会先冲一波，$" + coin + " 能不能走出趋势，要看量和关键位，不看转发量",
             impact: "名人效应来得快去得也快，价格不跟，热度就是噪音。",
@@ -428,6 +430,110 @@ export async function onRequestGet({ request }) {
     dailyTarget: 5, rulesVersion: "2026-12-20-final", sources,
     dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged } });
 }
+
+// === 新闻时间口径与中文要点（2026-12-20 修复）===
+// 教训：Chainalysis 年度统计报告被写成「就在昨天凌晨」+ 英文标题整句塞正文。
+// 规则：①区分事件发生时间与报道/报告发布时间——when 只是消息发布时间，
+// 文案写「X发布的消息显示」，不冒充事件刚发生；②报告/累计统计类（年度报告、
+// 全年累计、创纪录统计）必须写清统计期并明说「不是刚发生的新事件」；
+// ③英文标题转中文要点（实体+动作+金额规则生成），正文不出现英文整句，
+// 专有名词（KuCoin/Bullish 等）可保留。原标题只留在触发 title 里供核查/去重。
+const ZH_ENTITIES = [
+  [/north korea/i, "朝鲜"], [/binance/i, "币安"], [/kucoin/i, "KuCoin"], [/coinbase/i, "Coinbase"],
+  [/blackrock/i, "贝莱德"], [/microstrategy/i, "MicroStrategy"], [/chainalysis/i, "Chainalysis"],
+  [/federal reserve|\bfed\b/i, "美联储"], [/powell/i, "鲍威尔"], [/\bsec\b/i, "美国证交会"],
+  [/trump/i, "特朗普"], [/musk/i, "马斯克"], [/saylor/i, "塞勒"], [/changpeng|\bcz\b/i, "赵长鹏"],
+  [/vitalik/i, "Vitalik"], [/justin sun/i, "孙宇晨"], [/japan|\bboj\b/i, "日本央行"],
+  [/european union|\beu\b/i, "欧盟"], [/nasdaq/i, "纳斯达克"], [/bullish/i, "Bullish"],
+  [/bitcoin|\bbtc\b/i, "比特币"], [/ethereum|\beth\b/i, "以太坊"], [/solana|\bsol\b/i, "Solana"],
+  [/stablecoin/i, "稳定币"], [/crypto/i, "加密市场"],
+];
+function zhEntitiesIn(title) {
+  const out = [];
+  for (const [re, zh] of ZH_ENTITIES) if (re.test(title) && !out.includes(zh)) out.push(zh);
+  return out;
+}
+function zhAmount(title) {
+  const m = String(title).match(/\$\s*([\d,]+(?:\.\d+)?)\s*(trillion|billion|million|bn|b|m)?\b/i)
+    || String(title).match(/([\d,]+(?:\.\d+)?)\s*(trillion|billion|million)\b/i);
+  if (!m) return "";
+  const n = parseFloat(m[1].replace(/,/g, ""));
+  const unit = (m[2] || "").toLowerCase();
+  const trim = (x) => String(Math.round(x * 100) / 100);
+  if (unit === "trillion") return trim(n) + "万亿美元";
+  if (unit === "billion" || unit === "bn" || unit === "b") return trim(n * 10) + "亿美元";
+  if (unit === "million" || unit === "m") return n >= 100 ? trim(n / 100) + "亿美元" : trim(n * 100) + "万美元";
+  return n.toLocaleString("en-US") + "美元";
+}
+// 报告/累计统计判定：强信号词命中即 report；「record high 价格创新高」是事件不是报告
+function classifyNews(title, desc) {
+  const s = String(title || "") + " " + String(desc || "");
+  const isReport = /\breport\b|\bstudy\b|\bsurvey\b|统计报告|年度报告|研究报告/i.test(s)
+    || /year-to-date|\bytd\b|so far this year|今年以来|年初至今|全年累计|累计(超|达|突破)/i.test(s)
+    || /\btopped\b|\bsurpassed\b.*\bin 20\d\d\b/i.test(s)
+    || (/record/i.test(s) && /theft|stolen|loss|hack|inflow|outflow|volume|盗窃|被盗|损失/i.test(s))
+    || /\bin 20\d\d\b/i.test(title) && /theft|stolen|loss|inflow|outflow|liquidat|盗窃|被盗|清算/i.test(title);
+  let period = "报告统计期内";
+  const ym = String(title).match(/\bin (20\d\d)\b/i);
+  if (ym) period = ym[1] + "年以来";
+  else if (/year-to-date|\bytd\b|so far this year|今年以来|年初至今/i.test(s)) period = "今年年初至今";
+  else if (/annual|full[- ]year|全年/i.test(s)) period = "全年";
+  else if (/quarter|季度/i.test(s)) period = "本季度";
+  else if (/monthly|本月/i.test(s)) period = "本月";
+  return { kind: isReport ? "report" : "event", period };
+}
+// 英文标题 → 中文要点（规则生成，不编造标题外信息）
+function zhHeadline(title, kwText, fallbackEntity) {
+  const t = String(title || "");
+  if (/[一-鿿]{6,}/.test(t) && !/[a-z]{4,}(\s+[a-z]{3,}){3,}/i.test(t)) return t; // 本就是中文
+  const ents = zhEntitiesIn(t);
+  const amt = zhAmount(t);
+  const pctM = t.match(/([\d.]+)\s*%/);
+  const e = (i) => ents[i] || "";
+  let m;
+  if (/theft|stolen|hack|exploit|breach/i.test(t)) {
+    const behind = /behind/i.test(t) ? (ents.find((x) => x !== "加密市场" && x !== "比特币") || "") : "";
+    return "加密盗窃" + (/record|topped/i.test(t) ? "累计创纪录" : "事件") +
+      (amt ? "，涉及" + amt : "") + (behind && behind !== "加密市场" ? "，" + behind + "被指为主要幕后" : "");
+  }
+  if (/restrict/i.test(t) && /sanction/i.test(t))
+    return (e(0) || "交易所") + "因制裁限制" + (e(1) || "相关平台") + "交易";
+  if (/sanction/i.test(t)) return (ents.slice(0, 2).join("、") || "相关方") + "遭制裁" + (amt ? "，涉及" + amt : "");
+  if (/etf/i.test(t) && /inflow/i.test(t)) return (e(0) && e(0) !== "比特币" ? e(0) : "") + "比特币ETF净流入" + amt;
+  if (/etf/i.test(t) && /outflow/i.test(t)) return (e(0) && e(0) !== "比特币" ? e(0) : "") + "比特币ETF净流出" + amt;
+  if (/rate hike|hikes? (interest )?rates?|raises? (interest )?rates?/i.test(t))
+    return (e(0) || "央行") + "加息" + (pctM ? "至" + pctM[1] + "%" : "");
+  if (/rate cut|cuts? (interest )?rates?|lowers? (interest )?rates?/i.test(t))
+    return (e(0) || "央行") + "降息" + (pctM ? "至" + pctM[1] + "%" : "");
+  if (/grants? relief|relief/i.test(t) && /tokeniz/i.test(t))
+    return (e(0) || "监管方") + "对" + (ents.slice(1, 3).join("、") || "相关机构") + "代币化业务给予监管放宽";
+  if (/tokeniz/i.test(t)) return (ents.slice(0, 2).join("、") || "相关机构") + "推进资产代币化";
+  if (/approv/i.test(t)) return (e(0) || "监管方") + "批准" + (e(1) || "相关申请") + (/etf/i.test(t) ? "ETF" : "");
+  if (/\blist(s|ing|ed)?\b/i.test(t)) return (e(0) || "交易所") + "上线新资产";
+  if (/delist/i.test(t)) return (e(0) || "交易所") + "下架相关资产";
+  if (/liquidat/i.test(t)) return "全网爆仓清算" + amt;
+  if (/unlock/i.test(t)) return (e(0) || "相关代币") + "解锁" + amt;
+  if (/lawsuit|\bsues?\b/i.test(t)) return (e(0) || "相关方") + "卷入诉讼" + (e(1) ? "，涉及" + e(1) : "");
+  if (/\bban(s|ned)?\b/i.test(t)) return (e(0) || "相关地区") + "出台禁令，涉及" + (e(1) || "加密业务");
+  if ((m = t.match(/bought|buys|purchased/i)) && /bitcoin|\bbtc\b/i.test(t))
+    return (e(0) || "机构") + "买入比特币" + (amt ? "，约" + amt : "");
+  if (/sold|sells/i.test(t) && /bitcoin|\bbtc\b/i.test(t))
+    return (e(0) || "机构") + "卖出比特币" + (amt ? "，约" + amt : "");
+  if (/returned/i.test(t) && pctM) return (fallbackEntity || e(0) || "相关方") + "称相关产品回报达" + pctM[1] + "%";
+  if (/record high|all-time high/i.test(t)) return (e(0) || "相关资产") + "创历史新高" + (amt ? "，突破" + amt : "");
+  if (/whale/i.test(t)) return "巨鲸异动" + (amt ? "，涉及" + amt : "") + (e(0) ? "，涉及" + e(0) : "");
+  if (/tariff/i.test(t)) return (e(0) || "相关方") + "关税消息" + (pctM ? "，税率" + pctM[1] + "%" : "");
+  if (/license|licence/i.test(t)) return (e(0) || "相关机构") + "获牌照相关进展";
+  if (/arrest/i.test(t)) return (e(0) || "相关人士") + "被捕消息";
+  if (/resign/i.test(t)) return (e(0) || "相关高管") + "辞职消息";
+  if (/warn/i.test(t)) return (e(0) || "相关方") + "发出风险警告";
+  if (/hint|signal/i.test(t)) return (e(0) || "相关方") + "释放政策信号";
+  // 兜底：实体 + 关键词本质，不塞英文整句
+  const base = ents.slice(0, 2).join("、");
+  return (base ? base + "相关消息" : "市场消息") + (amt ? "，涉及" + amt : "") +
+    (kwText ? "（" + kwText + "）" : "");
+}
+// === 新闻时间口径与中文要点结束 ===
 
 // === 新闻去重（2026-12-20 用户反馈重复后加强）===
 // 病根：同事件多源（金十中文/Cointelegraph/Decrypt 英文/X 名人转述）各成一条触发，
@@ -601,6 +707,8 @@ function cardFor(t, metrics) {
       if (/federal reserve|美联储|鲍威尔/i.test(s)) return C("美联储表态，美元先动", "联储信号", "流动性预期变", "看价格确认", "neutral");
       if (/cpi|inflation|通胀|非农/i.test(s)) return C("通胀数据，决定降息路径", "宏观数据", "预期重新定价", "数据落地再动", "neutral");
       if (/etf/i.test(s)) return C("ETF资金，决定现货买盘", "ETF消息", "预期先炒一波", "等资金流确认", "neutral");
+      if (/report|study|topped|record|统计|报告|累计/i.test(s) && /hack|exploit|stolen|breach|theft|被盗|黑客|盗窃/i.test(s))
+        return C("累计被盗创纪录，非单日新增", "统计报告", "存量风险暴露", "别当新增抛压", "neutral");
       if (/hack|exploit|stolen|breach|theft|被盗|黑客/i.test(s)) return C("安全事件，先防抛压", "被盗/攻击", "信心先受冲击", "不急着抄底", "down");
       if (/liquidat|爆仓|清算/i.test(s)) return C("清算放大波动，先降仓位", "大规模清算", "跌势自己加速", "杠杆出清再看", "down");
       if (/sanction|制裁/i.test(s)) return C("制裁冲击资金通道", "制裁落地", "资金或撤离", "看价格跟不跟", "down");
@@ -701,8 +809,13 @@ function historyNote(text) {
   return hit ? hit[1] : "同类消息以往的传导路径都一样：情绪先动，资金后动。标题再劲爆，价格和量能不跟，就是噪音。";
 }
 function newsDraft(coin, seed, o, metrics) {
+  // when 是消息发布时间，不是事件发生时间；报告类明说统计口径，禁止「就在昨天」式误标
+  const opening = o.kind === "report"
+    ? "一份最新统计报告显示：" + o.headline + "。先分清口径：这是" + (o.period || "报告统计期内") +
+      "的累计统计，不是刚发生的新事件，数字别当成今天的新增。"
+    : (o.when ? o.when + "发布的一条消息显示：" : "一条最新消息显示：") + o.headline + "。";
   return makeDraft(coin, seed, [
-    (o.when ? (/^(刚刚|今天|昨天)/.test(o.when) ? "就在" + o.when : o.when) + "，" : "") + o.headline + "。",
+    opening,
     historyNote(o.headline + " " + (o.essence || "")),
     "这事的本质是：" + o.essence + "。消息本身不重要，重要的是它改变了谁的资金成本和风险偏好。",
     "这很可能预示着，" + o.implication + "。",
