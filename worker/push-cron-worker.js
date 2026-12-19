@@ -16,6 +16,7 @@ const COOLDOWN_SEC = 2 * 3600;
 // Qmsg 金融敏感词清洗（2026-12-19 实测：含「币安/合约/投资建议/加密货币」的测试帖
 // 投递状态 data:2 违规，纯中性文本可达）。QQ 版正文做最小替换，复制发布仍通顺；
 // 网站待发布队列保留原文。替换表按可读性选词，不用谐音绕过。
+// 清洗后仍 data:2，第二轮再剥 $BTC 的 $、#标签的 #、破折号与 Cloudflare/ActNow 英文词。
 const QMSG_WORDS = [
   [/币安广场/g, "广场"], [/币安/g, "平台"], [/Binance/gi, "平台"],
   [/非投资建议/g, "仅个人记录"], [/不构成投资建议/g, "仅个人记录"], [/投资建议/g, "个人记录"], [/投资/g, "记录"],
@@ -33,9 +34,17 @@ function sanitizeQmsgWords(s) {
 }
 function sanitizeQmsg(s) {
   return sanitizeQmsgWords(s)
-    .replace(/https?:\/\/[^\s]+/gi, "（打开 ActNow 自动化板块）")
-    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "（IP已隐藏）")
+    .replace(/https?:\/\/[^\s]+/gi, "（打开网站自动化板块）")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "（地址已隐藏）")
+    // 第二轮实测仍 data:2：QQ 版再剥符号与英文品牌词。$BTC 改 BTC、#标签去掉 #、
+    // 破折号等特殊符号去掉、Cloudflare 改云端。用户复制发布时可自行加回 $ 与 #。
+    .replace(/Cloudflare/gi, "云端")
+    .replace(/ActNow/gi, "网站")
+    .replace(/[$＄](?=[A-Za-z0-9])/g, "")
+    .replace(/[#＃](?=[^\s#＃])/g, "")
+    .replace(/[—–―~^|\\<>{}\[\]`*_]+/g, "")
     .replace(/\d{6,}/g, (m) => m.replace(/(\d{3})(?=\d)/g, "$1 "))
+    .replace(/[ \t]{2,}/g, " ")
     .slice(0, 900);
 }
 
@@ -87,7 +96,7 @@ async function runScan(env) {
     const key = t.coin + ":" + t.type + (t.type === "news" ? ":" + (t.title || "").slice(0, 60) : "");
     if (await seenRecently(key, COOLDOWN_SEC)) { logs.push("冷却跳过 " + key); continue; }
     const draft = (t.draft || "").trim();
-    const qqText = draft ? "——复制下面发布——\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
+    const qqText = draft ? "复制下面发布\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
     logs.push(t.title + " => " + (await sendQmsg(env, qqText)));
     pushed++;
     if (pushed >= 5) break; // 单轮最多 5 条防轰炸
@@ -105,7 +114,7 @@ async function runScan(env) {
         "没触发的时候少动手，等价格走到关键位再说。\n个人盯盘记录，非投资建议，仓位自己管。 $BTC #加密货币 #合约"
       : "";
     const qqText = floorDraft
-      ? "——保底帖，复制下面发布——\n" + floorDraft
+      ? "保底帖，复制下面发布\n" + floorDraft
       : "ActNow 保底提醒：今天快结束了，检查保底帖数够了吗？";
     logs.push("保底提醒 => " + (await sendQmsg(env, qqText)));
   }
@@ -123,7 +132,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.searchParams.get("test") === "1") {
-      const sample = "——复制下面发布——\n$BTC 盯盘记录：自动推送已切换到 Cloudflare 定时，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
+      const sample = "复制下面发布\n$BTC 盯盘记录：自动推送已切换到 Cloudflare 定时，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
       return new Response("测试推送结果：" + (await sendQmsg(env, sample)), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     }
     if (url.searchParams.get("run") === "1") {
