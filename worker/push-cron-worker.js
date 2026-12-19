@@ -108,23 +108,39 @@ async function sendNtfy(env, title, message) {
 // 无需建应用/拿 UID）；也支持标准推送 appToken+UID。国内厂商系统推送，关 VPN 可达。
 // 响应 code=1000 只代表任务受理，不代表已送达；响应可能含令牌，只回状态码不回原文。
 
-// WxPusher HTML：数据卡配图 + 复制按钮（官方 copy 标签）；正文转义防标签注入。
+// WxPusher HTML 观点卡：内嵌 HTML 渲染，不依赖外链图片（官方文档未承诺 img，
+// 详情页由手机直连图片域名，pages.dev 国内无 VPN 常加载不了，故不用 <img>）。
 function escHtml(s){return String(s).replace(/[<>&"']/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;","'":"&#39;"}[c]));}
-function wxHtml(message, cardUrl){
-  const body=escHtml(message).replace(/\n/g,"<br/>");
-  const img=cardUrl?`<p><img src="${escHtml(cardUrl)}" style="width:100%;border-radius:12px"/></p>`:"";
-  const draft=String(message).replace(/^复制下面发布\n|^数据补足帖，复制下面发布\n/,"");
-  return img+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`;
+function wxCard(c){
+  if(!c||!c.headline) return "";
+  const down=c.stance==="down", up=c.stance==="up";
+  const color=down?"#e5484d":up?"#30a46c":"#8e6cc8";
+  const arrow=down?"▼ 偏空":up?"▲ 偏多":"● 中性";
+  const num=(v,d,suf)=>v===""||v==null||isNaN(+v)?"":((+v>0?"+":"")+(+v).toFixed(d)+suf);
+  const chg=num(c.chg24,2,"%");
+  const px=c.px===""||c.px==null||isNaN(+c.px)?"":"$"+Number(c.px).toLocaleString("en-US",{maximumFractionDigits:0});
+  const sub=[c.funding===""||c.funding==null?"":"费率年化 "+num(c.funding,1,"%"),c.bias===""||c.bias==null?"":"偏离三天均线 "+num(c.bias,2,"%")].filter(Boolean).join(" · ");
+  const cell=(label,val)=>val?`<td style="width:33%;background:#1c1c22;border-radius:8px;padding:8px;text-align:center"><div style="color:#999;font-size:12px">${label}</div><div style="color:#fff;font-size:14px;font-weight:bold">${escHtml(val)}</div></td>`:"";
+  return `<div style="background:#121218;border-radius:14px;padding:18px 16px;margin-bottom:14px">`
+    +`<div style="color:${color};font-size:15px;font-weight:bold">${arrow} · ${escHtml(c.coin||"BTC")}</div>`
+    +`<div style="color:#ffffff;font-size:26px;font-weight:bold;line-height:1.35;margin:8px 0">${escHtml(c.headline)}</div>`
+    +(chg?`<div style="color:${color};font-size:34px;font-weight:bold">${chg} <span style="color:#cccccc;font-size:16px">${px}</span></div>`:"")
+    +(sub?`<div style="color:#aaaaaa;font-size:13px;margin:4px 0 10px">${escHtml(sub)}</div>`:"")
+    +`<table style="width:100%;border-collapse:separate;border-spacing:6px 0"><tr>${cell("事件",c.event)}${cell("影响",c.impact)}${cell("应对",c.action)}</tr></table></div>`;
 }
-function cardUrlFor(site,t,metrics){
+function wxHtml(message, card){
+  const body=escHtml(message).replace(/\n/g,"<br/>");
+  const draft=String(message).replace(/^复制下面发布\n|^数据补足帖，复制下面发布\n/,"");
+  return wxCard(card)+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`;
+}
+function cardFor(t,metrics){
   const m=(metrics&&metrics[t.coin])||{};
   const c=t.card||{};
-  const q=new URLSearchParams({coin:t.coin||"BTC",title:t.title||"",headline:c.headline||"",event:c.event||"",impact:c.impact||"",action:c.action||"",stance:c.stance||"neutral",px:m.px??"",chg24:m.chg24??"",funding:m.fundingApr??"",bias:m.bias72??""});
-  return site+"/api/post-card?"+q.toString();
+  return {coin:t.coin||"BTC",headline:c.headline||"",event:c.event||"",impact:c.impact||"",action:c.action||"",stance:c.stance||"neutral",px:m.px??"",chg24:m.chg24??"",funding:m.fundingApr??"",bias:m.bias72??""};
 }
 
-async function sendWxPusher(env, title, message, cardUrl) {
-  message = wxHtml(message, cardUrl);
+async function sendWxPusher(env, title, message, card) {
+  message = wxHtml(message, card);
   const summary = String(title || "ActNow 触发").slice(0, 100);
   try {
     if (env.WXPUSHER_SPT) {
@@ -184,7 +200,7 @@ async function runScan(env) {
     if (await seenRecently(key, COOLDOWN_SEC)) { logs.push("冷却跳过 " + key); continue; }
     const draft = (t.draft || "").trim();
     const fullText = draft ? "复制下面发布\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
-    logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 触发：" + t.title, fullText, cardUrlFor(SITE,t,data.metrics))) +
+    logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 触发：" + t.title, fullText, cardFor(t,data.metrics))) +
       " | " + (await sendNtfy(env, "ActNow 触发：" + t.title, fullText)) +
       " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL)));
     pushed++; todayPushed++;
@@ -200,7 +216,7 @@ async function runScan(env) {
       if (pushed >= 1 || todayPushed >= 5) break; // 补足也只补一篇
       if (await seenRecently("data:" + bjDate + ":" + t.type, 12 * 3600)) continue;
       const fullText = "数据补足帖，复制下面发布\n" + (t.draft || "");
-      logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 数据补足：" + t.title, fullText, cardUrlFor(SITE,t,data.metrics))) +
+      logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 数据补足：" + t.title, fullText, cardFor(t,data.metrics))) +
         " | " + (await sendNtfy(env, "ActNow 数据补足：" + t.title, fullText)) +
         " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL_FLOOR)));
       todayPushed++; pushed++;
@@ -227,7 +243,7 @@ export default {
     const url = new URL(request.url);
     if (url.searchParams.get("test") === "1") {
       const sample = "复制下面发布\n$BTC 盯盘记录：自动推送已切换到 WxPusher 国内直达全文推送，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
-      const testCard = SITE + "/api/post-card?" + new URLSearchParams({coin:"BTC",headline:"日本加息，套息资金要撤",event:"日本利率上行",impact:"便宜钱变贵",action:"等回踩，不追",stance:"down"}).toString();
+      const testCard = {coin:"BTC",headline:"日本加息，套息资金要撤",event:"日本利率上行",impact:"便宜钱变贵",action:"等回踩，不追",stance:"down",px:47174,chg24:3.34,funding:11.0,bias:3.66};
       const wxResult = await sendWxPusher(env, "ActNow 推送测试（WxPusher 全文）", sample, testCard);
       const ntfyResult = await sendNtfy(env, "ActNow 推送测试（ntfy 全文）", sample);
       const qqResult = await sendQmsg(env, QQ_MINIMAL);
