@@ -107,13 +107,29 @@ async function sendNtfy(env, title, message) {
 // WxPusher 国内直达全文推送（主通道）：优先极简 SPT（装 App 复制一个令牌即可，
 // 无需建应用/拿 UID）；也支持标准推送 appToken+UID。国内厂商系统推送，关 VPN 可达。
 // 响应 code=1000 只代表任务受理，不代表已送达；响应可能含令牌，只回状态码不回原文。
-async function sendWxPusher(env, title, message) {
+
+// WxPusher HTML：数据卡配图 + 复制按钮（官方 copy 标签）；正文转义防标签注入。
+function escHtml(s){return String(s).replace(/[<>&"']/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;","'":"&#39;"}[c]));}
+function wxHtml(message, cardUrl){
+  const body=escHtml(message).replace(/\n/g,"<br/>");
+  const img=cardUrl?`<p><img src="${escHtml(cardUrl)}" style="width:100%;border-radius:12px"/></p>`:"";
+  const draft=String(message).replace(/^复制下面发布\n|^数据补足帖，复制下面发布\n/,"");
+  return img+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`;
+}
+function cardUrlFor(site,t,metrics){
+  const m=(metrics&&metrics[t.coin])||{};
+  const q=new URLSearchParams({coin:t.coin||"BTC",title:t.title||"",px:m.px??"",chg24:m.chg24??"",funding:m.fundingApr??"",bias:m.bias72??""});
+  return site+"/api/post-card?"+q.toString();
+}
+
+async function sendWxPusher(env, title, message, cardUrl) {
+  message = wxHtml(message, cardUrl);
   const summary = String(title || "ActNow 触发").slice(0, 100);
   try {
     if (env.WXPUSHER_SPT) {
       const r = await fetch("https://wxpusher.zjiecode.com/api/send/message/simple-push", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ spt: env.WXPUSHER_SPT, content: message, summary, contentType: 1, url: SITE + "/#automation" }),
+        body: JSON.stringify({ spt: env.WXPUSHER_SPT, content: message, summary, contentType: 2, url: SITE + "/#automation" }),
       });
       const j = await r.json().catch(() => ({}));
       return "wxpusher(SPT):" + r.status + " code=" + (j.code ?? "?") + " " + (j.msg || "");
@@ -121,7 +137,7 @@ async function sendWxPusher(env, title, message) {
     if (env.WXPUSHER_APP_TOKEN && env.WXPUSHER_UID) {
       const r = await fetch("https://wxpusher.zjiecode.com/api/send/message", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ appToken: env.WXPUSHER_APP_TOKEN, content: message, summary, contentType: 1, uids: [env.WXPUSHER_UID], url: SITE + "/#automation" }),
+        body: JSON.stringify({ appToken: env.WXPUSHER_APP_TOKEN, content: message, summary, contentType: 2, uids: [env.WXPUSHER_UID], url: SITE + "/#automation" }),
       });
       const j = await r.json().catch(() => ({}));
       const d = Array.isArray(j.data) && j.data[0] ? " targetCode=" + (j.data[0].code ?? "?") : "";
@@ -152,7 +168,7 @@ async function runScan(env) {
   const triggers = Array.isArray(data.triggers) ? data.triggers : [];
   logs.push("扫描完成 " + data.scannedAt + "，触发 " + triggers.length + " 条");
 
-  // 每日计数（Cache）：22点后不足5篇用数据帖补足
+  // 每日计数（Cache）：目标5篇只作计数参考，每轮只推一篇；22点后不足时只补一篇数据帖
   const bjDate = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
   const countKey = "pushcount:" + bjDate;
   let todayPushed = 0;
@@ -161,28 +177,29 @@ async function runScan(env) {
     if (cm) todayPushed = parseInt(await cm.text(), 10) || 0;
   } catch (e) {}
   let pushed = 0;
+  triggers.sort((a,b)=>(a.priority??2)-(b.priority??2)||(b.score||0)-(a.score||0));
   for (const t of triggers) {
     const key = t.coin + ":" + t.type + ((t.type === "news" || t.type === "celeb") ? ":" + (t.title || "").slice(0, 60) : "");
     if (await seenRecently(key, COOLDOWN_SEC)) { logs.push("冷却跳过 " + key); continue; }
     const draft = (t.draft || "").trim();
     const fullText = draft ? "复制下面发布\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
-    logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 触发：" + t.title, fullText)) +
+    logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 触发：" + t.title, fullText, cardUrlFor(SITE,t,data.metrics))) +
       " | " + (await sendNtfy(env, "ActNow 触发：" + t.title, fullText)) +
       " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL)));
     pushed++; todayPushed++;
-    if (pushed >= 5) break; // 单轮最多 5 条防轰炸
+    if (pushed >= 1) break; // 每轮只推优先级最高一篇，有新新闻下一轮再推
     await new Promise((res) => setTimeout(res, 3200)); // Qmsg 同 Key 3 秒限流
   }
 
-  // 补足规则：北京时间 22:00 后，当日推送不足 5 篇，用 P3 数据帖补足到 5 篇
+  // 补足规则：北京时间 22:00 后本轮无新闻且当日不足 5 篇，只补一篇 P3 数据帖
   const bj = new Date(Date.now() + 8 * 3600e3);
-  if (bj.getUTCHours() >= 22 && todayPushed < 5) {
+  if (pushed === 0 && bj.getUTCHours() >= 22 && todayPushed < 5) {
     const dataPosts = Array.isArray(data.dataPosts) ? data.dataPosts : [];
     for (const t of dataPosts) {
-      if (todayPushed >= 5) break;
+      if (pushed >= 1 || todayPushed >= 5) break; // 补足也只补一篇
       if (await seenRecently("data:" + bjDate + ":" + t.type, 12 * 3600)) continue;
       const fullText = "数据补足帖，复制下面发布\n" + (t.draft || "");
-      logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 数据补足：" + t.title, fullText)) +
+      logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 数据补足：" + t.title, fullText, cardUrlFor(SITE,t,data.metrics))) +
         " | " + (await sendNtfy(env, "ActNow 数据补足：" + t.title, fullText)) +
         " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL_FLOOR)));
       todayPushed++; pushed++;

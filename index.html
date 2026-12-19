@@ -223,7 +223,7 @@
   <section class="page" id="page-automation" hidden>
     <div class="section-head">
       <h1>内容激励 UGC</h1>
-      <p>没有固定发帖时间：新闻优先触发，每日目标 5 篇，新闻不够用数据分析补足</p>
+      <p>没有固定发帖时间：新闻优先触发，每轮只推一篇，有新新闻再推；每日目标 5 篇只作计数参考</p>
     </div>
 
     <div class="auto-tabs" role="tablist">
@@ -250,7 +250,7 @@
 
     <div class="panel" id="pushPanel">
       <h2 class="panel-title">推送通知（WxPusher 国内直达全文，ntfy 保留，QQ 已暂停）</h2>
-      <p class="source-line">云端每 15 分钟扫描市场触发，有新触发就把<strong>完整帖子</strong>经 WxPusher 推到你手机（国内厂商系统推送，关 VPN 也能到；ntfy 同时保留），长按复制去币安广场手动发。按优先级推送：新闻（金十/名人）最高，其次链上与价格异动；同币种同类型 2 小时冷却防轰炸；晚上 22 点后若当日推送不足 5 篇，用数据分析帖补足到 5 篇。</p>
+      <p class="source-line">云端每 15 分钟扫描市场触发，有新触发就把<strong>完整帖子</strong>经 WxPusher 推到你手机（国内厂商系统推送，关 VPN 也能到；ntfy 同时保留），长按复制去币安广场手动发。按优先级推送：新闻（金十/名人）最高，其次链上与价格异动；同币种同类型 2 小时冷却防轰炸；每轮只推优先级最高的一篇，不一次发多篇；再有新闻下一轮再推。晚上 22 点后本轮无新闻且当日不足 5 篇，只补一篇数据分析帖。WxPusher 推送带数据卡配图和复制按钮。</p>
       <p class="source-line"><strong>QQ 已暂停保留：</strong>QQ 通道保留但不推金融信息，留待日后做其它自媒体运营时再启用（Worker 加变量 QQ_PUSH_ENABLED=1 即启用）。</p>
       <p class="source-line"><strong>开通 WxPusher（一次性，约 3 分钟，国内直达不用 VPN）：</strong></p>
       <p class="source-line">① 手机应用市场搜「WxPusher」或「WxPusher消息推送平台」安装（官网 wxpusher.zjiecode.com 也能下载），打开登录，允许通知权限。</p>
@@ -321,7 +321,7 @@
         <div><label class="label" for="sqThFunding">资金费率年化阈值 %</label><input type="number" id="sqThFunding" class="auto-input" value="50" step="5" min="5"></div>
         <div><label class="label" for="sqScanMin">自动扫描间隔（分钟）</label><input type="number" id="sqScanMin" class="auto-input" value="5" step="1" min="1" max="60"></div>
       </div>
-      <p class="source-line">每日目标 5 篇是下限：新闻触发优先，新闻不够 5 篇时用数据分析帖补足（多空比/乖离率/拥挤度）；触发帖不限量（受币安官方 100 帖/天上限约束），发布后计入目标。页面打开时按间隔自动扫描，新触发草稿进入待发布队列并在页面顶部醒目提示；不会自动发布，需你复制后去币安广场手动发布。</p>
+      <p class="source-line">每日目标 5 篇只作计数参考：每轮只推优先级最高的一篇，有新新闻再推，不一次发 5 篇；22 点后本轮无新闻且当日不足 5 篇，只补一篇数据帖（多空比/乖离率/拥挤度）。页面打开时按间隔自动扫描，新触发草稿进入待发布队列并在页面顶部醒目提示；不会自动发布，需你复制后去币安广场手动发布。</p>
       <button class="btn btn-primary auto-gen" id="sqScan" type="button">立即扫描市场动向</button>
       <button class="btn btn-ghost auto-gen" id="sqGenerate" type="button">生成保底帖</button>
       <p class="source-line" id="sqGenStatus">扫描源：金十快讯、X 名人消息、Cointelegraph+Decrypt 新闻、mempool.space 链上、Hyperliquid 行情、OKX 多空比。抓不到的源会如实标注，不编造。</p>
@@ -410,11 +410,11 @@
           <li>P1 新闻消息最高：金十重要快讯、名人发言、英文加密新闻。</li>
           <li>P2 其次：链上异动、价格急涨急跌、新高新低、费率极端。</li>
           <li>P3 最后：数据分析帖（老生常谈但有数据支撑的盘面解读）。</li>
-          <li>同币种同类型 2 小时冷却去重，单轮最多推 5 条防轰炸；官方上限 100 帖/天。</li>
+          <li>同币种同类型 2 小时冷却去重；每轮只推优先级最高的一篇，其余触发不批量推、靠后续轮次再推；官方上限 100 帖/天。</li>
         </ul>
         <p><strong>六、补足规则（每日目标 5 篇）</strong></p>
         <ul class="plain-list">
-          <li>新闻触发不够 5 篇时，用数据分析帖补足到 5 篇；晚上 22 点后自动检查当日推送数，不足就推数据帖补齐。</li>
+          <li>每日目标 5 篇只作计数参考，不批量轰炸；晚上 22 点后本轮无新闻且当日不足 5 篇，只补一篇数据帖。</li>
           <li>数据方面精选 3 个（互不重复）：①多空比（OKX BTC 多空账户比，看散户站队，极端一边倒是反向温度计；币安多空比接口地区受限改用 OKX 公开接口）②乖离率（现价偏离 24h/72h 均线，看位置贵不贵、均值回归压力）③拥挤度（资金费率+未平仓量+合约溢价，看杠杆挤不挤、清算燃料多不多）。</li>
           <li>数据帖同样 IP 化：明确观点+真实数字+观察位，不凑数、不编造；数据抓不到就不生成该篇，如实标注。</li>
         </ul>

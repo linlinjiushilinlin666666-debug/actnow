@@ -76,7 +76,22 @@ function sanitizeQmsg(s) {
 // QQ 只推极简中性提醒（全文必被 Qmsg 判违规）；WxPusher/ntfy/Telegram/Bark 推全文 body。
 const QQ_MINIMAL = "有新帖子待发布，打开网站待发布队列复制手动发。";
 const QQ_MINIMAL_FLOOR = "保底提醒：有新帖子待发布，打开网站待发布队列复制手动发。";
-async function sendAll(title, body, qqMinimal) {
+
+// WxPusher HTML：数据卡配图 + 复制按钮（官方 copy 标签）；正文转义防标签注入。
+function escHtml(s){return String(s).replace(/[<>&"']/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;","'":"&#39;"}[c]));}
+function wxHtml(message, cardUrl){
+  const body=escHtml(message).replace(/\n/g,"<br/>");
+  const img=cardUrl?`<p><img src="${escHtml(cardUrl)}" style="width:100%;border-radius:12px"/></p>`:"";
+  const draft=String(message).replace(/^复制下面发布\n|^数据补足帖，复制下面发布\n/,"");
+  return img+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`;
+}
+function cardUrlFor(site,t,metrics){
+  const m=(metrics&&metrics[t.coin])||{};
+  const q=new URLSearchParams({coin:t.coin||"BTC",title:t.title||"",px:m.px??"",chg24:m.chg24??"",funding:m.fundingApr??"",bias:m.bias72??""});
+  return site+"/api/post-card?"+q.toString();
+}
+
+async function sendAll(title, body, qqMinimal, cardUrl) {
   const results = [];
   if (qqPushEnabled && channels.qmsgKey) {
     // Qmsg酱 v3：POST 表单 msg。qq 参数可选，不传推给后台绑定的 QQ（最稳）；
@@ -110,8 +125,8 @@ async function sendAll(title, body, qqMinimal) {
       const r = await fetch(useSpt ? "https://wxpusher.zjiecode.com/api/send/message/simple-push" : "https://wxpusher.zjiecode.com/api/send/message", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(useSpt
-          ? { spt: channels.wxSpt, content: body, summary, contentType: 1, url: QUEUE_URL }
-          : { appToken: channels.wxAppToken, content: body, summary, contentType: 1, uids: [channels.wxUid], url: QUEUE_URL }),
+          ? { spt: channels.wxSpt, content: wxHtml(body, cardUrl), summary, contentType: 2, url: QUEUE_URL }
+          : { appToken: channels.wxAppToken, content: wxHtml(body, cardUrl), summary, contentType: 2, uids: [channels.wxUid], url: QUEUE_URL }),
       });
       const j = await r.json().catch(() => ({}));
       results.push("wxpusher:" + r.status + " code=" + (j.code ?? "?"));
@@ -176,6 +191,7 @@ const bjNow = new Date(now + 8 * 3600e3);
 const bjDate0 = bjNow.toISOString().slice(0, 10);
 if (state.pushDate !== bjDate0) { state.pushDate = bjDate0; state.todayPushed = 0; }
 let pushed = 0;
+triggers.sort((a,b)=>(a.priority??2)-(b.priority??2)||(b.score||0)-(a.score||0));
 for (const t of triggers) {
   const key = t.coin + ":" + t.type + ((t.type === "news" || t.type === "celeb") ? ":" + (t.title || "").slice(0, 60) : "");
   if (state.cooldown[key] && now - state.cooldown[key] < COOLDOWN_MS) continue;
@@ -184,24 +200,24 @@ for (const t of triggers) {
   const draft = (t.draft || "").trim();
   // WxPusher/ntfy 推完整帖子（分隔提示行方便选复制范围）；QQ 只推极简提醒
   const body = draft ? "复制下面发布\n" + draft : (t.why || "").slice(0, 300);
-  if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL)); pushed++; state.todayPushed = (state.todayPushed || 0) + 1; }
+  if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL, cardUrlFor(SITE,t,data.metrics))); pushed++; state.todayPushed = (state.todayPushed || 0) + 1; }
   else console.log("[未配置通道，仅记录]", title);
-  if (pushed >= 5) break; // 单轮最多推 5 条防轰炸
+  if (pushed >= 1) break; // 每轮只推优先级最高一篇
   if (qqPushEnabled && channels.qmsgKey) await new Promise((r) => setTimeout(r, 3200)); // Qmsg 限流错开
 }
 
-// 补足规则：北京时间 22:00 后当日推送不足 5 篇，用 P3 数据帖补足到 5 篇
+// 补足规则：22:00 后本轮无新闻且当日不足 5 篇，只补一篇 P3 数据帖（5篇为计数参考）
 const bj = bjNow;
 const bjDate = bjDate0;
-if (bj.getUTCHours() >= 22 && (state.todayPushed || 0) < 5) {
+if (pushed === 0 && bj.getUTCHours() >= 22 && (state.todayPushed || 0) < 5) {
   for (const t of (Array.isArray(data.dataPosts) ? data.dataPosts : [])) {
-    if ((state.todayPushed || 0) >= 5) break;
+    if (pushed >= 1 || (state.todayPushed || 0) >= 5) break; // 补足只补一篇
     const k = "data:" + bjDate + ":" + t.type;
     if (state.cooldown[k]) continue;
     state.cooldown[k] = now;
     const title = "ActNow 数据补足：" + t.title;
     const body = "数据补足帖，复制下面发布\n" + (t.draft || "");
-    if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL_FLOOR)); pushed++; state.todayPushed++; }
+    if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL_FLOOR, cardUrlFor(SITE,t,data.metrics))); pushed++; state.todayPushed++; }
     else console.log("[未配置通道，仅记录]", title);
   }
 }
