@@ -1,7 +1,7 @@
 "use strict";
 
 /* ---------- 路由 ---------- */
-const routes = ["home", "predict", "longshort", "deals", "tutorials"];
+const routes = ["home", "predict", "longshort", "deals", "automation", "tutorials"];
 function applyRoute() {
   let r = location.hash.replace("#", "") || "home";
   if (!routes.includes(r)) r = "home";
@@ -654,6 +654,197 @@ async function fetchDeals() {
   $(id).addEventListener("input", () => { dealShown = 30; if (dealsData) renderDealList(); })
 );
 $("dealsMore").addEventListener("click", () => { dealShown += 30; renderDealList(); });
+
+/* ---------- 自动化：币安广场发帖实验版 ---------- */
+const SQ_KEY = "actnow_sq_key", SQ_CFG = "actnow_sq_config", SQ_REC = "actnow_sq_records";
+function sqLoadCfg() {
+  try {
+    const c = JSON.parse(localStorage.getItem(SQ_CFG) || "{}");
+    if (c.coins) $("sqCoins").value = c.coins;
+    if (c.style) $("sqStyle").value = c.style;
+    if (c.count) $("sqCount").value = c.count;
+  } catch (e) {}
+  sqKeyStatus();
+  sqRenderRecords();
+}
+function sqSaveCfg() {
+  localStorage.setItem(SQ_CFG, JSON.stringify({
+    coins: $("sqCoins").value, style: $("sqStyle").value, count: $("sqCount").value,
+  }));
+}
+function sqKeyStatus() {
+  const k = localStorage.getItem(SQ_KEY) || "";
+  $("sqKeyStatus").textContent = k
+    ? "已保存 Key（" + k.slice(0, 4) + "…" + k.slice(-4) + "），只存本机浏览器。"
+    : "尚未保存 Key。去币安广场创作者中心生成后粘贴到上面。";
+}
+$("sqKeySave").addEventListener("click", () => {
+  const k = $("sqKey").value.trim();
+  if (!k) { $("sqKeyStatus").textContent = "先粘贴 Key 再保存。"; return; }
+  localStorage.setItem(SQ_KEY, k);
+  $("sqKey").value = "";
+  sqKeyStatus();
+});
+$("sqKeyClear").addEventListener("click", () => {
+  localStorage.removeItem(SQ_KEY);
+  sqKeyStatus();
+});
+["sqCoins", "sqStyle", "sqCount"].forEach((id) => $(id).addEventListener("input", sqSaveCfg));
+
+function sqRecords() {
+  try { return JSON.parse(localStorage.getItem(SQ_REC) || "[]"); } catch (e) { return []; }
+}
+function sqAddRecord(rec) {
+  const list = sqRecords();
+  list.unshift(rec);
+  localStorage.setItem(SQ_REC, JSON.stringify(list.slice(0, 200)));
+  sqRenderRecords();
+}
+function sqRenderRecords() {
+  const list = sqRecords();
+  if (!list.length) { $("sqRecords").innerHTML = '<p class="source-line">还没有发布记录。</p>'; return; }
+  $("sqRecords").innerHTML = list.map((r) =>
+    '<div class="record-row"><div class="record-main"><strong>' + esc(r.time) + '</strong>' +
+    '<span class="record-dir ' + (r.method === "API" ? "up" : "skip") + '">' + esc(r.method) + "发布</span></div>" +
+    '<div class="record-sub">' + esc(r.preview) + "</div>" +
+    '<div class="record-result">' + (r.url
+      ? '<a href="' + esc(r.url) + '" target="_blank" rel="noopener" style="color:var(--accent2)">看帖子 →</a>'
+      : "手动发，无链接") + "</div></div>"
+  ).join("");
+}
+
+async function sqFetchMarket(coins) {
+  const res = await fetch("https://api.hyperliquid.xyz/info", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "metaAndAssetCtxs" }),
+  });
+  if (!res.ok) throw new Error("Hyperliquid HTTP " + res.status);
+  const data = await res.json();
+  const universe = data[0].universe, ctxs = data[1];
+  const out = {};
+  coins.forEach((c) => {
+    const i = universe.findIndex((u) => u.name === c);
+    if (i >= 0 && ctxs[i]) {
+      const px = parseFloat(ctxs[i].markPx), prev = parseFloat(ctxs[i].prevDayPx);
+      out[c] = { px, chg24: prev ? (px / prev - 1) * 100 : null,
+                 funding: parseFloat(ctxs[i].funding) * 100 };
+    }
+  });
+  if (!Object.keys(out).length) throw new Error("关注币种在 Hyperliquid 查不到行情");
+  return out;
+}
+function sqMarketPost(coin, m, idx) {
+  const dir = m.chg24 >= 0 ? "涨" : "跌";
+  const heads = [
+    "$" + coin + " 现在 $" + fmtUSD(m.px) + "，24h " + dir + " " + Math.abs(m.chg24).toFixed(2) + "%。",
+    "盯盘记录：$" + coin + " 标记价 $" + fmtUSD(m.px) + "，过去24小时" + dir + "了 " + Math.abs(m.chg24).toFixed(2) + "%。",
+    "$" + coin + " 24h " + fmtPct(m.chg24, 2) + "，现价 $" + fmtUSD(m.px) + "，资金费率 " + fmtPct(m.funding, 4) + "/小时。",
+  ];
+  const tails = [
+    "资金费率 " + fmtPct(m.funding, 4) + "/小时，" + (m.funding > 0 ? "多头在付费，追高注意拥挤。" : "空头在付费，别盲目追空。") + "你怎么看？#加密货币",
+    "不追单，先看量能和费率再决定。#交易记录",
+    "数据来自公开接口，盘中随时变。非投资建议，DYOR。",
+  ];
+  return heads[idx % heads.length] + tails[idx % tails.length];
+}
+function sqDealPost(d, coins) {
+  const tag = coins.length ? " $" + coins[0] : "";
+  return "今日情报：" + d.title + (d.platform ? "（" + d.platform + "）" : "") +
+    "。信息差就是钱，看到先核对活动页再动手，别过期。" + tag + " #撸毛 #空投情报";
+}
+$("sqGenerate").addEventListener("click", async () => {
+  sqSaveCfg();
+  const coins = $("sqCoins").value.split(/[,，\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const style = $("sqStyle").value;
+  const count = Math.max(1, Math.min(100, parseInt($("sqCount").value, 10) || 3));
+  const status = $("sqGenStatus");
+  status.textContent = "正在抓公开行情与情报…";
+  const drafts = [], errs = [];
+  let market = null, deals = null;
+  if (style !== "deals") {
+    try { market = await sqFetchMarket(coins); }
+    catch (e) { errs.push("行情抓取失败：" + e.message); }
+  }
+  if (style !== "market") {
+    try {
+      if (dealsData && dealsData.deals) deals = dealsData.deals;
+      else {
+        const r = await fetch("/api/deals");
+        const j = await r.json();
+        if (!j.ok || !j.deals) throw new Error("情报接口无数据");
+        deals = j.deals;
+      }
+    } catch (e) { errs.push("情报抓取失败：" + e.message); }
+  }
+  const marketPosts = market
+    ? coins.filter((c) => market[c]).map((c, i) => sqMarketPost(c, market[c], i)) : [];
+  const dealPosts = deals
+    ? deals.slice().sort((a, b) => b.score - a.score).slice(0, count).map((d) => sqDealPost(d, coins)) : [];
+  if (style === "market") drafts.push(...marketPosts);
+  else if (style === "deals") drafts.push(...dealPosts);
+  else {
+    const max = Math.max(marketPosts.length, dealPosts.length);
+    for (let i = 0; i < max; i++) {
+      if (marketPosts[i]) drafts.push(marketPosts[i]);
+      if (dealPosts[i]) drafts.push(dealPosts[i]);
+    }
+  }
+  const finalDrafts = drafts.slice(0, count);
+  if (!finalDrafts.length) {
+    status.textContent = "没生成出草稿。" + (errs.join("；") || "检查关注币种是否正确。");
+    return;
+  }
+  status.textContent = "已生成 " + finalDrafts.length + " 条草稿（行情源 Hyperliquid" +
+    (deals ? "，情报源站内 /api/deals" : "") + "）。" + (errs.length ? "注意：" + errs.join("；") : "");
+  $("sqDraftsWrap").hidden = false;
+  $("sqDrafts").innerHTML = finalDrafts.map((t, i) =>
+    '<div class="panel sq-draft"><label class="label">草稿 ' + (i + 1) + "（可编辑）</label>" +
+    '<textarea class="auto-textarea" id="sqDraft' + i + '" rows="4">' + esc(t) + "</textarea>" +
+    '<div class="auto-draft-btns">' +
+    '<button class="btn btn-primary auto-btn" type="button" data-sq-publish="' + i + '">API 发布</button>' +
+    '<button class="btn btn-ghost auto-btn" type="button" data-sq-copy="' + i + '">复制手动发</button>' +
+    "</div><p class=\"source-line\" id=\"sqDraftStatus" + i + '"></p></div>'
+  ).join("");
+  document.querySelectorAll("[data-sq-publish]").forEach((b) =>
+    b.addEventListener("click", () => sqPublish(parseInt(b.dataset.sqPublish, 10))));
+  document.querySelectorAll("[data-sq-copy]").forEach((b) =>
+    b.addEventListener("click", () => sqCopy(parseInt(b.dataset.sqCopy, 10))));
+});
+async function sqPublish(i) {
+  const st = $("sqDraftStatus" + i);
+  const key = localStorage.getItem(SQ_KEY) || "";
+  const text = $("sqDraft" + i).value.trim();
+  if (!key) { st.textContent = "还没保存 Key，先在上面①里填好。"; return; }
+  if (!text) { st.textContent = "草稿是空的。"; return; }
+  st.textContent = "发布中…";
+  try {
+    const res = await fetch("/api/square-post", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, text }),
+    });
+    const j = await res.json();
+    if (j.ok && j.url) {
+      st.innerHTML = '已发布：<a href="' + esc(j.url) + '" target="_blank" rel="noopener" style="color:var(--accent2)">' + esc(j.url) + "</a>";
+      sqAddRecord({ time: bjDateStr(Date.now()) + " " + bjTime(Date.now()), method: "API", url: j.url, preview: text.slice(0, 60) });
+    } else {
+      st.textContent = "发布失败：" + (j.message || JSON.stringify(j.raw || j).slice(0, 200));
+    }
+  } catch (e) {
+    st.textContent = "发布失败：" + e.message;
+  }
+}
+async function sqCopy(i) {
+  const st = $("sqDraftStatus" + i);
+  const text = $("sqDraft" + i).value.trim();
+  try {
+    await navigator.clipboard.writeText(text);
+    st.textContent = "已复制，去币安广场手动粘贴发布。";
+    sqAddRecord({ time: bjDateStr(Date.now()) + " " + bjTime(Date.now()), method: "手动", url: "", preview: text.slice(0, 60) });
+  } catch (e) {
+    st.textContent = "复制失败，请长按草稿手动复制。";
+  }
+}
+sqLoadCfg();
 
 /* ---------- 启动 ---------- */
 applyRoute();

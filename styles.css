@@ -229,3 +229,18 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
 .record-sub{grid-column:1;color:#7d74ad;font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums}
 .record-result{grid-row:1 / span 2;align-self:center;font-weight:900;white-space:nowrap;font-variant-numeric:tabular-nums}
 .records-note{margin-top:14px;font-size:13px}
+
+/* ---------- 自动化 ---------- */
+.auto-key-row{display:flex;gap:10px;flex-wrap:wrap}
+.auto-key-row input,.auto-input,.auto-textarea{
+  padding:13px 16px;border-radius:14px;border:1px solid var(--line);
+  background:rgba(255,255,255,.04);color:var(--text);font-size:16px;outline:none;width:100%;
+}
+.auto-key-row input{flex:1;min-width:200px}
+.auto-key-row input:focus,.auto-input:focus,.auto-textarea:focus{border-color:var(--accent)}
+.auto-btn{border:none;cursor:pointer;font-size:15px;padding:12px 20px}
+.auto-config-row{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}
+.auto-gen{border:none;cursor:pointer;width:100%}
+.auto-textarea{line-height:1.7;resize:vertical;font-family:inherit}
+.auto-draft-btns{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+@media (max-width:560px){.auto-config-row{grid-template-columns:1fr}}
