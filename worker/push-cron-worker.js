@@ -1,13 +1,16 @@
-// ActNow 内容激励 UGC：Cloudflare Worker Cron 版 QQ 推送扫描
+// ActNow 内容激励 UGC：Cloudflare Worker Cron 版推送扫描（ntfy 全文优先，QQ 极简提醒备选）
+// Qmsg 清洗两轮仍判违规 data:2（金融帖全文推不过去），故全文改走 ntfy（无敏感词拦截、
+// 带可点链接），QQ 只推极简中性提醒。
 // 为什么不用 GitHub Actions schedule：GitHub 定时任务经常延迟数十分钟甚至整轮丢弃，
 // 公开仓库 60 天无活动还会自动暂停。Cloudflare Cron Trigger 按时触发，可靠得多。
 //
 // 部署（一次性，见同目录 README-QQ推送自动运行.md）：
 //   1. Cloudflare 后台 Workers & Pages → Create → Worker，粘贴本文件全部代码并 Deploy
-//   2. Worker Settings → Variables and Secrets → 加 Secret：QMSG_KEY = 你的 Qmsg Key
+//   2. Worker Settings → Variables and Secrets → 加变量 NTFY_TOPIC = 你订阅的 ntfy topic
+//      （随机长串防别人偷看）；可选加 Secret QMSG_KEY = Qmsg Key（QQ 极简提醒备选）
 //   3. Worker Settings → Triggers → Cron Triggers → 加 */15 * * * *
 // 去重：用 Cache API 记 2 小时冷却（同币种同类型/同新闻标题），无需 KV/D1。
-// 手动测试：浏览器打开 Worker 网址 + /?test=1 （会真推一条测试到 QQ）
+// 手动测试：浏览器打开 Worker 网址 + /?test=1 （ntfy 推全文测试 + QQ 推极简测试，状态分别显示）
 
 const SITE = "https://actnow-cwi.pages.dev";
 const COOLDOWN_SEC = 2 * 3600;
@@ -74,6 +77,28 @@ async function sendQmsg(env, text) {
   return note;
 }
 
+// ntfy 全文推送：无敏感词拦截，完整帖子 + 可点链接（点开进待发布队列）。
+// topic 相当于频道名+密码，务必用随机长串（如 actnow-加一串随机字母数字），别用好猜的词。
+async function sendNtfy(env, title, message) {
+  if (!env.NTFY_TOPIC) return "ntfy 未配置 NTFY_TOPIC 变量";
+  const server = (env.NTFY_SERVER || "https://ntfy.sh").replace(/\/$/, "");
+  try {
+    const r = await fetch(server + "/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        topic: env.NTFY_TOPIC, title, message,
+        click: SITE + "/#automation", tags: ["chart_with_upwards_trend"],
+      }),
+    });
+    return "ntfy:" + r.status + " " + (await r.text()).slice(0, 160);
+  } catch (e) { return "ntfy:ERR " + e.message; }
+}
+
+// QQ 极简提醒：只推接近此前成功的中性短文本，不推全文（全文必被 Qmsg 判违规）。
+const QQ_MINIMAL = "有新帖子待发布，打开网站待发布队列复制手动发。";
+const QQ_MINIMAL_FLOOR = "保底提醒：有新帖子待发布，打开网站待发布队列复制手动发。";
+
 // Cache API 去重：命中返回 true；未命中写入并返回 false
 async function seenRecently(key, ttlSec) {
   const cache = caches.default;
@@ -96,8 +121,9 @@ async function runScan(env) {
     const key = t.coin + ":" + t.type + (t.type === "news" ? ":" + (t.title || "").slice(0, 60) : "");
     if (await seenRecently(key, COOLDOWN_SEC)) { logs.push("冷却跳过 " + key); continue; }
     const draft = (t.draft || "").trim();
-    const qqText = draft ? "复制下面发布\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
-    logs.push(t.title + " => " + (await sendQmsg(env, qqText)));
+    const fullText = draft ? "复制下面发布\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
+    logs.push(t.title + " => " + (await sendNtfy(env, "ActNow 触发：" + t.title, fullText)) +
+      " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL)));
     pushed++;
     if (pushed >= 5) break; // 单轮最多 5 条防轰炸
     await new Promise((res) => setTimeout(res, 3200)); // Qmsg 同 Key 3 秒限流
@@ -113,10 +139,11 @@ async function runScan(env) {
         (m.fundingApr > 50 ? "多头偏挤，追高先想失效位；" : m.fundingApr < -50 ? "空头偏挤，防轧空；" : "费率不极端，拥挤度中性；") +
         "没触发的时候少动手，等价格走到关键位再说。\n个人盯盘记录，非投资建议，仓位自己管。 $BTC #加密货币 #合约"
       : "";
-    const qqText = floorDraft
+    const fullText = floorDraft
       ? "保底帖，复制下面发布\n" + floorDraft
-      : "ActNow 保底提醒：今天快结束了，检查保底帖数够了吗？";
-    logs.push("保底提醒 => " + (await sendQmsg(env, qqText)));
+      : "ActNow 保底提醒：今天快结束了，检查保底帖数够了吗？不够就打开网站生成保底帖复制手动发。";
+    logs.push("保底提醒 => " + (await sendNtfy(env, "ActNow 保底提醒", fullText)) +
+      " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL_FLOOR)));
   }
 
   logs.push("本轮推送 " + pushed + " 条");
@@ -132,8 +159,11 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.searchParams.get("test") === "1") {
-      const sample = "复制下面发布\n$BTC 盯盘记录：自动推送已切换到 Cloudflare 定时，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
-      return new Response("测试推送结果：" + (await sendQmsg(env, sample)), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+      const sample = "复制下面发布\n$BTC 盯盘记录：自动推送已切换到 ntfy 全文推送，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
+      const ntfyResult = await sendNtfy(env, "ActNow 推送测试（ntfy 全文）", sample);
+      const qqResult = await sendQmsg(env, QQ_MINIMAL);
+      return new Response("测试推送结果：\nntfy 全文 => " + ntfyResult + "\nQQ 极简 => " + qqResult,
+        { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     }
     if (url.searchParams.get("run") === "1") {
       try {
@@ -142,7 +172,7 @@ export default {
         return new Response("扫描失败：" + e.message, { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8" } });
       }
     }
-    return new Response("ActNow QQ 推送 Worker 运行中。/?test=1 测试推送，/?run=1 立即扫描。", {
+    return new Response("ActNow 推送 Worker 运行中（ntfy 全文 + QQ 极简）。/?test=1 测试推送，/?run=1 立即扫描。", {
       headers: { "Content-Type": "text/plain; charset=utf-8" },
     });
   },

@@ -1031,14 +1031,14 @@ function sqMarkManual(i) {
   if (!sqDraftList.length) sqQueueAlert("");
 }
 
-/* ---------- 推送通知（QQ 优先，Qmsg酱） ---------- */
+/* ---------- 推送通知（ntfy 全文优先，QQ 极简备选） ---------- */
 const SQ_PUSH = "actnow_push_config";
 function sqPushCfg() { try { return JSON.parse(localStorage.getItem(SQ_PUSH) || "{}"); } catch (e) { return {}; } }
 function sqPushStatus() {
   const c = sqPushCfg();
   $("pushStatus").textContent = c.qmsgKey
-    ? "已保存 QQ 推送配置（QQ " + (c.qq || "未填") + "，Key " + c.qmsgKey.slice(0, 4) + "…），只存本机浏览器。云端定时推送还需把 Key 填进 GitHub Secrets（见下方最后一步）。"
-    : "尚未配置 QQ 推送。Key 只存本机浏览器，不进代码仓库。";
+    ? "已保存 QQ 极简提醒配置（QQ " + (c.qq || "未填") + "，Key " + c.qmsgKey.slice(0, 4) + "…），只存本机浏览器。云端推送需在 Cloudflare Worker 里配 NTFY_TOPIC 与 QMSG_KEY（见上方步骤）。"
+    : "尚未配置 QQ 极简提醒。Key 只存本机浏览器，不进代码仓库。";
   if (c.qq) $("pushQq").value = c.qq;
 }
 $("pushSave").addEventListener("click", () => {
@@ -1054,7 +1054,7 @@ $("pushTest").addEventListener("click", async () => {
   if (!key) { $("pushStatus").textContent = "先填 Qmsg Key（或先保存）再发测试。"; return; }
   $("pushStatus").textContent = "测试推送发送中…";
   try {
-    const form = new URLSearchParams({ msg: "——复制下面发布——\n$BTC 盯盘记录：推送已升级，以后触发会直接把完整帖子推到这里，长按复制去广场手动发就行。仅个人记录。 $BTC #加密市场 #行情" });
+    const form = new URLSearchParams({ msg: "有新帖子待发布，打开网站待发布队列复制手动发。" });
     if (qq) form.set("qq", qq);
     const r = await fetch("https://qmsg.zendee.cn/v3/send/" + encodeURIComponent(key), {
       method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form,
@@ -1062,12 +1062,35 @@ $("pushTest").addEventListener("click", async () => {
     const t = await r.text();
     $("pushStatus").textContent = "Qmsg 返回 HTTP " + r.status + "：" + t.slice(0, 160) + "。去 QQ 看收到没；没收到先查机器人好友是否已加、Qmsg 控制台投递状态。";
   } catch (e) {
-    $("pushStatus").textContent = "浏览器直发失败（" + e.message + "），可能是跨域限制。改用 GitHub Actions 页手动 Run workflow 勾选测试推送验证。";
+    $("pushStatus").textContent = "浏览器直发失败（" + e.message + "），可能是跨域限制。改用 Worker 网址加 /?test=1 验证（ntfy 全文 + QQ 极简）。";
   }
 });
 sqPushStatus();
 
 sqLoadCfg();
+
+/* ---------- PWA：添加到主屏幕像 app 一样打开（不推送，推送靠 ntfy） ---------- */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+let pwaPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); pwaPrompt = e;
+  const b = $("pwaInstall"); if (b) b.hidden = false;
+});
+const pwaBtn = $("pwaInstall");
+if (pwaBtn) pwaBtn.addEventListener("click", async () => {
+  if (!pwaPrompt) { $("pwaStatus").textContent = "浏览器没给出安装提示：用浏览器菜单里的「添加到主屏幕 / 安装应用」手动装。"; return; }
+  pwaPrompt.prompt();
+  const choice = await pwaPrompt.userChoice.catch(() => null);
+  $("pwaStatus").textContent = choice && choice.outcome === "accepted"
+    ? "已安装，桌面上点 ActNow 图标直达待发布队列。"
+    : "没装上也没关系，浏览器菜单里「添加到主屏幕」同样可以。";
+  pwaPrompt = null; pwaBtn.hidden = true;
+});
+if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) {
+  const st = $("pwaStatus"); if (st) st.textContent = "已以 app 模式打开。推送靠 ntfy，这里负责打开复制。";
+}
 
 /* ---------- 启动 ---------- */
 applyRoute();
