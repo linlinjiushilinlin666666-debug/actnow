@@ -1,0 +1,122 @@
+// ActNow 内容激励 UGC：Cloudflare Worker Cron 版 QQ 推送扫描
+// 为什么不用 GitHub Actions schedule：GitHub 定时任务经常延迟数十分钟甚至整轮丢弃，
+// 公开仓库 60 天无活动还会自动暂停。Cloudflare Cron Trigger 按时触发，可靠得多。
+//
+// 部署（一次性，见同目录 README-QQ推送自动运行.md）：
+//   1. Cloudflare 后台 Workers & Pages → Create → Worker，粘贴本文件全部代码并 Deploy
+//   2. Worker Settings → Variables and Secrets → 加 Secret：QMSG_KEY = 你的 Qmsg Key
+//   3. Worker Settings → Triggers → Cron Triggers → 加 */15 * * * *
+// 去重：用 Cache API 记 2 小时冷却（同币种同类型/同新闻标题），无需 KV/D1。
+// 手动测试：浏览器打开 Worker 网址 + /?test=1 （会真推一条测试到 QQ）
+
+const SITE = "https://actnow-cwi.pages.dev";
+const COOLDOWN_SEC = 2 * 3600;
+
+// Qmsg 内容合规：URL、IPv4、连续长数字串、敏感词会被判违规拦截且假报成功。
+function sanitizeQmsg(s) {
+  return String(s)
+    .replace(/https?:\/\/[^\s]+/gi, "（打开 ActNow 自动化板块）")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "（IP已隐藏）")
+    .replace(/\d{6,}/g, (m) => m.replace(/(\d{3})(?=\d)/g, "$1 "))
+    .slice(0, 900);
+}
+
+async function sendQmsg(env, text) {
+  if (!env.QMSG_KEY) return "未配置 QMSG_KEY secret";
+  const form = new URLSearchParams({ msg: sanitizeQmsg(text) });
+  // 不传 qq 参数：推给 Qmsg 后台绑定的 QQ（传错号会假成功不落地）
+  const r = await fetch("https://qmsg.zendee.cn/v3/send/" + encodeURIComponent(env.QMSG_KEY), {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: form,
+  });
+  const t = await r.text();
+  let note = "qmsg:" + r.status + " " + t.slice(0, 200);
+  // success 只代表受理；用 msgId 查真实投递状态：0未回执 1成功 2违规 -1失败
+  try {
+    const j = JSON.parse(t);
+    const msgId = j && ((j.data && (j.data.msgId ?? j.data.id)) || (typeof j.data === "number" ? j.data : null));
+    if (msgId != null) {
+      await new Promise((res) => setTimeout(res, 4000));
+      const sr = await fetch(
+        "https://qmsg.zendee.cn/v3/msg/status/" + encodeURIComponent(env.QMSG_KEY) + "?msgId=" + encodeURIComponent(msgId)
+      );
+      note += " | 投递状态 " + sr.status + " " + (await sr.text()).slice(0, 200);
+    }
+  } catch { /* 状态查询失败不影响主结果 */ }
+  return note;
+}
+
+// Cache API 去重：命中返回 true；未命中写入并返回 false
+async function seenRecently(key, ttlSec) {
+  const cache = caches.default;
+  const req = new Request("https://actnow-push-cooldown.local/" + encodeURIComponent(key));
+  if (await cache.match(req)) return true;
+  await cache.put(req, new Response("1", { headers: { "Cache-Control": "max-age=" + ttlSec } }));
+  return false;
+}
+
+async function runScan(env) {
+  const logs = [];
+  const r = await fetch(SITE + "/api/market-scan?coins=BTC,ETH,SOL");
+  if (!r.ok) throw new Error("market-scan HTTP " + r.status);
+  const data = await r.json();
+  const triggers = Array.isArray(data.triggers) ? data.triggers : [];
+  logs.push("扫描完成 " + data.scannedAt + "，触发 " + triggers.length + " 条");
+
+  let pushed = 0;
+  for (const t of triggers) {
+    const key = t.coin + ":" + t.type + (t.type === "news" ? ":" + (t.title || "").slice(0, 60) : "");
+    if (await seenRecently(key, COOLDOWN_SEC)) { logs.push("冷却跳过 " + key); continue; }
+    const draft = (t.draft || "").trim();
+    const qqText = draft ? "——复制下面发币安——\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
+    logs.push(t.title + " => " + (await sendQmsg(env, qqText)));
+    pushed++;
+    if (pushed >= 5) break; // 单轮最多 5 条防轰炸
+    await new Promise((res) => setTimeout(res, 3200)); // Qmsg 同 Key 3 秒限流
+  }
+
+  // 保底提醒：北京时间 22:00 后每天一次，附行情综述草稿
+  const bj = new Date(Date.now() + 8 * 3600e3);
+  if (bj.getUTCHours() >= 22 && !(await seenRecently("floor:" + bj.toISOString().slice(0, 10), 12 * 3600))) {
+    const m = data.metrics && data.metrics.BTC;
+    const floorDraft = m
+      ? "$BTC 今日盯盘：现价 $" + Math.round(m.px).toLocaleString("en-US") +
+        "，24小时 " + (m.chg24 >= 0 ? "+" : "") + (+m.chg24).toFixed(2) + "%，资金费率年化 " + m.fundingApr.toFixed(0) + "%。\n" +
+        (m.fundingApr > 50 ? "多头偏挤，追高先想失效位；" : m.fundingApr < -50 ? "空头偏挤，防轧空；" : "费率不极端，拥挤度中性；") +
+        "没触发的时候少动手，等价格走到关键位再说。\n个人盯盘记录，非投资建议，仓位自己管。 $BTC #加密货币 #合约"
+      : "";
+    const qqText = floorDraft
+      ? "——保底帖，复制下面发币安——\n" + floorDraft
+      : "ActNow 保底提醒：今天快结束了，检查保底帖数够了吗？";
+    logs.push("保底提醒 => " + (await sendQmsg(env, qqText)));
+  }
+
+  logs.push("本轮推送 " + pushed + " 条");
+  return logs;
+}
+
+export default {
+  // Cron Trigger 每 15 分钟自动跑（在 Worker Settings → Triggers 里加 */15 * * * *）
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runScan(env).then((l) => console.log(l.join("\n"))).catch((e) => console.error(e)));
+  },
+  // 手动测试：打开 Worker 网址/?test=1 推一条测试；/?run=1 立即跑一轮扫描
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.searchParams.get("test") === "1") {
+      const sample = "——复制下面发币安——\n$BTC 盯盘记录：自动推送已切换到 Cloudflare 定时，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。个人记录，非投资建议。 $BTC #加密货币 #合约";
+      return new Response("测试推送结果：" + (await sendQmsg(env, sample)), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
+    if (url.searchParams.get("run") === "1") {
+      try {
+        return new Response((await runScan(env)).join("\n"), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+      } catch (e) {
+        return new Response("扫描失败：" + e.message, { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+      }
+    }
+    return new Response("ActNow QQ 推送 Worker 运行中。/?test=1 测试推送，/?run=1 立即扫描。", {
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
+  },
+};
