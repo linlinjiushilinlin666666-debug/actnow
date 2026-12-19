@@ -63,7 +63,7 @@ ${box(396, "影响", impact)}
 ${box(728, "应对", action)}
 <text x="64" y="586" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="24" fill="#8f86bd">个人观点，仓位自己管</text>
 </svg>`;
-  const svgResp = () => new Response(svg, { headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=300" } });
+  const svgResp = (why) => new Response(svg, { headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=300", ...(why ? { "X-Card-Fallback": String(why).slice(0, 120) } : {}) } });
   if (q.get("format") === "svg") return svgResp();
   // PNG：先查边缘缓存，未命中经 wsrv.nl 把本站 SVG 源转 PNG
   const cacheKey = new Request(u.origin + u.pathname + "?" + new URLSearchParams([...q].filter(([k]) => k !== "format")).toString());
@@ -76,14 +76,14 @@ ${box(728, "应对", action)}
     src.searchParams.set("format", "svg");
     const conv = "https://wsrv.nl/?url=" + encodeURIComponent(src.host + src.pathname + src.search) + "&output=png";
     const r = await fetch(conv, { signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return svgResp();
+    if (!r.ok) return svgResp("wsrv-" + r.status);
     const buf = new Uint8Array(await r.arrayBuffer());
     // 校验 PNG 魔数，转换服务返回错误页时回退 SVG
-    if (buf.length < 8 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) return svgResp();
+    if (buf.length < 8 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) return svgResp("bad-magic");
     const resp = new Response(buf, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } });
     if (context.waitUntil) context.waitUntil(cache.put(cacheKey, resp.clone()));
     return resp;
   } catch (e) {
-    return svgResp();
+    return svgResp("err-" + (e && e.message));
   }
 }
