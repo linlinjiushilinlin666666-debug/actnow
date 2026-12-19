@@ -1,5 +1,5 @@
 // ActNow 内容激励 UGC：Cloudflare Worker Cron 版推送扫描
-// 【最终口径 2026-12-19】ntfy 全文推送正常启用；QQ 通道保留但暂停不推（不做金融
+// 【最终口径 2026-12-19】WxPusher 国内直达全文推送（主）+ ntfy 全文保留；QQ 通道保留但暂停不推（不做金融
 // 推送，留待日后其它自媒体运营再启用）。QQ 开关 QQ_PUSH_ENABLED：未设置或不为
 // 1/true 时 QQ 不发送；日后启用 QQ 在 Worker Settings → Variables and Secrets 加
 // 变量 QQ_PUSH_ENABLED=1 即可。ntfy 不受此开关影响。
@@ -10,15 +10,16 @@
 //
 // 部署（一次性，见同目录 README-QQ推送自动运行.md）：
 //   1. Cloudflare 后台 Workers & Pages → Create → Worker，粘贴本文件全部代码并 Deploy
-//   2. Worker Settings → Variables and Secrets → 加变量 NTFY_TOPIC = 你订阅的 ntfy topic
-//      （随机长串防别人偷看）；可选加 Secret QMSG_KEY = Qmsg Key（QQ 极简提醒备选）
+//   2. Worker Settings → Variables and Secrets → 加 Secret WXPUSHER_SPT = WxPusher
+//      App「我的 → SPT」里的个人推送令牌（最简）；或标准推送 WXPUSHER_APP_TOKEN +
+//      WXPUSHER_UID。ntfy 可选保留 NTFY_TOPIC；QMSG_KEY 为 QQ 备选（默认暂停）。
 //   3. Worker Settings → Triggers → Cron Triggers → 加 */15 * * * *
 // 去重：用 Cache API 记 2 小时冷却（同币种同类型/同新闻标题），无需 KV/D1。
-// 手动测试：浏览器打开 Worker 网址 + /?test=1 （ntfy 推全文测试 + QQ 推极简测试，状态分别显示）
+// 手动测试：浏览器打开 Worker 网址 + /?test=1 （WxPusher/ntfy 推全文测试，状态分别显示）
 
 const SITE = "https://actnow-cwi.pages.dev";
 // QQ 推送开关：默认关（暂停保留）。显式设置 QQ_PUSH_ENABLED=1（或 true）才推 QQ；
-// ntfy 全文推送照常，不受此开关影响。
+// WxPusher/ntfy 全文推送照常，不受此开关影响。
 function qqPushEnabled(env) { return env.QQ_PUSH_ENABLED === "1" || env.QQ_PUSH_ENABLED === "true"; }
 const COOLDOWN_SEC = 2 * 3600;
 
@@ -103,6 +104,33 @@ async function sendNtfy(env, title, message) {
   } catch (e) { return "ntfy:ERR " + e.message; }
 }
 
+// WxPusher 国内直达全文推送（主通道）：优先极简 SPT（装 App 复制一个令牌即可，
+// 无需建应用/拿 UID）；也支持标准推送 appToken+UID。国内厂商系统推送，关 VPN 可达。
+// 响应 code=1000 只代表任务受理，不代表已送达；响应可能含令牌，只回状态码不回原文。
+async function sendWxPusher(env, title, message) {
+  const summary = String(title || "ActNow 触发").slice(0, 100);
+  try {
+    if (env.WXPUSHER_SPT) {
+      const r = await fetch("https://wxpusher.zjiecode.com/api/send/message/simple-push", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ spt: env.WXPUSHER_SPT, content: message, summary, contentType: 1, url: SITE + "/#automation" }),
+      });
+      const j = await r.json().catch(() => ({}));
+      return "wxpusher(SPT):" + r.status + " code=" + (j.code ?? "?") + " " + (j.msg || "");
+    }
+    if (env.WXPUSHER_APP_TOKEN && env.WXPUSHER_UID) {
+      const r = await fetch("https://wxpusher.zjiecode.com/api/send/message", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ appToken: env.WXPUSHER_APP_TOKEN, content: message, summary, contentType: 1, uids: [env.WXPUSHER_UID], url: SITE + "/#automation" }),
+      });
+      const j = await r.json().catch(() => ({}));
+      const d = Array.isArray(j.data) && j.data[0] ? " targetCode=" + (j.data[0].code ?? "?") : "";
+      return "wxpusher(appToken+UID):" + r.status + " code=" + (j.code ?? "?") + d + " " + (j.msg || "");
+    }
+    return "wxpusher 未配置 WXPUSHER_SPT（或 WXPUSHER_APP_TOKEN+WXPUSHER_UID）";
+  } catch (e) { return "wxpusher:ERR " + e.message; }
+}
+
 // QQ 极简提醒：只推接近此前成功的中性短文本，不推全文（全文必被 Qmsg 判违规）。
 const QQ_MINIMAL = "有新帖子待发布，打开网站待发布队列复制手动发。";
 const QQ_MINIMAL_FLOOR = "保底提醒：有新帖子待发布，打开网站待发布队列复制手动发。";
@@ -130,7 +158,8 @@ async function runScan(env) {
     if (await seenRecently(key, COOLDOWN_SEC)) { logs.push("冷却跳过 " + key); continue; }
     const draft = (t.draft || "").trim();
     const fullText = draft ? "复制下面发布\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
-    logs.push(t.title + " => " + (await sendNtfy(env, "ActNow 触发：" + t.title, fullText)) +
+    logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 触发：" + t.title, fullText)) +
+      " | " + (await sendNtfy(env, "ActNow 触发：" + t.title, fullText)) +
       " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL)));
     pushed++;
     if (pushed >= 5) break; // 单轮最多 5 条防轰炸
@@ -150,7 +179,8 @@ async function runScan(env) {
     const fullText = floorDraft
       ? "保底帖，复制下面发布\n" + floorDraft
       : "ActNow 保底提醒：今天快结束了，检查保底帖数够了吗？不够就打开网站生成保底帖复制手动发。";
-    logs.push("保底提醒 => " + (await sendNtfy(env, "ActNow 保底提醒", fullText)) +
+    logs.push("保底提醒 => " + (await sendWxPusher(env, "ActNow 保底提醒", fullText)) +
+      " | " + (await sendNtfy(env, "ActNow 保底提醒", fullText)) +
       " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL_FLOOR)));
   }
 
@@ -167,10 +197,11 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.searchParams.get("test") === "1") {
-      const sample = "复制下面发布\n$BTC 盯盘记录：自动推送已切换到 ntfy 全文推送，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
+      const sample = "复制下面发布\n$BTC 盯盘记录：自动推送已切换到 WxPusher 国内直达全文推送，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
+      const wxResult = await sendWxPusher(env, "ActNow 推送测试（WxPusher 全文）", sample);
       const ntfyResult = await sendNtfy(env, "ActNow 推送测试（ntfy 全文）", sample);
       const qqResult = await sendQmsg(env, QQ_MINIMAL);
-      return new Response("测试推送结果：\nntfy 全文 => " + ntfyResult + "\nQQ 极简 => " + qqResult,
+      return new Response("测试推送结果：\nWxPusher 全文 => " + wxResult + "\nntfy 全文 => " + ntfyResult + "\nQQ 极简 => " + qqResult,
         { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     }
     if (url.searchParams.get("run") === "1") {
@@ -180,7 +211,7 @@ export default {
         return new Response("扫描失败：" + e.message, { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8" } });
       }
     }
-    return new Response("ActNow 推送 Worker 运行中（ntfy 全文正常启用；QQ 已暂停保留，留待自媒体运营启用）。/?test=1 测试推送，/?run=1 立即扫描。", {
+    return new Response("ActNow 推送 Worker 运行中（WxPusher 国内直达全文为主，ntfy 保留；QQ 已暂停保留，留待自媒体运营启用）。/?test=1 测试推送，/?run=1 立即扫描。", {
       headers: { "Content-Type": "text/plain; charset=utf-8" },
     });
   },

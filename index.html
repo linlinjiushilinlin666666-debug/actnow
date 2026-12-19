@@ -244,21 +244,22 @@
       <p class="source-line" id="sqQueueStatus">触发扫描和保底生成的草稿会进入这里。点「复制帖子」，去币安广场粘贴手动发布，再回来点「标记已手动发布」。</p>
       <p class="sq-alert" id="sqQueueAlert" hidden></p>
       <p class="source-line"><strong>佣金口径（币安客服确认）：</strong>通过 API 自动发帖产生的交易不计入内容挖矿佣金，手动发布才计。所以本板块以手动发布为主流程；API 通道保留但不计佣金。此前 API 帖曾结算到佣金，规则已更新，以客服口径为准。</p>
-      <p class="source-line">推送走 ntfy（全文）：定时扫描发现新触发，完整帖子正文直接推到你手机 ntfy app，长按复制去币安广场手动发。QQ 通道保留但已暂停不推，留待日后其它自媒体运营再启用。本页待发布队列是同一份草稿的备份。本站可「添加到主屏幕」像 app 一样打开。</p>
+      <p class="source-line">推送走 WxPusher（国内直达全文，ntfy 保留）：定时扫描发现新触发，完整帖子正文直接推到你手机，长按复制去币安广场手动发。QQ 通道保留但已暂停不推，留待日后其它自媒体运营再启用。本页待发布队列是同一份草稿的备份。本站可「添加到主屏幕」像 app 一样打开。</p>
     </div>
 
 
     <div class="panel" id="pushPanel">
-      <h2 class="panel-title">推送通知（ntfy 全文推送，QQ 已暂停保留）</h2>
-      <p class="source-line">云端每 15 分钟扫描市场触发，有新触发就把<strong>完整帖子</strong>推到你手机 ntfy app（无敏感词拦截、带可点链接），长按复制去币安广场手动发。同币种同类型 2 小时冷却防轰炸；晚上 22 点后推保底帖。</p>
+      <h2 class="panel-title">推送通知（WxPusher 国内直达全文，ntfy 保留，QQ 已暂停）</h2>
+      <p class="source-line">云端每 15 分钟扫描市场触发，有新触发就把<strong>完整帖子</strong>经 WxPusher 推到你手机（国内厂商系统推送，关 VPN 也能到；ntfy 同时保留），长按复制去币安广场手动发。同币种同类型 2 小时冷却防轰炸；晚上 22 点后推保底帖。</p>
       <p class="source-line"><strong>QQ 已暂停保留：</strong>QQ 通道保留但不推金融信息，留待日后做其它自媒体运营时再启用（Worker 加变量 QQ_PUSH_ENABLED=1 即启用）。</p>
-      <p class="source-line"><strong>开通 ntfy（一次性，约 3 分钟）：</strong></p>
-      <p class="source-line">① 安卓装 ntfy app：应用商店搜「ntfy」；装不了商店版就去 ntfy.sh 官网下载 APK，或 F-Droid 搜 ntfy。装好打开，允许通知权限，并把 ntfy 设为电池不优化（防国产系统杀后台）。</p>
-      <p class="source-line">② 在 ntfy app 里点 + 订阅一个 topic。topic 相当于频道名加密码，<strong>务必用随机长串防别人偷看</strong>，格式示例：actnow-后面加 16 位以上随机字母数字（自己随手乱打一串，别用生日、QQ 号这种好猜的）。订阅好记下这个 topic。</p>
-      <p class="source-line">③ 打开 Cloudflare 后台 → Workers &amp; Pages → actnow-push → Settings → Variables and Secrets → Add variable：Key 填 <strong>NTFY_TOPIC</strong>，Value 填你刚订阅的 topic，保存部署。</p>
+      <p class="source-line"><strong>开通 WxPusher（一次性，约 3 分钟，国内直达不用 VPN）：</strong></p>
+      <p class="source-line">① 手机应用市场搜「WxPusher」或「WxPusher消息推送平台」安装（官网 wxpusher.zjiecode.com 也能下载），打开登录，允许通知权限。</p>
+      <p class="source-line">② 在 App 里进「我的 → SPT」，复制你的个人推送令牌（SPT_ 开头）。令牌等于推送密码，<strong>只填到 Cloudflare，不要发聊天、不要截图外传</strong>。</p>
+      <p class="source-line">③ 打开 Cloudflare 后台 → Workers &amp; Pages → actnow-push → Settings → Variables and Secrets → Add variable：Key 填 <strong>WXPUSHER_SPT</strong>，Value 填刚复制的令牌，勾 Secret，保存部署。（标准推送备选：WXPUSHER_APP_TOKEN + WXPUSHER_UID 两个变量，二选一即可。）</p>
       <p class="source-line">④ 重新粘贴 Worker 代码：GitHub 打开仓库 worker/push-cron-worker.js 点复制按钮 → Cloudflare actnow-push → Edit code → 全选粘贴 → Deploy。</p>
-      <p class="source-line">⑤ 打开 Worker 网址加 /?test=1 验证：ntfy 应收到全文测试帖；QQ 显示已暂停保留、不会收到。</p>
-      <p class="source-line"><strong>把本站装成 app（PWA）：</strong>手机浏览器打开本站 → 菜单 →「添加到主屏幕 / 安装应用」，桌面就多一个 ActNow 图标，点开直达待发布队列。说明白：PWA 本身不推送——国内安卓无 Google 服务，网页 Web Push 不可靠；推送靠 ntfy，PWA 负责打开复制。</p>
+      <p class="source-line">⑤ 关掉 VPN，打开 Worker 网址加 /?test=1 验证：WxPusher 应收到全文测试帖（ntfy 保留也会推，QQ 显示已暂停保留、不会收到）。</p>
+      <p class="source-line">为什么不用 PushPlus：未实名微信额度为 0，实名还要付认证费；WxPusher 基础推送免费、一个令牌搞定。ntfy 服务器在国外，关 VPN 不刷新不来，只作保留备选。</p>
+      <p class="source-line"><strong>把本站装成 app（PWA）：</strong>手机浏览器打开本站 → 菜单 →「添加到主屏幕 / 安装应用」，桌面就多一个 ActNow 图标，点开直达待发布队列。说明白：PWA 本身不推送——国内安卓无 Google 服务，网页 Web Push 不可靠；推送靠 WxPusher，PWA 负责打开复制。</p>
       <button class="btn btn-ghost auto-btn" id="pwaInstall" type="button" hidden>安装 ActNow 到主屏幕</button>
       <p class="source-line" id="pwaStatus"></p>
       <details class="fold">
@@ -351,7 +352,7 @@
         </ul>
         <p><strong>去重冷却：</strong>同币种同类型触发 2 小时内不重复生成。相似或重复内容在币安只计一篇，低质内容无佣金资格。</p>
         <p><strong>保底与上限：</strong>每日保底是下限，触发帖不限量，官方上限 100 帖/天。没有固定发帖时间，市场动了才发。</p>
-        <p><strong>帖子风格规则：</strong>合约高手口吻，三段式——第一段点明异动和关键数字，第二段讲为什么重要（拥挤度/清算/关键位/费率含义），第三段给观察位和失效条件，结尾带代币标签和风险提示。约150-300字，口语化；每类触发有专属模板，多套开头结尾轮换，避免相似重复只计一篇。新闻帖标注来源名。ntfy 推送与本页待发布队列是同一份草稿原文；QQ 已暂停保留，留待自媒体运营启用。</p>
+        <p><strong>帖子风格规则：</strong>合约高手口吻，三段式——第一段点明异动和关键数字，第二段讲为什么重要（拥挤度/清算/关键位/费率含义），第三段给观察位和失效条件，结尾带代币标签和风险提示。约150-300字，口语化；每类触发有专属模板，多套开头结尾轮换，避免相似重复只计一篇。新闻帖标注来源名。WxPusher/ntfy 推送与本页待发布队列是同一份草稿原文；QQ 已暂停保留，留待自媒体运营启用。</p>
         <p><strong>内容红线：</strong>不喊单、不承诺收益、不写必涨必跌、带具体数字和失效条件、带风险提示；草稿必须人工过目改出自己的观点，不要原样批量发雷同内容。</p>
         <p><strong>佣金口径（币安客服确认）：</strong>通过 API 自动发帖产生的交易不计入内容挖矿佣金，手动发布才计。此前 API 帖曾结算到佣金，规则已更新，以客服口径为准。</p>
       </div>

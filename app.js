@@ -1031,14 +1031,14 @@ function sqMarkManual(i) {
   if (!sqDraftList.length) sqQueueAlert("");
 }
 
-/* ---------- 推送通知（ntfy 全文正常启用；QQ 已暂停保留，留待自媒体运营启用） ---------- */
+/* ---------- 推送通知（WxPusher 国内直达全文为主，ntfy 保留；QQ 已暂停保留，留待自媒体运营启用） ---------- */
 const SQ_PUSH = "actnow_push_config";
 function sqPushCfg() { try { return JSON.parse(localStorage.getItem(SQ_PUSH) || "{}"); } catch (e) { return {}; } }
 function sqPushStatus() {
   const c = sqPushCfg();
   $("pushStatus").textContent = c.qmsgKey
-    ? "已保存 QQ 通道配置（QQ " + (c.qq || "未填") + "，Key " + c.qmsgKey.slice(0, 4) + "…），只存本机浏览器。QQ 已暂停保留、不会发送；ntfy 全文推送照常。"
-    : "尚未配置 QQ 通道（已暂停保留）。配置只存本机浏览器，不进代码仓库；ntfy 全文推送照常。";
+    ? "已保存 QQ 通道配置（QQ " + (c.qq || "未填") + "，Key " + c.qmsgKey.slice(0, 4) + "…），只存本机浏览器。QQ 已暂停保留、不会发送；WxPusher/ntfy 全文推送照常。"
+    : "尚未配置 QQ 通道（已暂停保留）。配置只存本机浏览器，不进代码仓库；WxPusher/ntfy 全文推送照常。";
   if (c.qq) $("pushQq").value = c.qq;
 }
 $("pushSave").addEventListener("click", () => {
@@ -1049,7 +1049,7 @@ $("pushSave").addEventListener("click", () => {
 });
 $("pushTest").addEventListener("click", async () => {
   // 推送已暂停保留（QQ 通道留待自媒体运营启用）：测试按钮也不发送
-  $("pushStatus").textContent = "QQ 已暂停保留，留待日后自媒体运营启用，现在不推 QQ；ntfy 全文推送照常。";
+  $("pushStatus").textContent = "QQ 已暂停保留，留待日后自媒体运营启用，现在不推 QQ；WxPusher/ntfy 全文推送照常。";
   return;
   const c = sqPushCfg();
   const key = $("pushQmsgKey").value.trim() || c.qmsgKey;
@@ -1065,7 +1065,7 @@ $("pushTest").addEventListener("click", async () => {
     const t = await r.text();
     $("pushStatus").textContent = "Qmsg 返回 HTTP " + r.status + "：" + t.slice(0, 160) + "。去 QQ 看收到没；没收到先查机器人好友是否已加、Qmsg 控制台投递状态。";
   } catch (e) {
-    $("pushStatus").textContent = "浏览器直发失败（" + e.message + "），可能是跨域限制。改用 Worker 网址加 /?test=1 验证（ntfy 全文 + QQ 极简）。";
+    $("pushStatus").textContent = "浏览器直发失败（" + e.message + "），可能是跨域限制。改用 Worker 网址加 /?test=1 验证（WxPusher/ntfy 全文）。";
   }
 });
 sqPushStatus();
@@ -1092,7 +1092,7 @@ if (pwaBtn) pwaBtn.addEventListener("click", async () => {
   pwaPrompt = null; pwaBtn.hidden = true;
 });
 if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) {
-  const st = $("pwaStatus"); if (st) st.textContent = "已以 app 模式打开。推送靠 ntfy，这里负责打开复制。";
+  const st = $("pwaStatus"); if (st) st.textContent = "已以 app 模式打开。推送靠 WxPusher，这里负责打开复制。";
 }
 
 /* ---------- 启动 ---------- */

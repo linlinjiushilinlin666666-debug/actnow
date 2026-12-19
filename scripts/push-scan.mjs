@@ -1,9 +1,9 @@
 // ActNow 内容激励 UGC 推送扫描：由 GitHub Actions 定时运行（见 .github/workflows/push-scan.yml）。
-// 【最终口径 2026-12-19】ntfy 全文推送正常启用（Telegram/Bark 备选照常）；QQ 通道
+// 【最终口径 2026-12-19】WxPusher 国内直达全文为主 + ntfy 全文保留（Telegram/Bark 备选照常）；QQ 通道
 // 保留但暂停不推（不做金融推送，留待日后其它自媒体运营再启用）。QQ 开关
 // QQ_PUSH_ENABLED：未设置或不为 1/true 时 QQ 不发送；日后启用设 QQ_PUSH_ENABLED=1。
 // 复用线上 /api/market-scan 的触发逻辑与草稿（与网站待发布队列同一份）。
-// 全文推送走 ntfy（无敏感词拦截、带可点链接），用户长按复制去币安广场手动发布
+// 全文推送走 WxPusher（国内直达）+ ntfy 保留，用户长按复制去币安广场手动发布
 // （API 发帖不计佣金，客服确认）。Qmsg 清洗两轮仍判违规 data:2，QQ 只推极简中性提醒备选。
 // Telegram / Bark 为其他备选通道。
 // 密钥只从环境变量（GitHub Secrets）读，不进代码。去重状态存 .push-state.json（Actions cache）。
@@ -15,6 +15,9 @@ const COOLDOWN_MS = 2 * 3600e3; // 同币种同类型 2 小时冷却，与页面
 const STATE_FILE = process.env.PUSH_STATE_FILE || ".push-state.json";
 
 const channels = {
+  wxSpt: (process.env.WXPUSHER_SPT || "").trim(),
+  wxAppToken: (process.env.WXPUSHER_APP_TOKEN || "").trim(),
+  wxUid: (process.env.WXPUSHER_UID || "").trim(),
   ntfyTopic: (process.env.NTFY_TOPIC || "").trim(),
   ntfyServer: (process.env.NTFY_SERVER || "https://ntfy.sh").replace(/\/$/, ""),
   tgToken: (process.env.TG_BOT_TOKEN || "").trim(),
@@ -24,7 +27,7 @@ const channels = {
   qmsgQq: (process.env.QMSG_QQ || "").trim(),
 };
 const qqPushEnabled = process.env.QQ_PUSH_ENABLED === "1" || process.env.QQ_PUSH_ENABLED === "true";
-const hasChannel = (qqPushEnabled && channels.qmsgKey) || channels.ntfyTopic || (channels.tgToken && channels.tgChat) || channels.barkKey;
+const hasChannel = (qqPushEnabled && channels.qmsgKey) || channels.wxSpt || (channels.wxAppToken && channels.wxUid) || channels.ntfyTopic || (channels.tgToken && channels.tgChat) || channels.barkKey;
 
 function loadState() {
   try { return existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, "utf8")) : {}; }
@@ -70,7 +73,7 @@ function sanitizeQmsg(s) {
     .slice(0, 900);
 }
 
-// QQ 只推极简中性提醒（全文必被 Qmsg 判违规）；ntfy/Telegram/Bark 推全文 body。
+// QQ 只推极简中性提醒（全文必被 Qmsg 判违规）；WxPusher/ntfy/Telegram/Bark 推全文 body。
 const QQ_MINIMAL = "有新帖子待发布，打开网站待发布队列复制手动发。";
 const QQ_MINIMAL_FLOOR = "保底提醒：有新帖子待发布，打开网站待发布队列复制手动发。";
 async function sendAll(title, body, qqMinimal) {
@@ -99,6 +102,20 @@ async function sendAll(title, body, qqMinimal) {
       } catch { /* 状态查询失败不影响主结果，日志已含受理返回 */ }
       results.push(note);
     } catch (e) { results.push("qmsg:ERR " + e.message); }
+  }
+  if (channels.wxSpt || (channels.wxAppToken && channels.wxUid)) {
+    try {
+      const summary = String(title || "ActNow 触发").slice(0, 100);
+      const useSpt = !!channels.wxSpt;
+      const r = await fetch(useSpt ? "https://wxpusher.zjiecode.com/api/send/message/simple-push" : "https://wxpusher.zjiecode.com/api/send/message", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(useSpt
+          ? { spt: channels.wxSpt, content: body, summary, contentType: 1, url: QUEUE_URL }
+          : { appToken: channels.wxAppToken, content: body, summary, contentType: 1, uids: [channels.wxUid], url: QUEUE_URL }),
+      });
+      const j = await r.json().catch(() => ({}));
+      results.push("wxpusher:" + r.status + " code=" + (j.code ?? "?"));
+    } catch (e) { results.push("wxpusher:ERR " + e.message); }
   }
   if (channels.ntfyTopic) {
     try {
@@ -136,8 +153,8 @@ const now = Date.now();
 
 if (process.env.PUSH_TEST === "1") {
   console.log("测试推送，通道:", hasChannel ? "已配置" : "未配置（只打印）");
-  const sample = "复制下面发布\n$BTC 盯盘记录：推送已升级为 ntfy 全文，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发就行，不用再打开网站。非投资建议。 $BTC #加密货币 #合约";
-  console.log("ntfy 全文 + QQ 极简，状态分别如下：");
+  const sample = "复制下面发布\n$BTC 盯盘记录：推送已升级为 WxPusher 国内直达全文，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发就行，不用再打开网站。非投资建议。 $BTC #加密货币 #合约";
+  console.log("WxPusher/ntfy 全文 + QQ 极简，状态分别如下：");
   console.log(await sendAll("ActNow 推送测试", sample, QQ_MINIMAL));
   process.exit(0);
 }
@@ -162,7 +179,7 @@ for (const t of triggers) {
   state.cooldown[key] = now;
   const title = "ActNow 触发：" + t.title;
   const draft = (t.draft || "").trim();
-  // ntfy 推完整帖子（分隔提示行方便选复制范围）；QQ 只推极简提醒
+  // WxPusher/ntfy 推完整帖子（分隔提示行方便选复制范围）；QQ 只推极简提醒
   const body = draft ? "复制下面发布\n" + draft : (t.why || "").slice(0, 300);
   if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL)); pushed++; }
   else console.log("[未配置通道，仅记录]", title);
