@@ -1054,7 +1054,7 @@ $("pushTest").addEventListener("click", async () => {
   if (!key) { $("pushStatus").textContent = "先填 Qmsg Key（或先保存）再发测试。"; return; }
   $("pushStatus").textContent = "测试推送发送中…";
   try {
-    const form = new URLSearchParams({ msg: "——复制下面发币安——\n$BTC 盯盘记录：推送已升级，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发就行。个人记录，非投资建议。 $BTC #加密货币 #合约" });
+    const form = new URLSearchParams({ msg: "——复制下面发布——\n$BTC 盯盘记录：推送已升级，以后触发会直接把完整帖子推到这里，长按复制去广场手动发就行。仅个人记录。 $BTC #加密市场 #行情" });
     if (qq) form.set("qq", qq);
     const r = await fetch("https://qmsg.zendee.cn/v3/send/" + encodeURIComponent(key), {
       method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form,

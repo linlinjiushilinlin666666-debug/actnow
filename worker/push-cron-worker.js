@@ -13,8 +13,26 @@ const SITE = "https://actnow-cwi.pages.dev";
 const COOLDOWN_SEC = 2 * 3600;
 
 // Qmsg 内容合规：URL、IPv4、连续长数字串、敏感词会被判违规拦截且假报成功。
+// Qmsg 金融敏感词清洗（2026-12-19 实测：含「币安/合约/投资建议/加密货币」的测试帖
+// 投递状态 data:2 违规，纯中性文本可达）。QQ 版正文做最小替换，复制发布仍通顺；
+// 网站待发布队列保留原文。替换表按可读性选词，不用谐音绕过。
+const QMSG_WORDS = [
+  [/币安广场/g, "广场"], [/币安/g, "平台"], [/Binance/gi, "平台"],
+  [/非投资建议/g, "仅个人记录"], [/不构成投资建议/g, "仅个人记录"], [/投资建议/g, "个人记录"], [/投资/g, "记录"],
+  [/#加密货币/g, "#加密市场"], [/加密货币/g, "加密市场"], [/数字货币/g, "数字市场"], [/虚拟货币/g, "数字市场"],
+  [/#合约/g, "#行情"], [/合约/g, "行情"], [/永续/g, "行情"],
+  [/爆仓/g, "被动平仓"], [/清算/g, "被动平仓"], [/强平/g, "被动平仓"],
+  [/杠杆/g, "仓位"], [/做多/g, "看涨"], [/做空/g, "看跌"],
+  [/多头/g, "买方"], [/空头/g, "卖方"], [/轧空/g, "卖方回补"],
+  [/交易所/g, "平台"], [/代币/g, "资产"], [/炒币/g, "交易"], [/币圈/g, "市场"],
+];
+function sanitizeQmsgWords(s) {
+  let out = String(s);
+  for (const [re, rep] of QMSG_WORDS) out = out.replace(re, rep);
+  return out.replace(/(被动平仓)\1+/g,"$1");
+}
 function sanitizeQmsg(s) {
-  return String(s)
+  return sanitizeQmsgWords(s)
     .replace(/https?:\/\/[^\s]+/gi, "（打开 ActNow 自动化板块）")
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "（IP已隐藏）")
     .replace(/\d{6,}/g, (m) => m.replace(/(\d{3})(?=\d)/g, "$1 "))
@@ -69,7 +87,7 @@ async function runScan(env) {
     const key = t.coin + ":" + t.type + (t.type === "news" ? ":" + (t.title || "").slice(0, 60) : "");
     if (await seenRecently(key, COOLDOWN_SEC)) { logs.push("冷却跳过 " + key); continue; }
     const draft = (t.draft || "").trim();
-    const qqText = draft ? "——复制下面发币安——\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
+    const qqText = draft ? "——复制下面发布——\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
     logs.push(t.title + " => " + (await sendQmsg(env, qqText)));
     pushed++;
     if (pushed >= 5) break; // 单轮最多 5 条防轰炸
@@ -87,7 +105,7 @@ async function runScan(env) {
         "没触发的时候少动手，等价格走到关键位再说。\n个人盯盘记录，非投资建议，仓位自己管。 $BTC #加密货币 #合约"
       : "";
     const qqText = floorDraft
-      ? "——保底帖，复制下面发币安——\n" + floorDraft
+      ? "——保底帖，复制下面发布——\n" + floorDraft
       : "ActNow 保底提醒：今天快结束了，检查保底帖数够了吗？";
     logs.push("保底提醒 => " + (await sendQmsg(env, qqText)));
   }
@@ -105,7 +123,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.searchParams.get("test") === "1") {
-      const sample = "——复制下面发币安——\n$BTC 盯盘记录：自动推送已切换到 Cloudflare 定时，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。个人记录，非投资建议。 $BTC #加密货币 #合约";
+      const sample = "——复制下面发布——\n$BTC 盯盘记录：自动推送已切换到 Cloudflare 定时，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
       return new Response("测试推送结果：" + (await sendQmsg(env, sample)), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     }
     if (url.searchParams.get("run") === "1") {

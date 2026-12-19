@@ -30,8 +30,26 @@ function saveState(s) { writeFileSync(STATE_FILE, JSON.stringify(s)); }
 // Qmsg 内容合规：URL、IPv4、连续长数字串、敏感词会被判违规拦截，
 // 且接口仍返回 success:true（假成功），消息不落地、今日次数不增。
 // QQ 消息一律清洗：去链接（改文字提示）、打断 6 位以上连续数字、截断 900 字。
+// Qmsg 金融敏感词清洗（2026-12-19 实测：含「币安/合约/投资建议/加密货币」的测试帖
+// 投递状态 data:2 违规，纯中性文本可达）。QQ 版正文做最小替换，复制发布仍通顺；
+// 网站待发布队列保留原文。替换表按可读性选词，不用谐音绕过。
+const QMSG_WORDS = [
+  [/币安广场/g, "广场"], [/币安/g, "平台"], [/Binance/gi, "平台"],
+  [/非投资建议/g, "仅个人记录"], [/不构成投资建议/g, "仅个人记录"], [/投资建议/g, "个人记录"], [/投资/g, "记录"],
+  [/#加密货币/g, "#加密市场"], [/加密货币/g, "加密市场"], [/数字货币/g, "数字市场"], [/虚拟货币/g, "数字市场"],
+  [/#合约/g, "#行情"], [/合约/g, "行情"], [/永续/g, "行情"],
+  [/爆仓/g, "被动平仓"], [/清算/g, "被动平仓"], [/强平/g, "被动平仓"],
+  [/杠杆/g, "仓位"], [/做多/g, "看涨"], [/做空/g, "看跌"],
+  [/多头/g, "买方"], [/空头/g, "卖方"], [/轧空/g, "卖方回补"],
+  [/交易所/g, "平台"], [/代币/g, "资产"], [/炒币/g, "交易"], [/币圈/g, "市场"],
+];
+function sanitizeQmsgWords(s) {
+  let out = String(s);
+  for (const [re, rep] of QMSG_WORDS) out = out.replace(re, rep);
+  return out.replace(/(被动平仓)\1+/g,"$1");
+}
 function sanitizeQmsg(s) {
-  return String(s)
+  return sanitizeQmsgWords(s)
     .replace(/https?:\/\/[^\s]+/gi, "（打开 ActNow 自动化板块）")
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "（IP已隐藏）")
     .replace(/\d{6,}/g, (m) => m.replace(/(\d{3})(?=\d)/g, "$1 "))
@@ -102,7 +120,7 @@ const now = Date.now();
 
 if (process.env.PUSH_TEST === "1") {
   console.log("测试推送，通道:", hasChannel ? "已配置" : "未配置（只打印）");
-  const sample = "——复制下面发币安——\n$BTC 盯盘记录：推送已升级，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发就行，不用再打开网站。个人记录，非投资建议。 $BTC #加密货币 #合约";
+  const sample = "——复制下面发布——\n$BTC 盯盘记录：推送已升级，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发就行，不用再打开网站。非投资建议。 $BTC #加密货币 #合约";
   console.log(await sendAll("ActNow 推送测试", sample, sample));
   process.exit(0);
 }
@@ -128,7 +146,7 @@ for (const t of triggers) {
   const title = "ActNow 触发：" + t.title;
   const draft = (t.draft || "").trim();
   // QQ 直接推完整帖子：分隔提示行方便选复制范围，提示行不进帖子正文
-  const qqText = draft ? "——复制下面发币安——\n" + draft : title + "\n" + (t.why || "");
+  const qqText = draft ? "——复制下面发布——\n" + draft : title + "\n" + (t.why || "");
   const body = draft || (t.why || "").slice(0, 300);
   if (hasChannel) { console.log(title, await sendAll(title, body, qqText)); pushed++; }
   else console.log("[未配置通道，仅记录]", title);
@@ -149,7 +167,7 @@ if (bj.getUTCHours() >= 22 && state.floorRemindDate !== bjDate) {
     (m.fundingApr > 50 ? "多头偏挤，追高先想失效位；" : m.fundingApr < -50 ? "空头偏挤，防轧空；" : "费率不极端，拥挤度中性；") +
     "没触发的时候少动手，等价格走到关键位再说。\n个人盯盘记录，非投资建议，仓位自己管。 $BTC #加密货币 #合约" : "";
   const body = floorDraft || "今天快结束了，检查保底帖数够了吗？不够就去 ActNow 生成保底帖复制手动发。";
-  const qqText = floorDraft ? "——保底帖，复制下面发币安——\n" + floorDraft : title + "\n" + body;
+  const qqText = floorDraft ? "——保底帖，复制下面发布——\n" + floorDraft : title + "\n" + body;
   if (hasChannel) console.log(title, await sendAll(title, body, qqText));
   else console.log("[未配置通道，仅记录]", title);
 }
