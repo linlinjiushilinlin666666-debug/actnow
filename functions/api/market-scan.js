@@ -1,5 +1,6 @@
 // 市场触发扫描：真实公开数据，抓不到的源如实标注，不编造。
 // 源：Hyperliquid（价格/K线/资金费率/持仓/溢价）、Cointelegraph+Decrypt RSS（加密新闻）、
+// 金十数据快讯（公开 flash_newest.js，最新50条，只取标题摘要作触发信号并标注来源，不全文转载）、
 // mempool.space（BTC 链上大额转账/手续费拥堵）。CoinDesk RSS 实测 429，未接入；
 // Whale Alert/Etherscan 无免费无 key 接口，链上异动以 mempool.space 为准，标注待接入项。
 const NEWS_FEEDS = [
@@ -21,6 +22,19 @@ const KEYWORDS = [
   ["sanction", "制裁消息影响交易所与资金通道"], ["interest rate", "利率变化影响美元流动性与风险资产"],
   ["breach", "安全事件打击市场信心"], ["theft", "盗窃事件可能带来抛压与信心冲击"],
   ["license", "牌照消息影响合规与增量资金预期"], ["treasury", "机构/项目金库动向影响供需预期"],
+];
+// 金十快讯关键词：BTC/加密直接相关 + 高度影响 BTC 的宏观（美联储/利率/CPI/非农/ETF）
+const JIN10_KEYWORDS = [
+  ["比特币", "BTC 直接相关快讯"], ["BTC", "BTC 直接相关快讯"],
+  ["以太坊", "ETH 相关快讯，加密市场情绪联动"], ["加密", "加密市场相关快讯"],
+  ["数字货币", "数字货币相关快讯"], ["稳定币", "稳定币动向影响加密市场流动性"],
+  ["爆仓", "大规模爆仓会放大单边波动"], ["清算", "清算数据反映杠杆拥挤度"],
+  ["美联储", "美联储政策影响美元流动性，BTC 对流动性敏感"],
+  ["鲍威尔", "美联储主席表态影响降息预期"], ["降息", "降息预期推升风险资产"],
+  ["加息", "加息预期压制风险资产"], ["利率决议", "利率决议影响美元流动性"],
+  ["CPI", "CPI 数据影响降息路径"], ["非农", "非农数据影响降息路径"],
+  ["通胀", "通胀数据影响降息路径"], ["ETF", "ETF 资金流直接改变现货买盘"],
+  ["美元指数", "美元强弱与 BTC 常呈反向"], ["美债收益率", "美债收益率上行压制风险资产估值"],
 ];
 const COIN_NAMES = { BTC: ["bitcoin", "btc"], ETH: ["ethereum", "eth"], SOL: ["solana", "sol"],
   XRP: ["xrp", "ripple"], DOGE: ["dogecoin", "doge"], BNB: ["bnb", "binance coin"],
@@ -176,6 +190,49 @@ export async function onRequestGet({ request }) {
     } catch (e) {
       sources.push({ name: feed.name + " 新闻 RSS", ok: false, note: e.message });
     }
+  }
+
+  // ---- 金十数据快讯（公开 flash_newest.js，最新50条）----
+  try {
+    const res = await fetch("https://www.jin10.com/flash_newest.js", {
+      headers: { "User-Agent": "Mozilla/5.0 ActNow", "Referer": "https://www.jin10.com/" },
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const text = await res.text();
+    const arr = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1));
+    let hit = 0;
+    for (const item of arr) {
+      const raw = ((item.data && item.data.title) || "") + " " + ((item.data && item.data.content) || "");
+      const content = raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (!content) continue;
+      // 快讯时间为北京时间，近12小时内才算触发
+      const pub = Date.parse(String(item.time || "").replace(" ", "T") + "+08:00");
+      if (pub && now - pub > 12 * 3600e3) continue;
+      const kw = JIN10_KEYWORDS.find(([k]) => content.toLowerCase().includes(k.toLowerCase()));
+      if (!kw) continue;
+      const coin = /以太坊|ETH/i.test(content) && coins.includes("ETH") ? "ETH" : (coins[0] || "BTC");
+      // 只取标题/摘要作信号：优先【】标题，否则截取前60字，不全文转载
+      const bracket = content.match(/【([^】]{4,60})】/);
+      const headline = bracket ? bracket[1] : content.slice(0, 60);
+      hit++;
+      triggers.push({
+        type: "news", coin, score: item.important ? 80 : 68, link: "https://www.jin10.com/",
+        title: "金十快讯：" + headline,
+        why: "命中「" + kw[0] + "」：" + kw[1] + (item.important ? "；金十标为重要快讯" : "") + "。快讯先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
+        draft: makeDraft(coin, "jin10" + headline.slice(0, 16), [
+          pick(["金十刚报：" + headline,
+                "刷到一条金十快讯：" + headline,
+                "这条金十快讯值得留意：" + headline], "jin10" + headline.slice(0, 12)),
+          "为什么重要：" + kw[1] + "。消息先动情绪、后动价格，标题再劲爆，也要看 $" + coin + " 的价格和量能跟不跟。",
+          pick(["我的处理很简单：先看 $" + coin + " 关键位有没有被有效突破或跌破，没确认就不追，确认了再想仓位。消息面交易，慢半拍比追错强。",
+                "先别急着下单。等 $" + coin + " 价格给出方向、费率别太挤，再决定跟不跟。"], "jin10b" + headline.slice(0, 12)),
+        ]),
+      });
+      if (hit >= 3) break;
+    }
+    sources.push({ name: "金十数据快讯", ok: true, note: "扫描最新" + arr.length + "条，命中" + hit + "条" });
+  } catch (e) {
+    sources.push({ name: "金十数据快讯", ok: false, note: e.message });
   }
 
   // ---- 链上：mempool.space ----
