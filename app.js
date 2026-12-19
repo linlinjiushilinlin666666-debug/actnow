@@ -744,7 +744,7 @@ function sqRenderRecords() {
   ).join("");
 }
 
-// 冷却去重：同币种同类型 2 小时
+// 冷却去重：新闻按事件指纹 72 小时（同事件换标题/换源不重复入队），非新闻同币种同类型 2 小时
 function sqCooldown() {
   try { return JSON.parse(localStorage.getItem(SQ_COOL) || "{}"); } catch (e) { return {}; }
 }
@@ -754,7 +754,8 @@ function sqMarkCooldown(key) {
 }
 function sqInCooldown(key) {
   const t = sqCooldown()[key];
-  return t && Date.now() - t < 2 * 3600e3;
+  const ttl = String(key).startsWith("newsfp:") ? 72 * 3600e3 : 2 * 3600e3;
+  return t && Date.now() - t < ttl;
 }
 
 function sqLoadQueue() {
@@ -879,7 +880,9 @@ async function sqScan(auto) {
   const all = [...(j.triggers || []), ...oiTriggers].sort((a, b) => (a.priority || 2) - (b.priority || 2) || b.score - a.score);
   const fresh = [], cooled = [];
   for (const t of all) {
-    const key = t.coin + ":" + t.type + (t.type === "news" ? ":" + (t.title || "").slice(0, 40) : "");
+    const key = (t.type === "news" || t.type === "celeb")
+      ? "newsfp:" + ((t.dedup && t.dedup.fp) || (t.title || "").slice(0, 40))
+      : t.coin + ":" + t.type;
     if (sqInCooldown(key)) { cooled.push(t); continue; }
     fresh.push({ ...t, coolKey: key });
   }

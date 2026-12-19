@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
 const SITE = process.env.ACTNOW_SITE || "https://actnow-cwi.pages.dev";
 const QUEUE_URL = SITE + "/#automation";
-const COOLDOWN_MS = 2 * 3600e3; // 同币种同类型 2 小时冷却，与页面规则一致
+const COOLDOWN_MS = 2 * 3600e3; // 非新闻触发同币种同类型 2 小时冷却；新闻按事件指纹 72 小时去重（见下）
 const STATE_FILE = process.env.PUSH_STATE_FILE || ".push-state.json";
 
 const channels = {
@@ -209,6 +209,106 @@ async function sendAll(title, body, qqMinimal, card) {
   return results;
 }
 
+// === 新闻去重（2026-12-20 用户反馈重复后加强）===
+// 病根：同事件多源（金十中文/Cointelegraph/Decrypt 英文/X 名人转述）各成一条触发，
+// 旧逻辑只按精确标题冷却，换个标题/换个源就绕过去，每轮推一篇、轮轮推同事件。
+// 三层去重：①扫描端同轮跨源合并同事件（本文件 dedupeNewsTriggers）；
+// ②每条新闻产出指纹+特征词（dedup 字段），推送端记 72 小时已推历史做相似度比对；
+// ③标题归一化：英文词干化+停用词、中文二元组、中英概念词映射（制裁=sanction 等），
+// 跨语言同事件也能对上。判定宁可漏合并不可误杀：实体+动作双命中或高相似才算重复。
+const DEDUP_ENTITIES = [ // [概念名, 匹配, 是否具体实体（公司/人/国家，区别于 SEC/美联储这类机构）]
+  ["binance", /binance|币安/i, 1], ["kucoin", /kucoin/i, 1], ["coinbase", /coinbase/i, 1],
+  ["blackrock", /blackrock|贝莱德/i, 1], ["microstrategy", /microstrategy/i, 1],
+  ["trump", /trump|特朗普/i, 1], ["musk", /musk|马斯克/i, 1],
+  ["cz", /changpeng|赵长鹏|\bcz\b/i, 1], ["saylor", /saylor|塞勒/i, 1],
+  ["vitalik", /vitalik|布特林/i, 1], ["justinsun", /justin sun|孙宇晨/i, 1],
+  ["powell", /powell|鲍威尔/i, 1], ["japan", /japan|日本|日元|\bboj\b/i, 1],
+  ["north_korea", /north korea|朝鲜/i, 1], ["eu", /\beu\b|european union|欧盟/i, 1],
+  ["fed", /federal reserve|\bfed\b|美联储/i, 0], ["sec", /\bsec\b|证券交易委员会/i, 0],
+  ["bitcoin", /bitcoin|比特币|\bbtc\b/i, 0], ["ethereum", /ethereum|以太坊|\beth\b/i, 0],
+  ["solana", /solana|\bsol\b/i, 0],
+];
+const DEDUP_ACTIONS = [
+  ["sanction", /sanction|制裁/i], ["hack", /hack|exploit|breach|stolen|theft|被盗|黑客|盗窃/i],
+  ["rate_hike", /rate hike|hikes? (interest )?rates?|raises? (interest )?rates?|加息/i],
+  ["rate_cut", /rate cut|cuts? (interest )?rates?|lowers? (interest )?rates?|降息/i],
+  ["cpi", /\bcpi\b|inflation|通胀/i], ["jobs", /nonfarm|payroll|非农/i],
+  ["liquidation", /liquidat|爆仓|清算/i], ["unlock", /unlock|解锁/i],
+  ["listing", /\blist(s|ing|ed)?\b|上所|上线/i], ["delist", /delist|下架/i],
+  ["ban", /\bban(s|ned)?\b|禁止|禁令/i], ["lawsuit", /lawsuit|\bsues?\b|诉讼|起诉/i],
+  ["approval", /approv|获批|批准/i], ["whale", /whale|巨鲸/i],
+  ["inflow", /inflow|净流入|流入/i], ["outflow", /outflow|净流出|流出/i],
+  ["etf", /\betf\b/i], ["stablecoin", /stablecoin|稳定币/i],
+  ["tokenization", /tokeniz|代币化/i], ["license", /license|licence|牌照/i],
+  ["tariff", /tariff|关税/i], ["arrest", /arrest|逮捕|被捕/i],
+  ["resign", /resign|辞职/i], ["treasury", /treasury|美债|国债/i],
+  ["dollar", /dollar index|美元指数/i],
+];
+const DEDUP_MACRO = new Set(["rate_hike", "rate_cut", "cpi", "jobs"]);
+const DEDUP_CONFLICTS = [["inflow", "outflow"], ["rate_hike", "rate_cut"], ["listing", "delist"]];
+const DEDUP_STOP = new Set(("the a an and or of to in on for with over after following as at by from into that this will says said say amid despite per via its it is are was were be has have had new more than then now just about").split(" "));
+function dedupStem(w) {
+  if (w.length > 5 && w.endsWith("ies")) return w.slice(0, -3) + "y";
+  if (w.length > 6 && w.endsWith("ing")) return w.slice(0, -3);
+  if (w.length > 5 && w.endsWith("ed")) return w.slice(0, -2);
+  if (w.length > 4 && w.endsWith("es")) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+  return w;
+}
+function dedupFeatures(title) {
+  const raw = String(title || "").replace(/^(新闻触发|金十快讯|[^：:]{1,20}发声)[：:]\s*/, "");
+  const tokens = new Set(), entities = [], specific = [], actions = [];
+  for (const [name, re, isSpecific] of DEDUP_ENTITIES)
+    if (re.test(raw)) { entities.push(name); if (isSpecific) specific.push(name); tokens.add("c:" + name); }
+  for (const [name, re] of DEDUP_ACTIONS)
+    if (re.test(raw)) { actions.push(name); tokens.add("c:" + name); }
+  for (const m of raw.toLowerCase().matchAll(/[a-z][a-z0-9]{2,}/g)) {
+    const w = dedupStem(m[0]);
+    if (!DEDUP_STOP.has(w)) tokens.add(w);
+  }
+  for (const m of raw.matchAll(/\d+(?:\.\d+)?/g)) tokens.add("n:" + m[0]);
+  const zh = raw.replace(/报道|消息|显示|指出|表示|认为|市场|投资者|分析师/g, "")
+    .replace(/[的了和与在为将已对从到被把让向于之其这那有无不也都就还又再]/g, "");
+  for (const seq of zh.matchAll(/[一-鿿]{2,}/g))
+    for (let i = 0; i + 2 <= seq[0].length; i++) tokens.add(seq[0].slice(i, i + 2));
+  const sorted = [...tokens].sort();
+  let h = 0x811c9dc5;
+  for (const ch of sorted.join("|")) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return { fp: h.toString(16), tokens: sorted.slice(0, 48), entities, specific, actions };
+}
+// 同事件判定：指纹相同 / 高相似 / 具体实体+动作双命中 / 宏观事件（美联储·日本加息降息CPI非农）
+// ageMs 为与已推历史比对时的时间差：实体+动作规则只在 24 小时内生效（防误杀后续进展），
+// 高相似与指纹 72 小时内生效；同轮合并 ageMs 传 0。
+function isDupNews(a, b, ageMs) {
+  if (!a || !b) return false;
+  if (a.fp && a.fp === b.fp) return true;
+  const setA = new Set(a.tokens || []), setB = new Set(b.tokens || []);
+  if (!setA.size || !setB.size) return false;
+  const actsA = a.actions || [], actsB = b.actions || [];
+  // 方向冲突（流入vs流出/加息vs降息）先于相似度：标题再像也是两件事
+  for (const [x, y] of DEDUP_CONFLICTS)
+    if ((actsA.includes(x) && !actsA.includes(y) && actsB.includes(y) && !actsB.includes(x)) ||
+        (actsA.includes(y) && !actsA.includes(x) && actsB.includes(x) && !actsB.includes(y))) return false;
+  let inter = 0;
+  for (const t of setA) if (setB.has(t)) inter++;
+  const containment = inter / Math.min(setA.size, setB.size);
+  if (containment >= 0.6 && inter >= 4) return true;
+  const shared = (x, y) => (x || []).filter((v) => (y || []).includes(v));
+  const sharedActions = shared(actsA, actsB);
+  if (!sharedActions.length) return false;
+  const sharedSpecific = shared(a.specific, b.specific);
+  const sharedNumbers = [...setA].filter((t) => t.startsWith("n:") && setB.has(t)).length;
+  const STRONG = ["sanction","hack","rate_hike","rate_cut","cpi","jobs","liquidation","unlock","ban","lawsuit","tariff","arrest","resign","inflow","outflow","delist"];
+  if ((ageMs == null || ageMs <= 24 * 3600e3) && sharedSpecific.length &&
+      (sharedSpecific.length >= 2 || containment >= 0.28 || sharedNumbers >= 1 ||
+       sharedActions.some((x) => STRONG.includes(x)))) return true;
+  const sharedEntities = shared(a.entities, b.entities);
+  if (sharedEntities.some((e) => e === "fed" || e === "japan") &&
+      sharedActions.some((x) => DEDUP_MACRO.has(x))) return true;
+  return false;
+}
+// === 新闻去重结束 ===
+
 const state = loadState();
 state.cooldown = state.cooldown || {};
 const now = Date.now();
@@ -239,15 +339,30 @@ const bjDate0 = bjNow.toISOString().slice(0, 10);
 if (state.pushDate !== bjDate0) { state.pushDate = bjDate0; state.todayPushed = 0; }
 let pushed = 0;
 triggers.sort((a,b)=>(a.priority??2)-(b.priority??2)||(b.score||0)-(a.score||0));
+state.newsHistory = (state.newsHistory || []).filter((x) => x && now - x.ts < 72 * 3600e3 && x.dedup);
 for (const t of triggers) {
-  const key = t.coin + ":" + t.type + ((t.type === "news" || t.type === "celeb") ? ":" + (t.title || "").slice(0, 60) : "");
-  if (state.cooldown[key] && now - state.cooldown[key] < COOLDOWN_MS) continue;
-  state.cooldown[key] = now;
+  const isNews = t.type === "news" || t.type === "celeb";
+  const dedup = isNews ? (t.dedup || dedupFeatures(t.title)) : null;
+  if (isNews) {
+    const hit = state.newsHistory.find((x) => isDupNews(x.dedup, dedup, now - x.ts));
+    if (hit) { console.log("重复跳过（72h内已推同事件）：", t.title, "← 已推《" + hit.title + "》"); continue; }
+  } else {
+    const key = t.coin + ":" + t.type;
+    if (state.cooldown[key] && now - state.cooldown[key] < COOLDOWN_MS) continue;
+    state.cooldown[key] = now;
+  }
   const title = "ActNow 触发：" + t.title;
   const draft = (t.draft || "").trim();
   // WxPusher/ntfy 推完整帖子（分隔提示行方便选复制范围）；QQ 只推极简提醒
   const body = draft ? "复制下面发布\n" + draft : (t.why || "").slice(0, 300);
-  if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL, cardFor(t,data.metrics))); pushed++; state.todayPushed = (state.todayPushed || 0) + 1; }
+  if (hasChannel) {
+    const results = await sendAll(title, body, QQ_MINIMAL, cardFor(t,data.metrics));
+    console.log(title, results);
+    // 真推成功才记已推历史，失败下一轮重试
+    if (isNews && results.some((r) => r.includes("code=1000") || r.startsWith("ntfy:200") || r.startsWith("telegram:200") || r.startsWith("bark:200")))
+      state.newsHistory.push({ dedup, title: t.title, ts: now });
+    pushed++; state.todayPushed = (state.todayPushed || 0) + 1;
+  }
   else console.log("[未配置通道，仅记录]", title);
   if (pushed >= 1) break; // 每轮只推优先级最高一篇
   if (qqPushEnabled && channels.qmsgKey) await new Promise((r) => setTimeout(r, 3200)); // Qmsg 限流错开
