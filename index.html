@@ -258,7 +258,7 @@
         <summary>最后一步：把 Key 填进 GitHub 让云端定时推送（点开看）</summary>
         <div class="fold-body">
           <p class="source-line">上面的保存只是让本页能发测试推送；云端每 15 分钟自动扫描推送，需要把同一个 Key 填进你的 GitHub 仓库密钥（只有你能看，不进代码）：</p>
-          <p class="source-line">① 打开 github.com/linlinjiushilinlin666666-debug/actnow → Settings → Secrets and variables → Actions；② New repository secret，Name 填 QMSG_KEY，Secret 粘贴你的 Qmsg Key，保存；③ 再建一个 QMSG_QQ，填你的 QQ 号；④ 到仓库 Actions 页选「ActNow 触发推送扫描」→ Run workflow，勾选测试推送跑一次，QQ 收到就通了。之后每 15 分钟自动扫描，有触发自动推。</p>
+          <p class="source-line">① 先建定时任务文件（Muse 的 GitHub 权限建不了 workflow 文件，只能你手动建一次）：打开仓库 → Add file → Create new file，文件名填 .github/workflows/push-scan.yml，内容复制仓库里 scripts/push-scan-workflow.yml.txt 的全部内容，Commit；② Settings → Secrets and variables → Actions → New repository secret，Name 填 QMSG_KEY，Secret 粘贴你的 Qmsg Key，保存；③ 再建一个 QMSG_QQ，填你的 QQ 号；④ 到仓库 Actions 页选「ActNow 触发推送扫描」→ Run workflow，勾选测试推送跑一次，QQ 收到就通了。之后每 15 分钟自动扫描，有触发自动推。</p>
           <p class="source-line">备选通道（可选，填了会同时推）：ntfy（安卓装 ntfy app 订阅 topic，GitHub secret 名 NTFY_TOPIC）、Telegram（TG_BOT_TOKEN+TG_CHAT_ID）、Bark（iOS，BARK_KEY）。QQ 优先，备选不用全开。</p>
           <p class="source-line">说明：浏览器 Web Push 需要后端存订阅和私钥，当前 Cloudflare 连接权限建不了 KV/Worker，所以先用 QQ+GitHub 定时扫描这条最可靠的路；Qmsg 对链接和敏感词有拦截，收不到先查机器人好友和 Qmsg 控制台投递状态。</p>
         </div>
