@@ -837,10 +837,10 @@ async function sqScan(auto) {
             why: chg > 0 ? "持仓大增说明新资金进场押方向，配合价格方向看是哪边在加仓；仓位越挤，反向清算越猛。"
                          : "持仓大减说明资金在撤退/被清算，趋势动能减弱，防急跌急涨后的反抽。",
             draft: "$" + coin + " 未平仓量" + (chg > 0 ? "大增 " : "大减 ") + Math.abs(chg).toFixed(1) +
-              "%，现价 $" + fmtUSD(j.metrics[coin].px) + "，资金费率年化 " + j.metrics[coin].fundingApr.toFixed(0) + "%。\n" +
-              (chg > 0 ? "新钱在进场押方向，持仓越挤，反向一动清算越猛。配合价格方向看是哪边在加仓，别只看持仓就下单。"
+              "%，现价 $" + fmtUSD(j.metrics[coin].px) + "，资金费率年化 " + j.metrics[coin].fundingApr.toFixed(0) + "%。" +
+              "\n\n" + (chg > 0 ? "新钱在进场押方向，持仓越挤，反向一动清算越猛。配合价格方向看是哪边在加仓，别只看持仓就下单。"
                        : "资金在撤退或被清算，趋势动能减弱。这种时候最容易出反抽，追单先想好失效位。") +
-              "\n观察点：持仓继续堆还是开始回落，费率有没有过热。个人盯盘记录，非投资建议。 $" + coin + " #加密货币 #合约",
+              "\n\n观察点：持仓继续堆还是开始回落，费率有没有过热。\n\n个人盯盘记录，非投资建议。 $" + coin + " #加密货币 #合约",
           });
         }
       }
@@ -925,12 +925,12 @@ function sqMarketPost(coin, m, idx) {
     "你怎么看这个位置？个人盯盘，非投资建议，DYOR。 $" + coin + " #加密货币",
     "做好止损，仓位自己管。非投资建议。 $" + coin + " #合约 #加密货币",
   ];
-  return heads[idx % heads.length] + "\n" + mids[idx % mids.length] + "\n" + tails[idx % tails.length];
+  return heads[idx % heads.length] + "\n\n" + mids[idx % mids.length] + "\n\n" + tails[idx % tails.length];
 }
 function sqDealPost(d, coins) {
   const tag = coins.length ? " $" + coins[0] : "";
-  return "今日情报精选：" + d.title + (d.platform ? "（" + d.platform + "）" : "") + "。\n" +
-    "撸毛拼的就是信息差和手速，但先核对活动页规则和截止时间，别过期、别被假链接骗。门槛和奖励以平台页面为准。\n" +
+  return "今日情报精选：" + d.title + (d.platform ? "（" + d.platform + "）" : "") + "。\n\n" +
+    "撸毛拼的就是信息差和手速，但先核对活动页规则和截止时间，别过期、别被假链接骗。门槛和奖励以平台页面为准。\n\n" +
     "看到有用的先收藏再动手。非投资建议。" + tag + " #撸毛 #空投情报";
 }
 $("sqGenerate").addEventListener("click", async () => {

@@ -417,7 +417,7 @@ export async function onRequestGet({ request }) {
   for (const t of triggers) if (t.priority == null) t.priority = t.type === "news" ? 1 : 2;
   triggers.sort((a, b) => a.priority - b.priority || b.score - a.score);
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-20", sources });
+    dailyTarget: 5, rulesVersion: "2026-12-20-layout", sources });
 }
 
 function priceTrigger(coin, m, window, chg, th) {
@@ -460,9 +460,27 @@ function pick(arr, seed) {
   for (const ch of String(seed)) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
   return arr[x % arr.length];
 }
+// 排版规则（2026-12-20 核实）：币安官方只公布短讯上限 2100 字符、每帖最多 3 个币对标签；
+// 信息流折叠阈值与每行字数无官方口径。按主流手机约 390dp 宽、正文字号约 15sp 估算，
+// 每行约 22-24 个汉字。故：首段钩子控制在 2 行内（约 46 字，事件+时间先行），
+// 前 3 行内给出后果/悬念；正文每段 1-2 句、不超过约 3 行（72 字），段间空一行；
+// 合规尾巴与标签单独成段放文末。深度新闻帖总长目标 280-420 字，数据帖 150-260 字。
+function layoutParas(paras) {
+  const chunks = [];
+  for (const para of paras) {
+    const sentences = String(para).match(/[^。！？；]+[。！？；]?/g) || [String(para)];
+    let cur = "";
+    for (const sent of sentences) {
+      if (cur && (cur + sent).length > 72) { chunks.push(cur); cur = sent; }
+      else cur += sent;
+    }
+    if (cur) chunks.push(cur);
+  }
+  return chunks;
+}
 function makeDraft(coin, seed, paras) {
   const tags = "$" + coin + (coin !== "BTC" ? " $BTC" : "") + " #加密货币 #合约";
-  return paras.join("\n") + "\n" + pick(RISK_TAILS, seed + "risk") + " " + tags;
+  return layoutParas(paras).join("\n\n") + "\n\n" + pick(RISK_TAILS, seed + "risk") + " " + tags;
 }
 function tag(block, name) {
   const m = block.match(new RegExp("<" + name + ">([\\s\\S]*?)</" + name + ">"));
