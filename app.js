@@ -776,6 +776,26 @@ function sqQueueAlert(msg) {
   const el = $("sqQueueAlert");
   el.textContent = msg; el.hidden = !msg;
 }
+function sqCardUrl(d) {
+  if (!d || !d.card || !d.card.headline) return "";
+  const q = new URLSearchParams();
+  for (const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias"])
+    if (d.card[k] !== "" && d.card[k] != null) q.set(k, String(d.card[k]));
+  return "/api/post-card?" + q.toString();
+}
+async function sqDownloadCard(i) {
+  const d = sqDraftList[i]; const url = sqCardUrl(d); if (!url) return;
+  const st = $("sqDraftStatus" + i);
+  try {
+    const r = await fetch(url); if (!r.ok) throw new Error("HTTP " + r.status);
+    const blob = await r.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = "actnow-观点卡.png";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    if (st) st.textContent = "配图已下载（手机上若没反应，长按上方预览图保存）。";
+  } catch (e) { window.open(url, "_blank"); if (st) st.textContent = "已打开配图，长按保存。"; }
+}
 function sqRenderDrafts() {
   sqSaveQueue();
   $("sqDraftsWrap").hidden = !sqDraftList.length;
@@ -784,10 +804,12 @@ function sqRenderDrafts() {
     (d.kind === "trigger" ? "⚡ P" + (d.priority || 2) + " 触发帖" + (d.score ? " · 强度 " + Math.round(d.score) : "") : "数据补足帖") +
     (d.title ? " · " + esc(d.title) : "") + "</label>" +
     (d.why ? '<p class="source-line">为什么影响行情：' + esc(d.why) + "</p>" : "") +
+    (sqCardUrl(d) ? '<img src="' + esc(sqCardUrl(d)) + '" alt="观点卡配图预览" style="width:100%;border-radius:12px;margin:6px 0" loading="lazy" />' : "") +
     '<textarea class="auto-textarea" id="sqDraft' + i + '" rows="4">' + esc(d.text) + "</textarea>" +
     '<div class="auto-draft-btns">' +
     '<button class="btn btn-primary auto-btn" type="button" data-sq-copy="' + i + '">复制帖子</button>' +
     '<button class="btn btn-ghost auto-btn" type="button" data-sq-mark="' + i + '">标记已手动发布</button>' +
+    (sqCardUrl(d) ? '<button class="btn btn-ghost auto-btn" type="button" data-sq-card="' + i + '">下载配图</button>' : "") +
     '</div>' +
     '<details class="sq-api-fold"><summary>API 发布（不计佣金，客服确认）</summary>' +
     '<button class="btn btn-ghost auto-btn sq-api-btn" type="button" data-sq-publish="' + i + '">仍用 API 发布（不计佣金）</button></details>' +
@@ -797,6 +819,8 @@ function sqRenderDrafts() {
     b.addEventListener("click", () => sqPublish(parseInt(b.dataset.sqPublish, 10))));
   document.querySelectorAll("[data-sq-copy]").forEach((b) =>
     b.addEventListener("click", () => sqCopy(parseInt(b.dataset.sqCopy, 10))));
+  document.querySelectorAll("[data-sq-card]").forEach((b) =>
+    b.addEventListener("click", () => sqDownloadCard(parseInt(b.dataset.sqCard, 10))));
   document.querySelectorAll("[data-sq-mark]").forEach((b) =>
     b.addEventListener("click", () => sqMarkManual(parseInt(b.dataset.sqMark, 10))));
   document.querySelectorAll(".auto-textarea").forEach((ta, i) =>
@@ -859,9 +883,11 @@ async function sqScan(auto) {
     if (sqInCooldown(key)) { cooled.push(t); continue; }
     fresh.push({ ...t, coolKey: key });
   }
-  const newDrafts = fresh.map((t) => ({
-    kind: "trigger", title: t.title, why: t.why, score: t.score, priority: t.priority || 2, text: t.draft, coolKey: t.coolKey,
-  }));
+  const newDrafts = fresh.map((t) => {
+    const m = (j.metrics && j.metrics[t.coin]) || {};
+    return { kind: "trigger", title: t.title, why: t.why, score: t.score, priority: t.priority || 2, text: t.draft, coolKey: t.coolKey,
+      card: t.card ? { coin: t.coin, ...t.card, px: m.px ?? "", chg24: m.chg24 ?? "", funding: m.fundingApr ?? "", bias: m.bias72 ?? "" } : null };
+  });
   // 新触发进入待发布队列置顶，已有队列保留；同 coolKey/同文案不重复入队
   const seen = new Set(sqDraftList.map((d) => d.coolKey || d.text));
   const added = newDrafts.filter((d) => !seen.has(d.coolKey || d.text));
@@ -946,7 +972,8 @@ $("sqGenerate").addEventListener("click", async () => {
   try {
     const sr = await fetch("/api/market-scan?coins=" + coins.join(","));
     const sj = await sr.json();
-    (sj.dataPosts || []).forEach((t) => drafts.push(t.draft));
+    (sj.dataPosts || []).forEach((t) => { const m = (sj.metrics && sj.metrics[t.coin]) || {};
+      drafts.push({ text: t.draft, card: t.card ? { coin: t.coin, ...t.card, px: m.px ?? "", chg24: m.chg24 ?? "", funding: m.fundingApr ?? "", bias: m.bias72 ?? "" } : null }); });
   } catch (e) { errs.push("数据帖抓取失败：" + e.message); }
   if (style !== "deals") {
     try { market = await sqFetchMarket(coins); }
@@ -976,7 +1003,9 @@ $("sqGenerate").addEventListener("click", async () => {
       if (dealPosts[i]) drafts.push(dealPosts[i]);
     }
   }
-  const floorDrafts = drafts.slice(0, need).map((t) => ({ kind: "floor", title: "保底补帖", text: t }));
+  const floorDrafts = drafts.slice(0, need).map((t) => typeof t === "string"
+    ? { kind: "floor", title: "保底补帖", text: t }
+    : { kind: "floor", title: "保底补帖", text: t.text, card: t.card || null });
   if (!floorDrafts.length) {
     status.textContent = "没生成出保底草稿。" + (errs.join("；") || "检查关注币种是否正确。");
     return;

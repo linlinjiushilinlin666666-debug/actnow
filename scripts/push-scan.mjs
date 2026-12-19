@@ -97,10 +97,19 @@ function wxCard(c){
     +(sub?`<div style="color:#aaaaaa;font-size:13px;margin:4px 0 10px">${escHtml(sub)}</div>`:"")
     +`<table style="width:100%;border-collapse:separate;border-spacing:6px 0"><tr>${cell("事件",c.event)}${cell("影响",c.impact)}${cell("应对",c.action)}</tr></table></div>`;
 }
+function cardPngUrl(c){
+  if(!c||!c.headline) return "";
+  const q=new URLSearchParams();
+  for(const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias"])
+    if(c[k]!==""&&c[k]!=null) q.set(k,String(c[k]));
+  return SITE+"/api/post-card?"+q.toString();
+}
 function wxHtml(message, card){
   const body=escHtml(message).replace(/\n/g,"<br/>");
   const draft=String(message).replace(/^复制下面发布\n|^数据补足帖，复制下面发布\n/,"");
-  return wxCard(card)+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`;
+  const png=cardPngUrl(card);
+  const save=png?`<p><a href="${escHtml(png)}">保存配图（点开长按保存）</a></p><p style="color:#888;font-size:13px">配图链接国内可能打不开，打不开就去网站待发布队列里点「下载配图」。</p>`:"";
+  return wxCard(card)+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`+save;
 }
 function cardFor(t,metrics){
   const m=(metrics&&metrics[t.coin])||{};

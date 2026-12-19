@@ -128,10 +128,19 @@ function wxCard(c){
     +(sub?`<div style="color:#aaaaaa;font-size:13px;margin:4px 0 10px">${escHtml(sub)}</div>`:"")
     +`<table style="width:100%;border-collapse:separate;border-spacing:6px 0"><tr>${cell("事件",c.event)}${cell("影响",c.impact)}${cell("应对",c.action)}</tr></table></div>`;
 }
+function cardPngUrl(c){
+  if(!c||!c.headline) return "";
+  const q=new URLSearchParams();
+  for(const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias"])
+    if(c[k]!==""&&c[k]!=null) q.set(k,String(c[k]));
+  return SITE+"/api/post-card?"+q.toString();
+}
 function wxHtml(message, card){
   const body=escHtml(message).replace(/\n/g,"<br/>");
   const draft=String(message).replace(/^复制下面发布\n|^数据补足帖，复制下面发布\n/,"");
-  return wxCard(card)+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`;
+  const png=cardPngUrl(card);
+  const save=png?`<p><a href="${escHtml(png)}">保存配图（点开长按保存）</a></p><p style="color:#888;font-size:13px">配图链接国内可能打不开，打不开就去网站待发布队列里点「下载配图」。</p>`:"";
+  return wxCard(card)+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`+save;
 }
 function cardFor(t,metrics){
   const m=(metrics&&metrics[t.coin])||{};
@@ -242,7 +251,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.searchParams.get("test") === "1") {
-      const sample = "复制下面发布\n$BTC 盯盘记录：自动推送已切换到 WxPusher 国内直达全文推送，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
+      const sample = "【测试版文案，不是正式帖】\n复制下面发布\n$BTC 盯盘记录：自动推送已切换到 WxPusher 国内直达全文推送，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
       const testCard = {coin:"BTC",headline:"日本加息，套息资金要撤",event:"日本利率上行",impact:"便宜钱变贵",action:"等回踩，不追",stance:"down",px:47174,chg24:3.34,funding:11.0,bias:3.66};
       const wxResult = await sendWxPusher(env, "ActNow 推送测试（WxPusher 全文）", sample, testCard);
       const ntfyResult = await sendNtfy(env, "ActNow 推送测试（ntfy 全文）", sample);
