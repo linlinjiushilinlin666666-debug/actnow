@@ -223,7 +223,7 @@
   <section class="page" id="page-automation" hidden>
     <div class="section-head">
       <h1>内容激励 UGC</h1>
-      <p>没有固定发帖时间：市场动向触发发帖，每日只设保底下限</p>
+      <p>没有固定发帖时间：新闻优先触发，每日目标 5 篇，新闻不够用数据分析补足</p>
     </div>
 
     <div class="auto-tabs" role="tablist">
@@ -250,7 +250,7 @@
 
     <div class="panel" id="pushPanel">
       <h2 class="panel-title">推送通知（WxPusher 国内直达全文，ntfy 保留，QQ 已暂停）</h2>
-      <p class="source-line">云端每 15 分钟扫描市场触发，有新触发就把<strong>完整帖子</strong>经 WxPusher 推到你手机（国内厂商系统推送，关 VPN 也能到；ntfy 同时保留），长按复制去币安广场手动发。同币种同类型 2 小时冷却防轰炸；晚上 22 点后推保底帖。</p>
+      <p class="source-line">云端每 15 分钟扫描市场触发，有新触发就把<strong>完整帖子</strong>经 WxPusher 推到你手机（国内厂商系统推送，关 VPN 也能到；ntfy 同时保留），长按复制去币安广场手动发。按优先级推送：新闻（金十/名人）最高，其次链上与价格异动；同币种同类型 2 小时冷却防轰炸；晚上 22 点后若当日推送不足 5 篇，用数据分析帖补足到 5 篇。</p>
       <p class="source-line"><strong>QQ 已暂停保留：</strong>QQ 通道保留但不推金融信息，留待日后做其它自媒体运营时再启用（Worker 加变量 QQ_PUSH_ENABLED=1 即启用）。</p>
       <p class="source-line"><strong>开通 WxPusher（一次性，约 3 分钟，国内直达不用 VPN）：</strong></p>
       <p class="source-line">① 手机应用市场搜「WxPusher」或「WxPusher消息推送平台」安装（官网 wxpusher.zjiecode.com 也能下载），打开登录，允许通知权限。</p>
@@ -301,8 +301,8 @@
       <input type="text" id="sqCoins" class="auto-input" value="BTC,ETH,SOL">
       <div class="auto-config-row">
         <div>
-          <label class="label" for="sqCount">每日保底帖数（下限）</label>
-          <input type="number" id="sqCount" class="auto-input" value="3" min="0" max="100">
+          <label class="label" for="sqCount">每日目标帖数（保底下限）</label>
+          <input type="number" id="sqCount" class="auto-input" value="5" min="0" max="100">
         </div>
         <div>
           <label class="label" for="sqStyle">保底帖风格</label>
@@ -321,10 +321,10 @@
         <div><label class="label" for="sqThFunding">资金费率年化阈值 %</label><input type="number" id="sqThFunding" class="auto-input" value="50" step="5" min="5"></div>
         <div><label class="label" for="sqScanMin">自动扫描间隔（分钟）</label><input type="number" id="sqScanMin" class="auto-input" value="5" step="1" min="1" max="60"></div>
       </div>
-      <p class="source-line">保底是下限不是目标：触发帖不限量（受币安官方 100 帖/天上限约束）。没触发又没到保底时，用行情综述/情报精选补保底帖；触发帖发布后计入保底。页面打开时按间隔自动扫描，新触发草稿进入待发布队列并在页面顶部醒目提示；不会自动发布，需你复制后去币安广场手动发布。</p>
+      <p class="source-line">每日目标 5 篇是下限：新闻触发优先，新闻不够 5 篇时用数据分析帖补足（多空比/乖离率/拥挤度）；触发帖不限量（受币安官方 100 帖/天上限约束），发布后计入目标。页面打开时按间隔自动扫描，新触发草稿进入待发布队列并在页面顶部醒目提示；不会自动发布，需你复制后去币安广场手动发布。</p>
       <button class="btn btn-primary auto-gen" id="sqScan" type="button">立即扫描市场动向</button>
       <button class="btn btn-ghost auto-gen" id="sqGenerate" type="button">生成保底帖</button>
-      <p class="source-line" id="sqGenStatus">扫描源：Hyperliquid 价格/费率/持仓、Cointelegraph+Decrypt 新闻、mempool.space 链上。抓不到的源会如实标注，不编造。</p>
+      <p class="source-line" id="sqGenStatus">扫描源：金十快讯、X 名人消息、Cointelegraph+Decrypt 新闻、mempool.space 链上、Hyperliquid 行情、OKX 多空比。抓不到的源会如实标注，不编造。</p>
       <div id="sqSources"></div>
     </div>
 
@@ -339,22 +339,50 @@
       <p class="source-line">记录只存本机浏览器。手动发布计入保底进度；API 发布单独标注、不计佣金。</p>
     </div>
 
-    <details class="panel fold">
-      <summary>触发规则与内容红线（点开看）</summary>
+    <details class="panel fold" open>
+      <summary>发文规则（v2026-12-20，点开/收起）— 平台规则 / 消息获取 / IP 风格 / 优先级 / 补足</summary>
       <div class="fold-body">
-        <p><strong>触发源（直接影响行情的根本原因）：</strong></p>
+        <p><strong>一、平台规则（币安官方核实，2026-12-20 查官方公告与社区准则）</strong></p>
         <ul class="plain-list">
-          <li>价格异动：关注币种 15 分钟涨跌 ≥ 阈值（默认 0.8%）或 1 小时 ≥ 阈值（默认 1.5%）；逼近/刷新 24h 新高新低。</li>
-          <li>合约拥挤度：资金费率年化绝对值 ≥ 阈值（默认 50%）；合约溢价 ≥0.3%；未平仓量较上次扫描快照变化 ≥5%（需两次扫描间隔 30 分钟以上）。</li>
-          <li>加密新闻：Cointelegraph、Decrypt 公开 RSS 近 24 小时标题命中 ETF/SEC/降息/加息/黑客/被盗/清算/解锁/上线/监管等关键词。</li>
-          <li>链上异动：mempool.space 扫描 BTC 大额转账（默认 ≥50 BTC）与手续费拥堵（≥50 sat/vB）。Whale Alert/Etherscan 无免费无 key 接口，待接入。</li>
-          <li>宏观日历 CPI/FOMC：待接入日历数据源，接入前不假装有。</li>
+          <li>内容挖矿：KYC 用户手动发布合格内容，读者点击帖中代币标签（如 $BTC）或交易小组件后立即完成合格交易，创作者得最高 50% 手续费返佣（基础 20%，周排名前 31–100 总 30%，前 1–30 总 50%）；周一 08:00 至次周一 07:59（东八区）为一周，次周五 07:59 前以 USDC 发放，周累计低于 0.1 USDC 不发且清零；内容发布 7 天后不再产生返佣。</li>
+          <li>只有在币安广场<strong>手动发布</strong>的内容才算合格内容；API 自动发帖产生的交易不计佣金（客服确认），所以本流程只生成草稿+推送，发布必须手动。</li>
+          <li>无资格内容：问答红包、低质内容、结算周期内删帖；相似或重复内容只计一篇。自己交易不赚佣金；邀请码注册用户、0 手续费交易对、做市商、API 发起的交易不计返佣。</li>
+          <li>社区准则红线：禁止未证实虚假消息/谣言、操纵市场信息、虚假价格图表、抄袭转载他人内容、大量高度相似或结构雷同内容、机器人批量发帖与虚假互动、营销未披露、与加密无关的无价值内容。违规从警告限流到禁言直至永久冻结。</li>
+          <li>落到本流程：消息先核实溯源再写；每篇观点和句式必须不同（防雷同只计一篇/低质）；不喊单、不承诺收益、不写必涨必跌；不带问答红包；发布后结算周期内不删帖；不自己点标签刷交易。</li>
         </ul>
-        <p><strong>去重冷却：</strong>同币种同类型触发 2 小时内不重复生成。相似或重复内容在币安只计一篇，低质内容无佣金资格。</p>
-        <p><strong>保底与上限：</strong>每日保底是下限，触发帖不限量，官方上限 100 帖/天。没有固定发帖时间，市场动了才发。</p>
-        <p><strong>帖子风格规则：</strong>合约高手口吻，三段式——第一段点明异动和关键数字，第二段讲为什么重要（拥挤度/清算/关键位/费率含义），第三段给观察位和失效条件，结尾带代币标签和风险提示。约150-300字，口语化；每类触发有专属模板，多套开头结尾轮换，避免相似重复只计一篇。新闻帖标注来源名。WxPusher/ntfy 推送与本页待发布队列是同一份草稿原文；QQ 已暂停保留，留待自媒体运营启用。</p>
-        <p><strong>内容红线：</strong>不喊单、不承诺收益、不写必涨必跌、带具体数字和失效条件、带风险提示；草稿必须人工过目改出自己的观点，不要原样批量发雷同内容。</p>
-        <p><strong>佣金口径（币安客服确认）：</strong>通过 API 自动发帖产生的交易不计入内容挖矿佣金，手动发布才计。此前 API 帖曾结算到佣金，规则已更新，以客服口径为准。</p>
+        <p><strong>二、消息获取（细则）</strong></p>
+        <ul class="plain-list">
+          <li>第一优先·金十数据：公开快讯每 15 分钟扫描最新 50 条，只取高度与加密市场相关的——比特币/BTC/以太坊/加密/稳定币/爆仓/清算，以及高度影响 BTC 的宏观（美联储/鲍威尔/降息加息/利率决议/CPI/非农/通胀/ETF/美元指数/美债收益率）；近 12 小时内、每轮最多 3 条，金十标 important 的优先。只取标题摘要作信号，不全文转载。</li>
+          <li>第二·BTC 链上异动：mempool.space 监控大额转账（默认 ≥50 BTC）与手续费拥堵（≥50 sat/vB）；大额转账先看去向（进交易所偏抛压、出交易所偏囤币），方向未确认只作预警。Whale Alert/Etherscan 无免费无 key 接口，待接入，如实标注。</li>
+          <li>第二·X 名人消息：监控赵长鹏 CZ、马斯克、特朗普、Vitalik、孙宇晨、Saylor 六个能左右市场的人，经公开 RSS 镜像抓取（镜像不稳定，抓不到在扫描源里如实标注待接入，替代信号是新闻源转述名人言论）；只抓加密/市场关键词命中的发言，闲聊不触发，每人每轮最多一条。鲍威尔无个人 X 账号，其表态走金十快讯覆盖。</li>
+          <li>补充·英文加密新闻：Cointelegraph、Decrypt RSS 近 24 小时关键词命中（ETF/SEC/利率/黑客/清算/解锁/监管等）。</li>
+          <li>所有消息：先核实溯源（来源可靠、时间新鲜、多源可交叉）再生成草稿；未证实消息不写成事实。</li>
+        </ul>
+        <p><strong>三、发文风格（IP 化）</strong></p>
+        <ul class="plain-list">
+          <li>个人 IP 话术：第一人称交易员口吻，观点先行——先说我的判断，再给依据，最后给观察位和失效条件；每篇都要有明确立场（偏多/偏空/不追/等确认），不骑墙。</li>
+          <li>文中不提溯源：不写「据 XX 报道」「为什么重要：」这类 AI 腔，只讲观点；名人发言中人名是内容本身可以提。</li>
+          <li>观点要易懂、有实际市场行为或数据支撑：每篇至少一个真实数字（价格/涨跌/费率/多空比/乖离率/转账量），数字全部来自扫描数据，禁止编造。</li>
+          <li>不讲废话、不叠甲：删掉套话和过度免责，只保留一句合规底线（个人观点，仓位自己管）；约 120–260 字，口语化，像真人随手发。</li>
+          <li>句式轮换、每篇不同：防相似重复只计一篇，也防社区准则的雷同内容判定。复制发布前人工过目，改出自己的语气再发。</li>
+          <li>结尾带代币标签 $BTC 等（读者点标签交易才计返佣）+ 一两个话题标签，不堆标签。</li>
+        </ul>
+        <p><strong>四、发文时间与优先级</strong></p>
+        <ul class="plain-list">
+          <li>时间不固定，市场动了才发；每 15 分钟扫描一轮，有触发即推送草稿。</li>
+          <li>P1 新闻消息最高：金十重要快讯、名人发言、英文加密新闻。</li>
+          <li>P2 其次：链上异动、价格急涨急跌、新高新低、费率极端。</li>
+          <li>P3 最后：数据分析帖（老生常谈但有数据支撑的盘面解读）。</li>
+          <li>同币种同类型 2 小时冷却去重，单轮最多推 5 条防轰炸；官方上限 100 帖/天。</li>
+        </ul>
+        <p><strong>五、补足规则（每日目标 5 篇）</strong></p>
+        <ul class="plain-list">
+          <li>新闻触发不够 5 篇时，用数据分析帖补足到 5 篇；晚上 22 点后自动检查当日推送数，不足就推数据帖补齐。</li>
+          <li>数据方面精选 3 个（互不重复）：①多空比（OKX BTC 多空账户比，看散户站队，极端一边倒是反向温度计；币安多空比接口地区受限改用 OKX 公开接口）②乖离率（现价偏离 24h/72h 均线，看位置贵不贵、均值回归压力）③拥挤度（资金费率+未平仓量+合约溢价，看杠杆挤不挤、清算燃料多不多）。</li>
+          <li>数据帖同样 IP 化：明确观点+真实数字+观察位，不凑数、不编造；数据抓不到就不生成该篇，如实标注。</li>
+        </ul>
+        <p><strong>佣金口径（币安客服确认）：</strong>API 自动发帖不计佣金，手动发布才计。本板块只做草稿与推送，发布由你手动完成。</p>
+        <p class="source-line">规则版本 v2026-12-20。后续整改优化直接改本区与扫描模板，版本号随改动更新。</p>
       </div>
     </details>
     </div>

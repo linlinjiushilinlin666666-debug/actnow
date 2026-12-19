@@ -667,7 +667,7 @@ function sqLoadCfg() {
     const c = JSON.parse(localStorage.getItem(SQ_CFG) || "{}");
     if (c.coins) $("sqCoins").value = c.coins;
     if (c.style) $("sqStyle").value = c.style;
-    if (c.count != null) $("sqCount").value = c.count;
+    if (c.count != null) $("sqCount").value = (c.count == 3 ? 5 : c.count); // 2026-12-20 每日目标改5篇，旧默认3自动升级
     if (c.th15) $("sqTh15").value = c.th15;
     if (c.th60) $("sqTh60").value = c.th60;
     if (c.thFunding) $("sqThFunding").value = c.thFunding;
@@ -781,7 +781,7 @@ function sqRenderDrafts() {
   $("sqDraftsWrap").hidden = !sqDraftList.length;
   $("sqDrafts").innerHTML = sqDraftList.map((d, i) =>
     '<div class="panel sq-draft"><label class="label">' +
-    (d.kind === "trigger" ? "⚡ 触发帖" + (d.score ? " · 强度 " + Math.round(d.score) : "") : "保底帖") +
+    (d.kind === "trigger" ? "⚡ P" + (d.priority || 2) + " 触发帖" + (d.score ? " · 强度 " + Math.round(d.score) : "") : "数据补足帖") +
     (d.title ? " · " + esc(d.title) : "") + "</label>" +
     (d.why ? '<p class="source-line">为什么影响行情：' + esc(d.why) + "</p>" : "") +
     '<textarea class="auto-textarea" id="sqDraft' + i + '" rows="4">' + esc(d.text) + "</textarea>" +
@@ -852,7 +852,7 @@ async function sqScan(auto) {
     }
   } catch (e) {}
 
-  const all = [...(j.triggers || []), ...oiTriggers].sort((a, b) => b.score - a.score);
+  const all = [...(j.triggers || []), ...oiTriggers].sort((a, b) => (a.priority || 2) - (b.priority || 2) || b.score - a.score);
   const fresh = [], cooled = [];
   for (const t of all) {
     const key = t.coin + ":" + t.type + (t.type === "news" ? ":" + (t.title || "").slice(0, 40) : "");
@@ -860,7 +860,7 @@ async function sqScan(auto) {
     fresh.push({ ...t, coolKey: key });
   }
   const newDrafts = fresh.map((t) => ({
-    kind: "trigger", title: t.title, why: t.why, score: t.score, text: t.draft, coolKey: t.coolKey,
+    kind: "trigger", title: t.title, why: t.why, score: t.score, priority: t.priority || 2, text: t.draft, coolKey: t.coolKey,
   }));
   // 新触发进入待发布队列置顶，已有队列保留；同 coolKey/同文案不重复入队
   const seen = new Set(sqDraftList.map((d) => d.coolKey || d.text));
@@ -942,6 +942,12 @@ $("sqGenerate").addEventListener("click", async () => {
   status.textContent = "正在生成保底帖（需补 " + need + " 条）…";
   const drafts = [], errs = [];
   let market = null, deals = null;
+  // 补足规则：先用扫描接口的 P3 数据帖（多空比/乖离率/拥挤度），不够再用行情/情报
+  try {
+    const sr = await fetch("/api/market-scan?coins=" + coins.join(","));
+    const sj = await sr.json();
+    (sj.dataPosts || []).forEach((t) => drafts.push(t.draft));
+  } catch (e) { errs.push("数据帖抓取失败：" + e.message); }
   if (style !== "deals") {
     try { market = await sqFetchMarket(coins); }
     catch (e) { errs.push("行情抓取失败：" + e.message); }
@@ -963,7 +969,7 @@ $("sqGenerate").addEventListener("click", async () => {
     ? deals.slice().sort((a, b) => b.score - a.score).slice(0, need).map((d) => sqDealPost(d, coins)) : [];
   if (style === "market") drafts.push(...marketPosts);
   else if (style === "deals") drafts.push(...dealPosts);
-  else {
+  else if (drafts.length < need) {
     const max = Math.max(marketPosts.length, dealPosts.length);
     for (let i = 0; i < max; i++) {
       if (marketPosts[i]) drafts.push(marketPosts[i]);

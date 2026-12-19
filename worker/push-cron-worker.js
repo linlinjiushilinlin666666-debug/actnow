@@ -152,37 +152,48 @@ async function runScan(env) {
   const triggers = Array.isArray(data.triggers) ? data.triggers : [];
   logs.push("扫描完成 " + data.scannedAt + "，触发 " + triggers.length + " 条");
 
+  // 每日计数（Cache）：22点后不足5篇用数据帖补足
+  const bjDate = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+  const countKey = "pushcount:" + bjDate;
+  let todayPushed = 0;
+  try {
+    const cm = await caches.default.match(new Request("https://actnow-push-cooldown.local/" + encodeURIComponent(countKey)));
+    if (cm) todayPushed = parseInt(await cm.text(), 10) || 0;
+  } catch (e) {}
   let pushed = 0;
   for (const t of triggers) {
-    const key = t.coin + ":" + t.type + (t.type === "news" ? ":" + (t.title || "").slice(0, 60) : "");
+    const key = t.coin + ":" + t.type + ((t.type === "news" || t.type === "celeb") ? ":" + (t.title || "").slice(0, 60) : "");
     if (await seenRecently(key, COOLDOWN_SEC)) { logs.push("冷却跳过 " + key); continue; }
     const draft = (t.draft || "").trim();
     const fullText = draft ? "复制下面发布\n" + draft : "ActNow 触发：" + t.title + "\n" + (t.why || "");
     logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 触发：" + t.title, fullText)) +
       " | " + (await sendNtfy(env, "ActNow 触发：" + t.title, fullText)) +
       " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL)));
-    pushed++;
+    pushed++; todayPushed++;
     if (pushed >= 5) break; // 单轮最多 5 条防轰炸
     await new Promise((res) => setTimeout(res, 3200)); // Qmsg 同 Key 3 秒限流
   }
 
-  // 保底提醒：北京时间 22:00 后每天一次，附行情综述草稿
+  // 补足规则：北京时间 22:00 后，当日推送不足 5 篇，用 P3 数据帖补足到 5 篇
   const bj = new Date(Date.now() + 8 * 3600e3);
-  if (bj.getUTCHours() >= 22 && !(await seenRecently("floor:" + bj.toISOString().slice(0, 10), 12 * 3600))) {
-    const m = data.metrics && data.metrics.BTC;
-    const floorDraft = m
-      ? "$BTC 今日盯盘：现价 $" + Math.round(m.px).toLocaleString("en-US") +
-        "，24小时 " + (m.chg24 >= 0 ? "+" : "") + (+m.chg24).toFixed(2) + "%，资金费率年化 " + m.fundingApr.toFixed(0) + "%。\n" +
-        (m.fundingApr > 50 ? "多头偏挤，追高先想失效位；" : m.fundingApr < -50 ? "空头偏挤，防轧空；" : "费率不极端，拥挤度中性；") +
-        "没触发的时候少动手，等价格走到关键位再说。\n个人盯盘记录，非投资建议，仓位自己管。 $BTC #加密货币 #合约"
-      : "";
-    const fullText = floorDraft
-      ? "保底帖，复制下面发布\n" + floorDraft
-      : "ActNow 保底提醒：今天快结束了，检查保底帖数够了吗？不够就打开网站生成保底帖复制手动发。";
-    logs.push("保底提醒 => " + (await sendWxPusher(env, "ActNow 保底提醒", fullText)) +
-      " | " + (await sendNtfy(env, "ActNow 保底提醒", fullText)) +
-      " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL_FLOOR)));
+  if (bj.getUTCHours() >= 22 && todayPushed < 5) {
+    const dataPosts = Array.isArray(data.dataPosts) ? data.dataPosts : [];
+    for (const t of dataPosts) {
+      if (todayPushed >= 5) break;
+      if (await seenRecently("data:" + bjDate + ":" + t.type, 12 * 3600)) continue;
+      const fullText = "数据补足帖，复制下面发布\n" + (t.draft || "");
+      logs.push(t.title + " => " + (await sendWxPusher(env, "ActNow 数据补足：" + t.title, fullText)) +
+        " | " + (await sendNtfy(env, "ActNow 数据补足：" + t.title, fullText)) +
+        " | QQ极简 => " + (await sendQmsg(env, QQ_MINIMAL_FLOOR)));
+      todayPushed++; pushed++;
+      await new Promise((res) => setTimeout(res, 3200));
+    }
+    if (!dataPosts.length) logs.push("补足检查：数据帖为空（数据源不可达），不编造");
   }
+  try {
+    await caches.default.put(new Request("https://actnow-push-cooldown.local/" + encodeURIComponent(countKey)),
+      new Response(String(todayPushed), { headers: { "Cache-Control": "max-age=" + 36 * 3600 } }));
+  } catch (e) {}
 
   logs.push("本轮推送 " + pushed + " 条");
   return logs;

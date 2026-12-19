@@ -172,37 +172,38 @@ try {
 const triggers = Array.isArray(data.triggers) ? data.triggers : [];
 console.log(`扫描完成 ${data.scannedAt}，触发 ${triggers.length} 条，通道${hasChannel ? "已配置" : "未配置"}（QQ ${qqPushEnabled ? "已启用" : "已暂停保留"}）`);
 
+const bjNow = new Date(now + 8 * 3600e3);
+const bjDate0 = bjNow.toISOString().slice(0, 10);
+if (state.pushDate !== bjDate0) { state.pushDate = bjDate0; state.todayPushed = 0; }
 let pushed = 0;
 for (const t of triggers) {
-  const key = t.coin + ":" + t.type + (t.type === "news" ? ":" + (t.title || "").slice(0, 60) : "");
+  const key = t.coin + ":" + t.type + ((t.type === "news" || t.type === "celeb") ? ":" + (t.title || "").slice(0, 60) : "");
   if (state.cooldown[key] && now - state.cooldown[key] < COOLDOWN_MS) continue;
   state.cooldown[key] = now;
   const title = "ActNow 触发：" + t.title;
   const draft = (t.draft || "").trim();
   // WxPusher/ntfy 推完整帖子（分隔提示行方便选复制范围）；QQ 只推极简提醒
   const body = draft ? "复制下面发布\n" + draft : (t.why || "").slice(0, 300);
-  if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL)); pushed++; }
+  if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL)); pushed++; state.todayPushed = (state.todayPushed || 0) + 1; }
   else console.log("[未配置通道，仅记录]", title);
   if (pushed >= 5) break; // 单轮最多推 5 条防轰炸
   if (qqPushEnabled && channels.qmsgKey) await new Promise((r) => setTimeout(r, 3200)); // Qmsg 限流错开
 }
 
-// 保底提醒：北京时间 22:00 后每天推一次（脚本不知道本机发布记录，只提醒检查）
-const bj = new Date(now + 8 * 3600e3);
-const bjDate = bj.toISOString().slice(0, 10);
-if (bj.getUTCHours() >= 22 && state.floorRemindDate !== bjDate) {
-  state.floorRemindDate = bjDate;
-  const title = "ActNow 保底提醒";
-  // 保底提醒直接附一帖行情综述草稿（数字来自本次扫描），复制即可发
-  const m = data.metrics && data.metrics.BTC;
-  const floorDraft = m ? "$BTC 今日盯盘：现价 $" + Math.round(m.px).toLocaleString("en-US") +
-    "，24小时 " + (m.chg24 >= 0 ? "+" : "") + (+m.chg24).toFixed(2) + "%，资金费率年化 " + m.fundingApr.toFixed(0) + "%。\n" +
-    (m.fundingApr > 50 ? "多头偏挤，追高先想失效位；" : m.fundingApr < -50 ? "空头偏挤，防轧空；" : "费率不极端，拥挤度中性；") +
-    "没触发的时候少动手，等价格走到关键位再说。\n个人盯盘记录，非投资建议，仓位自己管。 $BTC #加密货币 #合约" : "";
-  const body = floorDraft ? "保底帖，复制下面发布\n" + floorDraft
-    : "今天快结束了，检查保底帖数够了吗？不够就去 ActNow 生成保底帖复制手动发。";
-  if (hasChannel) console.log(title, await sendAll(title, body, QQ_MINIMAL_FLOOR));
-  else console.log("[未配置通道，仅记录]", title);
+// 补足规则：北京时间 22:00 后当日推送不足 5 篇，用 P3 数据帖补足到 5 篇
+const bj = bjNow;
+const bjDate = bjDate0;
+if (bj.getUTCHours() >= 22 && (state.todayPushed || 0) < 5) {
+  for (const t of (Array.isArray(data.dataPosts) ? data.dataPosts : [])) {
+    if ((state.todayPushed || 0) >= 5) break;
+    const k = "data:" + bjDate + ":" + t.type;
+    if (state.cooldown[k]) continue;
+    state.cooldown[k] = now;
+    const title = "ActNow 数据补足：" + t.title;
+    const body = "数据补足帖，复制下面发布\n" + (t.draft || "");
+    if (hasChannel) { console.log(title, await sendAll(title, body, QQ_MINIMAL_FLOOR)); pushed++; state.todayPushed++; }
+    else console.log("[未配置通道，仅记录]", title);
+  }
 }
 
 // 清理过期冷却

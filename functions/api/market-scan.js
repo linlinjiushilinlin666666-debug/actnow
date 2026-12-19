@@ -1,4 +1,8 @@
 // 市场触发扫描：真实公开数据，抓不到的源如实标注，不编造。
+// 发文规则 v2026-12-20：优先级 P1 新闻（金十/名人/英文加密新闻）> P2 链上与价格异动
+// > P3 数据分析补足（多空比/乖离率/拥挤度，每日目标 5 篇，新闻不够用数据补）。
+// 草稿 IP 化：第一人称、明确观点+真实数据+观察位/失效条件；消息先核实溯源，
+// 文中不写「据XX报道」式溯源，只讲观点；不喊单不承诺收益，保留一句合规底线。
 // 源：Hyperliquid（价格/K线/资金费率/持仓/溢价）、Cointelegraph+Decrypt RSS（加密新闻）、
 // 金十数据快讯（公开 flash_newest.js，最新50条，只取标题摘要作触发信号并标注来源，不全文转载）、
 // mempool.space（BTC 链上大额转账/手续费拥堵）。CoinDesk RSS 实测 429，未接入；
@@ -36,6 +40,19 @@ const JIN10_KEYWORDS = [
   ["通胀", "通胀数据影响降息路径"], ["ETF", "ETF 资金流直接改变现货买盘"],
   ["美元指数", "美元强弱与 BTC 常呈反向"], ["美债收益率", "美债收益率上行压制风险资产估值"],
 ];
+// X 名人监控：公开 Nitter RSS 镜像（实测 2026-12-20 xcopy.uk 可抓，镜像随时可能失效，
+// 抓不到如实标注待接入；替代信号是新闻源转述名人言论的关键词命中）。
+// 只抓能左右市场的人，关键词过滤加密/市场相关，日常闲聊不触发。
+const X_INSTANCES = ["https://xcopy.uk"];
+const CELEBS = [
+  { name: "赵长鹏 CZ", handle: "cz_binance" },
+  { name: "马斯克", handle: "elonmusk" },
+  { name: "特朗普", handle: "realDonaldTrump" },
+  { name: "Vitalik", handle: "VitalikButerin" },
+  { name: "孙宇晨", handle: "justinsuntron" },
+  { name: "Saylor", handle: "saylor" },
+];
+const CELEB_KEYWORDS = ["bitcoin","btc","crypto","ethereum","eth","bnb","doge","solana","etf","fed","rate","tariff","dollar","treasury","stablecoin","blockchain","coin","token","market","stock","inflation","比特币","加密","币"];
 const COIN_NAMES = { BTC: ["bitcoin", "btc"], ETH: ["ethereum", "eth"], SOL: ["solana", "sol"],
   XRP: ["xrp", "ripple"], DOGE: ["dogecoin", "doge"], BNB: ["bnb", "binance coin"],
   ADA: ["cardano", "ada"], LINK: ["chainlink", "link"], AVAX: ["avalanche", "avax"] };
@@ -90,6 +107,22 @@ export async function onRequestGet({ request }) {
           m.low24 = Math.min(...candles.map((k) => parseFloat(k.l)));
         }
       } catch (e) { /* K线失败只丢价格异动，指标仍在 */ }
+      if (coin === "BTC") {
+        try {
+          const hr = await fetch("https://api.hyperliquid.xyz/info", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type: "candleSnapshot", req: { coin, interval: "1h", startTime: now - 8 * 24 * 3600e3, endTime: now } }),
+          });
+          const hc = await hr.json();
+          if (Array.isArray(hc) && hc.length > 80) {
+            const closes = hc.map((k) => parseFloat(k.c));
+            const ma = (n) => closes.slice(-n).reduce((a, b) => a + b, 0) / n;
+            m.ma24 = ma(24); m.ma72 = ma(72);
+            m.bias24 = (px / m.ma24 - 1) * 100; // 乖离率：现价偏离24h均线
+            m.bias72 = (px / m.ma72 - 1) * 100;
+          }
+        } catch (e) { /* 乖离率失败只丢该数据帖 */ }
+      }
       metrics[coin] = m;
 
       if (m.chg15 != null && Math.abs(m.chg15) >= th15) triggers.push(priceTrigger(coin, m, "15分钟", m.chg15, th15));
@@ -176,12 +209,12 @@ export async function onRequestGet({ request }) {
           title: "新闻触发：" + title,
           why: "命中「" + kw[0] + "」：" + kw[1] + "。新闻先动情绪、后动价格，看 $ " + coin + " 关键位是否被有效突破/跌破再下结论。",
           draft: makeDraft(coin, "news" + title.slice(0, 20), [
-            pick(["刚刷到一条消息（" + feed.name + "）：" + title.slice(0, 110),
-                  feed.name + " 刚报了：" + title.slice(0, 110),
-                  "这条值得留意（" + feed.name + "）：" + title.slice(0, 110)], "news" + title.slice(0, 12)),
-            "为什么重要：" + kw[1] + "。消息先动情绪、后动价格，标题再劲爆，也要看 $" + coin + " 的价格和量能跟不跟。",
-            pick(["我的处理很简单：先看 $" + coin + " 关键位有没有被有效突破或跌破，没确认就不追，确认了再想仓位。消息面交易，慢半拍比追错强。",
-                  "先别急着下单。等 $" + coin + " 价格给出方向、费率别太挤，再决定跟不跟。"], "news2" + title.slice(0, 12)),
+            pick(["这条消息我盯上了：" + title.slice(0, 110),
+                  "刚看到一条能动盘面的消息：" + title.slice(0, 110),
+                  "说个刚发生的事：" + title.slice(0, 110)], "news" + title.slice(0, 12)),
+            "我的判断：" + kw[1] + "。但消息先动情绪、后动价格，标题再劲爆，$" + coin + " 的价格和量能不跟，就是噪音。",
+            pick(["我先看 $" + coin + " 关键位有没有被有效突破或跌破。没确认我不动，确认了再谈仓位——消息面交易，慢半拍比追错强。",
+                  "我不急着下单。等 $" + coin + " 价格给出方向、费率别太挤，我再决定跟不跟。"], "news2" + title.slice(0, 12)),
           ]),
         });
         if (hit >= 3) break;
@@ -220,12 +253,12 @@ export async function onRequestGet({ request }) {
         title: "金十快讯：" + headline,
         why: "命中「" + kw[0] + "」：" + kw[1] + (item.important ? "；金十标为重要快讯" : "") + "。快讯先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
         draft: makeDraft(coin, "jin10" + headline.slice(0, 16), [
-          pick(["金十刚报：" + headline,
-                "刷到一条金十快讯：" + headline,
-                "这条金十快讯值得留意：" + headline], "jin10" + headline.slice(0, 12)),
-          "为什么重要：" + kw[1] + "。消息先动情绪、后动价格，标题再劲爆，也要看 $" + coin + " 的价格和量能跟不跟。",
-          pick(["我的处理很简单：先看 $" + coin + " 关键位有没有被有效突破或跌破，没确认就不追，确认了再想仓位。消息面交易，慢半拍比追错强。",
-                "先别急着下单。等 $" + coin + " 价格给出方向、费率别太挤，再决定跟不跟。"], "jin10b" + headline.slice(0, 12)),
+          pick(["刚出一条快讯，我先说结论：" + headline,
+                "这条快讯值得盯：" + headline,
+                "盘面有新变量：" + headline], "jin10" + headline.slice(0, 12)),
+          "我的判断：" + kw[1] + "。但快讯先动情绪、后动价格，$" + coin + " 不跟量，就是一闪而过的噪音。",
+          pick(["我先看 $" + coin + " 关键位有没有被有效突破或跌破。没确认我不动，确认了再谈仓位。",
+                "我不追第一根K线。等 $" + coin + " 方向确认、费率不挤，我再决定跟不跟。"], "jin10b" + headline.slice(0, 12)),
         ]),
       });
       if (hit >= 3) break;
@@ -233,6 +266,50 @@ export async function onRequestGet({ request }) {
     sources.push({ name: "金十数据快讯", ok: true, note: "扫描最新" + arr.length + "条，命中" + hit + "条" });
   } catch (e) {
     sources.push({ name: "金十数据快讯", ok: false, note: e.message });
+  }
+
+
+  // ---- X 名人消息（公开 RSS 镜像，关键词过滤）----
+  {
+    let okCount = 0, hit = 0;
+    for (const celeb of CELEBS) {
+      let xml = null;
+      for (const inst of X_INSTANCES) {
+        try {
+          const res = await fetch(inst + "/" + celeb.handle + "/rss", { headers: { "User-Agent": "Mozilla/5.0 ActNow" } });
+          if (res.ok) { const t = await res.text(); if (t.includes("<item>")) { xml = t; break; } }
+        } catch (e) { /* 镜像失效换下一个 */ }
+      }
+      if (!xml) continue;
+      okCount++;
+      const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 10);
+      for (const [, block] of items) {
+        const title = clean(tag(block, "title")).replace(/^RT by @\w+:\s*/, "");
+        const pub = Date.parse(tag(block, "pubDate") || "");
+        if (!title || title.length < 12 || (pub && now - pub > 12 * 3600e3)) continue;
+        const low = title.toLowerCase();
+        if (!CELEB_KEYWORDS.some((k) => low.includes(k))) continue;
+        const coin = /ethereum|\beth\b/i.test(title) && coins.includes("ETH") ? "ETH"
+          : /\bbnb\b/i.test(title) && coins.includes("BNB") ? "BNB" : (coins[0] || "BTC");
+        hit++;
+        triggers.push({
+          type: "celeb", coin, score: 82, priority: 1,
+          title: celeb.name + " 发声：" + title.slice(0, 60),
+          why: celeb.name + " 是能左右市场情绪的人，其加密/市场相关发言常引发跟随交易；先看 $" + coin + " 价格是否跟随，名人喊话不等于趋势。",
+          draft: makeDraft(coin, "celeb" + celeb.handle + title.slice(0, 14), [
+            pick([celeb.name + " 刚说话了：" + title.slice(0, 110),
+                  celeb.name + " 这条我盯上了：" + title.slice(0, 110)], "celeb" + title.slice(0, 12)),
+            "这种级别的人开口，盘面通常先动情绪。我的看法：跟随资金进不进场，看 $" + coin + " 的量和关键位，不看转发量。名人效应来得快去得也快。",
+            pick(["我先看 $" + coin + " 有没有放量突破关键位。有，我顺势小仓跟；没有，就当情绪噪音，不追。",
+                  "我的处理：不追第一波。等 $" + coin + " 回踩确认承接，再决定。被名人一句话带节奏，是散户最贵的习惯。"], "celeb2" + title.slice(0, 12)),
+          ]),
+        });
+        break; // 每人每轮最多一条
+      }
+    }
+    sources.push({ name: "X 名人消息（CZ/马斯克/特朗普/Vitalik/孙宇晨/Saylor）", ok: okCount > 0,
+      note: okCount ? "RSS镜像抓到 " + okCount + "/" + CELEBS.length + " 人，关键词命中 " + hit + " 条（镜像不稳定，失效自动标注）"
+                     : "待接入：RSS镜像当前不可达，靠新闻源转述名人言论兜底" });
   }
 
   // ---- 链上：mempool.space ----
@@ -278,8 +355,69 @@ export async function onRequestGet({ request }) {
   sources.push({ name: "宏观日历 CPI/FOMC", ok: false, note: "待接入：需日历数据源" });
   sources.push({ name: "CoinDesk 新闻 RSS", ok: false, note: "实测 429 限流，未接入" });
 
-  triggers.sort((a, b) => b.score - a.score);
-  return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, sources });
+  // ---- P3 数据分析补足帖（每日目标5篇，新闻不够用这3个方面补）----
+  // 选型理由：①多空比看散户站队（反向指标）②乖离率看价格偏离均线（均值回归）
+  // ③费率+持仓+溢价看杠杆拥挤度（清算风险）。三者分别对应情绪、位置、杠杆，互不重复。
+  const dataPosts = [];
+  const btc = metrics.BTC;
+  try {
+    const r = await fetch("https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    const rows = (j.data || []).map((x) => parseFloat(x[1])).filter(isFinite);
+    if (rows.length > 24) {
+      const cur = rows[0], dayAgo = rows[24];
+      const longPct = cur / (1 + cur) * 100;
+      dataPosts.push({
+        type: "data_longshort", coin: "BTC", score: 50, priority: 3,
+        title: "数据帖·多空比 BTC " + cur.toFixed(2) + "（多头账户约 " + longPct.toFixed(0) + "%）",
+        why: "多空账户比看散户站队方向，极端一边倒时常是反向指标；与价格方向背离时信号更强。",
+        draft: makeDraft("BTC", "ls" + Math.round(cur * 100), [
+          "看个数据：$BTC 多空账户比 " + cur.toFixed(2) + "，多头账户约占 " + longPct.toFixed(0) + "%，24小时前是 " + dayAgo.toFixed(2) + "。现价 $" + fmt(btc ? btc.px : 0) + "。",
+          cur > 1.8 ? "散户明显一边倒做多。这种站队我反而警惕：多头太挤，价格一回落止损踩踏，跌幅会被放大。拥挤的方向，赔率通常不好。"
+            : cur < 0.8 ? "空头站队偏多。空头太挤的时候，一根阳线就能触发回补，轧空往往来得突然，追空先想好退路。"
+            : "多空还没到一边倒，散户情绪中性。这种时候数据不给方向，别硬编观点，等价格走到关键位。",
+          "我的用法：多空比只当温度计，不当扳机。方向还是看价格结构，温度极端时我先减仓位。",
+        ]),
+      });
+      sources.push({ name: "OKX BTC 多空账户比", ok: true, note: "当前 " + cur.toFixed(2) });
+    } else throw new Error("数据不足");
+  } catch (e) {
+    sources.push({ name: "OKX BTC 多空账户比", ok: false, note: e.message + "（币安多空比接口地区受限，改用 OKX 公开接口）" });
+  }
+  if (btc && btc.bias24 != null) {
+    dataPosts.push({
+      type: "data_bias", coin: "BTC", score: 50, priority: 3,
+      title: "数据帖·乖离率 BTC 偏离24h均线 " + pct(btc.bias24),
+      why: "乖离率看价格偏离均线多远，偏离过大有均值回归压力；趋势强时乖离可长期维持，需配合结构。",
+      draft: makeDraft("BTC", "bias" + Math.round(btc.bias24 * 10), [
+        "量一下位置：$BTC 现价 $" + fmt(btc.px) + "，24小时均线 $" + fmt(btc.ma24) + "，乖离率 " + pct(btc.bias24) + "；72小时均线 $" + fmt(btc.ma72) + "，乖离 " + pct(btc.bias72) + "。",
+        Math.abs(btc.bias24) > 3 ? "偏离已经不小，价格像橡皮筋拉过头，均值回归的压力在累积。这种位置追单，等于替别人抬轿子。"
+          : Math.abs(btc.bias24) > 1.5 ? "偏离中等，趋势还在但追高性价比一般。回踩均线不破，才是舒服的上车点。"
+          : "价格贴着均线走，乖离不大，说明多空还在拉锯。这种位置方向没选出来，硬做就是给交易所交手续费。",
+        "我的观察位：24小时均线 $" + fmt(btc.ma24) + "。站稳它上方偏多看，跌破收不回就降预期，均线就是我的失效线。",
+      ]),
+    });
+  }
+  if (btc) {
+    dataPosts.push({
+      type: "data_crowding", coin: "BTC", score: 50, priority: 3,
+      title: "数据帖·拥挤度 BTC 费率年化 " + btc.fundingApr.toFixed(0) + "% 持仓 $" + fmt(btc.oiUsd / 1e9) + "B",
+      why: "资金费率+未平仓量+合约溢价三件套看杠杆拥挤度，拥挤度决定清算连锁的烈度。",
+      draft: makeDraft("BTC", "crowd" + Math.round(btc.fundingApr), [
+        "扒一下杠杆面：$BTC 资金费率年化 " + btc.fundingApr.toFixed(0) + "%，未平仓量约 $" + (btc.oiUsd / 1e9).toFixed(2) + "B，合约溢价 " + pct(btc.premium || 0) + "，现价 $" + fmt(btc.px) + "。",
+        btc.fundingApr > 50 ? "多头在给空头交保护费，杠杆偏挤。价格一回落，多头止损加清算，跌速会自己加速——这种盘面我不追多。"
+          : btc.fundingApr < -50 ? "空头在给多头交保护费，空头偏挤。一根阳线就可能轧空，追空的人先想好止损放哪。"
+          : "费率和溢价都不极端，杠杆面不挤。没有拥挤就没有清算燃料，行情大概率靠现货和消息驱动，耐心等关键位。",
+        "我的原则：拥挤度极端时先降仓位，方向判断排第二。活下来的人，才有资格谈下一波。",
+      ]),
+    });
+  }
+
+  for (const t of triggers) if (t.priority == null) t.priority = t.type === "news" ? 1 : 2;
+  triggers.sort((a, b) => a.priority - b.priority || b.score - a.score);
+  return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
+    dailyTarget: 5, rulesVersion: "2026-12-20", sources });
 }
 
 function priceTrigger(coin, m, window, chg, th) {
@@ -308,14 +446,13 @@ function crowd(m) {
   if (m.fundingApr < -50) return "空头拥挤，防轧空";
   return "费率不极端，拥挤度中性";
 }
-// 帖子风格：合约高手口吻，三段式（异动+数字 / 为什么重要 / 观察位与失效条件），
-// 多套开头结尾按币种+类型+小时轮换，避免每帖同句式（相似重复只计一篇）。
-// 不喊单、不承诺收益；数字全部来自扫描数据。正文不带链接（QQ 推送与待发布队列共用同一份）。
+// 帖子风格 IP 化：第一人称交易员口吻，观点先行、数据撑腰、观察位收尾。
+// 不讲废话、不叠甲、不用「为什么重要：」式 AI 腔；多套句式轮换防相似重复只计一篇。
+// 合规底线：不喊单、不承诺收益、不编造数字、不写未证实消息为事实。
 const RISK_TAILS = [
-  "个人盯盘记录，非投资建议，仓位自己管。",
-  "以上只是我的观察，不构成投资建议，DYOR。",
-  "行情随时变，做好止损。非投资建议。",
-  "记录一下盘面，买卖自己决定，非投资建议。",
+  "个人观点，仓位自己管。",
+  "我的看法就这些，买卖自己决定。",
+  "观点归观点，止损自己带好。",
 ];
 function pick(arr, seed) {
   const h = Math.floor(Date.now() / 3600e3); // 按小时轮换句式
