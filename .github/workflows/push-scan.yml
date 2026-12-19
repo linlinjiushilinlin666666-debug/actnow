@@ -1,0 +1,46 @@
+name: ActNow 触发推送扫描
+# 每 15 分钟扫描市场触发，有新触发推送到手机（ntfy / Telegram / Bark 任一通道）。
+# 通道密钥放在仓库 Settings → Secrets and variables → Actions 里，不要写进代码：
+#   QMSG_KEY（QQ 推送，优先；qmsg.zendee.cn 登录后获取）+ QMSG_QQ（你的 QQ 号，可选）
+#   NTFY_TOPIC（备选，安卓装 ntfy app 订阅这个 topic）
+#   TG_BOT_TOKEN + TG_CHAT_ID（Telegram，可选）
+#   BARK_KEY（iOS Bark，可选）
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "只发一条测试推送"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: push-scan
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: 恢复去重状态
+        uses: actions/cache@v4
+        with:
+          path: .push-state.json
+          key: push-state-${{ github.run_id }}
+          restore-keys: |
+            push-state-
+      - name: 扫描并推送
+        env:
+          QMSG_KEY: ${{ secrets.QMSG_KEY }}
+          QMSG_QQ: ${{ secrets.QMSG_QQ }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          BARK_KEY: ${{ secrets.BARK_KEY }}
+          PUSH_TEST: ${{ inputs.test && '1' || '' }}
+        run: node scripts/push-scan.mjs
