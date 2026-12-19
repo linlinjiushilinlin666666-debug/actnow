@@ -84,28 +84,54 @@ export async function onRequestGet({ request }) {
         type: "breakout_high", coin, score: 75,
         title: coin + " 逼近/刷新24h新高 $" + fmt(m.high24),
         why: "突破前高会触发空头止损和追涨买盘，短线容易加速；假突破则回落也快，看回踩是否守住前高。",
-        draft: draft(coin, "$" + coin + " 冲到24h新高附近 $" + fmt(px) + "（24h高 $" + fmt(m.high24) + "），24h " + pct(m.chg24) + "。突破成立看回踩守不守得住前高，守不住就是假突破。资金费率年化 " + m.fundingApr.toFixed(0) + "%，" + crowd(m) + "。"),
+        draft: makeDraft(coin, "high", [
+          pick(["$" + coin + " 摸到24小时新高了，现价 $" + fmt(px) + "，前高 $" + fmt(m.high24) + "，24小时 " + pct(m.chg24) + "。",
+                "刚盯到 $" + coin + " 在冲24小时高点 $" + fmt(m.high24) + "，现价 $" + fmt(px) + "，这一天已经 " + pct(m.chg24) + "。",
+                "$" + coin + " 把24小时高点顶穿了，现价 $" + fmt(px) + "。"], coin + "high"),
+          "这种位置最容易两头打脸：真突破会逼空头止损加速，假突破回落也快。资金费率年化 " + m.fundingApr.toFixed(0) + "%，" + crowd(m) + "，费率越热追高越要小心。",
+          pick(["我的观察位就一个：回踩 $" + fmt(m.high24) + " 守得住，突破才算数；跌回去站不稳，就当假突破处理，不恋战。",
+                "先看回踩前高 $" + fmt(m.high24) + " 有没有承接，守住再谈延续，守不住立刻降预期。"], coin + "high2"),
+        ]),
       });
       if (m.low24 && px <= m.low24 * 1.001) triggers.push({
         type: "breakout_low", coin, score: 75,
         title: coin + " 逼近/刷新24h新低 $" + fmt(m.low24),
         why: "跌破前低会触发多头止损与清算连锁，短线容易加速下探；抄底要等止跌结构，不接飞刀。",
-        draft: draft(coin, "$" + coin + " 跌到24h新低附近 $" + fmt(px) + "（24h低 $" + fmt(m.low24) + "），24h " + pct(m.chg24) + "。跌破前低先防清算连锁，止跌要看能不能收回前低上方。资金费率年化 " + m.fundingApr.toFixed(0) + "%，" + crowd(m) + "。"),
+        draft: makeDraft(coin, "low", [
+          pick(["$" + coin + " 刷24小时新低了，现价 $" + fmt(px) + "，前低 $" + fmt(m.low24) + "，24小时 " + pct(m.chg24) + "。",
+                "$" + coin + " 跌穿24小时低点 $" + fmt(m.low24) + "，现价 $" + fmt(px) + "，盘面有点难看。",
+                "刚看到 $" + coin + " 在探24小时新低，现价 $" + fmt(px) + "。"], coin + "low"),
+          "前低一破，多头止损和清算容易连成串，跌速会自己加速。资金费率年化 " + m.fundingApr.toFixed(0) + "%，" + crowd(m) + "。",
+          pick(["这种位置我不接飞刀。止跌先看能不能收回 $" + fmt(m.low24) + " 上方，收不回就说明卖压还在，抄底往后放。",
+                "观察位放前低 $" + fmt(m.low24) + "：收回去才有止跌的样子，继续在下面磨就别急着猜底。"], coin + "low2"),
+        ]),
       });
       if (Math.abs(m.fundingApr) >= thFundingApr) triggers.push({
         type: "funding_extreme", coin, score: Math.min(95, 55 + Math.abs(m.fundingApr) / 5),
         title: coin + " 资金费率极端：年化 " + m.fundingApr.toFixed(0) + "%",
         why: m.fundingApr > 0 ? "多头付费过高说明多头拥挤，价格一旦回落，多头止损会放大跌幅（多头挤压反转）。"
                               : "空头付费过高说明空头拥挤，价格一旦反弹，空头回补会放大涨幅（轧空）。",
-        draft: draft(coin, "$" + coin + " 资金费率年化冲到 " + m.fundingApr.toFixed(0) + "%（现价 $" + fmt(px) + "，24h " + pct(m.chg24) + "）。" +
-          (m.fundingApr > 0 ? "多头太挤，追高等于给空头付费，回落时止损会踩踏。" : "空头太挤，追空等于给多头付费，反弹时回补会轧空。") +
-          "拥挤度极端时方向不重要，仓位和止损才重要。"),
+        draft: makeDraft(coin, "funding", [
+          pick(["$" + coin + " 资金费率年化 " + m.fundingApr.toFixed(0) + "% 了，现价 $" + fmt(px) + "，24小时 " + pct(m.chg24) + "。这个费率，仓位已经很挤了。",
+                "提醒一下 $" + coin + " 的费率：年化 " + m.fundingApr.toFixed(0) + "%，现价 $" + fmt(px) + "。",
+                "$" + coin + " 费率热得有点过头，年化 " + m.fundingApr.toFixed(0) + "%。"], coin + "fund"),
+          m.fundingApr > 0 ? "正费率这么高，等于多头每小时都在给空头交保护费。价格只要一回落，多头止损踩踏，跌幅会被自己人放大。"
+                           : "负费率这么深，等于空头在给多头交保护费。价格只要一反弹，空头回补会把涨幅顶得更快，轧空就是这么来的。",
+          pick(["费率极端时我先降仓位、不追单。等费率回到正常区间，或者价格给出明确失效位，再考虑动手。",
+                "这种时候方向判断排第二，仓位和止损排第一。费率不降温，我宁可少赚也不站拥挤的那一边。"], coin + "fund2"),
+        ]),
       });
       if (m.premium != null && Math.abs(m.premium) >= thPremium) triggers.push({
         type: "premium", coin, score: 60,
         title: coin + " 合约溢价 " + pct(m.premium) + "（标记价 vs 现货指数）",
         why: "溢价扩大说明合约买盘比现货激进，情绪偏热；溢价收敛时合约价格往往先回落。",
-        draft: draft(coin, "$" + coin + " 合约标记价 $" + fmt(px) + "，比现货指数溢价 " + pct(m.premium) + "。合约比现货热，短线情绪偏亢奋，溢价收敛就是回调信号之一。"),
+        draft: makeDraft(coin, "premium", [
+          pick(["$" + coin + " 合约比现货贵了 " + pct(m.premium) + "，标记价 $" + fmt(px) + "，现货指数 $" + fmt(oracle) + "。",
+                "有个细节：$" + coin + " 合约溢价 " + pct(m.premium) + "，标记价 $" + fmt(px) + " 已经跑在现货前面。"], coin + "prem"),
+          m.premium > 0 ? "合约买盘比现货激进，说明短线情绪偏热、杠杆在追。溢价一旦收敛，合约价格往往先回落，现货跟不跟是关键。"
+                        : "合约比现货便宜，说明杠杆资金偏谨慎甚至在对冲。折价收敛时，合约端容易先出现修复性反弹。",
+          "观察点：溢价能不能维持。维持住说明情绪还在，快速收敛就先防短线回撤，别在情绪最热的时候加杠杆。",
+        ]),
       });
     }
     sources.push({ name: "Hyperliquid 行情/费率/持仓", ok: true, note: coins.join("/") });
@@ -135,7 +161,14 @@ export async function onRequestGet({ request }) {
           type: "news", coin, score: 65, link,
           title: "新闻触发：" + title,
           why: "命中「" + kw[0] + "」：" + kw[1] + "。新闻先动情绪、后动价格，看 $ " + coin + " 关键位是否被有效突破/跌破再下结论。",
-          draft: draft(coin, "刚出消息：" + title + "（" + feed.name + "）。这类消息的根本影响是" + kw[1] + "。先看 $" + coin + " 价格有没有跟随、量能跟不跟得上，没确认前不追。原文：" + link),
+          draft: makeDraft(coin, "news" + title.slice(0, 20), [
+            pick(["刚刷到一条消息（" + feed.name + "）：" + title.slice(0, 110),
+                  feed.name + " 刚报了：" + title.slice(0, 110),
+                  "这条值得留意（" + feed.name + "）：" + title.slice(0, 110)], "news" + title.slice(0, 12)),
+            "为什么重要：" + kw[1] + "。消息先动情绪、后动价格，标题再劲爆，也要看 $" + coin + " 的价格和量能跟不跟。",
+            pick(["我的处理很简单：先看 $" + coin + " 关键位有没有被有效突破或跌破，没确认就不追，确认了再想仓位。消息面交易，慢半拍比追错强。",
+                  "先别急着下单。等 $" + coin + " 价格给出方向、费率别太挤，再决定跟不跟。"], "news2" + title.slice(0, 12)),
+          ]),
         });
         if (hit >= 3) break;
       }
@@ -160,7 +193,12 @@ export async function onRequestGet({ request }) {
         type: "onchain_whale", coin: "BTC", score: 70,
         title: "链上大额转账 " + btc.toFixed(1) + " BTC 待确认",
         why: "大额转账若转入交易所可能预示抛压，转出则偏囤币；方向未确认前只是预警，不单独作为交易依据。",
-        draft: draft("BTC", "链上异动：刚有一笔 " + btc.toFixed(1) + " BTC（约 $" + fmt(btc * (metrics.BTC ? metrics.BTC.px : 0)) + "）转账进内存池。进所是抛压预警、出所是囤币信号，方向确认前先盯盘不下单。tx: " + t.txid.slice(0, 16) + "…"),
+        draft: makeDraft("BTC", "whale" + Math.round(btc), [
+          pick(["链上刚动了一笔大的：" + btc.toFixed(1) + " 枚 $BTC 进了内存池，约 $" + fmt(btc * (metrics.BTC ? metrics.BTC.px : 0)) + "。",
+                "盯到一笔链上大额转账：" + btc.toFixed(1) + " 枚 $BTC，价值约 $" + fmt(btc * (metrics.BTC ? metrics.BTC.px : 0)) + "。"], "whale" + Math.round(btc)),
+          "大额转账本身不分多空，关键看去向：进交易所是潜在抛压，出交易所偏囤币。方向没确认之前，它只是预警，不是信号。",
+          "先盯 $BTC 价格和交易所净流入有没有跟随异动。没跟随就当噪音，有跟随再调整仓位，别被一笔转账吓出单子。",
+        ]),
       });
     }
     const fees = feeRes.ok ? await feeRes.json() : null;
@@ -168,7 +206,12 @@ export async function onRequestGet({ request }) {
       type: "onchain_fee", coin: "BTC", score: 55,
       title: "BTC 链上手续费飙升至 " + fees.fastestFee + " sat/vB",
       why: "手续费飙升说明链上转账需求激增，常伴随大额调仓或市场恐慌/亢奋，是情绪温度计。",
-      draft: draft("BTC", "$BTC 链上手续费冲到 " + fees.fastestFee + " sat/vB，链上明显拥堵。手续费是情绪温度计，配合价格方向看：涨+拥堵是追涨调仓，跌+拥堵是恐慌出逃。"),
+      draft: makeDraft("BTC", "fee", [
+        pick(["$BTC 链上手续费冲到 " + fees.fastestFee + " sat/vB 了，链上明显堵起来了。",
+              "链上温度计报警：$BTC 手续费 " + fees.fastestFee + " sat/vB。"], "fee"),
+        "手续费飙升说明大家都在抢着转账，常伴随大额调仓。配合价格看才有意义：涨的时候堵，多半是追涨调仓；跌的时候堵，更像恐慌出逃。",
+        "单看手续费不定方向。等价格方向和费率一起确认，再决定仓位，情绪最热的时候别上头。",
+      ]),
     });
     sources.push({ name: "mempool.space 链上扫描", ok: true, note: "大额阈值 " + thWhaleBtc + " BTC，本次命中 " + big.length + " 笔" });
   } catch (e) {
@@ -190,10 +233,17 @@ function priceTrigger(coin, m, window, chg, th) {
     title: coin + " " + window + (up ? "急涨 " : "急跌 ") + pct(chg) + "（阈值 " + th + "%）",
     why: up ? "短时急涨常由空头止损/回补推动，追涨成本高；看回踩守不守住突破位、费率是否过热。"
             : "短时急跌常由多头止损/清算推动，抄底要等止跌；看能否收回跌破位、费率是否转负过头。",
-    draft: draft(coin, "$" + coin + " " + window + (up ? "急涨 " : "急跌 ") + pct(chg) + "，现价 $" + fmt(m.px) +
-      "，24h " + pct(m.chg24) + "，资金费率年化 " + m.fundingApr.toFixed(0) + "%。" +
-      (up ? "这种速度多半有空头回补，追高先想好失效位：跌回启动位就说明突破失败。" : "这种速度多半有多头清算，抄底先等止跌：收不回跌破位就别接。") +
-      crowd(m) + "。"),
+    draft: makeDraft(coin, "move" + window + (up ? "up" : "down"), [
+      pick(["$" + coin + " " + window + (up ? "拉了 " : "砸了 ") + pct(chg) + "，现价 $" + fmt(m.px) + "，24小时 " + pct(m.chg24) + "。",
+            "刚盯盘看到 $" + coin + " " + window + (up ? "急涨 " : "急跌 ") + pct(chg) + "，现价 $" + fmt(m.px) + "。",
+            "$" + coin + " 动起来了：" + window + " " + pct(chg) + "，现价 $" + fmt(m.px) + "。"], coin + "move" + window),
+      (up ? "这种速度通常不只是现货买盘，空头止损回补也在推。资金费率年化 " + m.fundingApr.toFixed(0) + "%，" + crowd(m) + "，费率越热，追高的性价比越差。"
+          : "这种速度通常有多头止损和清算在推，跌势会自己加速。资金费率年化 " + m.fundingApr.toFixed(0) + "%，" + crowd(m) + "。"),
+      pick([up ? "我先不追。回踩启动位守得住再看延续，跌回去就说明这波突破失败，该认就认。"
+               : "我先不抄。等止跌结构出来、价格收回跌破位再说，收不回就别接飞刀。",
+            up ? "观察位放回踩：守住突破位才有第二段，守不住就降预期。仓位别在情绪最热时加满。"
+               : "观察位放跌破位：收回去才谈止跌，继续在下面磨就耐心等。"], coin + "move2" + window),
+    ]),
   };
 }
 function crowd(m) {
@@ -201,8 +251,24 @@ function crowd(m) {
   if (m.fundingApr < -50) return "空头拥挤，防轧空";
   return "费率不极端，拥挤度中性";
 }
-function draft(coin, body) {
-  return body + " 非投资建议，DYOR。#加密货币 $" + coin;
+// 帖子风格：合约高手口吻，三段式（异动+数字 / 为什么重要 / 观察位与失效条件），
+// 多套开头结尾按币种+类型+小时轮换，避免每帖同句式（相似重复只计一篇）。
+// 不喊单、不承诺收益；数字全部来自扫描数据。正文不带链接（QQ 推送与待发布队列共用同一份）。
+const RISK_TAILS = [
+  "个人盯盘记录，非投资建议，仓位自己管。",
+  "以上只是我的观察，不构成投资建议，DYOR。",
+  "行情随时变，做好止损。非投资建议。",
+  "记录一下盘面，买卖自己决定，非投资建议。",
+];
+function pick(arr, seed) {
+  const h = Math.floor(Date.now() / 3600e3); // 按小时轮换句式
+  let x = h;
+  for (const ch of String(seed)) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
+  return arr[x % arr.length];
+}
+function makeDraft(coin, seed, paras) {
+  const tags = "$" + coin + (coin !== "BTC" ? " $BTC" : "") + " #加密货币 #合约";
+  return paras.join("\n") + "\n" + pick(RISK_TAILS, seed + "risk") + " " + tags;
 }
 function tag(block, name) {
   const m = block.match(new RegExp("<" + name + ">([\\s\\S]*?)</" + name + ">"));

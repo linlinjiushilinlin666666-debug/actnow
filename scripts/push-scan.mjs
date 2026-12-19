@@ -1,6 +1,7 @@
 // ActNow 内容激励 UGC 推送扫描：由 GitHub Actions 定时运行（见 .github/workflows/push-scan.yml）。
-// 复用线上 /api/market-scan 的触发逻辑；新触发经 ntfy / Telegram / Bark 推送到手机，
-// 点通知打开 #automation 待发布队列，复制后去币安广场手动发布（API 发帖不计佣金，客服确认）。
+// 复用线上 /api/market-scan 的触发逻辑与草稿（与网站待发布队列同一份）。
+// QQ 推送直接带完整帖子正文，用户在 QQ 里长按复制去币安广场手动发布，不用打开网站
+// （API 发帖不计佣金，客服确认）。ntfy / Telegram / Bark 为备选通道。
 // 密钥只从环境变量（GitHub Secrets）读，不进代码。去重状态存 .push-state.json（Actions cache）。
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
@@ -37,7 +38,8 @@ function sanitizeQmsg(s) {
     .slice(0, 900);
 }
 
-async function sendAll(title, body) {
+// qqText：QQ 专用全文（分隔提示行 + 完整帖子正文）；不传则用 title+body。
+async function sendAll(title, body, qqText) {
   const results = [];
   if (channels.qmsgKey) {
     // Qmsg酱 v3：POST 表单 msg。qq 参数可选，不传推给后台绑定的 QQ（最稳）；
@@ -45,7 +47,7 @@ async function sendAll(title, body) {
     // 同 key 每 3 秒限 1 条，调用方已错开。
     try {
       const base = process.env.QMSG_BASE || "https://qmsg.zendee.cn";
-      const form = new URLSearchParams({ msg: sanitizeQmsg(title + "\n" + body) });
+      const form = new URLSearchParams({ msg: sanitizeQmsg(qqText || (title + "\n" + body)) });
       const r = await fetch(base + "/v3/send/" + encodeURIComponent(channels.qmsgKey), {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form,
       });
@@ -100,7 +102,8 @@ const now = Date.now();
 
 if (process.env.PUSH_TEST === "1") {
   console.log("测试推送，通道:", hasChannel ? "已配置" : "未配置（只打印）");
-  console.log(await sendAll("ActNow 推送测试", "推送通道通了。以后市场触发会推到这里，点开进待发布队列复制手动发。"));
+  const sample = "——复制下面发币安——\n$BTC 盯盘记录：推送已升级，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发就行，不用再打开网站。个人记录，非投资建议。 $BTC #加密货币 #合约";
+  console.log(await sendAll("ActNow 推送测试", sample, sample));
   process.exit(0);
 }
 
@@ -123,8 +126,11 @@ for (const t of triggers) {
   if (state.cooldown[key] && now - state.cooldown[key] < COOLDOWN_MS) continue;
   state.cooldown[key] = now;
   const title = "ActNow 触发：" + t.title;
-  const body = (t.why || "").slice(0, 160) + "\n点开进待发布队列，复制后去币安广场手动发。";
-  if (hasChannel) { console.log(title, await sendAll(title, body)); pushed++; }
+  const draft = (t.draft || "").trim();
+  // QQ 直接推完整帖子：分隔提示行方便选复制范围，提示行不进帖子正文
+  const qqText = draft ? "——复制下面发币安——\n" + draft : title + "\n" + (t.why || "");
+  const body = draft || (t.why || "").slice(0, 300);
+  if (hasChannel) { console.log(title, await sendAll(title, body, qqText)); pushed++; }
   else console.log("[未配置通道，仅记录]", title);
   if (pushed >= 5) break; // 单轮最多推 5 条防轰炸
   if (channels.qmsgKey) await new Promise((r) => setTimeout(r, 3200)); // Qmsg 限流错开
@@ -136,8 +142,15 @@ const bjDate = bj.toISOString().slice(0, 10);
 if (bj.getUTCHours() >= 22 && state.floorRemindDate !== bjDate) {
   state.floorRemindDate = bjDate;
   const title = "ActNow 保底提醒";
-  const body = "今天快结束了，检查待发布队列：保底帖数够了吗？不够就生成保底帖复制手动发。";
-  if (hasChannel) console.log(title, await sendAll(title, body));
+  // 保底提醒直接附一帖行情综述草稿（数字来自本次扫描），复制即可发
+  const m = data.metrics && data.metrics.BTC;
+  const floorDraft = m ? "$BTC 今日盯盘：现价 $" + Math.round(m.px).toLocaleString("en-US") +
+    "，24小时 " + (m.chg24 >= 0 ? "+" : "") + (+m.chg24).toFixed(2) + "%，资金费率年化 " + m.fundingApr.toFixed(0) + "%。\n" +
+    (m.fundingApr > 50 ? "多头偏挤，追高先想失效位；" : m.fundingApr < -50 ? "空头偏挤，防轧空；" : "费率不极端，拥挤度中性；") +
+    "没触发的时候少动手，等价格走到关键位再说。\n个人盯盘记录，非投资建议，仓位自己管。 $BTC #加密货币 #合约" : "";
+  const body = floorDraft || "今天快结束了，检查保底帖数够了吗？不够就去 ActNow 生成保底帖复制手动发。";
+  const qqText = floorDraft ? "——保底帖，复制下面发币安——\n" + floorDraft : title + "\n" + body;
+  if (hasChannel) console.log(title, await sendAll(title, body, qqText));
   else console.log("[未配置通道，仅记录]", title);
 }
 

@@ -836,10 +836,11 @@ async function sqScan(auto) {
             title: coin + " 未平仓量" + (chg > 0 ? "大增 " : "大减 ") + chg.toFixed(1) + "%",
             why: chg > 0 ? "持仓大增说明新资金进场押方向，配合价格方向看是哪边在加仓；仓位越挤，反向清算越猛。"
                          : "持仓大减说明资金在撤退/被清算，趋势动能减弱，防急跌急涨后的反抽。",
-            draft: "$" + coin + " 未平仓量较上次快照" + (chg > 0 ? "增加 " : "减少 ") + Math.abs(chg).toFixed(1) +
-              "%，现价 $" + fmtUSD(j.metrics[coin].px) + "，资金费率年化 " + j.metrics[coin].fundingApr.toFixed(0) + "%。" +
-              (chg > 0 ? "新钱进场押方向，仓位挤了就防反向清算。" : "资金在撤，趋势动能减弱，防反抽。") +
-              " 非投资建议，DYOR。#加密货币 $" + coin,
+            draft: "$" + coin + " 未平仓量" + (chg > 0 ? "大增 " : "大减 ") + Math.abs(chg).toFixed(1) +
+              "%，现价 $" + fmtUSD(j.metrics[coin].px) + "，资金费率年化 " + j.metrics[coin].fundingApr.toFixed(0) + "%。\n" +
+              (chg > 0 ? "新钱在进场押方向，持仓越挤，反向一动清算越猛。配合价格方向看是哪边在加仓，别只看持仓就下单。"
+                       : "资金在撤退或被清算，趋势动能减弱。这种时候最容易出反抽，追单先想好失效位。") +
+              "\n观察点：持仓继续堆还是开始回落，费率有没有过热。个人盯盘记录，非投资建议。 $" + coin + " #加密货币 #合约",
           });
         }
       }
@@ -908,22 +909,29 @@ async function sqFetchMarket(coins) {
 }
 function sqMarketPost(coin, m, idx) {
   const dir = m.chg24 >= 0 ? "涨" : "跌";
+  const apr = m.funding * 24 * 365;
   const heads = [
-    "$" + coin + " 现在 $" + fmtUSD(m.px) + "，24h " + dir + " " + Math.abs(m.chg24).toFixed(2) + "%。",
-    "盯盘记录：$" + coin + " 标记价 $" + fmtUSD(m.px) + "，过去24小时" + dir + "了 " + Math.abs(m.chg24).toFixed(2) + "%。",
-    "$" + coin + " 24h " + fmtPct(m.chg24, 2) + "，现价 $" + fmtUSD(m.px) + "，资金费率 " + fmtPct(m.funding, 4) + "/小时。",
+    "$" + coin + " 今日盯盘：现价 $" + fmtUSD(m.px) + "，24小时" + dir + " " + Math.abs(m.chg24).toFixed(2) + "%，资金费率年化约 " + apr.toFixed(0) + "%。",
+    "没大动静也记录一下：$" + coin + " 现价 $" + fmtUSD(m.px) + "，24小时 " + fmtPct(m.chg24, 2) + "，费率年化约 " + apr.toFixed(0) + "%。",
+    "$" + coin + " 盘面速记：$" + fmtUSD(m.px) + "，24小时" + dir + " " + Math.abs(m.chg24).toFixed(2) + "%。",
+  ];
+  const mids = [
+    apr > 50 ? "多头偏挤，追高等于给空头付费，回落时止损容易踩踏。" : apr < -50 ? "空头偏挤，反弹时回补会放大涨幅，追空要小心轧空。" : "费率不极端，拥挤度中性，盘面还没到情绪过热的时候。",
+    "没触发的时候少动手。合约赚钱靠的是关键位和仓位，不是天天满仓找刺激。",
+    "先看量能和费率再决定，价格没走到关键位之前，耐心比手速重要。",
   ];
   const tails = [
-    "资金费率 " + fmtPct(m.funding, 4) + "/小时，" + (m.funding > 0 ? "多头在付费，追高注意拥挤。" : "空头在付费，别盲目追空。") + "你怎么看？#加密货币",
-    "不追单，先看量能和费率再决定。#交易记录",
-    "数据来自公开接口，盘中随时变。非投资建议，DYOR。",
+    "等异动或关键位确认再动手。个人记录，非投资建议。 $" + coin + " #加密货币 #合约",
+    "你怎么看这个位置？个人盯盘，非投资建议，DYOR。 $" + coin + " #加密货币",
+    "做好止损，仓位自己管。非投资建议。 $" + coin + " #合约 #加密货币",
   ];
-  return heads[idx % heads.length] + tails[idx % tails.length];
+  return heads[idx % heads.length] + "\n" + mids[idx % mids.length] + "\n" + tails[idx % tails.length];
 }
 function sqDealPost(d, coins) {
   const tag = coins.length ? " $" + coins[0] : "";
-  return "今日情报：" + d.title + (d.platform ? "（" + d.platform + "）" : "") +
-    "。信息差就是钱，看到先核对活动页再动手，别过期。" + tag + " #撸毛 #空投情报";
+  return "今日情报精选：" + d.title + (d.platform ? "（" + d.platform + "）" : "") + "。\n" +
+    "撸毛拼的就是信息差和手速，但先核对活动页规则和截止时间，别过期、别被假链接骗。门槛和奖励以平台页面为准。\n" +
+    "看到有用的先收藏再动手。非投资建议。" + tag + " #撸毛 #空投情报";
 }
 $("sqGenerate").addEventListener("click", async () => {
   sqSaveCfg();
@@ -1046,7 +1054,7 @@ $("pushTest").addEventListener("click", async () => {
   if (!key) { $("pushStatus").textContent = "先填 Qmsg Key（或先保存）再发测试。"; return; }
   $("pushStatus").textContent = "测试推送发送中…";
   try {
-    const form = new URLSearchParams({ msg: "ActNow 推送测试：QQ 通道通了。以后市场触发会推到这里，点开 https://actnow-cwi.pages.dev/#automation 进待发布队列复制手动发。" });
+    const form = new URLSearchParams({ msg: "——复制下面发币安——\n$BTC 盯盘记录：推送已升级，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发就行。个人记录，非投资建议。 $BTC #加密货币 #合约" });
     if (qq) form.set("qq", qq);
     const r = await fetch("https://qmsg.zendee.cn/v3/send/" + encodeURIComponent(key), {
       method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form,
