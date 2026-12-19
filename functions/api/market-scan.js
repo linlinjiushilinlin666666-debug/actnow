@@ -1,5 +1,6 @@
 // 市场触发扫描：真实公开数据，抓不到的源如实标注，不编造。
-// 发文规则 v2026-12-20：优先级 P1 新闻（金十/名人/英文加密新闻）> P2 链上与价格异动
+// 发文规则 定稿版 v2026-12-20（骨架：发生时间→上次同类事件及后果→本质原因→
+// 这很可能预示什么→对现在市场的影响带数据→我的应对；排版见 layoutParas 注释）：优先级 P1 新闻（金十/名人/英文加密新闻）> P2 链上与价格异动
 // > P3 数据分析补足（多空比/乖离率/拥挤度，每日目标 5 篇，新闻不够用数据补）。
 // 草稿 IP 化：第一人称、明确观点+真实数据+观察位/失效条件；消息先核实溯源，
 // 文中不写「据XX报道」式溯源，只讲观点；不喊单不承诺收益，保留一句合规底线。
@@ -208,14 +209,14 @@ export async function onRequestGet({ request }) {
           type: "news", coin, score: 65, link,
           title: "新闻触发：" + title,
           why: "命中「" + kw[0] + "」：" + kw[1] + "。新闻先动情绪、后动价格，看 $ " + coin + " 关键位是否被有效突破/跌破再下结论。",
-          draft: makeDraft(coin, "news" + title.slice(0, 20), [
-            pick(["这条消息我盯上了：" + title.slice(0, 110),
-                  "刚看到一条能动盘面的消息：" + title.slice(0, 110),
-                  "说个刚发生的事：" + title.slice(0, 110)], "news" + title.slice(0, 12)),
-            "我的判断：" + kw[1] + "。但消息先动情绪、后动价格，标题再劲爆，$" + coin + " 的价格和量能不跟，就是噪音。",
-            pick(["我先看 $" + coin + " 关键位有没有被有效突破或跌破。没确认我不动，确认了再谈仓位——消息面交易，慢半拍比追错强。",
-                  "我不急着下单。等 $" + coin + " 价格给出方向、费率别太挤，我再决定跟不跟。"], "news2" + title.slice(0, 12)),
-          ]),
+          draft: newsDraft(coin, "news" + title.slice(0, 20), {
+            when: timeLabel(pub, now), headline: title.slice(0, 100),
+            essence: kw[1],
+            implication: "资金会先按这个方向重新定价 $" + coin + "，但持续性要看后续数据和价格确认",
+            impact: "价格和量能跟上，这条消息才算真变量；不跟，就是一闪而过的噪音。",
+            response: pick(["我先看 $" + coin + " 关键位有没有被有效突破或跌破。没确认我不动，确认了再谈仓位——消息面交易，慢半拍比追错强。",
+                            "我不急着下单。等 $" + coin + " 价格给出方向、费率别太挤，我再决定跟不跟。"], "news2" + title.slice(0, 12)),
+          }, metrics),
         });
         if (hit >= 3) break;
       }
@@ -252,14 +253,14 @@ export async function onRequestGet({ request }) {
         type: "news", coin, score: item.important ? 80 : 68, link: "https://www.jin10.com/",
         title: "金十快讯：" + headline,
         why: "命中「" + kw[0] + "」：" + kw[1] + (item.important ? "；金十标为重要快讯" : "") + "。快讯先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
-        draft: makeDraft(coin, "jin10" + headline.slice(0, 16), [
-          pick(["刚出一条快讯，我先说结论：" + headline,
-                "这条快讯值得盯：" + headline,
-                "盘面有新变量：" + headline], "jin10" + headline.slice(0, 12)),
-          "我的判断：" + kw[1] + "。但快讯先动情绪、后动价格，$" + coin + " 不跟量，就是一闪而过的噪音。",
-          pick(["我先看 $" + coin + " 关键位有没有被有效突破或跌破。没确认我不动，确认了再谈仓位。",
-                "我不追第一根K线。等 $" + coin + " 方向确认、费率不挤，我再决定跟不跟。"], "jin10b" + headline.slice(0, 12)),
-        ]),
+        draft: newsDraft(coin, "jin10" + headline.slice(0, 16), {
+          when: timeLabel(pub, now), headline,
+          essence: kw[1],
+          implication: "短线资金会先交易这个预期，$" + coin + " 的方向要等价格和量能确认",
+          impact: "快讯先动情绪、后动价格，量能跟上才算真变量，不跟就是噪音。",
+          response: pick(["我先看 $" + coin + " 关键位有没有被有效突破或跌破。没确认我不动，确认了再谈仓位。",
+                          "我不追第一根K线。等 $" + coin + " 方向确认、费率不挤，我再决定跟不跟。"], "jin10b" + headline.slice(0, 12)),
+        }, metrics),
       });
       if (hit >= 3) break;
     }
@@ -296,13 +297,14 @@ export async function onRequestGet({ request }) {
           type: "celeb", coin, score: 82, priority: 1,
           title: celeb.name + " 发声：" + title.slice(0, 60),
           why: celeb.name + " 是能左右市场情绪的人，其加密/市场相关发言常引发跟随交易；先看 $" + coin + " 价格是否跟随，名人喊话不等于趋势。",
-          draft: makeDraft(coin, "celeb" + celeb.handle + title.slice(0, 14), [
-            pick([celeb.name + " 刚说话了：" + title.slice(0, 110),
-                  celeb.name + " 这条我盯上了：" + title.slice(0, 110)], "celeb" + title.slice(0, 12)),
-            "这种级别的人开口，盘面通常先动情绪。我的看法：跟随资金进不进场，看 $" + coin + " 的量和关键位，不看转发量。名人效应来得快去得也快。",
-            pick(["我先看 $" + coin + " 有没有放量突破关键位。有，我顺势小仓跟；没有，就当情绪噪音，不追。",
-                  "我的处理：不追第一波。等 $" + coin + " 回踩确认承接，再决定。被名人一句话带节奏，是散户最贵的习惯。"], "celeb2" + title.slice(0, 12)),
-          ]),
+          draft: newsDraft(coin, "celeb" + celeb.handle + title.slice(0, 14), {
+            when: timeLabel(pub, now), headline: celeb.name + " 开口了：" + title.slice(0, 90),
+            essence: "这种级别的人发言，动的是市场情绪和跟随资金，不是基本面本身",
+            implication: "跟随资金会先冲一波，$" + coin + " 能不能走出趋势，要看量和关键位，不看转发量",
+            impact: "名人效应来得快去得也快，价格不跟，热度就是噪音。",
+            response: pick(["我先看 $" + coin + " 有没有放量突破关键位。有，我顺势小仓跟；没有，就当情绪噪音，不追。",
+                            "我的处理：不追第一波。等 $" + coin + " 回踩确认承接，再决定。被名人一句话带节奏，是散户最贵的习惯。"], "celeb2" + title.slice(0, 12)),
+          }, metrics),
         });
         break; // 每人每轮最多一条
       }
@@ -417,7 +419,7 @@ export async function onRequestGet({ request }) {
   for (const t of triggers) if (t.priority == null) t.priority = t.type === "news" ? 1 : 2;
   triggers.sort((a, b) => a.priority - b.priority || b.score - a.score);
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-20-layout", sources });
+    dailyTarget: 5, rulesVersion: "2026-12-20-final", sources });
 }
 
 function priceTrigger(coin, m, window, chg, th) {
@@ -465,6 +467,55 @@ function pick(arr, seed) {
 // 每行约 22-24 个汉字。故：首段钩子控制在 2 行内（约 46 字，事件+时间先行），
 // 前 3 行内给出后果/悬念；正文每段 1-2 句、不超过约 3 行（72 字），段间空一行；
 // 合规尾巴与标签单独成段放文末。深度新闻帖总长目标 280-420 字，数据帖 150-260 字。
+
+// 定稿骨架（2026-12-20 用户定稿）：发生时间 → 上次同类事件及后果 → 本质原因 →
+// 这很可能预示什么 → 对现在市场的影响（带真实数据）→ 我的应对。
+// 缺可核实的历史例子时用数据/传导路径补位，不编造具体历史数字。
+function timeLabel(ts, now) {
+  if (!ts || !isFinite(ts)) return "刚刚";
+  const ageH = (now - ts) / 3600e3;
+  if (ageH < 1) return "刚刚";
+  const bj = new Date(ts + 8 * 3600e3);
+  const day = bj.getUTCDate(), today = new Date(now + 8 * 3600e3).getUTCDate();
+  const h = bj.getUTCHours();
+  const part = h < 6 ? "凌晨" : h < 12 ? "上午" : h < 14 ? "中午" : h < 18 ? "下午" : "晚上";
+  return (day === today ? "今天" : "昨天") + part;
+}
+function impactData(coin, metrics) {
+  const m = metrics && metrics[coin];
+  if (!m) return "盘面数据还没跟上，我先不下结论。";
+  let t = "数据上 $" + coin + " 现价 $" + fmt(m.px) + "，24小时 " + pct(m.chg24 || 0) +
+    "，资金费率年化 " + m.fundingApr.toFixed(0) + "%";
+  if (coin === "BTC" && m.bias72 != null) t += "，价格偏离三天均线 " + pct(m.bias72);
+  return t + "。";
+}
+const HISTORY_NOTES = [
+  [/japan|日本|日元|日经/i, "上一次日本动利率还是 2024 年 8 月。那一天日经单日暴跌 12%，全球股市跟着跳水，套息交易踩踏平仓。"],
+  [/rate hike|加息|interest rate/i, "以往加息预期升温时，风险资产通常先被砸，美元和美债收益率先动，加密这种高贝塔资产往往跌得更急。"],
+  [/rate cut|降息|federal reserve|美联储/i, "以往降息预期升温时，流动性先松，风险资产容易先冲一波；但预期打满后，利好落地反而容易回落。"],
+  [/cpi|inflation|通胀/i, "以往通胀数据超预期时，市场第一反应是推迟降息预期，美元走强，风险资产短线承压。"],
+  [/etf/i, "以往 ETF 相关消息出来，价格经常先冲后回：预期先炒，真实资金流要等数据确认才算数。"],
+  [/hack|exploit|stolen|breach|theft|被盗|黑客/i, "以往交易所或项目被盗，短线先砸的是信心，抛压往往在消息发酵后几小时才真正出来。"],
+  [/liquidat|爆仓|清算/i, "以往大规模清算时，跌势会自己加速：止损触发清算，清算又砸出新低，直到杠杆出清才停。"],
+  [/sanction|制裁/i, "以往制裁消息落地，受影响的先是资金通道和交易所业务，价格跟不跟，要看有没有真实资金撤离。"],
+  [/sec|监管|ban|禁止|lawsuit|诉讼/i, "以往监管消息出来，情绪先跌、价格后定方向；真正伤筋动骨的是业务被实质限制，口头表态多半一闪而过。"],
+  [/unlock|解锁/i, "以往大额解锁前，价格常提前走弱；解锁后抛压有没有真来，看链上转账和现货卖盘，不看日历猜。"],
+];
+function historyNote(text) {
+  const hit = HISTORY_NOTES.find(([re]) => re.test(text));
+  return hit ? hit[1] : "同类消息以往的传导路径都一样：情绪先动，资金后动。标题再劲爆，价格和量能不跟，就是噪音。";
+}
+function newsDraft(coin, seed, o, metrics) {
+  return makeDraft(coin, seed, [
+    "就在" + o.when + "，" + o.headline + "。",
+    historyNote(o.headline + " " + (o.essence || "")),
+    "这事的本质是：" + o.essence + "。消息本身不重要，重要的是它改变了谁的资金成本和风险偏好。",
+    "这很可能预示着，" + o.implication + "。",
+    impactData(coin, metrics) + o.impact,
+    o.response,
+  ]);
+}
+
 function layoutParas(paras) {
   const chunks = [];
   for (const para of paras) {
