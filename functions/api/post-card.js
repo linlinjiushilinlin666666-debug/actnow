@@ -75,7 +75,7 @@ ${box(728, "应对", action)}
     for (const [k, v] of q) if (k !== "format") src.searchParams.set(k, v);
     src.searchParams.set("format", "svg");
     const conv = "https://wsrv.nl/?url=" + encodeURIComponent(src.host + src.pathname + src.search) + "&output=png";
-    const r = await fetch(conv, { signal: AbortSignal.timeout(10000) });
+    const r = await fetch(conv, { signal: AbortSignal.timeout(10000), headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "Accept": "image/png,image/*" } });
     if (!r.ok) return svgResp("wsrv-" + r.status);
     const buf = new Uint8Array(await r.arrayBuffer());
     // 校验 PNG 魔数，转换服务返回错误页时回退 SVG
