@@ -758,9 +758,53 @@ function sqInCooldown(key) {
   return t && Date.now() - t < ttl;
 }
 
+
+// 标签封顶（2026-12-20 用户规则）：币对标签最多 3 个（币安官方上限），
+// 币对 + 话题标签总数最多 4 个；正文里重复出现的 $BTC 等也计入，
+// 同一币种只保留最相关的一次（主币优先），其余降为普通币名；超额话题标签直接截断。
+function sqCapPostTags(text, primaryCoin) {
+  const src = String(text || "");
+  const re = /(^|[\s，。；：、（(【\[])(\$[A-Za-z][A-Za-z0-9]{1,14}|#[^\s#，。；：、,.!?！？;:)）】\]]+)/g;
+  const hits = [];
+  let m;
+  while ((m = re.exec(src))) hits.push({ start: m.index, prefix: m[1], token: m[2] });
+  if (!hits.length) return src;
+  const primary = primaryCoin ? "$" + String(primaryCoin).toUpperCase() : "";
+  const firstCoins = [], seenCoins = new Set();
+  for (const h of hits) {
+    if (!h.token.startsWith("$")) continue;
+    const key = h.token.toUpperCase();
+    if (!seenCoins.has(key)) { seenCoins.add(key); firstCoins.push(h); }
+  }
+  const orderedCoins = [
+    ...firstCoins.filter((h) => h.token.toUpperCase() === primary),
+    ...firstCoins.filter((h) => h.token.toUpperCase() !== primary),
+  ];
+  const keep = new Set(orderedCoins.slice(0, 3));
+  let topicBudget = Math.max(0, 4 - keep.size);
+  const seenTopics = new Set();
+  for (const h of hits) {
+    if (!h.token.startsWith("#") || topicBudget <= 0) continue;
+    const key = h.token.toLowerCase();
+    if (seenTopics.has(key)) continue;
+    seenTopics.add(key); keep.add(h); topicBudget--;
+  }
+  let out = src;
+  for (const h of [...hits].reverse()) {
+    if (keep.has(h)) continue;
+    const replacement = h.token.startsWith("$")
+      ? h.prefix + h.token.slice(1)
+      : (/^\s+$/.test(h.prefix) ? "" : h.prefix);
+    out = out.slice(0, h.start) + replacement + out.slice(h.start + h.prefix.length + h.token.length);
+  }
+  return out.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([，。；：！？])/g, "$1").trim();
+}
+
 function sqLoadQueue() {
   try { sqDraftList = JSON.parse(localStorage.getItem(SQ_QUEUE) || "[]"); } catch (e) { sqDraftList = []; }
   if (!Array.isArray(sqDraftList)) sqDraftList = [];
+  // 旧队列也执行标签封顶：币对≤3、总标签≤4
+  sqDraftList = sqDraftList.map((d) => ({ ...d, text: sqCapPostTags(d.text, d.card && d.card.coin) }));
 }
 function sqSaveQueue() {
   localStorage.setItem(SQ_QUEUE, JSON.stringify(sqDraftList.slice(0, 100)));
@@ -888,7 +932,7 @@ async function sqScan(auto) {
   }
   const newDrafts = fresh.map((t) => {
     const m = (j.metrics && j.metrics[t.coin]) || {};
-    return { kind: "trigger", title: t.title, why: t.why, score: t.score, priority: t.priority || 2, text: t.draft, coolKey: t.coolKey,
+    return { kind: "trigger", title: t.title, why: t.why, score: t.score, priority: t.priority || 2, text: sqCapPostTags(t.draft, t.coin), coolKey: t.coolKey,
       card: t.card ? { coin: t.coin, ...t.card, px: m.px ?? "", chg24: m.chg24 ?? "", funding: m.fundingApr ?? "", bias: m.bias72 ?? "" } : null };
   });
   // 新触发进入待发布队列置顶，已有队列保留；同 coolKey/同文案不重复入队
@@ -954,13 +998,13 @@ function sqMarketPost(coin, m, idx) {
     "你怎么看这个位置？个人盯盘，非投资建议，DYOR。 $" + coin + " #加密货币",
     "做好止损，仓位自己管。非投资建议。 $" + coin + " #合约 #加密货币",
   ];
-  return heads[idx % heads.length] + "\n\n" + mids[idx % mids.length] + "\n\n" + tails[idx % tails.length];
+  return sqCapPostTags(heads[idx % heads.length] + "\n\n" + mids[idx % mids.length] + "\n\n" + tails[idx % tails.length], coin);
 }
 function sqDealPost(d, coins) {
   const tag = coins.length ? " $" + coins[0] : "";
-  return "今日情报精选：" + d.title + (d.platform ? "（" + d.platform + "）" : "") + "。\n\n" +
+  return sqCapPostTags("今日情报精选：" + d.title + (d.platform ? "（" + d.platform + "）" : "") + "。\n\n" +
     "撸毛拼的就是信息差和手速，但先核对活动页规则和截止时间，别过期、别被假链接骗。门槛和奖励以平台页面为准。\n\n" +
-    "看到有用的先收藏再动手。非投资建议。" + tag + " #撸毛 #空投情报";
+    "看到有用的先收藏再动手。非投资建议。" + tag + " #撸毛 #空投情报", coins[0]);
 }
 $("sqGenerate").addEventListener("click", async () => {
   sqSaveCfg();
@@ -1007,8 +1051,8 @@ $("sqGenerate").addEventListener("click", async () => {
     }
   }
   const floorDrafts = drafts.slice(0, need).map((t) => typeof t === "string"
-    ? { kind: "floor", title: "保底补帖", text: t }
-    : { kind: "floor", title: "保底补帖", text: t.text, card: t.card || null });
+    ? { kind: "floor", title: "保底补帖", text: sqCapPostTags(t) }
+    : { kind: "floor", title: "保底补帖", text: sqCapPostTags(t.text, t.card && t.card.coin), card: t.card || null });
   if (!floorDrafts.length) {
     status.textContent = "没生成出保底草稿。" + (errs.join("；") || "检查关注币种是否正确。");
     return;
@@ -1023,7 +1067,8 @@ $("sqGenerate").addEventListener("click", async () => {
 async function sqPublish(i) {
   const st = $("sqDraftStatus" + i);
   const key = localStorage.getItem(SQ_KEY) || "";
-  const text = $("sqDraft" + i).value.trim();
+  const text = sqCapPostTags($("sqDraft" + i).value.trim(), sqDraftList[i] && sqDraftList[i].card && sqDraftList[i].card.coin);
+  $("sqDraft" + i).value = text; if (sqDraftList[i]) sqDraftList[i].text = text;
   const d = sqDraftList[i] || {};
   if (!confirm("客服已确认：API 自动发帖产生的交易不计入内容挖矿佣金。确定仍用 API 发布吗？想计佣金请改用「复制帖子」手动发布。")) return;
   if (!key) { st.textContent = "还没保存 Key，先在上面 API 通道里填好。"; return; }
@@ -1050,7 +1095,8 @@ async function sqPublish(i) {
 }
 async function sqCopy(i) {
   const st = $("sqDraftStatus" + i);
-  const text = $("sqDraft" + i).value.trim();
+  const text = sqCapPostTags($("sqDraft" + i).value.trim(), sqDraftList[i] && sqDraftList[i].card && sqDraftList[i].card.coin);
+  $("sqDraft" + i).value = text; if (sqDraftList[i]) { sqDraftList[i].text = text; sqSaveQueue(); }
   if (!text) { st.textContent = "草稿是空的。"; return; }
   try {
     await navigator.clipboard.writeText(text);

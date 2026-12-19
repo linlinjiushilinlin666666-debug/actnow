@@ -764,6 +764,7 @@ function pick(arr, seed) {
 // 每行约 22-24 个汉字。故：首段钩子控制在 2 行内（约 46 字，事件+时间先行），
 // 前 3 行内给出后果/悬念；正文每段 1-2 句、不超过约 3 行（72 字），段间空一行；
 // 合规尾巴与标签单独成段放文末。深度新闻帖总长目标 280-420 字，数据帖 150-260 字。
+// 标签封顶：币对标签≤3、币对+话题总标签≤4，正文重复 $BTC 也计入并自动截断。
 
 // 定稿骨架（2026-12-20 用户定稿）：发生时间 → 上次同类事件及后果 → 本质原因 →
 // 这很可能预示什么 → 对现在市场的影响（带真实数据）→ 我的应对。
@@ -837,9 +838,51 @@ function layoutParas(paras) {
   }
   return chunks;
 }
+
+// 标签封顶（2026-12-20 用户规则）：币对标签最多 3 个（币安官方上限），
+// 币对 + 话题标签总数最多 4 个；正文里重复出现的 $BTC 等也计入，
+// 同一币种只保留最相关的一次（主币优先），其余降为普通币名；超额话题标签直接截断。
+function capPostTags(text, primaryCoin) {
+  const src = String(text || "");
+  const re = /(^|[\s，。；：、（(【\[])(\$[A-Za-z][A-Za-z0-9]{1,14}|#[^\s#，。；：、,.!?！？;:)）】\]]+)/g;
+  const hits = [];
+  let m;
+  while ((m = re.exec(src))) hits.push({ start: m.index, prefix: m[1], token: m[2] });
+  if (!hits.length) return src;
+  const primary = primaryCoin ? "$" + String(primaryCoin).toUpperCase() : "";
+  const firstCoins = [], seenCoins = new Set();
+  for (const h of hits) {
+    if (!h.token.startsWith("$")) continue;
+    const key = h.token.toUpperCase();
+    if (!seenCoins.has(key)) { seenCoins.add(key); firstCoins.push(h); }
+  }
+  const orderedCoins = [
+    ...firstCoins.filter((h) => h.token.toUpperCase() === primary),
+    ...firstCoins.filter((h) => h.token.toUpperCase() !== primary),
+  ];
+  const keep = new Set(orderedCoins.slice(0, 3));
+  let topicBudget = Math.max(0, 4 - keep.size);
+  const seenTopics = new Set();
+  for (const h of hits) {
+    if (!h.token.startsWith("#") || topicBudget <= 0) continue;
+    const key = h.token.toLowerCase();
+    if (seenTopics.has(key)) continue;
+    seenTopics.add(key); keep.add(h); topicBudget--;
+  }
+  let out = src;
+  for (const h of [...hits].reverse()) {
+    if (keep.has(h)) continue;
+    const replacement = h.token.startsWith("$")
+      ? h.prefix + h.token.slice(1)
+      : (/^\s+$/.test(h.prefix) ? "" : h.prefix);
+    out = out.slice(0, h.start) + replacement + out.slice(h.start + h.prefix.length + h.token.length);
+  }
+  return out.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([，。；：！？])/g, "$1").trim();
+}
+
 function makeDraft(coin, seed, paras) {
   const tags = "$" + coin + (coin !== "BTC" ? " $BTC" : "") + " #加密货币 #合约";
-  return layoutParas(paras).join("\n\n") + "\n\n" + pick(RISK_TAILS, seed + "risk") + " " + tags;
+  return capPostTags(layoutParas(paras).join("\n\n") + "\n\n" + pick(RISK_TAILS, seed + "risk") + " " + tags, coin);
 }
 function tag(block, name) {
   const m = block.match(new RegExp("<" + name + ">([\\s\\S]*?)</" + name + ">"));
