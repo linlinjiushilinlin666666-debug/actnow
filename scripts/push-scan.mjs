@@ -26,18 +26,42 @@ function loadState() {
 }
 function saveState(s) { writeFileSync(STATE_FILE, JSON.stringify(s)); }
 
+// Qmsg 内容合规：URL、IPv4、连续长数字串、敏感词会被判违规拦截，
+// 且接口仍返回 success:true（假成功），消息不落地、今日次数不增。
+// QQ 消息一律清洗：去链接（改文字提示）、打断 6 位以上连续数字、截断 900 字。
+function sanitizeQmsg(s) {
+  return String(s)
+    .replace(/https?:\/\/[^\s]+/gi, "（打开 ActNow 自动化板块）")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "（IP已隐藏）")
+    .replace(/\d{6,}/g, (m) => m.replace(/(\d{3})(?=\d)/g, "$1 "))
+    .slice(0, 900);
+}
+
 async function sendAll(title, body) {
   const results = [];
   if (channels.qmsgKey) {
-    // Qmsg酱 v3：POST 表单 msg，qq 可选（不填推给后台绑定的 QQ）。同 key 每 3 秒限 1 条，调用方已错开。
+    // Qmsg酱 v3：POST 表单 msg。qq 参数可选，不传推给后台绑定的 QQ（最稳）；
+    // 传了 qq 则指定接收号必须在后台 QQ 列表中，填错号会假成功不落地，故一律不传。
+    // 同 key 每 3 秒限 1 条，调用方已错开。
     try {
-      const form = new URLSearchParams({ msg: title + "\n" + body + "\n" + QUEUE_URL });
-      if (channels.qmsgQq) form.set("qq", channels.qmsgQq);
-      const r = await fetch((process.env.QMSG_BASE || "https://qmsg.zendee.cn") + "/v3/send/" + encodeURIComponent(channels.qmsgKey), {
+      const base = process.env.QMSG_BASE || "https://qmsg.zendee.cn";
+      const form = new URLSearchParams({ msg: sanitizeQmsg(title + "\n" + body) });
+      const r = await fetch(base + "/v3/send/" + encodeURIComponent(channels.qmsgKey), {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form,
       });
       const t = await r.text();
-      results.push("qmsg:" + r.status + " " + t.slice(0, 120));
+      let note = "qmsg:" + r.status + " " + t.slice(0, 200);
+      // 接口 success 只代表受理；用 msgId 查真实投递状态：0未回执 1成功 2违规 -1失败
+      try {
+        const j = JSON.parse(t);
+        const msgId = j && (j.data && (j.data.msgId ?? j.data.id) || (typeof j.data === "number" ? j.data : null));
+        if (msgId != null) {
+          await new Promise((res) => setTimeout(res, 4000));
+          const sr = await fetch(base + "/v3/msg/status/" + encodeURIComponent(channels.qmsgKey) + "?msgId=" + encodeURIComponent(msgId));
+          note += " | 投递状态 " + sr.status + " " + (await sr.text()).slice(0, 200);
+        }
+      } catch { /* 状态查询失败不影响主结果，日志已含受理返回 */ }
+      results.push(note);
     } catch (e) { results.push("qmsg:ERR " + e.message); }
   }
   if (channels.ntfyTopic) {
