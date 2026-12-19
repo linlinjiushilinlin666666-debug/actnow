@@ -416,12 +416,75 @@ export async function onRequestGet({ request }) {
     });
   }
 
+  // 配图观点标题与草稿同步产出：大标题一句话核心判断 + 事件→影响→应对三格 + 方向
+  for (const t of [...triggers, ...dataPosts]) t.card = cardFor(t, metrics);
   for (const t of triggers) if (t.priority == null) t.priority = t.type === "news" ? 1 : 2;
   triggers.sort((a, b) => a.priority - b.priority || b.score - a.score);
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
     dailyTarget: 5, rulesVersion: "2026-12-20-final", sources });
 }
 
+// 配图观点卡文案：观点鲜明易懂、简要核心示意（用户 2026-12-20 定稿）。
+// headline 一句话核心判断（≤16字为主），三格每格 ≤10 字，stance 决定箭头红绿。
+function cardFor(t, metrics) {
+  const coin = t.coin || "BTC", m = (metrics && metrics[coin]) || {};
+  const title = t.title || "";
+  const C = (headline, event, impact, action, stance) => ({ headline, event, impact, action, stance });
+  switch (t.type) {
+    case "price_move_15m": case "price_move_1h": {
+      const up = /急涨/.test(title);
+      return up ? C(coin + "急涨，先别追高", "短时急涨", "空头回补推价", "等回踩确认", "neutral")
+                : C(coin + "急跌，先别抄底", "短时急跌", "止损清算加速", "等止跌结构", "down");
+    }
+    case "breakout_high": return C(coin + "冲新高，防假突破", "摸24h新高", "逼空或假突破", "回踩守住才算", "neutral");
+    case "breakout_low": return C(coin + "破新低，不接飞刀", "刷24h新低", "止损连锁下探", "收回前低再说", "down");
+    case "funding_extreme":
+      return (m.fundingApr || 0) > 0
+        ? C("多头太挤，防踩踏回落", "费率年化" + Math.round(m.fundingApr || 0) + "%", "多头交保护费", "降仓位不追多", "down")
+        : C("空头太挤，防轧空反弹", "费率年化" + Math.round(m.fundingApr || 0) + "%", "空头交保护费", "追空先带止损", "up");
+    case "premium":
+      return (m.premium || 0) > 0
+        ? C("合约跑在现货前面", "溢价" + pct(m.premium || 0), "杠杆情绪偏热", "防溢价收敛", "neutral")
+        : C("合约比现货便宜", "折价" + pct(m.premium || 0), "杠杆偏谨慎", "等折价收敛", "neutral");
+    case "onchain_whale": return C("链上大额异动，先看去向", "大额转账待确认", "进所抛压出所囤币", "没跟随当噪音", "neutral");
+    case "onchain_fee": return C("链上堵了，情绪升温", "手续费飙升", "大额调仓抢跑", "配合价格再定", "neutral");
+    case "data_longshort": {
+      const ls = parseFloat((title.match(/多空比 BTC ([\d.]+)/) || [])[1]);
+      return ls > 1.8 ? C("散户一边倒做多，我警惕", "多空比" + ls.toFixed(2), "多头拥挤赔率差", "温度极端先减仓", "down")
+        : ls < 0.8 ? C("空头站队多，防轧空", "多空比" + ls.toFixed(2), "回补能顶涨幅", "追空想好退路", "up")
+        : C("多空没一边倒，等方向", "多空比" + (isFinite(ls) ? ls.toFixed(2) : "--"), "散户情绪中性", "等价格选方向", "neutral");
+    }
+    case "data_bias": {
+      const b = m.bias24 || 0;
+      return Math.abs(b) > 3 ? C("价格拉过头，防均值回归", "乖离率" + pct(b), "橡皮筋拉满", "等回踩均线", b > 0 ? "down" : "up")
+        : C("贴着均线走，方向未选", "乖离率" + pct(b), "多空还在拉锯", "均线作失效线", "neutral");
+    }
+    case "data_crowding": {
+      const f = m.fundingApr || 0;
+      return f > 50 ? C("杠杆偏挤，不追多", "费率年化" + Math.round(f) + "%", "清算燃料在攒", "先降仓位", "down")
+        : f < -50 ? C("空头偏挤，防轧空", "费率年化" + Math.round(f) + "%", "回补燃料在攒", "追空带止损", "up")
+        : C("杠杆不挤，等关键位", "费率年化" + Math.round(f) + "%", "无清算燃料", "耐心等方向", "neutral");
+    }
+    case "celeb": return C("名人开口，先看价格跟不跟", "名人发声", "跟随资金先冲", "不追第一波", "neutral");
+    default: { // news：按关键词给核心判断
+      const s = title + " " + (t.why || "");
+      if (/japan|日本|日元/i.test(s) && /加息|rate|利率/i.test(s))
+        return C("日本加息，套息资金要撤", "日本利率上行", "便宜钱变贵", "等回踩，不追", "down");
+      if (/rate hike|加息/i.test(s)) return C("加息预期升温，风险资产承压", "加息信号", "资金成本上升", "冲高不追", "down");
+      if (/rate cut|降息/i.test(s)) return C("降息预期升温，流动性转松", "降息信号", "风险资产受益", "防利好落地回落", "up");
+      if (/federal reserve|美联储|鲍威尔/i.test(s)) return C("美联储表态，美元先动", "联储信号", "流动性预期变", "看价格确认", "neutral");
+      if (/cpi|inflation|通胀|非农/i.test(s)) return C("通胀数据，决定降息路径", "宏观数据", "预期重新定价", "数据落地再动", "neutral");
+      if (/etf/i.test(s)) return C("ETF资金，决定现货买盘", "ETF消息", "预期先炒一波", "等资金流确认", "neutral");
+      if (/hack|exploit|stolen|breach|theft|被盗|黑客/i.test(s)) return C("安全事件，先防抛压", "被盗/攻击", "信心先受冲击", "不急着抄底", "down");
+      if (/liquidat|爆仓|清算/i.test(s)) return C("清算放大波动，先降仓位", "大规模清算", "跌势自己加速", "杠杆出清再看", "down");
+      if (/sanction|制裁/i.test(s)) return C("制裁冲击资金通道", "制裁落地", "资金或撤离", "看价格跟不跟", "down");
+      if (/sec|监管|ban|lawsuit|诉讼/i.test(s)) return C("监管消息，先动情绪", "监管动作", "合规预期变", "实质限制才算数", "neutral");
+      if (/unlock|解锁/i.test(s)) return C("大额解锁，防潜在抛压", "代币解锁", "卖盘或提前来", "看链上转账", "down");
+      if (/美元指数|美债/i.test(s)) return C("美元美债动，风险资产承压", "美元/美债上行", "估值被压制", "冲高不追", "down");
+      return C("消息先动情绪，价格确认再跟", "市场消息", "资金重新定价", "没确认不动", "neutral");
+    }
+  }
+}
 function priceTrigger(coin, m, window, chg, th) {
   const up = chg >= 0;
   return {

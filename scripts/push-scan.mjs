@@ -87,7 +87,8 @@ function wxHtml(message, cardUrl){
 }
 function cardUrlFor(site,t,metrics){
   const m=(metrics&&metrics[t.coin])||{};
-  const q=new URLSearchParams({coin:t.coin||"BTC",title:t.title||"",px:m.px??"",chg24:m.chg24??"",funding:m.fundingApr??"",bias:m.bias72??""});
+  const c=t.card||{};
+  const q=new URLSearchParams({coin:t.coin||"BTC",title:t.title||"",headline:c.headline||"",event:c.event||"",impact:c.impact||"",action:c.action||"",stance:c.stance||"neutral",px:m.px??"",chg24:m.chg24??"",funding:m.fundingApr??"",bias:m.bias72??""});
   return site+"/api/post-card?"+q.toString();
 }
 

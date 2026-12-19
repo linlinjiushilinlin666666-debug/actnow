@@ -118,7 +118,8 @@ function wxHtml(message, cardUrl){
 }
 function cardUrlFor(site,t,metrics){
   const m=(metrics&&metrics[t.coin])||{};
-  const q=new URLSearchParams({coin:t.coin||"BTC",title:t.title||"",px:m.px??"",chg24:m.chg24??"",funding:m.fundingApr??"",bias:m.bias72??""});
+  const c=t.card||{};
+  const q=new URLSearchParams({coin:t.coin||"BTC",title:t.title||"",headline:c.headline||"",event:c.event||"",impact:c.impact||"",action:c.action||"",stance:c.stance||"neutral",px:m.px??"",chg24:m.chg24??"",funding:m.fundingApr??"",bias:m.bias72??""});
   return site+"/api/post-card?"+q.toString();
 }
 
@@ -226,7 +227,8 @@ export default {
     const url = new URL(request.url);
     if (url.searchParams.get("test") === "1") {
       const sample = "复制下面发布\n$BTC 盯盘记录：自动推送已切换到 WxPusher 国内直达全文推送，以后触发会直接把完整帖子推到这里，长按复制去币安广场手动发。非投资建议。 $BTC #加密货币 #合约";
-      const wxResult = await sendWxPusher(env, "ActNow 推送测试（WxPusher 全文）", sample);
+      const testCard = SITE + "/api/post-card?" + new URLSearchParams({coin:"BTC",headline:"日本加息，套息资金要撤",event:"日本利率上行",impact:"便宜钱变贵",action:"等回踩，不追",stance:"down"}).toString();
+      const wxResult = await sendWxPusher(env, "ActNow 推送测试（WxPusher 全文）", sample, testCard);
       const ntfyResult = await sendNtfy(env, "ActNow 推送测试（ntfy 全文）", sample);
       const qqResult = await sendQmsg(env, QQ_MINIMAL);
       return new Response("测试推送结果：\nWxPusher 全文 => " + wxResult + "\nntfy 全文 => " + ntfyResult + "\nQQ 极简 => " + qqResult,
