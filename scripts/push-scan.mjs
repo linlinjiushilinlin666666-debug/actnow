@@ -324,7 +324,7 @@ if (process.env.PUSH_TEST === "1") {
 const coins = process.env.PUSH_COINS || "BTC,ETH,SOL";
 let data;
 try {
-  const r = await fetch(`${SITE}/api/market-scan?coins=${encodeURIComponent(coins)}`);
+  const r = await fetch(`${SITE}/api/market-scan?src=push&coins=${encodeURIComponent(coins)}`);
   if (!r.ok) throw new Error("HTTP " + r.status);
   data = await r.json();
 } catch (e) {

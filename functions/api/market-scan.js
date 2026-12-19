@@ -209,7 +209,7 @@ export async function onRequestGet({ request }) {
         const cls = classifyNews(title, desc);
         hit++;
         triggers.push({
-          type: "news", coin, score: 65, link, source: feed.name,
+          type: "news", coin, score: 65, link, source: feed.name, pub: pub || null,
           title: "新闻触发：" + title,
           why: "命中「" + kw[0] + "」：" + kw[1] + (cls.kind === "report" ? "；这是报告/累计统计口径（" + cls.period + "），不是刚发生的新事件" : "") + "。新闻先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
           draft: newsDraft(coin, "news" + title.slice(0, 20), {
@@ -253,7 +253,7 @@ export async function onRequestGet({ request }) {
       const headline = bracket ? bracket[1] : content.slice(0, 60);
       hit++;
       triggers.push({
-        type: "news", coin, score: item.important ? 80 : 68, link: "https://www.jin10.com/", source: "金十快讯",
+        type: "news", coin, score: item.important ? 80 : 68, link: "https://www.jin10.com/", source: "金十快讯", pub: pub || null,
         title: "金十快讯：" + headline,
         why: "命中「" + kw[0] + "」：" + kw[1] + (item.important ? "；金十标为重要快讯" : "") + "。快讯先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
         draft: newsDraft(coin, "jin10" + headline.slice(0, 16), {
@@ -297,7 +297,7 @@ export async function onRequestGet({ request }) {
           : /\bbnb\b/i.test(title) && coins.includes("BNB") ? "BNB" : (coins[0] || "BTC");
         hit++;
         triggers.push({
-          type: "celeb", coin, score: 82, priority: 1, source: celeb.name,
+          type: "celeb", coin, score: 82, priority: 1, source: celeb.name, pub: pub || null,
           title: celeb.name + " 发声：" + title.slice(0, 60),
           why: celeb.name + " 是能左右市场情绪的人，其加密/市场相关发言常引发跟随交易；先看 $" + coin + " 价格是否跟随，名人喊话不等于趋势。",
           draft: newsDraft(coin, "celeb" + celeb.handle + title.slice(0, 14), {
@@ -426,9 +426,28 @@ export async function onRequestGet({ request }) {
   // 配图观点标题与草稿同步产出：大标题一句话核心判断 + 事件→影响→应对三格 + 方向
   for (const t of [...triggers, ...dataPosts]) t.card = cardFor(t, metrics);
   triggers.sort((a, b) => a.priority - b.priority || b.score - a.score);
+  // 服务端已推历史去重（2026-12-20 凌晨，用户睡觉免手动版）：
+  // 背景：72h 已推历史原设计在 Worker 端，需用户重粘代码+绑 KV；用户不做了。
+  // 改由本接口承担：推送端请求（src=push，或旧 Worker 只带 coins 无阈值参数）时，
+  // 读 kvdb.io 免费 KV 里的已推新闻指纹历史（全球一致，不受 Cache 单机房影响），
+  // 过滤 72h 内已推同事件 + 发布超 6h 的旧闻，再把本轮排第一的新闻记入历史——
+  // 旧 Worker 每轮只推排第一的那条，故「记第一条」≈「记已推」，它无需任何改动。
+  // 网站手动扫描带 th15 等参数（或 src=site），不读不记，队列照常看全量。
+  // 边界：kvdb 挂了 fail-open（只靠新鲜度门+Worker 自身冷却，宁可偶发重复不吞新闻）；
+  // 若 Worker 推送失败，该条已被记入历史不会再推（WxPusher 成功率优先于重推）；
+  // bucket id 在公开仓库里，理论上可被投毒，靠条目形状校验+72h 过期兜底，
+  // 日后绑了 Cloudflare KV 可整体替换此存储。
+  const srcParam = u.searchParams.get("src");
+  const isPushScan = srcParam === "push" || (!srcParam && !u.searchParams.has("th15"));
+  let serverDedup = { applied: false };
+  if (isPushScan) {
+    const r = await applyServerNewsDedup(triggers, now);
+    triggers = r.triggers;
+    serverDedup = r.info;
+  }
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
     dailyTarget: 5, rulesVersion: "2026-12-20-final", sources,
-    dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged } });
+    dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged, server: serverDedup } });
 }
 
 // === 新闻时间口径与中文要点（2026-12-20 修复）===
@@ -896,6 +915,54 @@ function clean(s) {
 function num(v, d) { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : d; }
 function fmt(n) { return n >= 100 ? Math.round(n).toLocaleString("en-US") : (+n).toFixed(2); }
 function pct(n) { return (n >= 0 ? "+" : "") + (+n).toFixed(2) + "%"; }
+// === 服务端已推新闻历史（kvdb.io 免费 KV，免用户绑 Cloudflare KV）===
+// 只存新闻指纹特征+标题+时间，无任何用户数据/密钥。72h 过期，条目封顶 200。
+const PUSH_HISTORY_URL = "https://kvdb.io/ECbA2cUeQ6NNwHRrKN7ezo/news-history-v1";
+const PUSH_HISTORY_MS = 72 * 3600e3;
+const PUSH_NEWS_FRESH_MS = 6 * 3600e3; // 推送只推发布 6h 内的新闻，旧闻不首推
+async function kvdbFetch(method, body) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    return await fetch(PUSH_HISTORY_URL + (method === "PUT" ? "?ttl=" + Math.floor(PUSH_HISTORY_MS / 1000) : ""),
+      { method, body, signal: ctrl.signal, headers: { "User-Agent": "Mozilla/5.0 ActNow" } });
+  } finally { clearTimeout(timer); }
+}
+async function applyServerNewsDedup(triggers, now) {
+  const info = { applied: true, store: "kvdb", history: 0, droppedDup: [], droppedStale: [], recorded: null };
+  let history = [];
+  try {
+    const r = await kvdbFetch("GET");
+    if (r.ok) {
+      const arr = JSON.parse(await r.text());
+      if (Array.isArray(arr)) history = arr.filter((x) => x && x.dedup && typeof x.ts === "number" &&
+        x.ts <= now + 60e3 && now - x.ts < PUSH_HISTORY_MS && Array.isArray(x.dedup.tokens));
+    } else if (r.status !== 404) info.store = "kvdb-http-" + r.status;
+  } catch (e) { info.store = "kvdb-unreachable-failopen"; }
+  info.history = history.length;
+  const kept = [];
+  for (const t of triggers) {
+    if (t.type === "news" || t.type === "celeb") {
+      if (t.pub && now - t.pub > PUSH_NEWS_FRESH_MS) { info.droppedStale.push(t.title); continue; }
+      const hit = history.find((x) => isDupNews(x.dedup, t.dedup, now - x.ts));
+      if (hit) { info.droppedDup.push(t.title + " ← 已推《" + (hit.title || "") + "》"); continue; }
+    }
+    kept.push(t);
+  }
+  // 旧 Worker 每轮只推排序第一条：若第一条是新闻，记入历史防下轮重复；
+  // 若第一条是非新闻（无新闻或价格异动优先），不记，新闻留待下轮仍可推。
+  const top = kept[0];
+  if (top && (top.type === "news" || top.type === "celeb") && top.dedup) {
+    history.push({ dedup: top.dedup, title: top.title, ts: now });
+    info.recorded = top.title;
+    try {
+      const body = JSON.stringify(history.slice(-200));
+      const r = await kvdbFetch("PUT", body);
+      if (!r.ok) info.store = "kvdb-put-http-" + r.status;
+    } catch (e) { info.store = "kvdb-put-failed-failopen"; }
+  }
+  return { triggers: kept, info };
+}
 function json(obj) {
   return new Response(JSON.stringify(obj), {
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },

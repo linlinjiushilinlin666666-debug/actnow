@@ -880,7 +880,7 @@ async function sqScan(auto) {
   let j;
   try {
     const qs = new URLSearchParams({
-      coins: coins.join(","), th15: $("sqTh15").value, th60: $("sqTh60").value,
+      src: "site", coins: coins.join(","), th15: $("sqTh15").value, th60: $("sqTh60").value,
       thFundingApr: $("sqThFunding").value,
     });
     const res = await fetch("/api/market-scan?" + qs.toString());
@@ -1017,7 +1017,7 @@ $("sqGenerate").addEventListener("click", async () => {
   let market = null, deals = null;
   // 补足规则：先用扫描接口的 P3 数据帖（多空比/乖离率/拥挤度），不够再用行情/情报
   try {
-    const sr = await fetch("/api/market-scan?coins=" + coins.join(","));
+    const sr = await fetch("/api/market-scan?src=site&coins=" + coins.join(","));
     const sj = await sr.json();
     (sj.dataPosts || []).forEach((t) => { const m = (sj.metrics && sj.metrics[t.coin]) || {};
       drafts.push({ text: t.draft, card: t.card ? { coin: t.coin, ...t.card, px: m.px ?? "", chg24: m.chg24 ?? "", funding: m.fundingApr ?? "", bias: m.bias72 ?? "" } : null }); });

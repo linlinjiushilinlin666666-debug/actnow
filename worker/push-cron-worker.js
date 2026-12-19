@@ -343,7 +343,7 @@ async function saveNewsHistory(env, history) {
 
 async function runScan(env) {
   const logs = [];
-  const r = await fetch(SITE + "/api/market-scan?coins=BTC,ETH,SOL");
+  const r = await fetch(SITE + "/api/market-scan?src=push&coins=BTC,ETH,SOL");
   if (!r.ok) throw new Error("market-scan HTTP " + r.status);
   const data = await r.json();
   const triggers = Array.isArray(data.triggers) ? data.triggers : [];
