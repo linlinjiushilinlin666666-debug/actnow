@@ -79,24 +79,12 @@ const QQ_MINIMAL_FLOOR = "保底提醒：有新帖子待发布，打开网站待
 
 // WxPusher HTML 观点卡：内嵌 HTML 渲染，不依赖外链图片（官方文档未承诺 img，
 // 详情页由手机直连图片域名，pages.dev 国内无 VPN 常加载不了，故不用 <img>）。
+// 观点卡保存方案（2026-12-20 核实）：内嵌 HTML 卡是网页渲染、不是图片文件，长按存不了；
+// 保存链接指向 pages.dev 国内直连常打不开，workers.dev 在大陆被 DNS 污染+SNI 阻断，
+// 故 Worker 服务端抓 PNG 上传到可直连图床（beeimg 匿名接口实测可用）拿直链，
+// 推送里点图片或「保存配图」打开直链长按保存；图床失败则把 PNG base64 内嵌进消息
+// （新版平色报纸风 PNG 约 35KB，base64 后仍在 WxPusher 65535 字节上限内）。
 function escHtml(s){return String(s).replace(/[<>&"']/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;","'":"&#39;"}[c]));}
-function wxCard(c){
-  if(!c||!c.headline) return "";
-  const down=c.stance==="down", up=c.stance==="up";
-  const color=down?"#e5484d":up?"#30a46c":"#8e6cc8";
-  const arrow=down?"▼ 偏空":up?"▲ 偏多":"● 中性";
-  const num=(v,d,suf)=>v===""||v==null||isNaN(+v)?"":((+v>0?"+":"")+(+v).toFixed(d)+suf);
-  const chg=num(c.chg24,2,"%");
-  const px=c.px===""||c.px==null||isNaN(+c.px)?"":"$"+Number(c.px).toLocaleString("en-US",{maximumFractionDigits:0});
-  const sub=[c.funding===""||c.funding==null?"":"费率年化 "+num(c.funding,1,"%"),c.bias===""||c.bias==null?"":"偏离三天均线 "+num(c.bias,2,"%")].filter(Boolean).join(" · ");
-  const cell=(label,val)=>val?`<td style="width:33%;background:#1c1c22;border-radius:8px;padding:8px;text-align:center"><div style="color:#999;font-size:12px">${label}</div><div style="color:#fff;font-size:14px;font-weight:bold">${escHtml(val)}</div></td>`:"";
-  return `<div style="background:#121218;border-radius:14px;padding:18px 16px;margin-bottom:14px">`
-    +`<div style="color:${color};font-size:15px;font-weight:bold">${arrow} · ${escHtml(c.coin||"BTC")}</div>`
-    +`<div style="color:#ffffff;font-size:26px;font-weight:bold;line-height:1.35;margin:8px 0">${escHtml(c.headline)}</div>`
-    +(chg?`<div style="color:${color};font-size:34px;font-weight:bold">${chg} <span style="color:#cccccc;font-size:16px">${px}</span></div>`:"")
-    +(sub?`<div style="color:#aaaaaa;font-size:13px;margin:4px 0 10px">${escHtml(sub)}</div>`:"")
-    +`<table style="width:100%;border-collapse:separate;border-spacing:6px 0"><tr>${cell("事件",c.event)}${cell("影响",c.impact)}${cell("应对",c.action)}</tr></table></div>`;
-}
 function cardPngUrl(c){
   if(!c||!c.headline) return "";
   const q=new URLSearchParams();
@@ -104,12 +92,45 @@ function cardPngUrl(c){
     if(c[k]!==""&&c[k]!=null) q.set(k,String(c[k]));
   return SITE+"/api/post-card?"+q.toString();
 }
-function wxHtml(message, card){
+async function cardImageHtml(c){
+  const pngUrl=cardPngUrl(c);
+  if(!pngUrl) return "";
+  let direct="";
+  try{
+    const pr=await fetch(pngUrl);
+    if(pr.ok){
+      const blob=await pr.blob();
+      const fd=new FormData();
+      fd.append("file",blob,"actnow-card.png");
+      const ur=await fetch("https://beeimg.com/api/upload/file/json/",{method:"POST",body:fd});
+      const uj=await ur.json().catch(()=>({}));
+      if(uj&&uj.files&&uj.files.url) direct=uj.files.url;
+      if(!direct&&blob.size<=40000){
+        const buf=new Uint8Array(await blob.arrayBuffer());
+        let bin=""; for(let i=0;i<buf.length;i+=8192) bin+=String.fromCharCode(...buf.subarray(i,i+8192));
+        direct="data:image/png;base64,"+btoa(bin);
+      }
+    }
+  }catch(e){/* 图床/抓图失败走文字摘要兜底，不中断推送 */}
+  const down=c.stance==="down",up=c.stance==="up";
+  const color=down?"#c0392b":up?"#1a7f4b":"#8a6d1a";
+  const arrow=down?"▼ 偏空/防守":up?"▲ 偏多":"● 中性观察";
+  const summary=`<div style="background:#f7f2e7;border-top:4px solid #c0392b;padding:14px 16px;margin-bottom:12px">`
+    +`<div style="color:${color};font-size:14px;font-weight:bold">${arrow} · ${escHtml(c.coin||"BTC")}</div>`
+    +`<div style="color:#1a1a1a;font-size:24px;font-weight:bold;line-height:1.35;margin:6px 0">${escHtml(c.headline)}</div>`
+    +`<div style="color:#444;font-size:14px">${escHtml([c.event,c.impact,c.action].filter(Boolean).join(" → "))}</div></div>`;
+  if(!direct) return summary;
+  const isData=direct.startsWith("data:");
+  const img=`<img src="${escHtml(direct)}" alt="观点卡配图" style="width:100%;border-radius:8px" />`;
+  const save=isData
+    ? `<p style="color:#888;font-size:13px">长按上方图片保存配图。</p>`
+    : `<p><a href="${escHtml(direct)}" style="display:block;text-align:center;background:#c0392b;color:#ffffff;padding:12px;border-radius:8px;text-decoration:none;font-weight:bold">保存配图（点开后长按图片保存）</a></p>`;
+  return (isData?img:`<a href="${escHtml(direct)}">${img}</a>`)+summary+save;
+}
+async function wxHtml(message, card){
   const body=escHtml(message).replace(/\n/g,"<br/>");
   const draft=String(message).replace(/^复制下面发布\n|^数据补足帖，复制下面发布\n/,"");
-  const png=cardPngUrl(card);
-  const save=png?`<p><a href="${escHtml(png)}">保存配图（点开长按保存）</a></p><p style="color:#888;font-size:13px">配图链接国内可能打不开，打不开就去网站待发布队列里点「下载配图」。</p>`:"";
-  return wxCard(card)+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`+save;
+  return (await cardImageHtml(card))+`<p>${body}</p><p><copy data-clipboard-text="${escHtml(draft)}">点这里复制帖子</copy></p>`;
 }
 function cardFor(t,metrics){
   const m=(metrics&&metrics[t.coin])||{};
@@ -151,8 +172,8 @@ async function sendAll(title, body, qqMinimal, card) {
       const r = await fetch(useSpt ? "https://wxpusher.zjiecode.com/api/send/message/simple-push" : "https://wxpusher.zjiecode.com/api/send/message", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(useSpt
-          ? { spt: channels.wxSpt, content: wxHtml(body, card), summary, contentType: 2, url: QUEUE_URL }
-          : { appToken: channels.wxAppToken, content: wxHtml(body, card), summary, contentType: 2, uids: [channels.wxUid], url: QUEUE_URL }),
+          ? { spt: channels.wxSpt, content: await wxHtml(body, card), summary, contentType: 2, url: QUEUE_URL }
+          : { appToken: channels.wxAppToken, content: await wxHtml(body, card), summary, contentType: 2, uids: [channels.wxUid], url: QUEUE_URL }),
       });
       const j = await r.json().catch(() => ({}));
       results.push("wxpusher:" + r.status + " code=" + (j.code ?? "?"));

@@ -1,13 +1,9 @@
-// ActNow 推送配图：观点卡 PNG，供 WxPusher HTML 消息 <img> 引用。
-// 2026-12-20 实测 WxPusher 详情不显示 SVG，故默认输出 PNG（纯 JS 自绘，见文末）；
-// ?format=svg 返回 SVG 源可调试；PNG 绘制失败回退 SVG 不中断推送。图片 URL 不变，Worker 无需重粘。
-// 设计（2026-12-20 用户定稿）：观点鲜明易懂、简要文本核心示意——
-// 大标题一句话核心判断 + 关键数字大字 + 方向箭头红绿 + 传导链条三格（事件→影响→应对），
-// 不堆小字。参数 headline/event/impact/action/stance 由 market-scan 草稿生成时同步产出；
-// coin/px/chg24/funding/bias 为真实数据，缺失显示 --，不编造。纯 SVG text，不用 foreignObject。
+// ActNow 推送配图：浅色报纸头条风观点卡 PNG（2026-12-20 换风格，与深色数据卡明显不同）。
+// 保存方案：Worker 把 PNG 上传到可直连图床拿直链，WxPusher 里点「保存配图」打开直链长按保存；
+// 内嵌 HTML 卡只负责显示（HTML 渲染不是图片文件，长按存不了，这是此前保存不了的根源）。
+// ?format=svg 返回 SVG 源调试；PNG 绘制失败回退 SVG 不中断推送。
 function esc(s) { return String(s ?? "").replace(/[<>&"']/g, c => ({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;","'":"&#39;"}[c])); }
 function num(v, d=2, suffix="") { const n = Number(v); return Number.isFinite(n) ? ((n>=0&&suffix==="%")?"+":"") + n.toFixed(d) + suffix : "--"; }
-// 按字数折行（中文为主），返回最多 maxLines 行，超出截断加省略号
 function wrap(s, perLine, maxLines) {
   const t = String(s || "").trim();
   const lines = [];
@@ -33,39 +29,40 @@ export async function onRequest(context) {
   const pxTxt = Number.isFinite(px) ? "$" + px.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "--";
   const chg = Number(q.get("chg24"));
   const chgTxt = Number.isFinite(chg) ? (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%" : "--";
-  // 方向：stance 决定箭头与主色（涨绿跌红、中性紫），与 24h 涨跌分开呈现不混淆
-  const dir = stance === "up" ? { arrow: "▲", color: "#2ebd85", label: "偏多" }
-    : stance === "down" ? { arrow: "▼", color: "#f6465d", label: "偏空/防守" }
-    : { arrow: "◆", color: "#a99fd6", label: "中性观察" };
-  const chgColor = Number.isFinite(chg) && chg < 0 ? "#f6465d" : "#2ebd85";
+  const dir = stance === "up" ? { arrow: "▲", color: "#1a7f4b", label: "偏多" }
+    : stance === "down" ? { arrow: "▼", color: "#c0392b", label: "偏空/防守" }
+    : { arrow: "◆", color: "#8a6d1a", label: "中性观察" };
+  const chgColor = Number.isFinite(chg) && chg < 0 ? "#c0392b" : "#1a7f4b";
   const headLines = wrap(headline, 12, 2);
-  const box = (x, label, txt) => `
-<rect x="${x}" y="430" width="288" height="118" rx="18" fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.16"/>
-<text x="${x + 144}" y="468" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="26" fill="#a99fd6" text-anchor="middle">${label}</text>
-${textLines(wrap(txt, 7, 2), x + 144, 508, 34, 40, "#ffffff", "bold", "middle")}`;
+  const col = (x, label, txt) => `
+<text x="${x}" y="478" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="bold" fill="#c0392b">${label}</text>
+${textLines(wrap(txt, 8, 2), x, 522, 34, 42, "#1a1a1a", "bold")}`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="608" viewBox="0 0 1080 608">
-<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#17142b"/><stop offset="1" stop-color="#2a1e4f"/></linearGradient></defs>
-<rect width="1080" height="608" fill="url(#g)"/>
-<rect x="0" y="0" width="14" height="608" fill="${dir.color}"/>
-<text x="64" y="70" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="30" fill="#a99fd6">ActNow 观点卡 · $${esc(coin)}</text>
-<text x="1016" y="70" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="34" font-weight="bold" fill="${dir.color}" text-anchor="end">${dir.arrow} ${dir.label}</text>
-${textLines(headLines, 64, 158, 74, 88, "#ffffff", "bold")}
-<text x="64" y="${headLines.length > 1 ? 356 : 300}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="88" font-weight="bold" fill="${chgColor}">${esc(chgTxt)}</text>
-<text x="560" y="${headLines.length > 1 ? 356 : 300}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="52" fill="#e8e4ff">现价 ${esc(pxTxt)}</text>
-<text x="64" y="404" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="32" fill="#cfc8f5">24h涨跌 · 费率年化 ${esc(num(q.get("funding"), 1, "%"))} · 偏离三天均线 ${esc(num(q.get("bias"), 2, "%"))}</text>
-${box(64, "事件", event)}
-<text x="368" y="502" font-size="44" fill="${dir.color}" text-anchor="middle">→</text>
-${box(396, "影响", impact)}
-<text x="700" y="502" font-size="44" fill="${dir.color}" text-anchor="middle">→</text>
-${box(728, "应对", action)}
-<text x="64" y="586" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="24" fill="#8f86bd">个人观点，仓位自己管</text>
+<rect width="1080" height="608" fill="#f7f2e7"/>
+<rect x="0" y="0" width="1080" height="10" fill="#1a1a1a"/>
+<text x="64" y="66" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="34" font-weight="bold" fill="#1a1a1a">ActNow 宏观头条</text>
+<text x="1016" y="66" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="30" fill="#555555" text-anchor="end">$${esc(coin)} 观点卡</text>
+<rect x="64" y="86" width="952" height="4" fill="#c0392b"/>
+${textLines(headLines, 64, 176, 76, 92, "#1a1a1a", "bold")}
+<rect x="64" y="${headLines.length > 1 ? 286 : 214}" width="300" height="58" fill="${dir.color}"/>
+<text x="214" y="${headLines.length > 1 ? 326 : 254}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="36" font-weight="bold" fill="#ffffff" text-anchor="middle">${dir.arrow} ${dir.label}</text>
+<text x="400" y="${headLines.length > 1 ? 332 : 260}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="64" font-weight="bold" fill="${chgColor}">${esc(chgTxt)}</text>
+<text x="720" y="${headLines.length > 1 ? 332 : 260}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="44" fill="#1a1a1a">现价 ${esc(pxTxt)}</text>
+<text x="64" y="${headLines.length > 1 ? 392 : 320}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="30" fill="#555555">24h涨跌 · 费率年化 ${esc(num(q.get("funding"), 1, "%"))} · 偏离三天均线 ${esc(num(q.get("bias"), 2, "%"))}</text>
+<rect x="64" y="424" width="952" height="3" fill="#1a1a1a"/>
+${col(64, "事件", event)}
+<rect x="386" y="448" width="2" height="112" fill="#cccccc"/>
+${col(412, "影响", impact)}
+<rect x="714" y="448" width="2" height="112" fill="#cccccc"/>
+${col(740, "应对", action)}
+<text x="64" y="592" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="24" fill="#777777">个人观点，仓位自己管</text>
 </svg>`;
   const svgResp = (why) => new Response(svg, { headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=300", ...(why ? { "X-Card-Fallback": String(why).slice(0, 120) } : {}) } });
   if (q.get("format") === "svg") return svgResp();
   try {
     const png = await renderPng({ coin, headLines, dir, chgTxt, chgColor, pxTxt, event, impact, action,
       fundingTxt: num(q.get("funding"), 1, "%"), biasTxt: num(q.get("bias"), 2, "%") });
-    return new Response(png, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } });
+    return new Response(png, { headers: { "Content-Type": "image/png", "Content-Disposition": "inline; filename=actnow-card.png", "Cache-Control": "public, max-age=86400" } });
   } catch (e) {
     return svgResp("png-err-" + (e && e.message));
   }
@@ -1293,11 +1290,8 @@ async function renderPng(o) {
   const W = 1080, H = 608, CELL = 72;
   const atlas = await loadAtlas();
   const px = new Uint8ClampedArray(W * H * 4);
-  const c0 = hexRgb("#17142b"), c1 = hexRgb("#2a1e4f");
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const t = (x / W + y / H) / 2, i = (y * W + x) * 4;
-    px[i] = c0[0] + (c1[0]-c0[0]) * t; px[i+1] = c0[1] + (c1[1]-c0[1]) * t; px[i+2] = c0[2] + (c1[2]-c0[2]) * t; px[i+3] = 255;
-  }
+  const bg = hexRgb("#f7f2e7");
+  for (let i = 0; i < W * H; i++) { px[i*4]=bg[0]; px[i*4+1]=bg[1]; px[i*4+2]=bg[2]; px[i*4+3]=255; }
   function blend(x, y, rgb, a) {
     if (x < 0 || y < 0 || x >= W || y >= H || a <= 0) return;
     const i = (y * W + x) * 4;
@@ -1341,27 +1335,50 @@ async function renderPng(o) {
     }
   }
   const dirRgb = hexRgb(o.dir.color);
-  fillRect(0, 0, 14, H, dirRgb);
-  drawText("ActNow 观点卡 · $" + o.coin, 64, 70, 30, "#a99fd6");
-  drawText(o.dir.arrow + " " + o.dir.label, 1016, 70, 34, o.dir.color, "end");
-  o.headLines.forEach((ln, i) => drawText(ln, 64, 158 + i * 88, 74, "#ffffff"));
-  const numY = o.headLines.length > 1 ? 356 : 300;
-  drawText(o.chgTxt, 64, numY, 88, o.chgColor);
-  drawText("现价 " + o.pxTxt, 560, numY, 52, "#e8e4ff");
-  drawText("24h涨跌 · 费率年化 " + o.fundingTxt + " · 偏离三天均线 " + o.biasTxt, 64, 404, 32, "#cfc8f5");
-  const boxes = [["事件", o.event, 64], ["影响", o.impact, 396], ["应对", o.action, 728]];
-  for (const [label, txt, x] of boxes) {
-    fillRect(x, 430, 288, 118, [255,255,255], 0.07);
-    strokeRect(x, 430, 288, 118, [255,255,255], 0.16);
-    drawText(label, x + 144, 468, 26, "#a99fd6", "middle");
-    wrap(txt, 7, 2).forEach((ln, i) => drawText(ln, x + 144, 508 + i * 40, 34, "#ffffff", "middle"));
+  fillRect(0, 0, W, 10, hexRgb("#1a1a1a"));
+  drawText("ActNow 宏观头条", 64, 66, 34, "#1a1a1a");
+  drawText("$" + o.coin + " 观点卡", 1016, 66, 30, "#555555", "end");
+  fillRect(64, 82, 952, 4, hexRgb("#c0392b"));
+  o.headLines.forEach((ln, i) => drawText(ln, 64, 176 + i * 92, 76, "#1a1a1a"));
+  const stampY = o.headLines.length > 1 ? 286 : 214;
+  fillRect(64, stampY, 300, 58, dirRgb);
+  drawText(o.dir.arrow + " " + o.dir.label, 214, stampY + 40, 36, "#ffffff", "middle");
+  drawText(o.chgTxt, 400, stampY + 46, 64, o.chgColor);
+  drawText("现价 " + o.pxTxt, 720, stampY + 46, 44, "#1a1a1a");
+  drawText("24h涨跌 · 费率年化 " + o.fundingTxt + " · 偏离三天均线 " + o.biasTxt, 64, stampY + 106, 30, "#555555");
+  fillRect(64, 424, 952, 3, hexRgb("#1a1a1a"));
+  const cols = [["事件", o.event, 64], ["影响", o.impact, 412], ["应对", o.action, 740]];
+  for (const [label, txt, x] of cols) {
+    drawText(label, x, 478, 26, "#c0392b");
+    wrap(txt, 8, 2).forEach((ln, i) => drawText(ln, x, 522 + i * 42, 34, "#1a1a1a"));
   }
-  drawText("→", 368, 502, 44, o.dir.color, "middle");
-  drawText("→", 700, 502, 44, o.dir.color, "middle");
-  drawText("个人观点，仓位自己管", 64, 586, 24, "#8f86bd");
-  // PNG 编码：扫描线 + deflate（CompressionStream 输出 zlib 格式，正合 IDAT）
-  const rawScan = new Uint8Array(H * (1 + W * 4));
-  for (let y = 0; y < H; y++) rawScan.set(px.subarray(y * W * 4, (y + 1) * W * 4), y * (1 + W * 4) + 1);
+  fillRect(386, 448, 2, 112, hexRgb("#cccccc"));
+  fillRect(714, 448, 2, 112, hexRgb("#cccccc"));
+  drawText("个人观点，仓位自己管", 64, 592, 24, "#777777");
+  // PNG 编码：RGB + 每行选最优滤波（平色报纸底压缩率极高，文件小便于内嵌/上传）
+  const BPP = 3, stride = W * BPP;
+  const rgb = new Uint8Array(H * stride);
+  for (let i = 0; i < W * H; i++) { rgb[i*3]=px[i*4]; rgb[i*3+1]=px[i*4+1]; rgb[i*3+2]=px[i*4+2]; }
+  const rawScan = new Uint8Array(H * (1 + stride));
+  const paeth = (a,b,c)=>{ const p=a+b-c, pa=Math.abs(p-a), pb=Math.abs(p-b), pc=Math.abs(p-c); return pa<=pb&&pa<=pc?a:pb<=pc?b:c; };
+  for (let y = 0; y < H; y++) {
+    let bestType = 1, bestScore = Infinity, bestRow = null;
+    for (const type of [1,2,4]) {
+      const row = new Uint8Array(stride); let score = 0;
+      for (let x = 0; x < stride; x++) {
+        const cur = rgb[y*stride+x];
+        const left = x >= BPP ? rgb[y*stride+x-BPP] : 0;
+        const up = y > 0 ? rgb[(y-1)*stride+x] : 0;
+        const ul = (y > 0 && x >= BPP) ? rgb[(y-1)*stride+x-BPP] : 0;
+        const pred = type===1 ? left : type===2 ? up : paeth(left,up,ul);
+        const v = (cur - pred) & 0xff; row[x] = v;
+        score += v < 128 ? v : 256 - v;
+      }
+      if (score < bestScore) { bestScore = score; bestType = type; bestRow = row; }
+    }
+    rawScan[y*(1+stride)] = bestType;
+    rawScan.set(bestRow, y*(1+stride)+1);
+  }
   const idat = new Uint8Array(await new Response(new Blob([rawScan]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
   const crcTable = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
   function chunk(type, data) {
@@ -1375,7 +1392,7 @@ async function renderPng(o) {
     return out;
   }
   const ihdr = new Uint8Array(13), idv = new DataView(ihdr.buffer);
-  idv.setUint32(0, W); idv.setUint32(4, H); ihdr[8] = 8; ihdr[9] = 6;
+  idv.setUint32(0, W); idv.setUint32(4, H); ihdr[8] = 8; ihdr[9] = 2;
   const parts = [new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]), chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", new Uint8Array(0))];
   const png = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
   let off = 0; for (const p of parts) { png.set(p, off); off += p.length; }
