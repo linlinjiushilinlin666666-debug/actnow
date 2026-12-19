@@ -1022,6 +1022,43 @@ function sqMarkManual(i) {
   sqRenderDrafts();
   if (!sqDraftList.length) sqQueueAlert("");
 }
+
+/* ---------- 推送通知（QQ 优先，Qmsg酱） ---------- */
+const SQ_PUSH = "actnow_push_config";
+function sqPushCfg() { try { return JSON.parse(localStorage.getItem(SQ_PUSH) || "{}"); } catch (e) { return {}; } }
+function sqPushStatus() {
+  const c = sqPushCfg();
+  $("pushStatus").textContent = c.qmsgKey
+    ? "已保存 QQ 推送配置（QQ " + (c.qq || "未填") + "，Key " + c.qmsgKey.slice(0, 4) + "…），只存本机浏览器。云端定时推送还需把 Key 填进 GitHub Secrets（见下方最后一步）。"
+    : "尚未配置 QQ 推送。Key 只存本机浏览器，不进代码仓库。";
+  if (c.qq) $("pushQq").value = c.qq;
+}
+$("pushSave").addEventListener("click", () => {
+  const qq = $("pushQq").value.trim(), key = $("pushQmsgKey").value.trim();
+  if (!key && !sqPushCfg().qmsgKey) { $("pushStatus").textContent = "先粘贴 Qmsg Key 再保存。"; return; }
+  localStorage.setItem(SQ_PUSH, JSON.stringify({ qq, qmsgKey: key || sqPushCfg().qmsgKey }));
+  $("pushQmsgKey").value = ""; sqPushStatus();
+});
+$("pushTest").addEventListener("click", async () => {
+  const c = sqPushCfg();
+  const key = $("pushQmsgKey").value.trim() || c.qmsgKey;
+  const qq = $("pushQq").value.trim() || c.qq;
+  if (!key) { $("pushStatus").textContent = "先填 Qmsg Key（或先保存）再发测试。"; return; }
+  $("pushStatus").textContent = "测试推送发送中…";
+  try {
+    const form = new URLSearchParams({ msg: "ActNow 推送测试：QQ 通道通了。以后市场触发会推到这里，点开 https://actnow-cwi.pages.dev/#automation 进待发布队列复制手动发。" });
+    if (qq) form.set("qq", qq);
+    const r = await fetch("https://qmsg.zendee.cn/v3/send/" + encodeURIComponent(key), {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form,
+    });
+    const t = await r.text();
+    $("pushStatus").textContent = "Qmsg 返回 HTTP " + r.status + "：" + t.slice(0, 160) + "。去 QQ 看收到没；没收到先查机器人好友是否已加、Qmsg 控制台投递状态。";
+  } catch (e) {
+    $("pushStatus").textContent = "浏览器直发失败（" + e.message + "），可能是跨域限制。改用 GitHub Actions 页手动 Run workflow 勾选测试推送验证。";
+  }
+});
+sqPushStatus();
+
 sqLoadCfg();
 
 /* ---------- 启动 ---------- */

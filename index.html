@@ -237,7 +237,32 @@
       <p class="source-line" id="sqQueueStatus">触发扫描和保底生成的草稿会进入这里。点「复制帖子」，去币安广场粘贴手动发布，再回来点「标记已手动发布」。</p>
       <p class="sq-alert" id="sqQueueAlert" hidden></p>
       <p class="source-line"><strong>佣金口径（币安客服确认）：</strong>通过 API 自动发帖产生的交易不计入内容挖矿佣金，手动发布才计。所以本板块以手动发布为主流程；API 通道保留但不计佣金。此前 API 帖曾结算到佣金，规则已更新，以客服口径为准。</p>
-      <p class="source-line">目前草稿队列存在这台设备的浏览器里，需要打开本页面查看；真正的跨设备推送（账号 + 云端队列 + 通知）是下一步，尚未实现。</p>
+      <p class="source-line">推送已开通（QQ 优先）：定时扫描发现新触发会推到你 QQ，点链接进本页待发布队列复制手动发。草稿队列本身仍存在这台设备的浏览器里。</p>
+    </div>
+
+
+    <div class="panel" id="pushPanel">
+      <h2 class="panel-title">推送通知（QQ 优先）</h2>
+      <p class="source-line">不用守着页面：云端每 15 分钟扫描一次市场触发，有新触发就推到你 QQ（触发类型+币种+关键数字+本页链接），你点开复制、去币安广场手动发。同币种同类型 2 小时冷却防轰炸；晚上 22 点后还会推一条保底提醒。</p>
+      <p class="source-line"><strong>QQ 推送开通（一次性，约 2 分钟）：</strong>① 打开 qmsg.zendee.cn 用 QQ 登录；② 选一个推送机器人，添加你的 QQ 号并保存；③ 手机 QQ 里加这个机器人为好友（不加好友接口报成功也收不到）；④ 在 Qmsg 控制台复制你的 Key，填到下面。</p>
+      <label class="label" for="pushQq">你的 QQ 号</label>
+      <input type="text" id="pushQq" class="auto-input" placeholder="接收推送的 QQ 号" autocomplete="off">
+      <label class="label" for="pushQmsgKey">Qmsg Key（qmsg.zendee.cn 控制台复制）</label>
+      <div class="auto-key-row">
+        <input type="password" id="pushQmsgKey" placeholder="粘贴 Qmsg Key" autocomplete="off">
+        <button class="btn btn-primary auto-btn" id="pushSave" type="button">保存</button>
+        <button class="btn btn-ghost auto-btn" id="pushTest" type="button">发送测试推送</button>
+      </div>
+      <p class="source-line" id="pushStatus">尚未配置 QQ 推送。Key 只存本机浏览器，不进代码仓库。</p>
+      <details class="fold">
+        <summary>最后一步：把 Key 填进 GitHub 让云端定时推送（点开看）</summary>
+        <div class="fold-body">
+          <p class="source-line">上面的保存只是让本页能发测试推送；云端每 15 分钟自动扫描推送，需要把同一个 Key 填进你的 GitHub 仓库密钥（只有你能看，不进代码）：</p>
+          <p class="source-line">① 打开 github.com/linlinjiushilinlin666666-debug/actnow → Settings → Secrets and variables → Actions；② New repository secret，Name 填 QMSG_KEY，Secret 粘贴你的 Qmsg Key，保存；③ 再建一个 QMSG_QQ，填你的 QQ 号；④ 到仓库 Actions 页选「ActNow 触发推送扫描」→ Run workflow，勾选测试推送跑一次，QQ 收到就通了。之后每 15 分钟自动扫描，有触发自动推。</p>
+          <p class="source-line">备选通道（可选，填了会同时推）：ntfy（安卓装 ntfy app 订阅 topic，GitHub secret 名 NTFY_TOPIC）、Telegram（TG_BOT_TOKEN+TG_CHAT_ID）、Bark（iOS，BARK_KEY）。QQ 优先，备选不用全开。</p>
+          <p class="source-line">说明：浏览器 Web Push 需要后端存订阅和私钥，当前 Cloudflare 连接权限建不了 KV/Worker，所以先用 QQ+GitHub 定时扫描这条最可靠的路；Qmsg 对链接和敏感词有拦截，收不到先查机器人好友和 Qmsg 控制台投递状态。</p>
+        </div>
+      </details>
     </div>
 
     <details class="panel fold">
