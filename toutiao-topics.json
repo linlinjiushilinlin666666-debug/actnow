@@ -1,0 +1,91 @@
+{
+  "updated": "2026-12-20",
+  "rules": {
+    "same_angle_cooldown_days": 30,
+    "same_entity_cooldown_days": 14,
+    "news_event": "same event fingerprint never repeat unless substantive progress, labeled 进展更新"
+  },
+  "topics": [
+    {
+      "date": "2026-12-20",
+      "title": "我用 AI 搭了个自动盯消息的系统，跑通了。先说它解决了什么",
+      "category": "系统实测",
+      "angle": "自动扫描去重溯源推送，整理半小时变1分钟",
+      "keywords": [
+        "自动盯消息",
+        "去重",
+        "溯源",
+        "推送",
+        "手动发布"
+      ],
+      "entities": [
+        "消息扫描系统"
+      ],
+      "status": "模拟审核"
+    },
+    {
+      "date": "2026-12-20",
+      "title": "把表格丢给 AI 之前，我先让它做一件事：复述",
+      "category": "办公实操",
+      "angle": "先复述口径分母再计算，数字回查",
+      "keywords": [
+        "AI表格",
+        "复述口径",
+        "分母",
+        "抽查"
+      ],
+      "entities": [
+        "表格处理"
+      ],
+      "status": "模拟审核"
+    },
+    {
+      "date": "2026-12-20",
+      "title": "「妈，我出事了，快转钱」——这通电话，先别信",
+      "category": "防诈骗",
+      "angle": "AI换脸克隆声音借钱，回拨提问家人确认",
+      "keywords": [
+        "AI换脸",
+        "克隆声音",
+        "转账诈骗",
+        "回拨核验"
+      ],
+      "entities": [
+        "换脸诈骗"
+      ],
+      "status": "模拟审核"
+    },
+    {
+      "date": "2026-12-20",
+      "title": "AI 写稿翻车实录：它把几天前的报告，写成了「昨天凌晨刚发生」",
+      "category": "翻车避坑",
+      "angle": "事件/报道/统计三个时间混淆，相对时间核实",
+      "keywords": [
+        "AI写稿翻车",
+        "旧闻",
+        "时间核实",
+        "溯源"
+      ],
+      "entities": [
+        "写稿时间错误"
+      ],
+      "status": "模拟审核"
+    },
+    {
+      "date": "2026-12-20",
+      "title": "免费 AI 工具够用了，别为了「更好的模型」顺手绑卡",
+      "category": "省钱避坑",
+      "angle": "免费额度够用，开通结算超额扣费风险",
+      "keywords": [
+        "免费AI工具",
+        "绑卡",
+        "额度",
+        "超额收费"
+      ],
+      "entities": [
+        "AI工具付费"
+      ],
+      "status": "模拟审核"
+    }
+  ]
+}

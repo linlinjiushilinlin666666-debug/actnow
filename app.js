@@ -1288,3 +1288,25 @@ async function ttLoad() {
   }
 }
 ttLoad();
+
+// 夏雨选题台账：防撞文，规则与定位页展示已用选题
+async function ttLoadTopics() {
+  const box = $("ttTopics"), status = $("ttTopicStatus");
+  if (!box) return;
+  try {
+    const res = await fetch("/toutiao-topics.json", { cache: "no-cache" });
+    if (!res.ok) throw new Error("http " + res.status);
+    const data = await res.json();
+    const list = data.topics || [];
+    status.textContent = "选题台账共 " + list.length + " 条 · 最近更新 " + (data.updated || "") + "（最新在前）";
+    box.innerHTML = "";
+    list.slice().reverse().forEach((t) => {
+      const li = document.createElement("li");
+      li.textContent = t.date + " · [" + (t.category || "") + "] " + (t.title || "") + " —— 角度：" + (t.angle || "");
+      box.appendChild(li);
+    });
+  } catch (e) {
+    status.textContent = "选题台账加载失败，刷新再试。";
+  }
+}
+ttLoadTopics();
