@@ -29,32 +29,39 @@ async function getJSON(url, referer) {
     return await r.json();
   } finally { clearTimeout(timer); }
 }
+
+function extractList(d) {
+  const out = [];
+  const seen = new Set();
+  (function walk(v) {
+    if (!v || typeof v !== "object" || out.length >= 80) return;
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    const title = v.title || v.word || v.Title || v.name;
+    if (typeof title === "string" && title.length > 2 && !seen.has(title)) {
+      seen.add(title);
+      out.push({ title: title.replace(/\s+/g, " "), hot: v.hot || v.hot_value || v.HotValue || v.hotScore || "", url: v.url || v.link || v.Url || "" });
+    }
+    Object.values(v).forEach(walk);
+  })(d);
+  return out.map((x, i) => ({ ...x, rank: i + 1 }));
+}
+async function loadWithFallback(urls) {
+  let lastErr = null;
+  for (const u of urls) {
+    try {
+      const items = extractList(await getJSON(u, u));
+      if (items.length) return items;
+      lastErr = new Error("empty");
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error("all sources failed");
+}
 const SOURCES = [
-  { id: "toutiao", name: "今日头条热榜", weight: 30, load: async () => {
-      const d = await getJSON("https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc", "https://www.toutiao.com/");
-      return (d.data || []).map((x, i) => ({ title: x.Title, rank: i + 1, hot: x.HotValue || "", url: "https://www.toutiao.com/trending/" + (x.ClusterIdStr || x.ClusterId) + "/" }));
-  }},
-  { id: "baidu", name: "百度热搜", weight: 22, load: async () => {
-      const d = await getJSON("https://top.baidu.com/api/board?platform=wise&tab=realtime", "https://top.baidu.com/");
-      const cards = (d.data && d.data.cards) || [];
-      let list = [];
-      for (const c of cards) for (const row of (c.content || [])) for (const it of (Array.isArray(row) ? row : [row])) if (it && it.word) list.push(it);
-      return list.map((x, i) => ({ title: String(x.word).replace(/\s+/g, " "), rank: i + 1, hot: x.hotScore || "", url: x.url || "" }));
-  }},
-  { id: "bilibili", name: "B站热门", weight: 16, load: async () => {
-      const d = await getJSON("https://api.bilibili.com/x/web-interface/popular?ps=50&pn=1", "https://www.bilibili.com/");
-      return ((d.data && d.data.list) || []).map((x, i) => ({ title: x.title, rank: i + 1, hot: x.stat && x.stat.view || "", url: x.short_link_v2 || ("https://www.bilibili.com/video/" + x.bvid) }));
-  }},
-  { id: "weibo", name: "微博热搜", weight: 24, load: async () => {
-      const d = await getJSON("https://60s.viki.moe/v2/weibo", "https://60s.viki.moe/");
-      const list = d.data || d.list || [];
-      return list.map((x, i) => ({ title: x.title || x.word || x.note || "", rank: i + 1, hot: x.hot_value || x.hot || "", url: x.url || x.link || "" }));
-  }},
-  { id: "zhihu", name: "知乎热榜", weight: 18, load: async () => {
-      const d = await getJSON("https://60s.viki.moe/v2/zhihu", "https://60s.viki.moe/");
-      const list = d.data || d.list || [];
-      return list.map((x, i) => ({ title: x.title || x.question || "", rank: i + 1, hot: x.hot_value || x.hot || "", url: x.url || x.link || "" }));
-  }},
+  { id: "toutiao", name: "今日头条热榜", weight: 30, load: () => loadWithFallback(["https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc","https://hot.baiwumm.com/api/toutiao","https://60s.viki.moe/v2/toutiao"])},
+  { id: "baidu", name: "百度热搜", weight: 22, load: () => loadWithFallback(["https://top.baidu.com/api/board?platform=wise&tab=realtime","https://hot.baiwumm.com/api/baidu","https://60s.viki.moe/v2/baidu/hot"])},
+  { id: "bilibili", name: "B站热门", weight: 16, load: () => loadWithFallback(["https://api.bilibili.com/x/web-interface/popular?ps=50&pn=1","https://hot.baiwumm.com/api/bilibili","https://60s.viki.moe/v2/bilibili"])},
+  { id: "weibo", name: "微博热搜", weight: 24, load: () => loadWithFallback(["https://hot.baiwumm.com/api/weibo","https://60s.viki.moe/v2/weibo","https://api.vvhan.com/api/hotlist/wbHot"])},
+  { id: "zhihu", name: "知乎热榜", weight: 18, load: () => loadWithFallback(["https://hot.baiwumm.com/api/zhihu","https://60s.viki.moe/v2/zhihu","https://api.vvhan.com/api/hotlist/zhihuHot"])},
 ];
 function norm(s) { return String(s || "").replace(/[\s，。！？、：；""''《》【】()（）·…—\-]/g, "").toLowerCase(); }
 export async function onRequest() {
