@@ -468,15 +468,27 @@ export async function onRequestGet({ request, env }) {
     const big = (Array.isArray(recent) ? recent : []).filter((t) => t.value / 1e8 >= thWhaleBtc);
     for (const t of big.slice(0, 2)) {
       const btc = t.value / 1e8;
-      // value 是全部输出合计（含找零），再查交易明细拿最大单笔输出，避免把找零算成转账
-      let maxOut = null, outCount = null;
+      // 用户定（2026-12-20）：链上消息必须属实可查——先按哈希查交易明细核实，
+      // 输出合计与列表对不上或查不到就不触发不推；推送附完整哈希+查询链接。
+      // value 是全部输出合计（含找零），最大单笔输出单独标明，避免把找零算成转账。
+      let maxOut = null, outCount = null, txStatus = null, verified = false;
       try {
         const txRes = await fetch("https://mempool.space/api/tx/" + t.txid);
-        if (txRes.ok) { const tx = await txRes.json(); const outs = (tx.vout || []).map((o) => o.value / 1e8); if (outs.length) { maxOut = Math.max(...outs); outCount = outs.length; } }
+        if (txRes.ok) {
+          const tx = await txRes.json();
+          const outs = (tx.vout || []).map((o) => o.value / 1e8);
+          const sumOut = outs.reduce((a, b) => a + b, 0);
+          if (outs.length && Math.abs(sumOut - btc) < 0.01) {
+            verified = true; maxOut = Math.max(...outs); outCount = outs.length;
+            txStatus = tx.status && tx.status.confirmed ? "已确认（区块高度 " + tx.status.block_height + "）" : "待确认（内存池）";
+          }
+        }
       } catch (e) {}
+      if (!verified) continue; // 核实不了的链上消息不推，宁可漏一条
       const splitNote = maxOut !== null && maxOut < btc * 0.9 ? "（全部输出合计，最大单笔输出 " + maxOut.toFixed(1) + " BTC、共 " + outCount + " 个输出，含找零/拆分）" : "";
       triggers.push({
         type: "onchain_whale", coin: "BTC", score: 70, txid: t.txid, sourceUrl: "https://mempool.space/tx/" + t.txid,
+        verifyBlock: "——核实信息（复制发布时删掉这段）——\n交易哈希：" + t.txid + "\n查询链接：https://mempool.space/tx/" + t.txid + "\n全部输出合计 " + btc.toFixed(2) + " BTC，最大单笔输出 " + maxOut.toFixed(2) + " BTC，共 " + outCount + " 个输出，状态：" + txStatus + "。方向/地址归属未标注，不判断进出交易所。",
         title: "链上大额转账 " + btc.toFixed(1) + " BTC 待确认" + splitNote + " txid:" + String(t.txid).slice(0, 8),
         why: "大额转账若转入交易所可能预示抛压，转出则偏囤币；方向未确认前只是预警，不单独作为交易依据。",
         draft: makeDraft("BTC", "whale" + Math.round(btc), [
@@ -600,6 +612,8 @@ export async function onRequestGet({ request, env }) {
   const bjHour = new Date(now + 8 * 3600e3).getUTCHours();
   const aiCandidate = triggers[0] || (!isPushScan || bjHour >= 22 ? dataPosts[0] : null);
   const aiWriting = await enhanceDraftWithGemini(aiCandidate, metrics, env, now);
+  // 链上帖核实块在 Gemini 改写之后再附上，保证推送里一定有完整哈希+链接可查
+  for (const t of triggers) if (t.verifyBlock && t.draft && !t.draft.includes(t.txid)) t.draft += "\n\n" + t.verifyBlock;
   for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
     dailyTarget: 5, rulesVersion: "2026-12-20-final", sources, aiWriting,
