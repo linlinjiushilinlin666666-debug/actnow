@@ -1217,6 +1217,25 @@ function validateGeminiDraft(text, candidate, sourceText) {
   if (/https?:\/\/|www\.|据[^，。]{0,12}报道|消息人士|未经证实|传闻/.test(t)) return { ok: false, reason: "source-or-rumor" };
   if (/必涨|必跌|稳赚|保证收益|无风险|梭哈|满仓干|闭眼买|闭眼空/.test(t)) return { ok: false, reason: "compliance" };
   if (isNews && !t.includes("这很可能预示着")) return { ok: false, reason: "skeleton" };
+  // 币安新规(2026-12-20)：消息日期与具体数据必须说明，溯源核实符合后再写文推送。
+  // 日程预览/未来公布类不得写成刚放出；源里有公布日期/预期值/概率，正文必须带上。
+  const src = String(sourceText || "");
+  const isSchedulePreview = /下周看点|本周看点|日程预览|将于|定于|待公布|即将公布|公布日程/.test(src);
+  if (isSchedulePreview && /傍晚刚放出|刚放出|刚刚公布|刚公布|刚刚发布|突发消息|最新消息显示/.test(t))
+    return { ok: false, reason: "schedule-as-breaking" };
+  if (isNews) {
+    const srcDates = [...src.matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/g)].map((m) => m[1] + "月" + m[2] + "日");
+    const draftDates = new Set([...t.matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/g)].map((m) => m[1] + "月" + m[2] + "日"));
+    if (srcDates.length && !srcDates.some((d) => draftDates.has(d)))
+      return { ok: false, reason: "missing-message-date" };
+    for (const label of ["预期", "概率"]) {
+      const m = src.match(new RegExp(label + "[^。；，,]{0,24}?(\\d+(?:\\.\\d+)?)\\s*%"));
+      if (m && !(t.includes(label) && geminiNumbers(t).some((n) => Math.abs(n - parseFloat(m[1])) < 0.001)))
+        return { ok: false, reason: "missing-" + (label === "预期" ? "expected-value" : "probability") };
+    }
+    if (/资金费率\s*\d/.test(t) && !/资金费率年化/.test(t))
+      return { ok: false, reason: "funding-rate-basis" };
+  }
   if (!/个人观点|仓位自己管|买卖自己决定|止损自己带好/.test(t)) return { ok: false, reason: "risk-tail" };
   const allowed = geminiNumbers(sourceText);
   for (const n of geminiNumbers(t)) {
@@ -1279,14 +1298,14 @@ function geminiPrompt(candidate, metrics, now) {
     "硬规则（违反任何一条整篇作废）：",
     "1. 传导链必须成立：每个判断都要能从清单事实一步步推到市场，推不出的不写。国内宏观预测/数据（如中国GDP增速预测）与BTC只是弱相关（大宗需求、风险情绪），绝对不得推导美国降息预期、降息路径或通胀路径；清单里没有美国/美联储锚点，就不许出现降息预期/通胀路径这类说法。弱相关只许明说影响弱，或干脆不提。",
     "1b. 事实、实体、金额、百分比、价格、日期只能使用事实清单中已有内容，数字不得新增、推算或改写口径，数字之间的关系（如某数值高于某目标、连续几个月）也必须照清单原样，不得偷换成另一个数值上方/下方；不得编造历史事件、人物仓位、巨鲸传闻或个人持仓。历史类比只能用清单 historyNote / verifiedFacts 里已有的例子。",
-    "2. 区分事件时间、报道/报告发布时间、统计期；发布时间不等于事件刚发生。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有清单已明确时才用。",
+    "2. 消息日期与具体数据必须说明：清单里有公布日期、预期值、概率（如加息概率）就必须在正文写明具体日期与数值，资金费率必须标明年化口径；先溯源核实符合清单再写，不得省略关键数据。区分事件时间、报道/报告发布时间、统计期与未来公布日程；发布时间不等于事件刚发生，日程预览类（如\u201c下周看点\u201d、将于某日公布）绝对不得写成\u201c傍晚刚放出/刚刚公布\u201d，只能写清某月某日将公布什么、预期与概率多少。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有清单已明确时才用。",
     "3. 第一人称、观点先行、口语化，不讲废话、不叠甲、不用“为什么重要：”“据XX报道”式 AI 腔；文中不提溯源。名人发言中人名本身可提。",
     isNews
       ? "4. 新闻帖按六步骨架推进（不要把步骤名写出来）：发生/发布时间与事件钩子 → 上次同类事件及后果（只能用清单已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带清单真实数据与数据对比）→ 我的应对（观察位/失效条件）。总长 280–420 字。"
       : "4. 非新闻帖按：具体数字钩子 → 数据对比与本质 → 这很可能预示着什么 → 明确价位区间/观察位与失效条件 → 我的应对。总长 180–320 字。",
     "5. 明确立场（偏多/偏空/不追/等确认），不喊单、不承诺收益、不写必涨必跌。每段 1–2 句、段间空一行。",
     "6. 结尾保留一句合规底线（个人观点，仓位自己管）。标签总数最多 4 个、币对标签最多 3 个，只标清单真正涉及的币，重复 $BTC 只保留一次；正文主币用 $" + coin + "。",
-    candidate.followUp ? "7. 这是同事件新进展，开头必须标明进展点，不得冒充全新事件。" : "7. 不要把旧闻或统计报告写成刚刚发生。",
+    candidate.followUp ? "7. 这是同事件新进展，开头必须标明进展点，不得冒充全新事件。" : "7. 不要把旧闻、统计报告或日程预览写成刚刚发生/刚放出。",
     "已核实事实清单 JSON：",
     JSON.stringify(facts),
   ].join("\n");

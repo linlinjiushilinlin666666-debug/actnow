@@ -162,5 +162,17 @@ check("Gemini校验:硬扯降息路径拦截", validateGeminiDraft(
 check("Gemini prompt:含传导链相关性规则", geminiPromptText.includes("传导链必须成立") &&
   geminiPromptText.includes("不得推导美国降息"), true);
 
+
+// 币安新规：日期/预期/概率必须说明，日程预览不得写成刚放出
+const pceSource = "下周看点：11月PCE与三季度GDP终值将于12月23日公布，核心PCE预期环比0.2%，美联储1月加息概率85%。BTC现价46376，24小时-1.31%，费率年化2.94%。";
+const pceGood = "12月23日公布11月PCE和三季度GDP终值，核心PCE预期环比0.2%，1月加息概率已经到85%，圣诞周流动性薄，数据一偏，盘面容易放大波动。\n\n以往加息预期升温时，风险资产通常先被砸，美元和美债收益率先动，加密这种高贝塔资产往往跌得更急。\n\n本质就一条，美联储政策拧着美元流动性的水龙头，水一紧，最怕冷的是高波动资产。\n\n这很可能预示着，资金会先收手观望，等12月23日数据落地再定方向。\n\n看眼$BTC现价46376，24小时-1.31%，资金费率年化2.94%，多头不算拥挤但情绪发紧。\n\n我不追、等确认。个人观点，仓位自己管。$BTC #美联储 #宏观";
+check("币安新规:日期预期概率齐全通过", validateGeminiDraft(pceGood, { type: "news" }, pceSource).ok, true);
+check("币安新规:日程预览写成刚放出拦截", validateGeminiDraft(pceGood.replace("12月23日公布", "傍晚刚放出的消息，12月23日公布"), { type: "news" }, pceSource).ok, false);
+check("币安新规:缺公布日期拦截", validateGeminiDraft(pceGood.replaceAll("12月23日", "下周三"), { type: "news" }, pceSource).ok, false);
+check("币安新规:缺预期值拦截", validateGeminiDraft(pceGood.replace("核心PCE预期环比0.2%，", ""), { type: "news" }, pceSource).ok, false);
+check("币安新规:缺概率拦截", validateGeminiDraft(pceGood.replace("1月加息概率已经到85%，", ""), { type: "news" }, pceSource).ok, false);
+check("币安新规:费率未标年化拦截", validateGeminiDraft(pceGood.replace("资金费率年化2.94%", "资金费率2.94%"), { type: "news" }, pceSource).ok, false);
+check("币安新规:prompt含日期数据规则", geminiPromptText.includes("消息日期与具体数据必须说明") && geminiPromptText.includes("日程预览"), true);
+
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
