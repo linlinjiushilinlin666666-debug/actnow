@@ -1281,7 +1281,7 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
           generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: /helium|hydrogen|neon|carbon/.test(model) ? 6000 : 900,
             // Helium/Hydrogen 默认 high thinking 写短帖会超时，压到 low；Flash-Lite 不带此字段
             ...(/helium|hydrogen|neon|carbon/.test(model)
-              ? { thinkingConfig: { thinkingLevel: "MINIMAL" } } : {}) },
+              ? { thinkingConfig: { thinkingLevel: /helium/.test(model) ? "MINIMAL" : "LOW" } } : {}) },
         }),
       });
       if (!res.ok) { info.attempts.push({ model, result: "http-" + res.status }); continue; }
