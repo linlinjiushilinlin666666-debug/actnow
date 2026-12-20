@@ -4,7 +4,11 @@ import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../functions/api/market-scan.js", import.meta.url), "utf8");
 const block = src.split("// __NEWS_FILTER_START__")[1].split("// __NEWS_FILTER_END__")[0];
-const { jin10Match, celebMatch } = new Function(block + "; return { jin10Match, celebMatch };")();
+const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDUP_END__")[0];
+const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
+const { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts } =
+  new Function(block + dedupBlock + verifyBlock +
+    "; return { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -46,6 +50,68 @@ check("加密路网", celebMatch("重庆加密三峡库区高速路网"), false)
 check("Bitcoin发言", celebMatch("Bitcoin is going to the moon"), true);
 check("加密货币发言", celebMatch("加密货币是未来"), true);
 check("tariff发言", celebMatch("New tariff on imports starts Monday"), true);
+
+// 溯源核验：金额币种/实体/时间/传闻
+const NOW = Date.parse("2026-12-20T06:00:00Z");
+function newsItem(o) {
+  return { type: "news", source: o.source || "Decrypt", pub: "pub" in o ? o.pub : NOW - 3600e3,
+    originalTitle: o.title, originalText: o.text || o.title, headlineZh: o.headline,
+    provenance: { source: o.source || "Decrypt", tier: o.tier ?? 60, url: "url" in o ? o.url : "https://decrypt.co/1",
+      flashId: o.flashId || null, statusId: o.statusId || null } };
+}
+check("核验通过:金额币种对齐", verifyNewsItem(newsItem({
+  title: "Crypto thefts topped $10 billion in 2026, North Korea behind most",
+  headline: "加密盗窃累计创纪录，涉及100亿美元，朝鲜被指为主要幕后" }), NOW).hard.length === 0, true);
+check("拦截:要点金额原文无此数", verifyNewsItem(newsItem({
+  title: "Exchange hacked, $50 million stolen", headline: "加密盗窃事件，涉及5亿美元" }), NOW).hard.length > 0, true);
+check("拦截:裸billion发明美元币种", verifyNewsItem(newsItem({
+  title: "Fund flows reached 10 billion this year", headline: "资金流涉及100亿美元" }), NOW).hard.length > 0, true);
+check("通过:裸billion只写数量级", verifyNewsItem(newsItem({
+  title: "Fund flows reached 10 billion this year", headline: "资金流涉及100亿" }), NOW).hard.length === 0, true);
+check("拦截:要点实体原文不存在", verifyNewsItem(newsItem({
+  title: "Exchange restricts transactions after sanctions", headline: "币安因制裁限制KuCoin交易" }), NOW).hard.length > 0, true);
+check("拦截:缺发布时间", verifyNewsItem(newsItem({
+  title: "Bitcoin ETF inflow", headline: "比特币ETF净流入", pub: null }), NOW).hard.length > 0, true);
+check("拦截:发布时间在未来", verifyNewsItem(newsItem({
+  title: "Bitcoin ETF inflow", headline: "比特币ETF净流入", pub: NOW + 3600e3 }), NOW).hard.length > 0, true);
+check("拦截:无链接不可溯源", verifyNewsItem(newsItem({
+  title: "Bitcoin ETF inflow", headline: "比特币ETF净流入", url: null }), NOW).hard.length > 0, true);
+check("降级:传闻二手无消息源", verifyNewsItem(newsItem({
+  title: "Whale reportedly moved funds, sources say", headline: "巨鲸异动" }), NOW).soft.length > 0, true);
+check("拦截:金十加密路网复核", verifyNewsItem(newsItem({
+  source: "金十快讯", title: "重庆江龙高速建成通车 加密三峡库区高速路网",
+  headline: "重庆江龙高速建成通车 加密三峡库区高速路网", url: null, flashId: "123" }), NOW).hard.length > 0, true);
+check("金额解析:$10B=100亿美元", parseAmounts("$10 billion")[0].key === parseAmounts("100亿美元")[0].key, true);
+check("金额解析:裸10B不带币种", parseAmounts("10 billion")[0].currency === "UNKNOWN", true);
+
+// 7天历史比对：无新事实重复拦截，有实质进展放行
+function histEntry(title, text, daysAgo) {
+  const t = { title, originalText: text || title };
+  return { dedup: dedupFeatures(title), facts: extractNewsFacts(t), title, ts: NOW - daysAgo * 24 * 3600e3 };
+}
+function curItem(title, text) {
+  const t = { title, originalText: text || title };
+  t.dedup = dedupFeatures(title); t.facts = extractNewsFacts(t); return t;
+}
+const oldSanction = histEntry("新闻触发：Binance restricts KuCoin transactions following EU sanctions",
+  "Binance restricts KuCoin transactions following EU sanctions", 3);
+check("7天内同事件无新事实拦截", (() => {
+  const m = classifyHistoryMatch(curItem("金十快讯：币安因欧盟制裁限制KuCoin交易",
+    "币安因欧盟制裁限制KuCoin交易"), oldSanction, NOW);
+  return m.dup && !m.followUp;
+})(), true);
+check("同事件新金额进展放行", (() => {
+  const m = classifyHistoryMatch(curItem("新闻触发：Binance freezes $200 million linked to EU sanctions on KuCoin",
+    "Binance freezes $200 million linked to EU sanctions, latest update on KuCoin restrictions"), oldSanction, NOW);
+  return m.dup && m.followUp && m.progress.length > 0;
+})(), true);
+check("同事件恢复交易进展放行", (() => {
+  const m = classifyHistoryMatch(curItem("新闻触发：Binance resumes KuCoin transactions after EU sanctions review",
+    "Binance resumes KuCoin transactions after EU sanctions review, latest update"), oldSanction, NOW);
+  return m.dup && m.followUp;
+})(), true);
+check("不同事件不误拦", classifyHistoryMatch(curItem("新闻触发：BlackRock Bitcoin ETF inflow $500 million",
+  "BlackRock Bitcoin ETF inflow $500 million"), oldSanction, NOW).dup === false, true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);

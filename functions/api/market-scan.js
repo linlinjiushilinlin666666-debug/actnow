@@ -4,6 +4,11 @@
 // > P3 数据分析补足（多空比/乖离率/拥挤度，每日目标 5 篇，新闻不够用数据补）。
 // 草稿 IP 化：第一人称、明确观点+真实数据+观察位/失效条件；消息先核实溯源，
 // 文中不写「据XX报道」式溯源，只讲观点；不喊单不承诺收益，保留一句合规底线。
+// 溯源硬门（2026-12-20 用户强调准确）：每条新闻保留原始来源/链接或快讯ID/发布时间/
+// 原标题/事实指纹；标题实体、金额币种、百分比与原文对不上、时间缺失或在未来、
+// 只有传闻二手转述且无独立来源交叉的，一律降级拦截不推。多源同事件以原始/官方
+// 层级最高者为准，其余来源只作交叉验证。已推历史比对延长到 7 天：同事件无新事实
+// 不推，有新金额/新实体/新动作等实质进展才推，并在草稿里标明进展点。
 // 源：Hyperliquid（价格/K线/资金费率/持仓/溢价）、Cointelegraph+Decrypt RSS（加密新闻）、
 // 金十数据快讯（公开 flash_newest.js，最新50条，只取标题摘要作触发信号并标注来源，不全文转载）、
 // mempool.space（BTC 链上大额转账/手续费拥堵）。CoinDesk RSS 实测 429，未接入；
@@ -240,13 +245,18 @@ export async function onRequestGet({ request }) {
         if (!kw) continue;
         const coin = coins.find((c) => (COIN_NAMES[c] || [c.toLowerCase()]).some((n) => low.includes(n))) || coins[0] || "BTC";
         const cls = classifyNews(title, desc);
+        const headlineZh = zhHeadline(title, kw[1]);
         hit++;
         triggers.push({
           type: "news", coin, score: 65, link, source: feed.name, pub: pub || null,
+          originalTitle: title, originalText: title + " " + desc, headlineZh,
+          provenance: makeProvenance({ source: feed.name, sourceType: "established_media", tier: 60,
+            url: link, publishedAt: pub || null, originalTitle: title, originalText: title + " " + desc,
+            author: clean(tag(block, "dc:creator")) || null, guid: clean(tag(block, "guid")) || null }),
           title: "新闻触发：" + title,
           why: "命中「" + kw[0] + "」：" + kw[1] + (cls.kind === "report" ? "；这是报告/累计统计口径（" + cls.period + "），不是刚发生的新事件" : "") + "。新闻先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
           draft: newsDraft(coin, "news" + title.slice(0, 20), {
-            when: timeLabel(pub, now), headline: zhHeadline(title, kw[1]), kind: cls.kind, period: cls.period,
+            when: timeLabel(pub, now), headline: headlineZh, kind: cls.kind, period: cls.period,
             essence: cls.kind === "report" ? "累计数字反映的是统计期内的总暴露，不是单日新增；" + kw[1] : kw[1],
             implication: "资金会先按这个方向重新定价 $" + coin + "，但持续性要看后续数据和价格确认",
             impact: "价格和量能跟上，这条消息才算真变量；不跟，就是一闪而过的噪音。",
@@ -284,9 +294,19 @@ export async function onRequestGet({ request }) {
       // 只取标题/摘要作信号：优先【】标题，否则截取前60字，不全文转载
       const bracket = content.match(/【([^】]{4,60})】/);
       const headline = bracket ? bracket[1] : content.slice(0, 60);
+      const sourceName = String((item.data && item.data.source) || "").trim();
+      const sourceLink = String((item.data && item.data.source_link) || "").trim();
       hit++;
       triggers.push({
-        type: "news", coin, score: item.important ? 80 : 68, link: "https://www.jin10.com/", source: "金十快讯", pub: pub || null,
+        type: "news", coin, score: item.important ? 80 : 68,
+        link: /^https:\/\//.test(sourceLink) ? sourceLink : "https://www.jin10.com/",
+        source: "金十快讯", pub: pub || null,
+        originalTitle: headline, originalText: content, headlineZh: headline,
+        provenance: makeProvenance({ source: sourceName ? "金十快讯转引" + sourceName : "金十快讯",
+          sourceType: sourceLink ? "primary_linked" : "flash_publisher", tier: sourceLink ? 85 : 70,
+          url: /^https:\/\//.test(sourceLink) ? sourceLink : null, publishedAt: pub || null,
+          originalTitle: headline, originalText: content, flashId: item.id ? String(item.id) : null,
+          upstreamSource: sourceName || null }),
         title: "金十快讯：" + headline,
         why: "命中「" + kw[0] + "」：" + kw[1] + (item.important ? "；金十标为重要快讯" : "") + "。快讯先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
         draft: newsDraft(coin, "jin10" + headline.slice(0, 16), {
@@ -322,18 +342,28 @@ export async function onRequestGet({ request }) {
       const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 10);
       for (const [, block] of items) {
         const title = clean(tag(block, "title")).replace(/^RT by @\w+:\s*/, "");
+        const desc = clean(tag(block, "description")).replace(/<[^>]+>/g, " ");
+        const rawLink = clean(tag(block, "link")) || clean(tag(block, "guid"));
+        const statusId = (rawLink.match(/status\/(\d+)/) || [])[1] || null;
+        const link = statusId ? "https://x.com/" + celeb.handle + "/status/" + statusId : rawLink;
         const pub = Date.parse(tag(block, "pubDate") || "");
         if (!title || title.length < 12 || (pub && now - pub > 12 * 3600e3)) continue;
         if (!celebMatch(title)) continue;
         const coin = /ethereum|\beth\b/i.test(title) && coins.includes("ETH") ? "ETH"
           : /\bbnb\b/i.test(title) && coins.includes("BNB") ? "BNB" : (coins[0] || "BTC");
+        const headlineZh = zhHeadline(title, "", celeb.name);
         hit++;
         triggers.push({
           type: "celeb", coin, score: 82, priority: 1, source: celeb.name, pub: pub || null,
+          link: link || null, originalTitle: title, originalText: title + " " + desc, headlineZh,
+          provenance: makeProvenance({ source: celeb.name + "本人账号", sourceType: "primary_actor",
+            tier: statusId ? 90 : 45, url: link || null, publishedAt: pub || null,
+            originalTitle: title, originalText: title + " " + desc, statusId,
+            transport: "公开RSS镜像" }),
           title: celeb.name + " 发声：" + title.slice(0, 60),
           why: celeb.name + " 是能左右市场情绪的人，其加密/市场相关发言常引发跟随交易；先看 $" + coin + " 价格是否跟随，名人喊话不等于趋势。",
           draft: newsDraft(coin, "celeb" + celeb.handle + title.slice(0, 14), {
-            when: timeLabel(pub, now), headline: zhHeadline(title, "", celeb.name).startsWith(celeb.name) ? zhHeadline(title, "", celeb.name) : celeb.name + "开口了：" + zhHeadline(title, "", celeb.name), kind: "event",
+            when: timeLabel(pub, now), headline: headlineZh.startsWith(celeb.name) ? headlineZh : celeb.name + "开口了：" + headlineZh, kind: "event",
             essence: "这种级别的人发言，动的是市场情绪和跟随资金，不是基本面本身",
             implication: "跟随资金会先冲一波，$" + coin + " 能不能走出趋势，要看量和关键位，不看转发量",
             impact: "名人效应来得快去得也快，价格不跟，热度就是噪音。",
@@ -454,20 +484,22 @@ export async function onRequestGet({ request }) {
   for (const t of triggers) if (t.priority == null) t.priority = t.type === "news" ? 1 : 2;
   // 新闻去重：同事件多源合并成一条（保留优先级最高/分数最高者），指纹随触发下发给推送端
   const dedupStats = dedupeNewsTriggers(triggers);
-  triggers = dedupStats.list;
+  const verifyStats = verifyNewsTriggers(dedupStats.list, now);
+  triggers = verifyStats.list;
   // 配图观点标题与草稿同步产出：大标题一句话核心判断 + 事件→影响→应对三格 + 方向
   for (const t of [...triggers, ...dataPosts]) t.card = cardFor(t, metrics);
   triggers.sort((a, b) => a.priority - b.priority || b.score - a.score);
   // 服务端已推历史去重（2026-12-20 凌晨，用户睡觉免手动版）：
-  // 背景：72h 已推历史原设计在 Worker 端，需用户重粘代码+绑 KV；用户不做了。
+  // 背景：已推历史原设计在 Worker 端，需用户重粘代码+绑 KV；用户不做了。
   // 改由本接口承担：推送端请求（src=push，或旧 Worker 只带 coins 无阈值参数）时，
   // 读 kvdb.io 免费 KV 里的已推新闻指纹历史（全球一致，不受 Cache 单机房影响），
-  // 过滤 72h 内已推同事件 + 发布超 6h 的旧闻，再把本轮排第一的新闻记入历史——
-  // 旧 Worker 每轮只推排第一的那条，故「记第一条」≈「记已推」，它无需任何改动。
+  // 比对窗口 7 天：同事件无新事实不推，有实质进展才推并标明进展点；发布超 6h
+  // 的旧闻不首推；再把本轮排第一的新闻记入历史——旧 Worker 每轮只推排第一的
+  // 那条，故「记第一条」≈「记已推」，它无需任何改动。
   // 网站手动扫描带 th15 等参数（或 src=site），不读不记，队列照常看全量。
-  // 边界：kvdb 挂了 fail-open（只靠新鲜度门+Worker 自身冷却，宁可偶发重复不吞新闻）；
-  // 若 Worker 推送失败，该条已被记入历史不会再推（WxPusher 成功率优先于重推）；
-  // bucket id 在公开仓库里，理论上可被投毒，靠条目形状校验+72h 过期兜底，
+  // 边界：用户强调准确优先，kvdb 历史读不到/写不进时新闻降级不推（非新闻照常），
+  // 宁可漏一条不冒重复推；若 Worker 推送失败，该条已被记入历史不会再推；
+  // bucket id 在公开仓库里，理论上可被投毒，靠条目形状校验+7天过期兜底，
   // 日后绑了 Cloudflare KV 可整体替换此存储。
   const srcParam = u.searchParams.get("src");
   const isPushScan = srcParam === "push" || (!srcParam && !u.searchParams.has("th15"));
@@ -479,7 +511,8 @@ export async function onRequestGet({ request }) {
   }
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
     dailyTarget: 5, rulesVersion: "2026-12-20-final", sources,
-    dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged, server: serverDedup } });
+    dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged,
+      heldUnverified: verifyStats.held, historyWindowDays: 7, server: serverDedup } });
 }
 
 // === 新闻时间口径与中文要点（2026-12-20 修复）===
@@ -505,16 +538,27 @@ function zhEntitiesIn(title) {
   return out;
 }
 function zhAmount(title) {
-  const m = String(title).match(/\$\s*([\d,]+(?:\.\d+)?)\s*(trillion|billion|million|bn|b|m)?\b/i)
-    || String(title).match(/([\d,]+(?:\.\d+)?)\s*(trillion|billion|million)\b/i);
+  const t = String(title);
+  const trim = (x) => String(Math.round(x * 100) / 100);
+  // 金额币种核对：只有原文明确带 $/USD/dollars 才写美元；裸 billion/million
+  // 只换算数量级（亿/万），不替原文发明币种。
+  let m = t.match(/(?:\$|USD\s*)([\d,]+(?:\.\d+)?)\s*(trillion|billion|million|bn|b|m)?\b/i)
+    || t.match(/([\d,]+(?:\.\d+)?)\s*(trillion|billion|million)\s*(?:dollars?|USD)\b/i);
+  if (m) {
+    const n = parseFloat(m[1].replace(/,/g, ""));
+    const unit = (m[2] || "").toLowerCase();
+    if (unit === "trillion") return trim(n) + "万亿美元";
+    if (unit === "billion" || unit === "bn" || unit === "b") return trim(n * 10) + "亿美元";
+    if (unit === "million" || unit === "m") return n >= 100 ? trim(n / 100) + "亿美元" : trim(n * 100) + "万美元";
+    return n.toLocaleString("en-US") + "美元";
+  }
+  m = t.match(/([\d,]+(?:\.\d+)?)\s*(trillion|billion|million)\b/i);
   if (!m) return "";
   const n = parseFloat(m[1].replace(/,/g, ""));
-  const unit = (m[2] || "").toLowerCase();
-  const trim = (x) => String(Math.round(x * 100) / 100);
-  if (unit === "trillion") return trim(n) + "万亿美元";
-  if (unit === "billion" || unit === "bn" || unit === "b") return trim(n * 10) + "亿美元";
-  if (unit === "million" || unit === "m") return n >= 100 ? trim(n / 100) + "亿美元" : trim(n * 100) + "万美元";
-  return n.toLocaleString("en-US") + "美元";
+  const unit = m[2].toLowerCase();
+  if (unit === "trillion") return trim(n) + "万亿";
+  if (unit === "billion") return trim(n * 10) + "亿";
+  return n >= 100 ? trim(n / 100) + "亿" : trim(n * 100) + "万";
 }
 // 报告/累计统计判定：强信号词命中即 report；「record high 价格创新高」是事件不是报告
 function classifyNews(title, desc) {
@@ -584,15 +628,183 @@ function zhHeadline(title, kwText, fallbackEntity) {
   return (base ? base + "相关消息" : "市场消息") + (amt ? "，涉及" + amt : "") +
     (kwText ? "（" + kwText + "）" : "");
 }
+// === 溯源核验与事实指纹（2026-12-20）===
+// __NEWS_VERIFY_START__
+function textHash(text) {
+  let h = 0x811c9dc5;
+  for (const ch of String(text || "")) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16);
+}
+function makeProvenance(o) {
+  return {
+    source: o.source || null, sourceType: o.sourceType || "unknown", tier: o.tier || 0,
+    url: o.url || null, publishedAt: o.publishedAt ? new Date(o.publishedAt).toISOString() : null,
+    originalTitle: o.originalTitle || null, originalTextHash: textHash(o.originalText || o.originalTitle || ""),
+    author: o.author || null, guid: o.guid || null, flashId: o.flashId || null,
+    statusId: o.statusId || null, upstreamSource: o.upstreamSource || null,
+    transport: o.transport || null,
+  };
+}
+// 金额解析：归一化为「币种:基准值」。裸 billion 只记 UNKNOWN，不猜币种；
+// 中文「100亿美元/100亿/500万美元/3亿元」与英文 $10 billion 对齐到同一基准值。
+function parseAmounts(text) {
+  const t = String(text || "");
+  const out = [];
+  const add = (currency, value, raw) => {
+    if (!isFinite(value) || value <= 0) return;
+    const key = currency + ":" + Math.round(value * 1000) / 1000;
+    if (!out.some((x) => x.key === key)) out.push({ key, currency, value, raw });
+  };
+  const scaleEn = { trillion: 1e12, billion: 1e9, bn: 1e9, b: 1e9, million: 1e6, m: 1e6, thousand: 1e3, k: 1e3 };
+  for (const m of t.matchAll(/(?:\$|USD\s*)([\d,]+(?:\.\d+)?)\s*(trillion|billion|million|thousand|bn|b|m|k)?\b/gi))
+    add("USD", parseFloat(m[1].replace(/,/g, "")) * (scaleEn[(m[2] || "").toLowerCase()] || 1), m[0]);
+  for (const m of t.matchAll(/([\d,]+(?:\.\d+)?)\s*(trillion|billion|million|thousand)\s*(dollars?|USD|yuan|CNY|RMB)?\b/gi)) {
+    if (/\$\s*$/.test(t.slice(Math.max(0, m.index - 3), m.index))) continue; // 已按 $ 记过
+    const cur = /yuan|cny|rmb/i.test(m[3] || "") ? "CNY" : /dollar|usd/i.test(m[3] || "") ? "USD" : "UNKNOWN";
+    add(cur, parseFloat(m[1].replace(/,/g, "")) * scaleEn[m[2].toLowerCase()], m[0]);
+  }
+  const scaleZh = { "万亿": 1e12, "亿": 1e8, "万": 1e4 };
+  for (const m of t.matchAll(/([\d,]+(?:\.\d+)?)\s*(万亿|亿|万)?\s*(美元|人民币|元|USDT|BTC|ETH|比特币|以太坊)/gi)) {
+    const cur = m[3] === "美元" ? "USD" : m[3] === "人民币" || m[3] === "元" ? "CNY"
+      : m[3] === "比特币" ? "BTC" : m[3] === "以太坊" ? "ETH" : m[3].toUpperCase();
+    add(cur, parseFloat(m[1].replace(/,/g, "")) * (scaleZh[m[2]] || 1), m[0]);
+  }
+  for (const m of t.matchAll(/([\d,]+(?:\.\d+)?)\s*(万亿|亿|万)(?![\d.])/g)) {
+    const tail = t.slice(m.index + m[0].length, m.index + m[0].length + 4);
+    if (/^(美元|人民币|元|USDT|BTC|ETH|比特币|以太坊)/i.test(tail)) continue; // 上面已带币种记过
+    add("UNKNOWN", parseFloat(m[1].replace(/,/g, "")) * scaleZh[m[2]], m[0]);
+  }
+  for (const m of t.matchAll(/([\d,]+(?:\.\d+)?)\s*(BTC|ETH|USDT)\b/gi))
+    add(m[2].toUpperCase(), parseFloat(m[1].replace(/,/g, "")), m[0]);
+  return out;
+}
+function parsePercents(text) {
+  return [...String(text || "").matchAll(/([\d]+(?:\.\d+)?)\s*%/g)].map((m) => parseFloat(m[1]));
+}
+const VERIFY_ENTITIES = [
+  [/币安|binance/i, "币安"], [/kucoin/i, "KuCoin"], [/coinbase/i, "Coinbase"],
+  [/贝莱德|blackrock/i, "贝莱德"], [/朝鲜|north korea/i, "朝鲜"], [/欧盟|\beu\b/i, "欧盟"],
+  [/美联储|federal reserve|\bfed\b/i, "美联储"], [/鲍威尔|powell/i, "鲍威尔"],
+  [/美国证交会|\bsec\b/i, "美国证交会"], [/日本央行|\bboj\b/i, "日本央行"],
+  [/特朗普|trump/i, "特朗普"], [/马斯克|musk/i, "马斯克"], [/赵长鹏|changpeng/i, "赵长鹏"],
+  [/塞勒|saylor/i, "塞勒"], [/孙宇晨|justin sun/i, "孙宇晨"],
+  [/比特币|bitcoin|\bbtc\b/i, "比特币"], [/以太坊|ethereum|\beth\b/i, "以太坊"],
+  [/solana/i, "Solana"], [/稳定币|stablecoin/i, "稳定币"], [/纳斯达克|nasdaq/i, "纳斯达克"],
+];
+const RUMOR_RE = /reportedly|allegedly|rumou?rs?|sources say|according to sources|传闻|据悉|消息人士|网传|未经证实|疑似/i;
+const NAMED_SOURCE_RE = /reuters|bloomberg|associated press|official|announced|statement|公告|声明|官方|路透|彭博/i;
+const PROGRESS_RE = /approved|passed|effective|frozen|seized|arrested|denied|denies|resumed|resumes|recovered|update|latest|批准|通过|生效|冻结|查封|逮捕|否认|辟谣|恢复|进展|更新|最新/i;
+// 单条核验：hard=事实对不上/不可溯源（拦截），soft=传闻二手/层级低（需交叉验证才放行）
+function verifyNewsItem(t, now) {
+  const hard = [], soft = [], checks = [];
+  const original = String(t.originalText || t.originalTitle || "");
+  const headline = String(t.headlineZh || "");
+  const prov = t.provenance || {};
+  if (!t.originalTitle || !original) hard.push("缺原始标题/原文");
+  else checks.push("原始标题保留");
+  if (!t.pub || !isFinite(t.pub)) hard.push("缺发布时间");
+  else if (t.pub > now + 10 * 60e3) hard.push("发布时间在未来");
+  else if (now - t.pub > 24 * 3600e3) hard.push("发布时间超24小时");
+  else checks.push("发布时间可核");
+  const traceable = (prov.url && /^https:\/\//.test(prov.url)) || prov.flashId || prov.statusId;
+  if (!traceable) hard.push("无原始链接/快讯ID/帖子ID，不可溯源");
+  else checks.push("来源可溯源");
+  if (!headline) hard.push("缺中文要点");
+  // 实体核对：中文要点里出现的具名实体必须能在原文找到
+  for (const [re, name] of VERIFY_ENTITIES)
+    if (re.test(headline) && !re.test(original)) hard.push("要点实体「" + name + "」原文不存在");
+  // 金额币种核对：要点金额必须与原文同值；要点写了币种而原文没写=发明币种
+  const headAmounts = parseAmounts(headline), origAmounts = parseAmounts(original);
+  for (const a of headAmounts) {
+    const sameValue = origAmounts.filter((x) => Math.abs(x.value - a.value) <= Math.max(1, a.value * 0.001));
+    if (!sameValue.length) hard.push("要点金额「" + a.raw + "」原文无此数");
+    else if (a.currency !== "UNKNOWN" && !sameValue.some((x) => x.currency === a.currency))
+      hard.push("要点币种「" + a.raw + "」原文未标此币种");
+    else checks.push("金额币种对齐:" + a.raw);
+  }
+  for (const p of parsePercents(headline))
+    if (!parsePercents(original).some((x) => Math.abs(x - p) < 0.001))
+      hard.push("要点百分比 " + p + "% 原文不存在");
+  // 歧义词复核：金十原文须过语境过滤（防基建「加密路网」类漏网）
+  if (t.source === "金十快讯" && typeof jin10Match === "function" && !jin10Match(original))
+    hard.push("金十原文未过歧义词汇境过滤");
+  if (RUMOR_RE.test(original) && !NAMED_SOURCE_RE.test(original))
+    soft.push("传闻/二手转述且未标明消息源");
+  if ((prov.tier || 0) < 50) soft.push("来源层级低（镜像/转述，无原始帖链接）");
+  return { hard, soft, checks };
+}
+function extractNewsFacts(t) {
+  const text = String(t.originalText || t.originalTitle || t.title || "");
+  const feat = typeof dedupFeatures === "function" ? dedupFeatures(text) : { entities: [], specific: [], actions: [] };
+  return {
+    amounts: parseAmounts(text).map((a) => a.key),
+    percents: parsePercents(text),
+    entities: feat.entities || [], specific: feat.specific || [], actions: feat.actions || [],
+    progress: PROGRESS_RE.test(text),
+  };
+}
+// 与已推历史比对：同事件且无实质新事实=重复拦截；有新金额/百分比/实体/动作
+// 且带进展信号（或金额本身变化）=后续进展放行，并给出进展点供草稿标明。
+function classifyHistoryMatch(t, entry, now) {
+  const age = now - entry.ts;
+  if (!isDupNews(entry.dedup, t.dedup, age)) return { dup: false, followUp: false, progress: [] };
+  const cur = t.facts || extractNewsFacts(t);
+  const old = entry.facts || extractNewsFacts({ originalText: entry.title || "", title: entry.title || "" });
+  const progress = [];
+  for (const a of cur.amounts) if (!old.amounts.includes(a)) progress.push("新金额 " + a.replace(":", " "));
+  for (const p of cur.percents) if (!old.percents.some((x) => Math.abs(x - p) < 0.001)) progress.push("新百分比 " + p + "%");
+  const newEntities = cur.specific.filter((e) => !old.specific.includes(e));
+  const newActions = cur.actions.filter((a) => !old.actions.includes(a));
+  if (cur.progress && newEntities.length) progress.push("新涉及 " + newEntities.join("、"));
+  if (cur.progress && newActions.length) progress.push("新动作 " + newActions.join("、"));
+  const amountChanged = progress.some((x) => x.startsWith("新金额") || x.startsWith("新百分比"));
+  const followUp = amountChanged || (cur.progress && progress.length > 0);
+  return { dup: true, followUp, progress: followUp ? progress : [] };
+}
+// __NEWS_VERIFY_END__
+// 合并后核验门：独立来源交叉（≥2 个不同来源同事件）可救 soft（传闻/低层级），
+// hard（事实对不上/不可溯源）不救。被拦条目不进触发列表，只记 held 供核查。
+function verifyNewsTriggers(list, now) {
+  const kept = [], held = [];
+  for (const t of list) {
+    if (t.type !== "news" && t.type !== "celeb") { kept.push(t); continue; }
+    t.facts = extractNewsFacts(t);
+    const v = t.verification || verifyNewsItem(t, now);
+    const sources = new Set([t.provenance && t.provenance.source].filter(Boolean));
+    for (const mp of t.mergedProvenance || []) if (mp && mp.source) sources.add(mp.source);
+    const corroborated = sources.size >= 2;
+    // 草稿口径复核：报告类必须写累计口径、不得冒充刚发生
+    if (/统计报告|累计统计/.test(t.draft || "") && /就在昨天凌晨|刚刚发生/.test(t.draft || ""))
+      v.hard.push("报告类草稿时间口径误标");
+    t.verification = {
+      status: v.hard.length ? "held" : v.soft.length && !corroborated ? "held" : "verified",
+      checks: v.checks, hard: v.hard, soft: v.soft,
+      corroboration: { sources: [...sources], count: sources.size },
+      canonicalSource: t.provenance ? t.provenance.source : t.source,
+      canonicalTier: t.provenance ? t.provenance.tier : null,
+    };
+    if (t.verification.status === "held") {
+      held.push({ title: t.title, source: t.source,
+        reasons: [...v.hard, ...(corroborated ? [] : v.soft)] });
+      continue;
+    }
+    t.why += "（溯源核验通过：来源" + t.verification.canonicalSource +
+      (corroborated ? "，另有 " + (sources.size - 1) + " 个独立来源同事件交叉" : "") + "。）";
+    delete t.originalText; // 原文只留哈希+链接供溯源，不整段下发
+    kept.push(t);
+  }
+  return { list: kept, held };
+}
 // === 新闻时间口径与中文要点结束 ===
 
 // === 新闻去重（2026-12-20 用户反馈重复后加强）===
 // 病根：同事件多源（金十中文/Cointelegraph/Decrypt 英文/X 名人转述）各成一条触发，
 // 旧逻辑只按精确标题冷却，换个标题/换个源就绕过去，每轮推一篇、轮轮推同事件。
 // 三层去重：①扫描端同轮跨源合并同事件（本文件 dedupeNewsTriggers）；
-// ②每条新闻产出指纹+特征词（dedup 字段），推送端记 72 小时已推历史做相似度比对；
+// ②每条新闻产出指纹+特征词（dedup 字段），服务端记 7 天已推历史做相似度比对；
 // ③标题归一化：英文词干化+停用词、中文二元组、中英概念词映射（制裁=sanction 等），
 // 跨语言同事件也能对上。判定宁可漏合并不可误杀：实体+动作双命中或高相似才算重复。
+// __NEWS_DEDUP_START__
 const DEDUP_ENTITIES = [ // [概念名, 匹配, 是否具体实体（公司/人/国家，区别于 SEC/美联储这类机构）]
   ["binance", /binance|币安/i, 1], ["kucoin", /kucoin/i, 1], ["coinbase", /coinbase/i, 1],
   ["blackrock", /blackrock|贝莱德/i, 1], ["microstrategy", /microstrategy/i, 1],
@@ -620,6 +832,8 @@ const DEDUP_ACTIONS = [
   ["tariff", /tariff|关税/i], ["arrest", /arrest|逮捕|被捕/i],
   ["resign", /resign|辞职/i], ["treasury", /treasury|美债|国债/i],
   ["dollar", /dollar index|美元指数/i],
+  ["resume", /resum|恢复|重启/i], ["freeze", /freez|seiz|冻结|查封/i],
+  ["denial", /deni|否认|辟谣/i], ["effective", /effective|生效|正式实施/i],
 ];
 const DEDUP_MACRO = new Set(["rate_hike", "rate_cut", "cpi", "jobs"]);
 const DEDUP_CONFLICTS = [["inflow", "outflow"], ["rate_hike", "rate_cut"], ["listing", "delist"]];
@@ -654,8 +868,8 @@ function dedupFeatures(title) {
   return { fp: h.toString(16), tokens: sorted.slice(0, 48), entities, specific, actions };
 }
 // 同事件判定：指纹相同 / 高相似 / 具体实体+动作双命中 / 宏观事件（美联储·日本加息降息CPI非农）
-// ageMs 为与已推历史比对时的时间差：实体+动作规则只在 24 小时内生效（防误杀后续进展），
-// 高相似与指纹 72 小时内生效；同轮合并 ageMs 传 0。
+// ageMs 为与已推历史比对时的时间差：比对窗口延长到 7 天（同事件后续报道也覆盖），
+// 后续进展靠 classifyHistoryMatch 的新事实判定放行，不靠缩短窗口；同轮合并 ageMs 传 0。
 function isDupNews(a, b, ageMs) {
   if (!a || !b) return false;
   if (a.fp && a.fp === b.fp) return true;
@@ -676,7 +890,7 @@ function isDupNews(a, b, ageMs) {
   const sharedSpecific = shared(a.specific, b.specific);
   const sharedNumbers = [...setA].filter((t) => t.startsWith("n:") && setB.has(t)).length;
   const STRONG = ["sanction","hack","rate_hike","rate_cut","cpi","jobs","liquidation","unlock","ban","lawsuit","tariff","arrest","resign","inflow","outflow","delist"];
-  if ((ageMs == null || ageMs <= 24 * 3600e3) && sharedSpecific.length &&
+  if ((ageMs == null || ageMs <= 7 * 24 * 3600e3) && sharedSpecific.length &&
       (sharedSpecific.length >= 2 || containment >= 0.28 || sharedNumbers >= 1 ||
        sharedActions.some((x) => STRONG.includes(x)))) return true;
   const sharedEntities = shared(a.entities, b.entities);
@@ -684,20 +898,29 @@ function isDupNews(a, b, ageMs) {
       sharedActions.some((x) => DEDUP_MACRO.has(x))) return true;
   return false;
 }
+// __NEWS_DEDUP_END__
 // === 新闻去重结束 ===
 
-// 同轮跨源合并：news/celeb 两两比对，同事件只留一条（priority 小、score 大者胜），
-// 被合并的来源与标题记在 mergedTitles/why 里可核查，不静默丢弃。
+// 同轮跨源合并：news/celeb 两两比对，同事件只留一条。以原始/官方层级最高者为准
+// （本人账号>带原始链接的快讯>快讯发布方>主流媒体>镜像转述），
+// 核验 hard 失败者不作准绳；其余来源记入 mergedProvenance 作交叉验证，不静默丢弃。
 function dedupeNewsTriggers(list) {
   const news = list.filter((t) => t.type === "news" || t.type === "celeb");
-  for (const t of news) t.dedup = dedupFeatures(t.title);
+  for (const t of news) {
+    t.dedup = dedupFeatures(t.title);
+    t.verification = verifyNewsItem(t, Date.now());
+  }
   const kept = [], merged = [];
-  const ranked = [...news].sort((a, b) => (a.priority ?? 2) - (b.priority ?? 2) || b.score - a.score);
+  const tier = (t) => (t.provenance && t.provenance.tier) || 0;
+  const ranked = [...news].sort((a, b) =>
+    (a.verification.hard.length ? 1 : 0) - (b.verification.hard.length ? 1 : 0) ||
+    tier(b) - tier(a) || (a.priority ?? 2) - (b.priority ?? 2) || b.score - a.score);
   for (const t of ranked) {
     const hit = kept.find((k) => isDupNews(k.dedup, t.dedup, 0));
     if (hit) {
       hit.mergedCount = (hit.mergedCount || 0) + 1;
       (hit.mergedTitles = hit.mergedTitles || []).push((t.source ? t.source + "：" : "") + t.title);
+      (hit.mergedProvenance = hit.mergedProvenance || []).push(t.provenance || { source: t.source });
       merged.push({ kept: hit.title, dropped: t.title });
     } else kept.push(t);
   }
@@ -836,22 +1059,39 @@ function timeLabel(ts, now) {
   if (dayKey(bj) === dayKey(yest)) return "昨天" + part;
   return (bj.getUTCMonth() + 1) + " 月 " + bj.getUTCDate() + " 日";
 }
+// 数据对比表述（借鉴作者逻辑合规版）：不只报一个数，给对照系——
+// 现价在 24h 区间的位置、偏离三天均线多少、费率挤不挤，读者一眼知道贵贱与拥挤。
 function impactData(coin, metrics) {
   const m = metrics && metrics[coin];
   if (!m) return "盘面数据还没跟上，我先不下结论。";
-  let t = "数据上 $" + coin + " 现价 $" + fmt(m.px) + "，24小时 " + pct(m.chg24 || 0) +
+  let t = "数据对比一下：$" + coin + " 现价 $" + fmt(m.px) + "，24小时 " + pct(m.chg24 || 0) +
     "，资金费率年化 " + m.fundingApr.toFixed(0) + "%";
-  if (coin === "BTC" && m.bias72 != null) t += "，价格偏离三天均线 " + pct(m.bias72);
+  if (m.high24 && m.low24 && m.high24 > m.low24) {
+    const pos = Math.round((m.px - m.low24) / (m.high24 - m.low24) * 100);
+    t += "，现价在24小时区间 $" + fmt(m.low24) + "–$" + fmt(m.high24) + " 的 " + pos + "% 位置";
+  }
+  if (coin === "BTC" && m.bias72 != null) t += "，偏离三天均线 " + pct(m.bias72);
   return t + "。";
 }
+// 明确价位区间+失效条件：区间与均线全部来自扫描真实数据，不编造点位、不喊单；
+// 只给观察框架——站回/跌破哪里，当前假设作废。个人仓位系统不编造，用户真实
+// 提供并注明时间后才可写进帖子，默认只写处理方式。
+function pricePlan(coin, metrics) {
+  const m = metrics && metrics[coin];
+  if (!m || !m.high24 || !m.low24) return "";
+  let t = "价位我只认区间：24小时 $" + fmt(m.low24) + "–$" + fmt(m.high24);
+  if (coin === "BTC" && m.ma72) t += "，三天均线 $" + fmt(m.ma72);
+  t += "。跌破区间下沿且收不回，我的偏多假设作废；冲到上沿站不稳，我也不追。";
+  return t;
+}
 const HISTORY_NOTES = [
-  [/japan|日本|日元|日经/i, "上一次日本加息引发全球踩踏，是 2024 年 7 月底。几天后日经单日暴跌 12.4%，套息资金集体平仓逃命，全球股市跟着跳水。"],
+  [/japan|日本|日元|日经/i, "历史名单摆一下：2024 年 3 月日本结束负利率，2024 年 7 月底再加息，几天后日经单日暴跌 12.4%，套息资金集体平仓逃命。每次便宜钱变贵，踩踏都先从拥挤仓位开始。"],
   [/rate hike|加息|interest rate/i, "以往加息预期升温时，风险资产通常先被砸，美元和美债收益率先动，加密这种高贝塔资产往往跌得更急。"],
   [/rate cut|降息|federal reserve|美联储/i, "以往降息预期升温时，流动性先松，风险资产容易先冲一波；但预期打满后，利好落地反而容易回落。"],
   [/cpi|inflation|通胀/i, "以往通胀数据超预期时，市场第一反应是推迟降息预期，美元走强，风险资产短线承压。"],
-  [/etf/i, "以往 ETF 相关消息出来，价格经常先冲后回：预期先炒，真实资金流要等数据确认才算数。"],
-  [/hack|exploit|stolen|breach|theft|被盗|黑客/i, "以往交易所或项目被盗，短线先砸的是信心，抛压往往在消息发酵后几小时才真正出来。"],
-  [/liquidat|爆仓|清算/i, "以往大规模清算时，跌势会自己加速：止损触发清算，清算又砸出新低，直到杠杆出清才停。"],
+  [/etf/i, "历史名单摆一下：2024 年 1 月比特币现货 ETF 获批、2024 年 7 月以太坊现货 ETF 上市，都是预期先冲、资金流数据出来后才定方向。ETF 消息别只看标题，净流入净流出对比着看才算数。"],
+  [/hack|exploit|stolen|breach|theft|被盗|黑客/i, "历史名单摆一下：2025 年 2 月 Bybit 被盗约 15 亿美元，是当时最大单起盗窃。规律都一样：短线先砸信心，抛压往往在消息发酵后几小时才真正出来，金额越大、后续冻结追回进展越关键。"],
+  [/liquidat|爆仓|清算/i, "历史名单摆一下：2020 年 3 月、2021 年 5 月、2022 年 11 月 FTX 暴雷，都是清算连锁把跌势自己加速，直到杠杆出清才停。清算数字越大，越别在第一波里接。"],
   [/sanction|制裁/i, "以往制裁消息落地，受影响的先是资金通道和交易所业务，价格跟不跟，要看有没有真实资金撤离。"],
   [/sec|监管|ban|禁止|lawsuit|诉讼/i, "以往监管消息出来，情绪先跌、价格后定方向；真正伤筋动骨的是业务被实质限制，口头表态多半一闪而过。"],
   [/unlock|解锁/i, "以往大额解锁前，价格常提前走弱；解锁后抛压有没有真来，看链上转账和现货卖盘，不看日历猜。"],
@@ -872,8 +1112,11 @@ function newsDraft(coin, seed, o, metrics) {
     "这事的本质是：" + o.essence + "。消息本身不重要，重要的是它改变了谁的资金成本和风险偏好。",
     "这很可能预示着，" + o.implication + "。",
     impactData(coin, metrics) + o.impact,
-    o.response,
-  ]);
+    // 大资金视角只作假设框架（拥挤止损区易被扫），不把「庄家绞杀」叙事写成事实；
+    // 具体人物/仓位钩子只用原文已核实的实体与金额，未核实巨鲸仓位传闻不进草稿。
+    "换个角度想：大资金最爱打拥挤一边的止损，费率和站队越挤，假突破扫损的概率越高。所以我等确认，不抢第一根。",
+    pricePlan(coin, metrics) + o.response,
+  ].filter(Boolean));
 }
 
 function layoutParas(paras) {
@@ -948,9 +1191,9 @@ function num(v, d) { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : 
 function fmt(n) { return n >= 100 ? Math.round(n).toLocaleString("en-US") : (+n).toFixed(2); }
 function pct(n) { return (n >= 0 ? "+" : "") + (+n).toFixed(2) + "%"; }
 // === 服务端已推新闻历史（kvdb.io 免费 KV，免用户绑 Cloudflare KV）===
-// 只存新闻指纹特征+标题+时间，无任何用户数据/密钥。72h 过期，条目封顶 200。
+// 只存新闻指纹特征+事实+标题+溯源摘要+时间，无任何用户数据/密钥。7天过期，封顶 500。
 const PUSH_HISTORY_URL = "https://kvdb.io/ECbA2cUeQ6NNwHRrKN7ezo/news-history-v1";
-const PUSH_HISTORY_MS = 72 * 3600e3;
+const PUSH_HISTORY_MS = 7 * 24 * 3600e3;
 const PUSH_NEWS_FRESH_MS = 6 * 3600e3; // 推送只推发布 6h 内的新闻，旧闻不首推
 async function kvdbFetch(method, body) {
   const ctrl = new AbortController();
@@ -961,37 +1204,64 @@ async function kvdbFetch(method, body) {
   } finally { clearTimeout(timer); }
 }
 async function applyServerNewsDedup(triggers, now) {
-  const info = { applied: true, store: "kvdb", history: 0, droppedDup: [], droppedStale: [], recorded: null };
-  let history = [];
+  const info = { applied: true, store: "kvdb", history: 0, historyWindowDays: 7,
+    droppedDup: [], droppedStale: [], droppedNoHistory: [], followUps: [], recorded: null };
+  let history = [], historyOk = false;
   try {
     const r = await kvdbFetch("GET");
     if (r.ok) {
       const arr = JSON.parse(await r.text());
-      if (Array.isArray(arr)) history = arr.filter((x) => x && x.dedup && typeof x.ts === "number" &&
-        x.ts <= now + 60e3 && now - x.ts < PUSH_HISTORY_MS && Array.isArray(x.dedup.tokens));
-    } else if (r.status !== 404) info.store = "kvdb-http-" + r.status;
-  } catch (e) { info.store = "kvdb-unreachable-failopen"; }
+      if (Array.isArray(arr)) {
+        history = arr.filter((x) => x && x.dedup && typeof x.ts === "number" &&
+          x.ts <= now + 60e3 && now - x.ts < PUSH_HISTORY_MS && Array.isArray(x.dedup.tokens));
+        historyOk = true;
+      } else info.store = "kvdb-bad-shape-held";
+    } else if (r.status === 404) historyOk = true; // 首次无历史，合法空
+    else info.store = "kvdb-http-" + r.status + "-held";
+  } catch (e) { info.store = "kvdb-unreachable-held"; }
   info.history = history.length;
   const kept = [];
   for (const t of triggers) {
     if (t.type === "news" || t.type === "celeb") {
-      if (t.pub && now - t.pub > PUSH_NEWS_FRESH_MS) { info.droppedStale.push(t.title); continue; }
-      const hit = history.find((x) => isDupNews(x.dedup, t.dedup, now - x.ts));
-      if (hit) { info.droppedDup.push(t.title + " ← 已推《" + (hit.title || "") + "》"); continue; }
+      // 准确优先：历史读不到就无法证明没推过，新闻降级不推，非新闻照常
+      if (!historyOk) { info.droppedNoHistory.push(t.title); continue; }
+      if (!t.pub || now - t.pub > PUSH_NEWS_FRESH_MS) { info.droppedStale.push(t.title); continue; }
+      const matches = history.map((x) => ({ x, m: classifyHistoryMatch(t, x, now) })).filter((y) => y.m.dup);
+      if (matches.length) {
+        const noProgress = matches.find((y) => !y.m.followUp);
+        if (noProgress) {
+          info.droppedDup.push(t.title + " ← 7天内已推《" + (noProgress.x.title || "") + "》，无新事实");
+          continue;
+        }
+        // 同事件有实质进展：放行并在草稿/标题/why 标明进展点，不冒充全新事件
+        const best = matches.sort((a, b) => b.x.ts - a.x.ts)[0];
+        t.followUp = { progress: best.m.progress, previousTitle: best.x.title || null,
+          previousAt: new Date(best.x.ts).toISOString() };
+        t.title = "进展更新：" + t.title;
+        t.why += "（同事件后续进展，进展点：" + best.m.progress.join("；") + "，非旧闻重推。）";
+        t.draft = "这条是同事件的新进展，不是旧闻重推。进展点：" + best.m.progress.join("；") + "。\n\n" + t.draft;
+        if (t.card && !t.card.headline.startsWith("进展")) t.card.headline = "进展：" + t.card.headline;
+        info.followUps.push(t.title + "（" + best.m.progress.join("；") + "）");
+      }
     }
     kept.push(t);
   }
-  // 旧 Worker 每轮只推排序第一条：若第一条是新闻，记入历史防下轮重复；
-  // 若第一条是非新闻（无新闻或价格异动优先），不记，新闻留待下轮仍可推。
+  // 旧 Worker 每轮只推排序第一条：若第一条是新闻，先记入历史再返回防下轮重复；
+  // 历史写不进则撤下该新闻（宁可漏一条不冒重复），非新闻/数据帖仍可推。
   const top = kept[0];
   if (top && (top.type === "news" || top.type === "celeb") && top.dedup) {
-    history.push({ dedup: top.dedup, title: top.title, ts: now });
-    info.recorded = top.title;
+    history.push({ dedup: top.dedup, facts: top.facts || null, title: top.title, ts: now,
+      provenance: top.provenance ? { source: top.provenance.source, url: top.provenance.url,
+        publishedAt: top.provenance.publishedAt, tier: top.provenance.tier } : null });
     try {
-      const body = JSON.stringify(history.slice(-200));
-      const r = await kvdbFetch("PUT", body);
-      if (!r.ok) info.store = "kvdb-put-http-" + r.status;
-    } catch (e) { info.store = "kvdb-put-failed-failopen"; }
+      const r = await kvdbFetch("PUT", JSON.stringify(history.slice(-500)));
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      info.recorded = top.title;
+    } catch (e) {
+      info.store = "kvdb-put-failed-held";
+      info.droppedNoHistory.push(top.title);
+      kept.shift();
+    }
   }
   return { triggers: kept, info };
 }
