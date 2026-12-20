@@ -1460,8 +1460,18 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
   const factText = [candidate.originalTitle, candidate._factText || candidate.originalText,
     candidate.headlineZh, ...(candidate.verifiedFacts || []),
     candidate.followUp ? candidate.followUp.progress.join("；") : ""].filter(Boolean).join("\n");
+  // 校验不通过就带原因让它重写（2026-12-20 用户定）：规则已在 prompt 里，
+  // 重写时明确指出上一稿错在哪。每模型最多2次、全轮最多4次调用，
+  // 一天保底5帖的额度（Helium20+Flash-Lite500）绰绰有余。
+  let lastReject = null, calls = 0;
   for (const model of models) {
+   for (let attempt = 0; attempt < 2 && calls < 4; attempt++) {
+    calls++;
     info.attempted = true; info.model = model;
+    const promptNow = lastReject
+      ? prompt + "\n\n上一稿被校验拒绝，原因：" + lastReject +
+        "。请严格按上面全部规则重写一版，只修正被拒问题，不要引入清单外的新数字、新实体、新日期。"
+      : prompt;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 20000);
     try {
@@ -1470,14 +1480,14 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          contents: [{ role: "user", parts: [{ text: promptNow }] }],
           generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: /helium|hydrogen|neon|carbon/.test(model) ? 6000 : 900,
             // Helium/Hydrogen 默认 high thinking 写短帖会超时，压到 low；Flash-Lite 不带此字段
             ...(/helium|hydrogen|neon|carbon/.test(model)
               ? { thinkingConfig: { thinkingLevel: /helium/.test(model) ? "MINIMAL" : "LOW" } } : {}) },
         }),
       });
-      if (!res.ok) { info.attempts.push({ model, result: "http-" + res.status }); continue; }
+      if (!res.ok) { info.attempts.push({ model, result: "http-" + res.status }); break; }
       const data = await res.json();
       const raw = (((data.candidates || [])[0] || {}).content || {}).parts || [];
       let text = raw.map((x) => x.text || "").join("").trim()
@@ -1486,7 +1496,7 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
         text = "这条是同事件的新进展，不是旧闻重推。进展点：" +
           candidate.followUp.progress.join("；") + "。\n\n" + text;
       const v = validateGeminiDraft(text, candidate, sourceText, factText);
-      if (!v.ok) { info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
+      if (!v.ok) { lastReject = v.reason; info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
       const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
       candidate.draft = capPostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC");
       candidate.draftSource = "gemini";
@@ -1495,7 +1505,9 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
       return info;
     } catch (e) {
       info.attempts.push({ model, result: e && e.name === "AbortError" ? "timeout" : "request-failed" });
+      break;
     } finally { clearTimeout(timer); }
+   }
   }
   info.fallback = info.attempts.length ? info.attempts[info.attempts.length - 1].result : "no-model";
   return info;
