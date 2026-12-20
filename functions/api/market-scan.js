@@ -109,6 +109,26 @@ export async function onRequestGet({ request, env }) {
   let triggers = [];
   const now = Date.now();
 
+  // 固定素材 Gemini 新闻预览（不接受任意输入，防滥用免费额度）
+  if (u.searchParams.get("preview") === "japan-hike") {
+    const candidate = {
+      type: "news", coin: "BTC", title: "日本央行12月18日加息至1.5%",
+      headlineZh: "日本央行加息至1.5%，新利率12月21日生效",
+      why: "日本利率上行影响日元套息交易与全球风险资产流动性",
+      draft: [
+        "就在12月18日，日本央行把利率从1.25%加到1.5%，7比2通过，这是今年第三次加息，37年来头一回一年加三次，新利率12月21日生效。",
+        "上次日本加息引发全球踩踏是2024年7月底，日经单日暴跌12.4%，套息资金一起往外跑。",
+        "本质是日本11月核心通胀2.6%，连续三个月高于2%目标，央行没法再装看不见，低息借日元买全球资产这条链在松动。",
+        "这很可能预示着套息交易慢慢退潮，风险资产的便宜钱越来越少，波动会比前两年大。",
+        "市场提前计入了约97%的加息概率，落地后日元只小幅反弹，$BTC暂时没被带崩，真正的考验在12月21日生效之后。",
+        "我的应对是12月21日前后不追高，观察日元会不会突然走强，$BTC站不稳就降仓位。个人观点，仓位自己管。$BTC #加密货币 #合约",
+      ].join("\n\n"),
+    };
+    const aiWriting = await enhanceDraftWithGemini(candidate, metrics, env, now);
+    return json({ ok: true, preview: "japan-hike", draft: candidate.draft,
+      draftSource: candidate.draftSource, aiWriting });
+  }
+
   // ---- Hyperliquid ----
   try {
     const res = await fetch("https://api.hyperliquid.xyz/info", {
