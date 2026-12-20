@@ -296,3 +296,13 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
 @media (prefers-reduced-motion:reduce){
   .back-to-top{transition:none}
 }
+
+.plan-box{margin-top:20px;border:1px solid rgba(167,139,250,.4);border-radius:14px;padding:16px;background:rgba(124,58,237,.08)}
+.plan-head{display:flex;flex-direction:column;gap:4px}
+.plan-head span{color:var(--muted);font-size:13px;line-height:1.6}
+.plan-inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-top:14px}
+.plan-inputs label{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)}
+.plan-inputs input,.plan-inputs select{background:rgba(255,255,255,.06);border:1px solid rgba(167,139,250,.35);border-radius:10px;color:inherit;padding:10px;font-size:16px}
+.plan-out{margin-top:14px;font-size:18px;font-weight:800;line-height:1.6}
+.plan-out.warn{color:#fbbf24}
+.plan-note{color:var(--muted);font-size:13px;line-height:1.7;margin:10px 0 0}

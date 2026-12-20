@@ -109,6 +109,22 @@
         <div class="stat"><span class="label">本局 EV（估算）</span><strong id="evValue">—</strong><span class="stat-note" id="evNote">期望值，非已证实收益</span></div>
       </div>
 
+      <div class="plan-box" id="planBox">
+        <div class="plan-head"><strong>自建押分方案</strong><span>输入你自己的分数，自动算本局押几分；分数只存在你自己的浏览器里，每个人独立，互不影响。</span></div>
+        <div class="plan-inputs">
+          <label>我的当前分数<input id="planBalance" type="number" min="0" step="any" inputmode="decimal" placeholder="如 50"></label>
+          <label>本周第几天<select id="planDay">
+            <option value="1">第1天</option><option value="2">第2天</option><option value="3">第3天</option>
+            <option value="4">第4天</option><option value="5">第5天</option><option value="6">第6天</option>
+            <option value="7">第7天</option></select></label>
+          <label id="planModeWrap" hidden>第7天打法<select id="planMode">
+            <option value="guard">守分（主押5%）</option><option value="gamble">搏一把（主押20%）</option></select></label>
+          <label>今日开始分数（可选）<input id="planDayStart" type="number" min="0" step="any" inputmode="decimal" placeholder="算单日亏损"></label>
+        </div>
+        <div class="plan-out" id="planOut">先填你的当前分数，这里会按方案算出本局手动押几分。</div>
+        <p class="plan-note">方案：积分每周清零，第1–6天每天免费50分、第7天200分。第1–2天主押余额20%/小押8%搏基数（余额≥1000降10%/4%）；第3–4天余额300–1000降15%/6%、≥1000降10%/4%；第5–6天10%/4%；第7天守分5%/2%或搏一把20%/8%。余额&lt;20分停押等明天免费分；单日亏25%停押。</p>
+      </div>
+
       <div class="meter" aria-hidden="true">
         <div class="meter-track">
           <div class="meter-zone"></div>

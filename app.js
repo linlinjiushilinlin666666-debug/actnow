@@ -298,6 +298,7 @@ function renderPredict() {
       : "数据源：" + priceSourceName + "（实时价）" +
         (openSourceName ? " · " + openSourceName + "（开盘价）" : "") +
         " · 更新于北京时间 " + bjTime(now) + " · " + bjDateStr(now);
+  renderPlan(evDev);
 }
 
 /* ---------- 每局记录（1分钟K线回溯重建，默认折叠） ---------- */
@@ -430,6 +431,89 @@ function renderRecords(rows, source) {
   $("recordsNote").textContent =
     "口径（TopNod 结算规则）：" + source + " 按现行分档规则（≥0.08% 主押10%、0.05%–0.08% 小押4%、<0.05% 不押）回溯重建最近 " + rows.length + " 局；开盘价为起始 1 分钟 K 线收盘价，结算比较起始与结束两根 K 线收盘价（相同判涨），实际价格窗口比标注窗口晚 1 分钟。决策价用第 2、3 根 K 线收盘均值近似开盘后 2 分半价格，与实时记录可能有细微差异。模拟盈亏按净赔付比率 0.542 估算（赢 +" +
     "押分×0.542，输 −押分），EV 按回测胜率分档估算，均为估算、非已证实收益；彩池制实际赔付不锁定。";
+}
+
+
+/* ---------- 自建押分方案（每人独立，分数只存自己浏览器） ---------- */
+const PLAN_KEY = "actnow_topnod_plan_v1";
+function loadPlan() {
+  try { return JSON.parse(localStorage.getItem(PLAN_KEY)) || {}; } catch (e) { return {}; }
+}
+function savePlan(plan) {
+  try { localStorage.setItem(PLAN_KEY, JSON.stringify(plan)); } catch (e) { /* 隐私模式下仅本次有效 */ }
+}
+function defaultCycleDay() {
+  const dayMs = 86400000;
+  const bjDay = Math.floor((Date.now() + 8 * 3600 * 1000) / dayMs);
+  const anchor = Math.floor(Date.UTC(2026, 11, 15) / dayMs); // 2026-12-15 为一轮第1天
+  return ((bjDay - anchor) % 7 + 7) % 7 + 1;
+}
+function planPercents(day, balance, mode) {
+  if (day <= 2) return balance >= 1000 ? [10, 4] : [20, 8];
+  if (day <= 4) return balance >= 1000 ? [10, 4] : balance >= 300 ? [15, 6] : [20, 8];
+  if (day <= 6) return [10, 4];
+  return mode === "gamble" ? [20, 8] : [5, 2];
+}
+function renderPlan(dev) {
+  const out = $("planOut");
+  if (!out) return;
+  const plan = loadPlan();
+  const balance = parseFloat(plan.balance);
+  const day = parseInt(plan.day, 10) || defaultCycleDay();
+  $("planModeWrap").hidden = day !== 7;
+  if (!isFinite(balance) || balance < 0) {
+    out.className = "plan-out";
+    out.textContent = "先填你的当前分数，这里会按方案算出本局手动押几分。";
+    return;
+  }
+  const [mainPct, smallPct] = planPercents(day, balance, plan.mode);
+  const mainStake = Math.max(1, Math.round(balance * mainPct / 100));
+  const smallStake = Math.max(1, Math.round(balance * smallPct / 100));
+  const dayStart = parseFloat(plan.dayStart);
+  let warn = "";
+  if (balance < 20) warn = "余额低于20分，按方案今天停押，等明天免费分到账。";
+  else if (isFinite(dayStart) && dayStart > 0 && balance <= dayStart * 0.75)
+    warn = "今日已亏25%以上，按方案停押，明天再战。";
+  if (warn) {
+    out.className = "plan-out warn";
+    out.textContent = "停押提示：" + warn;
+    return;
+  }
+  out.className = "plan-out";
+  if (dev == null) {
+    out.textContent = "第" + day + "天方案：主押档手动押 " + mainStake + " 分（余额" + mainPct + "%），小押档 " + smallStake + " 分（" + smallPct + "%）。等决策时点出方向。";
+  } else if (Math.abs(dev) >= MAIN_THRESHOLD) {
+    out.textContent = "本局手动押 " + mainStake + " 分（主押档，余额" + mainPct + "%），方向看上方。";
+  } else if (Math.abs(dev) >= SMALL_THRESHOLD) {
+    out.textContent = "本局手动押 " + smallStake + " 分（小押档，余额" + smallPct + "%），方向看上方。";
+  } else {
+    out.textContent = "本局偏离未达0.05%，不押。主押档 " + mainStake + " 分 / 小押档 " + smallStake + " 分留给下一局。";
+  }
+}
+function initPlan() {
+  const plan = loadPlan();
+  if (plan.day == null) { plan.day = defaultCycleDay(); savePlan(plan); }
+  const bind = (id, key) => {
+    const el = $(id);
+    if (!el) return;
+    if (plan[key] != null) el.value = plan[key];
+    el.addEventListener("input", () => {
+      const p = loadPlan();
+      p[key] = el.value;
+      savePlan(p);
+      renderPredict();
+    });
+    el.addEventListener("change", () => {
+      const p = loadPlan();
+      p[key] = el.value;
+      savePlan(p);
+      renderPredict();
+    });
+  };
+  bind("planBalance", "balance");
+  bind("planDay", "day");
+  bind("planMode", "mode");
+  bind("planDayStart", "dayStart");
 }
 
 /* ---------- 多空 ---------- */
@@ -1214,6 +1298,7 @@ if (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches
 /* ---------- 启动 ---------- */
 applyRoute();
 renderTutorials();
+initPlan();
 renderPredict();
 fetchLivePrice().then(renderPredict);
 fetchLongShort();
