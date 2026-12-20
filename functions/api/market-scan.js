@@ -29,18 +29,52 @@ const KEYWORDS = [
   ["license", "牌照消息影响合规与增量资金预期"], ["treasury", "机构/项目金库动向影响供需预期"],
 ];
 // 金十快讯关键词：BTC/加密直接相关 + 高度影响 BTC 的宏观（美联储/利率/CPI/非农/ETF）
+// 歧义词教训（2026-12-20 误推「重庆江龙高速建成通车 加密三峡库区高速路网」）：
+// 「加密」在基建语境是「加密集」（加密路网/加密布局/加密巡查），数据加密也是
+// 另一回事；「清算」有银行清算/资金清算，「ETF」有黄金/科创 ETF。歧义词一律
+// 要求加密语境共现才命中，无歧义的强词（比特币/数字货币/稳定币/爆仓/宏观）直达。
+// __NEWS_FILTER_START__
 const JIN10_KEYWORDS = [
   ["比特币", "BTC 直接相关快讯"], ["BTC", "BTC 直接相关快讯"],
-  ["以太坊", "ETH 相关快讯，加密市场情绪联动"], ["加密", "加密市场相关快讯"],
+  ["以太坊", "ETH 相关快讯，加密市场情绪联动"],
   ["数字货币", "数字货币相关快讯"], ["稳定币", "稳定币动向影响加密市场流动性"],
-  ["爆仓", "大规模爆仓会放大单边波动"], ["清算", "清算数据反映杠杆拥挤度"],
+  ["爆仓", "大规模爆仓会放大单边波动"],
   ["美联储", "美联储政策影响美元流动性，BTC 对流动性敏感"],
   ["鲍威尔", "美联储主席表态影响降息预期"], ["降息", "降息预期推升风险资产"],
   ["加息", "加息预期压制风险资产"], ["利率决议", "利率决议影响美元流动性"],
   ["CPI", "CPI 数据影响降息路径"], ["非农", "非农数据影响降息路径"],
-  ["通胀", "通胀数据影响降息路径"], ["ETF", "ETF 资金流直接改变现货买盘"],
+  ["通胀", "通胀数据影响降息路径"],
   ["美元指数", "美元强弱与 BTC 常呈反向"], ["美债收益率", "美债收益率上行压制风险资产估值"],
 ];
+// 「加密」须共现的加密语境（货币/资产/市场/BTC 等）
+const CRYPTO_CONTEXT = /货币|资产|市场|行业|领域|交易|交易所|区块链|代币|币圈|挖矿|矿工|钱包|稳定币|比特币|以太坊|BTC|ETH|ETF|合约|杠杆|爆仓|清算|托管|储备/i;
+// 基建搭配：加密+路网/高速/库区/交通等（中间可隔地名，如「加密三峡库区高速路网」）；
+// 紧跟加密语境词的不算基建（「加密资产市场高速增长」不能误剔）
+const JIN10_INFRA = /加密(?!货币|资产|市场|行业|领域|交易|区块链|代币|ETF)[^，。；：、]{0,10}?(路网|高速|公路|铁路|航线|库区|交通|巡查|巡逻|防控|排查|网点|站点|班次|布局)/g;
+function jin10Match(content) {
+  const low = content.toLowerCase();
+  const strong = JIN10_KEYWORDS.find(([k]) => low.includes(k.toLowerCase()));
+  if (strong) return strong;
+  // 歧义词：先剔基建搭配，再要求语境共现
+  const cleaned = content.replace(JIN10_INFRA, " ");
+  if (cleaned.includes("加密") && CRYPTO_CONTEXT.test(cleaned))
+    return ["加密", "加密市场相关快讯"];
+  if (cleaned.includes("清算") && /爆仓|合约|杠杆|多头|空头|BTC|比特币|加密|交易所|期货|永续|币圈/i.test(cleaned))
+    return ["清算", "清算数据反映杠杆拥挤度"];
+  if (/ETF/i.test(cleaned) && /比特币|以太坊|BTC|ETH|加密|数字货币|稳定币/i.test(cleaned))
+    return ["ETF", "ETF 资金流直接改变现货买盘"];
+  return null;
+}
+// X 名人关键词：英文按词边界匹配（防 generate 含 rate、method 含 eth 子串误命中），
+// 中文不用裸「币」（人民币）和裸「加密」（加密路网），只用无歧义说法。
+const CELEB_KEYWORDS_EN = ["bitcoin", "btc", "crypto", "ethereum", "eth", "bnb", "doge", "solana", "etf", "fed", "rate", "tariff", "dollar", "treasury", "stablecoin", "blockchain", "market", "stock", "inflation"];
+const CELEB_KEYWORDS_ZH = ["比特币", "加密货币", "加密资产", "加密市场", "稳定币", "区块链"];
+function celebMatch(title) {
+  const low = title.toLowerCase();
+  return CELEB_KEYWORDS_EN.some((k) => new RegExp("\\b" + k + "\\b").test(low)) ||
+    CELEB_KEYWORDS_ZH.some((k) => title.includes(k));
+}
+// __NEWS_FILTER_END__
 // X 名人监控：公开 Nitter RSS 镜像（实测 2026-12-20 xcopy.uk 可抓，镜像随时可能失效，
 // 抓不到如实标注待接入；替代信号是新闻源转述名人言论的关键词命中）。
 // 只抓能左右市场的人，关键词过滤加密/市场相关，日常闲聊不触发。
@@ -53,7 +87,6 @@ const CELEBS = [
   { name: "孙宇晨", handle: "justinsuntron" },
   { name: "Saylor", handle: "saylor" },
 ];
-const CELEB_KEYWORDS = ["bitcoin","btc","crypto","ethereum","eth","bnb","doge","solana","etf","fed","rate","tariff","dollar","treasury","stablecoin","blockchain","coin","token","market","stock","inflation","比特币","加密","币"];
 const COIN_NAMES = { BTC: ["bitcoin", "btc"], ETH: ["ethereum", "eth"], SOL: ["solana", "sol"],
   XRP: ["xrp", "ripple"], DOGE: ["dogecoin", "doge"], BNB: ["bnb", "binance coin"],
   ADA: ["cardano", "ada"], LINK: ["chainlink", "link"], AVAX: ["avalanche", "avax"] };
@@ -245,7 +278,7 @@ export async function onRequestGet({ request }) {
       // 快讯时间为北京时间，近12小时内才算触发
       const pub = Date.parse(String(item.time || "").replace(" ", "T") + "+08:00");
       if (pub && now - pub > 12 * 3600e3) continue;
-      const kw = JIN10_KEYWORDS.find(([k]) => content.toLowerCase().includes(k.toLowerCase()));
+      const kw = jin10Match(content);
       if (!kw) continue;
       const coin = /以太坊|ETH/i.test(content) && coins.includes("ETH") ? "ETH" : (coins[0] || "BTC");
       // 只取标题/摘要作信号：优先【】标题，否则截取前60字，不全文转载
@@ -291,8 +324,7 @@ export async function onRequestGet({ request }) {
         const title = clean(tag(block, "title")).replace(/^RT by @\w+:\s*/, "");
         const pub = Date.parse(tag(block, "pubDate") || "");
         if (!title || title.length < 12 || (pub && now - pub > 12 * 3600e3)) continue;
-        const low = title.toLowerCase();
-        if (!CELEB_KEYWORDS.some((k) => low.includes(k))) continue;
+        if (!celebMatch(title)) continue;
         const coin = /ethereum|\beth\b/i.test(title) && coins.includes("ETH") ? "ETH"
           : /\bbnb\b/i.test(title) && coins.includes("BNB") ? "BNB" : (coins[0] || "BTC");
         hit++;
