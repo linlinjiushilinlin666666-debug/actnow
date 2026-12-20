@@ -468,9 +468,16 @@ export async function onRequestGet({ request, env }) {
     const big = (Array.isArray(recent) ? recent : []).filter((t) => t.value / 1e8 >= thWhaleBtc);
     for (const t of big.slice(0, 2)) {
       const btc = t.value / 1e8;
+      // value 是全部输出合计（含找零），再查交易明细拿最大单笔输出，避免把找零算成转账
+      let maxOut = null, outCount = null;
+      try {
+        const txRes = await fetch("https://mempool.space/api/tx/" + t.txid);
+        if (txRes.ok) { const tx = await txRes.json(); const outs = (tx.vout || []).map((o) => o.value / 1e8); if (outs.length) { maxOut = Math.max(...outs); outCount = outs.length; } }
+      } catch (e) {}
+      const splitNote = maxOut !== null && maxOut < btc * 0.9 ? "（全部输出合计，最大单笔输出 " + maxOut.toFixed(1) + " BTC、共 " + outCount + " 个输出，含找零/拆分）" : "";
       triggers.push({
-        type: "onchain_whale", coin: "BTC", score: 70,
-        title: "链上大额转账 " + btc.toFixed(1) + " BTC 待确认",
+        type: "onchain_whale", coin: "BTC", score: 70, txid: t.txid, sourceUrl: "https://mempool.space/tx/" + t.txid,
+        title: "链上大额转账 " + btc.toFixed(1) + " BTC 待确认" + splitNote + " txid:" + String(t.txid).slice(0, 8),
         why: "大额转账若转入交易所可能预示抛压，转出则偏囤币；方向未确认前只是预警，不单独作为交易依据。",
         draft: makeDraft("BTC", "whale" + Math.round(btc), [
           pick(["链上刚动了一笔大的：" + btc.toFixed(1) + " 枚 $BTC 进了内存池，约 $" + fmt(btc * (metrics.BTC ? metrics.BTC.px : 0)) + "。",
