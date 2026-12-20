@@ -135,7 +135,12 @@ export async function onRequestGet({ request, env }) {
         "我的应对是12月21日前后不追高，观察日元会不会突然走强，$BTC站不稳就降仓位。个人观点，仓位自己管。$BTC #加密货币 #合约",
       ].join("\n\n"),
     };
-    const aiWriting = await enhanceDraftWithGemini(candidate, metrics, env, now);
+    // 预览可指定模型实测免费可用性（白名单，固定素材防滥用）；指定时只试该模型不回退，便于看真实状态
+    const previewModels = { helium: "gemini-helium", hydrogen: "gemini-4-hydrogen",
+      neon: "gemini-4-neon", "flash-lite": "gemini-3.5-flash-lite" };
+    const pm = previewModels[u.searchParams.get("model")];
+    const aiWriting = await enhanceDraftWithGemini(candidate, metrics, env, now,
+      pm ? { models: [pm] } : null);
     return json({ ok: true, preview: "japan-hike", draft: candidate.draft,
       draftSource: candidate.draftSource, aiWriting });
   }
@@ -1164,6 +1169,7 @@ function newsDraft(coin, seed, o, metrics) {
 // 事实清单内，输出再经数字/实体/标签/合规校验，不合格就回退模板，宁可模板腔不编造。
 // __GEMINI_WRITER_START__
 const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_MODEL_CHAIN = [GEMINI_DEFAULT_MODEL];
 function geminiNumbers(text) {
   return [...String(text || "").replace(/,/g, "").matchAll(/\d+(?:\.\d+)?/g)]
     .map((m) => parseFloat(m[0])).filter(isFinite);
@@ -1246,48 +1252,57 @@ function geminiPrompt(candidate, metrics, now) {
     JSON.stringify(facts),
   ].join("\n");
 }
-async function enhanceDraftWithGemini(candidate, metrics, env, now) {
-  const model = String((env && env.GEMINI_MODEL) || GEMINI_DEFAULT_MODEL).trim() || GEMINI_DEFAULT_MODEL;
+async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
+  // 模型链：首选失败（429/403/超时/校验不合格）自动试下一个，最后回退模板。
+  // GEMINI_MODEL 环境变量可覆盖为单个模型；opts.models 供固定素材预览实测指定模型。
+  const envModel = String((env && env.GEMINI_MODEL) || "").trim();
+  const models = (opts && opts.models && opts.models.length) ? opts.models
+    : envModel ? [envModel] : GEMINI_MODEL_CHAIN;
   const info = { configured: Boolean(env && env.GEMINI_API_KEY), attempted: false,
-    used: false, model, candidate: candidate ? candidate.title : null, fallback: null };
+    used: false, model: models[0], models, attempts: [],
+    candidate: candidate ? candidate.title : null, fallback: null };
   if (!candidate) { info.fallback = "no-candidate"; return info; }
   candidate.draftSource = "template";
   if (!info.configured) { info.fallback = "no-key"; return info; }
-  info.attempted = true;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 9000);
-  try {
-    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
-      encodeURIComponent(model) + ":generateContent", {
-      method: "POST", signal: ctrl.signal,
-      headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: geminiPrompt(candidate, metrics, now) }] }],
-        generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: 900 },
-      }),
-    });
-    if (!res.ok) { info.fallback = "http-" + res.status; return info; }
-    const data = await res.json();
-    const raw = (((data.candidates || [])[0] || {}).content || {}).parts || [];
-    let text = raw.map((x) => x.text || "").join("").trim()
-      .replace(/^```(?:text|markdown)?\s*/i, "").replace(/\s*```$/, "").trim();
-    if (candidate.followUp && !text.startsWith("这条是同事件的新进展"))
-      text = "这条是同事件的新进展，不是旧闻重推。进展点：" +
-        candidate.followUp.progress.join("；") + "。\n\n" + text;
-    // 校验口径与 prompt 一致：只认事实清单，模板草稿里的数字不再放行
-    const sourceText = JSON.stringify(geminiFacts(candidate, metrics, now)) + "\n" +
-      (candidate.followUp ? candidate.followUp.progress.join("；") : "");
-    const v = validateGeminiDraft(text, candidate, sourceText);
-    if (!v.ok) { info.fallback = "validation-" + v.reason; return info; }
-    const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-    candidate.draft = capPostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC");
-    candidate.draftSource = "gemini";
-    info.used = true;
-    return info;
-  } catch (e) {
-    info.fallback = e && e.name === "AbortError" ? "timeout" : "request-failed";
-    return info;
-  } finally { clearTimeout(timer); }
+  const prompt = geminiPrompt(candidate, metrics, now);
+  const sourceText = JSON.stringify(geminiFacts(candidate, metrics, now)) + "\n" +
+    (candidate.followUp ? candidate.followUp.progress.join("；") : "");
+  for (const model of models) {
+    info.attempted = true; info.model = model;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9000);
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
+        encodeURIComponent(model) + ":generateContent", {
+        method: "POST", signal: ctrl.signal,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: 900 },
+        }),
+      });
+      if (!res.ok) { info.attempts.push({ model, result: "http-" + res.status }); continue; }
+      const data = await res.json();
+      const raw = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+      let text = raw.map((x) => x.text || "").join("").trim()
+        .replace(/^```(?:text|markdown)?\s*/i, "").replace(/\s*```$/, "").trim();
+      if (candidate.followUp && !text.startsWith("这条是同事件的新进展"))
+        text = "这条是同事件的新进展，不是旧闻重推。进展点：" +
+          candidate.followUp.progress.join("；") + "。\n\n" + text;
+      const v = validateGeminiDraft(text, candidate, sourceText);
+      if (!v.ok) { info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
+      const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+      candidate.draft = capPostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC");
+      candidate.draftSource = "gemini";
+      info.used = true; info.fallback = null;
+      info.attempts.push({ model, result: "ok" });
+      return info;
+    } catch (e) {
+      info.attempts.push({ model, result: e && e.name === "AbortError" ? "timeout" : "request-failed" });
+    } finally { clearTimeout(timer); }
+  }
+  info.fallback = info.attempts.length ? info.attempts[info.attempts.length - 1].result : "no-model";
+  return info;
 }
 // __GEMINI_WRITER_END__
 
