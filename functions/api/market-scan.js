@@ -1270,7 +1270,7 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
   for (const model of models) {
     info.attempted = true; info.model = model;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 9000);
+    const timer = setTimeout(() => ctrl.abort(), 20000);
     try {
       const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
         encodeURIComponent(model) + ":generateContent", {
@@ -1278,7 +1278,10 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
         headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: 900 },
+          generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: 900,
+            // Helium/Hydrogen 默认 high thinking 写短帖会超时，压到 low；Flash-Lite 不带此字段
+            ...(/helium|hydrogen|neon|carbon/.test(model)
+              ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}) },
         }),
       });
       if (!res.ok) { info.attempts.push({ model, result: "http-" + res.status }); continue; }
