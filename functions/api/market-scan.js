@@ -1574,8 +1574,9 @@ async function applyServerNewsDedup(triggers, now) {
     if (r.ok) {
       const arr = JSON.parse(await r.text());
       if (Array.isArray(arr)) {
-        history = arr.filter((x) => x && x.dedup && typeof x.ts === "number" &&
-          x.ts <= now + 60e3 && now - x.ts < PUSH_HISTORY_MS && Array.isArray(x.dedup.tokens));
+        history = arr.filter((x) => x && typeof x.ts === "number" &&
+          x.ts <= now + 60e3 && now - x.ts < PUSH_HISTORY_MS &&
+          ((x.dedup && Array.isArray(x.dedup.tokens)) || x.cooldownKey));
         historyOk = true;
       } else info.store = "kvdb-bad-shape-held";
     } else if (r.status === 404) historyOk = true; // 首次无历史，合法空
@@ -1584,6 +1585,16 @@ async function applyServerNewsDedup(triggers, now) {
   info.history = history.length;
   const kept = [];
   for (const t of triggers) {
+    // 非新闻冷却也记服务端（2026-12-20 用户问模板帖来源）：Gemini 只改写排第一条，
+    // 推送端跳过冷却中的第一条会推到没改写的模板稿。服务端先把冷却中的撤下，
+    // 保证排第一的=真正推送的=Gemini 改写的那条。
+    if (t.type !== "news" && t.type !== "celeb" && historyOk) {
+      const key = (t.coin || "BTC") + ":" + t.type;
+      if (history.some((x) => x.cooldownKey === key && now - x.ts < 2 * 3600e3)) {
+        info.droppedDup.push(t.title + " ← 服务端冷却中（2小时）");
+        continue;
+      }
+    }
     if (t.type === "news" || t.type === "celeb") {
       // 准确优先：历史读不到就无法证明没推过，新闻降级不推，非新闻照常
       if (!historyOk) { info.droppedNoHistory.push(t.title); continue; }
@@ -1611,8 +1622,9 @@ async function applyServerNewsDedup(triggers, now) {
   // 旧 Worker 每轮只推排序第一条：若第一条是新闻，先记入历史再返回防下轮重复；
   // 历史写不进则撤下该新闻（宁可漏一条不冒重复），非新闻/数据帖仍可推。
   const top = kept[0];
-  if (top && (top.type === "news" || top.type === "celeb") && top.dedup) {
-    history.push({ dedup: top.dedup, facts: top.facts || null, title: top.title, ts: now,
+  if (top && historyOk && ((top.type === "news" || top.type === "celeb") ? top.dedup : true)) {
+    history.push({ dedup: top.dedup || null, facts: top.facts || null, title: top.title, ts: now,
+      cooldownKey: (top.type === "news" || top.type === "celeb") ? null : (top.coin || "BTC") + ":" + top.type,
       provenance: top.provenance ? { source: top.provenance.source, url: top.provenance.url,
         publishedAt: top.provenance.publishedAt, tier: top.provenance.tier } : null });
     try {
