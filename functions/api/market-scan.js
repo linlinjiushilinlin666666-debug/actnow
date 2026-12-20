@@ -96,7 +96,7 @@ const COIN_NAMES = { BTC: ["bitcoin", "btc"], ETH: ["ethereum", "eth"], SOL: ["s
   XRP: ["xrp", "ripple"], DOGE: ["dogecoin", "doge"], BNB: ["bnb", "binance coin"],
   ADA: ["cardano", "ada"], LINK: ["chainlink", "link"], AVAX: ["avalanche", "avax"] };
 
-export async function onRequestGet({ request }) {
+export async function onRequestGet({ request, env }) {
   const u = new URL(request.url);
   const coins = (u.searchParams.get("coins") || "BTC,ETH,SOL").split(",")
     .map((s) => s.trim().toUpperCase()).filter(Boolean).slice(0, 8);
@@ -509,8 +509,14 @@ export async function onRequestGet({ request }) {
     triggers = r.triggers;
     serverDedup = r.info;
   }
+  // Gemini 只重写本轮实际候选（推送端排第一条；无触发且北京时间22点后才候选数据补足帖，
+  // 网站扫描候选排第一条/第一条数据帖），避免每轮全量生成耗尽免费额度。
+  // 无 key、超时、HTTP/配额错误或输出校验不合格，一律保留模板草稿，推送不中断。
+  const bjHour = new Date(now + 8 * 3600e3).getUTCHours();
+  const aiCandidate = triggers[0] || (!isPushScan || bjHour >= 22 ? dataPosts[0] : null);
+  const aiWriting = await enhanceDraftWithGemini(aiCandidate, metrics, env, now);
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-20-final", sources,
+    dailyTarget: 5, rulesVersion: "2026-12-20-final", sources, aiWriting,
     dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged,
       heldUnverified: verifyStats.held, historyWindowDays: 7, server: serverDedup } });
 }
@@ -1118,6 +1124,123 @@ function newsDraft(coin, seed, o, metrics) {
     pricePlan(coin, metrics) + o.response,
   ].filter(Boolean));
 }
+
+
+// === Gemini 写帖（2026-12-20 接入）===
+// Key 只从 Cloudflare Pages 环境变量 GEMINI_API_KEY 读取（Secret），不进代码/仓库/响应。
+// Gemini 只负责表达：事实、数字、时间只能用下方溯源材料与模板草稿已有内容；
+// 输出再经数字/实体/标签/合规校验，任何一项不合格就回退模板，宁可模板腔不编造。
+// __GEMINI_WRITER_START__
+const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
+function geminiNumbers(text) {
+  return [...String(text || "").replace(/,/g, "").matchAll(/\d+(?:\.\d+)?/g)]
+    .map((m) => parseFloat(m[0])).filter(isFinite);
+}
+function validateGeminiDraft(text, candidate, sourceText) {
+  const t = String(text || "").trim();
+  const isNews = candidate && (candidate.type === "news" || candidate.type === "celeb");
+  if (t.length < 140 || t.length > 620) return { ok: false, reason: "length" };
+  if (/https?:\/\/|www\.|据[^，。]{0,12}报道|消息人士|未经证实|传闻/.test(t)) return { ok: false, reason: "source-or-rumor" };
+  if (/必涨|必跌|稳赚|保证收益|无风险|梭哈|满仓干|闭眼买|闭眼空/.test(t)) return { ok: false, reason: "compliance" };
+  if (isNews && !t.includes("这很可能预示着")) return { ok: false, reason: "skeleton" };
+  if (!/个人观点|仓位自己管|买卖自己决定|止损自己带好/.test(t)) return { ok: false, reason: "risk-tail" };
+  const allowed = geminiNumbers(sourceText);
+  for (const n of geminiNumbers(t)) {
+    // 允许原文数字的四舍五入到整数；其余新数字一律视为编造并回退
+    if (!allowed.some((a) => Math.abs(a - n) < 0.001 || Math.abs(Math.round(a) - n) < 0.001))
+      return { ok: false, reason: "new-number:" + n };
+  }
+  if (typeof VERIFY_ENTITIES !== "undefined") {
+    for (const [re, name] of VERIFY_ENTITIES)
+      if (re.test(t) && !re.test(sourceText)) return { ok: false, reason: "new-entity:" + name };
+  }
+  return { ok: true };
+}
+function geminiPrompt(candidate, metrics, now) {
+  const coin = candidate.coin || "BTC";
+  const m = (metrics && metrics[coin]) || {};
+  const isNews = candidate.type === "news" || candidate.type === "celeb";
+  const facts = {
+    scannedAtBeijing: new Date(now + 8 * 3600e3).toISOString().replace("T", " ").slice(0, 16),
+    type: candidate.type, coin, title: candidate.title, why: candidate.why,
+    headlineZh: candidate.headlineZh || null,
+    publishedAt: candidate.pub ? new Date(candidate.pub).toISOString() : null,
+    provenance: candidate.provenance ? {
+      source: candidate.provenance.source, publishedAt: candidate.provenance.publishedAt,
+      originalTitle: candidate.provenance.originalTitle,
+    } : null,
+    followUp: candidate.followUp || null,
+    metrics: {
+      price: m.px ?? null, change24hPct: m.chg24 ?? null,
+      fundingAprPct: m.fundingApr ?? null, premiumPct: m.premium ?? null,
+      high24: m.high24 ?? null, low24: m.low24 ?? null,
+      ma24: m.ma24 ?? null, ma72: m.ma72 ?? null,
+      bias24Pct: m.bias24 ?? null, bias72Pct: m.bias72 ?? null,
+      openInterestUsd: m.oiUsd ?? null,
+    },
+    templateDraft: candidate.draft,
+  };
+  return [
+    "你是币安广场中文交易员 IP 作者。把下面已核实材料重写成一篇可直接复制手动发布的帖子，只输出帖子正文，不要标题、解释、Markdown 或代码块。",
+    "硬规则：",
+    "1. 事实、实体、金额、百分比、价格、日期只能使用材料中已有内容；不得新增或推算任何数字，不得编造历史事件、人物仓位、巨鲸传闻或个人持仓。历史类比只能用模板草稿已有内容。",
+    "2. 区分事件时间、报道/报告发布时间、统计期；发布时间不等于事件刚发生。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有材料已明确时才用。",
+    "3. 第一人称、观点先行、口语化日记感，不讲废话、不叠甲、不用“为什么重要：”“据XX报道”式 AI 腔；文中不提溯源。名人发言中人名本身可提。",
+    isNews
+      ? "4. 新闻帖严格按六步骨架：发生/发布时间与事件 → 上次同类事件及后果（只能用模板已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带材料真实数据与数据对比）→ 我的应对（观察位/失效条件）。总长 280–420 字。"
+      : "4. 非新闻帖按：具体数字钩子 → 数据对比与本质 → 这很可能预示着什么 → 明确价位区间/观察位与失效条件 → 我的应对。总长 180–320 字。",
+    "5. 明确立场（偏多/偏空/不追/等确认），不喊单、不承诺收益、不写必涨必跌。每段 1–2 句、段间空一行，首段先给事件/数字钩子与后果悬念。",
+    "6. 结尾保留一句合规底线（个人观点，仓位自己管）。标签总数最多 4 个、币对标签最多 3 个，只标材料真正涉及的币，重复 $BTC 只保留一次；正文主币用 $" + coin + "。",
+    candidate.followUp ? "7. 这是同事件新进展，开头必须标明进展点，不得冒充全新事件。" : "7. 不要把旧闻或统计报告写成刚刚发生。",
+    "已核实材料 JSON：",
+    JSON.stringify(facts),
+  ].join("\n");
+}
+async function enhanceDraftWithGemini(candidate, metrics, env, now) {
+  const model = String((env && env.GEMINI_MODEL) || GEMINI_DEFAULT_MODEL).trim() || GEMINI_DEFAULT_MODEL;
+  const info = { configured: Boolean(env && env.GEMINI_API_KEY), attempted: false,
+    used: false, model, candidate: candidate ? candidate.title : null, fallback: null };
+  if (!candidate) { info.fallback = "no-candidate"; return info; }
+  candidate.draftSource = "template";
+  if (!info.configured) { info.fallback = "no-key"; return info; }
+  info.attempted = true;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 9000);
+  try {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(model) + ":generateContent", {
+      method: "POST", signal: ctrl.signal,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: geminiPrompt(candidate, metrics, now) }] }],
+        generationConfig: { temperature: 0.65, maxOutputTokens: 900 },
+      }),
+    });
+    if (!res.ok) { info.fallback = "http-" + res.status; return info; }
+    const data = await res.json();
+    const raw = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+    let text = raw.map((x) => x.text || "").join("").trim()
+      .replace(/^```(?:text|markdown)?\s*/i, "").replace(/\s*```$/, "").trim();
+    if (candidate.followUp && !text.startsWith("这条是同事件的新进展"))
+      text = "这条是同事件的新进展，不是旧闻重推。进展点：" +
+        candidate.followUp.progress.join("；") + "。\n\n" + text;
+    const sourceText = [candidate.title, candidate.why, candidate.headlineZh,
+      candidate.provenance && candidate.provenance.originalTitle,
+      candidate.followUp && candidate.followUp.progress.join("；"), candidate.draft,
+      JSON.stringify(metrics || {}), new Date(now + 8 * 3600e3).toISOString()].join("\n");
+    const v = validateGeminiDraft(text, candidate, sourceText);
+    if (!v.ok) { info.fallback = "validation-" + v.reason; return info; }
+    const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+    candidate.draft = capPostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC");
+    candidate.draftSource = "gemini";
+    info.used = true;
+    return info;
+  } catch (e) {
+    info.fallback = e && e.name === "AbortError" ? "timeout" : "request-failed";
+    return info;
+  } finally { clearTimeout(timer); }
+}
+// __GEMINI_WRITER_END__
 
 function layoutParas(paras) {
   const chunks = [];

@@ -6,9 +6,10 @@ const src = readFileSync(new URL("../functions/api/market-scan.js", import.meta.
 const block = src.split("// __NEWS_FILTER_START__")[1].split("// __NEWS_FILTER_END__")[0];
 const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDUP_END__")[0];
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
-const { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts } =
-  new Function(block + dedupBlock + verifyBlock +
-    "; return { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts };")();
+const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
+const { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft } =
+  new Function(block + dedupBlock + verifyBlock + geminiBlock +
+    "; return { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -112,6 +113,15 @@ check("同事件恢复交易进展放行", (() => {
 })(), true);
 check("不同事件不误拦", classifyHistoryMatch(curItem("新闻触发：BlackRock Bitcoin ETF inflow $500 million",
   "BlackRock Bitcoin ETF inflow $500 million"), oldSanction, NOW).dup === false, true);
+
+// Gemini 输出校验：新数字/新实体/缺骨架/喊单都回退模板
+const geminiSource = "金十快讯：日本央行加息至1.5%。BTC现价46490，24小时-1.19%，费率年化11%。2024年7月日经跌12.4%。";
+const geminiGood = "日本央行把利率加到1.5%，这不是小事。\n\n2024年7月那次加息后，日经单日跌了12.4%，套息资金集体平仓，便宜钱一变贵，拥挤仓位先被打。\n\n这次本质还是一样：借日元套利的成本在抬升，风险资产冲高容易被砸，资金先算成本，再谈情绪。\n\n这很可能预示着，短线资金会先交易套息撤退，BTC方向要等价格和量能确认，不能只看标题。\n\n数据上BTC现价46490，24小时-1.19%，费率年化11%，价格还没给出强势确认。\n\n我先等回踩，不追。跌破区间下沿收不回就降预期，站稳再谈延续。个人观点，仓位自己管。$BTC #加密货币 #合约";
+check("Gemini校验:合格稿通过", validateGeminiDraft(geminiGood, { type: "news" }, geminiSource).ok, true);
+check("Gemini校验:编造新数字拦截", validateGeminiDraft(geminiGood.replace("46490", "99999"), { type: "news" }, geminiSource).ok, false);
+check("Gemini校验:编造新实体拦截", validateGeminiDraft(geminiGood.replace("日本央行", "币安"), { type: "news" }, geminiSource).ok, false);
+check("Gemini校验:缺预示骨架拦截", validateGeminiDraft(geminiGood.replace("这很可能预示着", "接下来"), { type: "news" }, geminiSource).ok, false);
+check("Gemini校验:喊单拦截", validateGeminiDraft(geminiGood + "必涨。", { type: "news" }, geminiSource).ok, false);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
