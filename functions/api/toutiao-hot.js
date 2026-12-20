@@ -56,12 +56,31 @@ async function loadWithFallback(urls) {
   }
   throw lastErr || new Error("all sources failed");
 }
+
+async function loadRSS(urls) {
+  let lastErr = null;
+  for (const u of urls) {
+    try {
+      const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 7000);
+      const r = await fetch(u, { headers: { "user-agent": UA }, signal: ctl.signal });
+      clearTimeout(timer);
+      if (!r.ok) throw new Error("http " + r.status);
+      const xml = await r.text();
+      const titles = [...xml.matchAll(/<item>[\s\S]*?<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/g)].map((m) => m[1].trim());
+      const links = [...xml.matchAll(/<item>[\s\S]*?<link>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>/g)].map((m) => m[1].trim());
+      if (titles.length) return titles.slice(0, 60).map((title, i) => ({ title, rank: i + 1, hot: "", url: links[i] || "" }));
+      lastErr = new Error("empty rss");
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error("rss failed");
+}
 const SOURCES = [
   { id: "toutiao", name: "今日头条热榜", weight: 30, load: () => loadWithFallback(["https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc","https://hot.baiwumm.com/api/toutiao","https://60s.viki.moe/v2/toutiao"])},
   { id: "baidu", name: "百度热搜", weight: 22, load: () => loadWithFallback(["https://top.baidu.com/api/board?platform=wise&tab=realtime","https://hot.baiwumm.com/api/baidu","https://60s.viki.moe/v2/baidu/hot"])},
   { id: "bilibili", name: "B站热门", weight: 16, load: () => loadWithFallback(["https://api.bilibili.com/x/web-interface/popular?ps=50&pn=1","https://hot.baiwumm.com/api/bilibili","https://60s.viki.moe/v2/bilibili"])},
   { id: "weibo", name: "微博热搜", weight: 24, load: () => loadWithFallback(["https://hot.baiwumm.com/api/weibo","https://60s.viki.moe/v2/weibo","https://api.vvhan.com/api/hotlist/wbHot"])},
   { id: "zhihu", name: "知乎热榜", weight: 18, load: () => loadWithFallback(["https://hot.baiwumm.com/api/zhihu","https://60s.viki.moe/v2/zhihu","https://api.vvhan.com/api/hotlist/zhihuHot"])},
+  { id: "techmedia", name: "科技媒体", weight: 14, load: () => loadRSS(["https://www.ithome.com/rss/","https://36kr.com/feed"])},
 ];
 function norm(s) { return String(s || "").replace(/[\s，。！？、：；""''《》【】()（）·…—\-]/g, "").toLowerCase(); }
 export async function onRequest() {
