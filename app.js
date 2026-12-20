@@ -706,6 +706,18 @@ function sqTab(api) {
   $("subApi").hidden = !api; $("subManual").hidden = api;
 }
 
+// AI 手发帖内部平台子集：今日头条 / B站 / X，各平台规则互不混用
+document.querySelectorAll("[data-manual-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.getAttribute("data-manual-tab");
+    document.querySelectorAll("[data-manual-tab]").forEach((b) =>
+      b.classList.toggle("active", b === btn));
+    document.querySelectorAll("[data-manual-panel]").forEach((panel) => {
+      panel.hidden = panel.getAttribute("data-manual-panel") !== key;
+    });
+  });
+});
+
 function sqRecords() {
   try { return JSON.parse(localStorage.getItem(SQ_REC) || "[]"); } catch (e) { return []; }
 }

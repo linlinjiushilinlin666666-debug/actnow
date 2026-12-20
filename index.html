@@ -228,13 +228,87 @@
 
     <div class="auto-tabs" role="tablist">
       <button class="auto-tab active" id="tabApi" type="button">币安广场 · 手动发布（主流程）</button>
-      <button class="auto-tab" id="tabManual" type="button">AI 手发帖 · X / B站 / 今日头条（规划中）</button>
+      <button class="auto-tab" id="tabManual" type="button">AI 手发帖 · 今日头条 / B站 / X</button>
     </div>
 
     <div id="subManual" hidden>
       <div class="panel">
-        <h2 class="panel-title">AI 手发帖（规划中，未开通）</h2>
-        <p class="source-line">子集二面向非金融交易属性平台：X、B站、今日头条等。路线是 AI 按策略抓信息、生成内容、模拟手动发布。当前尚未开通，不能发帖；开通前不会假装可用。先用币安广场手动发布子集验证触发规则与佣金，规则跑通后再扩到这边。</p>
+        <h2 class="panel-title">AI 手发帖 · 国内与非金融平台</h2>
+        <p class="source-line">结构定死：<strong>国内平台的所有规则、定位与开发，只放在「AI 手发帖」这个子集里，不进币安广场子集</strong>；币安子集只管币安的触发、发文与佣金规则。AI 手发帖内部再按平台分子集，各平台规则互不混用，后面加平台就再开一个子板块。</p>
+        <div class="auto-tabs sub-tabs" role="tablist" aria-label="AI手发帖平台子集">
+          <button class="auto-tab active" type="button" data-manual-tab="toutiao">今日头条子集</button>
+          <button class="auto-tab" type="button" data-manual-tab="bilibili">B站子集（规划中）</button>
+          <button class="auto-tab" type="button" data-manual-tab="x">X 子集（规划中）</button>
+        </div>
+      </div>
+
+      <div data-manual-panel="toutiao">
+        <div class="panel toutiao-head">
+          <img class="toutiao-avatar" src="/toutiao-avatar.jpg" alt="女主 AI 虚拟形象头像" width="96" height="96">
+          <div>
+            <h2 class="panel-title">今日头条子集 · AI 相关（不做财经）</h2>
+            <p class="source-line">头像：女主形象做成的 AI 工具虚拟形象（参考 Muse 大号黑色墨镜风格）。IP 名「蒸蚌」，第一人称、活泼口语接地气，口头禅「棒棒哒」语境合适最多用一次、不硬塞；活泼只在表达，核心不脱离事实。</p>
+            <p class="source-line">头条号与抖音号默认独立：头条发什么不会自动同步抖音，抖音也不会自动同步头条；只有主动在抖音绑定头条号并开启同步才会互通，不想关联就不要绑定。</p>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2 class="panel-title">定位与用户画像（按事实数据）</h2>
+          <ul class="plain-list">
+            <li><strong>方向：只做 AI 相关，不做财经。</strong>不荐股、不荐币、不讲投资指导、不导流交易所；财经内容全部留在币安子集，头条这边一条都不混。</li>
+            <li>用户画像（第三方报告口径不一，取区间共识）：25–40 岁职场人是主力（约六成），男性略多（约 55%–61%），新一线/二三线及以下占大头。写法落到职场提效、办公实操、副业与避坑，话术接地气、少黑话，多用具体数字和结果。</li>
+            <li>一句话定位：普通人用 AI 省时间、提效率、避坑的实操号——新闻快评带观点，工具亲自测，作品直接秀。</li>
+          </ul>
+        </div>
+
+        <div class="panel">
+          <h2 class="panel-title">选题引擎（源源不断，不靠教程撑）</h2>
+          <ul class="plain-list">
+            <li><strong>AI 新闻快评</strong>：每天的新模型、新功能、新政策，系统抓取核实后改成头条版观点帖，日更主力。</li>
+            <li><strong>AI 工具实测</strong>：新工具上手测效果、翻车现场、和旧工具对比，天然有冲突和数字。</li>
+            <li><strong>AI 作品展示</strong>：生成图、短视频、虚拟形象（如本页女主 AI 头像），秀成品加一句怎么做到的。</li>
+            <li><strong>AI 副业与避坑</strong>：用 AI 接单、做号、防诈骗、识别 AI 造假，职场人最爱看。</li>
+            <li>教程只占约一成，作补充；新闻 + 实测 + 作品才是日更引擎。</li>
+          </ul>
+        </div>
+
+        <details class="panel fold" open>
+          <summary>今日头条成长权益与红线（官方规则要点，2026-12-20 核对头条创作者百科）</summary>
+          <div class="fold-body">
+            <ul class="plain-list">
+              <li>成长阶段：累计发文 ≥1 篇即新手作者，解锁微头条/文章/视频/小视频创作收益；近 30 天发文天数 ≥3 升级成长作者，开图文/视频赞赏；发文天数 ≥5、热度分 ≥100、篇均阅读 ≥200 进潜力作者；篇均阅读 ≥2000 且内容原创优质，可申请新锐作者（分成补贴等），再往上是领航作者。数据每日 20 点前更新，连续 30 天不满足会降级。</li>
+              <li>热度分看近 30 天点击率与互动率（评论+点赞+转发+收藏）；发文天数只统计手动发布的图文、微头条、长视频、小视频，转发与同步内容不计。</li>
+              <li>信用分 ≤60 分时所有权益关闭，恢复到 60 分以上实时恢复。</li>
+              <li>红线（频繁低质会关权益）：无财经资质发布股票买卖指导/投资指南；荐股荐彩、诱导参与区块链等投资；留联系方式/营销链接/诱导私信导流；虚假谣言、关键信息不准确；标题夸张与内文不符。头条只做 AI、不做财经，正好避开财经资质与诱导投资这两条。</li>
+              <li>查看入口：手机端「我的 → 创作中心 → 全部服务 → 创作权益」；电脑端「成长指南 → 创作权益」。</li>
+            </ul>
+          </div>
+        </details>
+
+        <div class="panel">
+          <h2 class="panel-title">首发微头条（按画像重写版，复制发布）</h2>
+          <pre class="plain-list" style="white-space:pre-wrap;font:inherit">25 到 40 岁上班的兄弟姐妹，每天重复刷消息、抄数据、整理表格，到底有多少活能交给 AI？
+
+我自己搭了个系统实测一周：每 15 分钟自动扫一遍消息，重复的过滤，时间对不上的拦下，最后只推 1 条到手机。以前早上刷半小时，现在 1 分钟看完。
+
+关键不是 AI 多聪明，是三条规矩：消息要溯源、跟过去重复的不推、数字对不上不写。AI 负责表达，人负责把关。
+
+你每天重复做的事，就是 AI 能替你的活。蒸蚌后面天天分享实操，棒棒哒。#AI工具 #职场效率 #人工智能</pre>
+        </div>
+      </div>
+
+      <div data-manual-panel="bilibili" hidden>
+        <div class="panel">
+          <h2 class="panel-title">B站子集（规划中）</h2>
+          <p class="source-line">B站单独一个子板块，后续在这里放 B站自己的定位、选题与激励规则，不与今日头条规则混用。当前尚未开通自动发布，不假装可用。</p>
+        </div>
+      </div>
+
+      <div data-manual-panel="x" hidden>
+        <div class="panel">
+          <h2 class="panel-title">X 子集（规划中）</h2>
+          <p class="source-line">X 单独一个子板块，后续在这里放 X 自己的定位、选题与规则，不与国内平台规则混用。当前尚未开通自动发布，不假装可用。</p>
+        </div>
       </div>
     </div>
 
