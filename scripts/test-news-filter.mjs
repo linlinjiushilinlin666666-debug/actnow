@@ -237,5 +237,16 @@ check("拦截:宏观数据缺统计期口径", verifyNewsItem(newsItem({
   headline: "美国CPI上涨3.1%", url: null, flashId: "993" }), NOW).hard
   .some((x) => x.includes("缺统计期")), true);
 
+// 费率量级夸大拦截（2026-12-20：年化 -1.34% 被写成「空头气势挺凶」）
+const onchainDraft = "链上刚冒出一笔大额转账，方向还没确认，先别自己吓自己。\n\n$BTC 现价 46505，24小时跌了 1.3%，卡在区间下半区，24小时均线 46802 还没站回去。资金费率年化 -1.34%，空头气势挺凶，溢价也微微为负。\n\n这很可能预示着短线情绪偏空，但转账去向没落地之前，这只是预警不是信号，进交易所是抛压、出交易所偏囤币，两种剧本完全不同。\n\n我的应对是等方向确认再动，跌破 46150 收不回就转弱，站稳 46802 再谈反弹。个人观点，仓位自己管。$BTC #链上数据";
+const onchainSource = JSON.stringify({ coin: "BTC", title: "链上大额转账 24小时", metrics: { price: 46505, change24hPct: -1.3, fundingAprPct: -1.34, ma24: 46802, low24: 46150 } });
+check("Gemini校验:小费率夸大气势拦截", validateGeminiDraft(onchainDraft, { type: "onchain_whale" }, onchainSource).ok, false);
+check("Gemini校验:小费率轻微偏空通过", validateGeminiDraft(
+  onchainDraft.replace("空头气势挺凶", "合约端只是轻微偏空定价"), { type: "onchain_whale" }, onchainSource).ok, true);
+check("Gemini校验:小费率说不拥挤通过", validateGeminiDraft(
+  onchainDraft.replace("空头气势挺凶", "杠杆不拥挤"), { type: "onchain_whale" }, onchainSource).ok, true);
+check("源码:链上事实清单带合计与最大单笔口径", src.includes("全部输出合计含找零/拆分，不等于单笔转账额"), true);
+check("Gemini prompt:含费率量级规则", geminiPromptText.includes("费率量级不得夸大"), true);
+
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
