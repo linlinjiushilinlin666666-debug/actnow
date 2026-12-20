@@ -1316,7 +1316,7 @@ async function ttLoadHot() {
   const box = $("ttHot"), status = $("ttHotStatus");
   if (!box) return;
   try {
-    const res = await fetch("/api/toutiao-hot", { cache: "no-cache" });
+    const res = await fetch("/api/toutiao-hot2", { cache: "no-cache" });
     if (!res.ok) throw new Error("http " + res.status);
     const data = await res.json();
     const src = (data.sources || []).map((s) => s.name + (s.ok ? "✓" + s.count : "✗")).join(" · ");
