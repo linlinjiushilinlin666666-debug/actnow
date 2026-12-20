@@ -247,12 +247,27 @@
           <img class="toutiao-avatar" src="/toutiao-avatar.jpg" alt="夏雨 · AI 虚拟形象头像" width="96" height="96">
           <div>
             <h2 class="panel-title">今日头条子集 · AI 相关（不做财经）</h2>
-            <p class="source-line"><strong>人设/虚拟形象：夏雨</strong>——女主形象做成的 AI 工具虚拟形象（参考 Muse 大号黑色墨镜风格），用作今日头条头像与 AI 作品展示的固定形象。今日头条人设就是夏雨，与币安人设完全分开、互不混用；夏雨不使用币安人设的口头禅，头条文案里一律不带。</p>
-            <p class="source-line"><strong>账号简介（价值版）</strong>：夏雨｜AI 实操派。不搬运工具清单，只发自己真跑通的系统：自动盯消息、溯源去重、数字核对、AI 写稿推送，全流程实测给你看。别人讲概念，我晒结果和翻车。每天一条，帮上班族用 AI 省时间、避坑、找副业机会。</p>
+            <p class="source-line"><strong>人设/虚拟形象：夏雨</strong>——开朗乐观、有青葱感，内核坚韧严谨：语气明亮亲切，但数字要核、来源要查、翻车要认。女主形象做成的 AI 工具虚拟形象（参考 Muse 大号黑色墨镜风格），用作今日头条头像与 AI 作品展示的固定形象。今日头条人设就是夏雨，与币安人设完全分开、互不混用；夏雨不使用币安人设的口头禅，头条文案里一律不带。</p>
+            <p class="source-line"><strong>账号简介</strong>：夏雨｜AI 实操派。只发真跑通的系统和实测结果，帮上班族用 AI 省时间、避坑。</p>
             <p class="source-line">头条号与抖音号默认独立：头条发什么不会自动同步抖音，抖音也不会自动同步头条；只有主动在抖音绑定头条号并开启同步才会互通，不想关联就不要绑定。</p>
           </div>
         </div>
 
+        <div class="auto-tabs sub-tabs" role="tablist" aria-label="今日头条子集入口">
+          <button class="auto-tab active" type="button" data-tt-tab="write">✍️ 写文区 · 每日文章</button>
+          <button class="auto-tab" type="button" data-tt-tab="rules">规则与定位</button>
+        </div>
+
+        <div data-tt-panel="write">
+          <div class="panel">
+            <h2 class="panel-title">夏雨写文区 · 每天 5 篇</h2>
+            <p class="source-line">生成的文章都放在这里，和头条上发的样子一致，先在这里审核效果再发。模拟与定稿同质量：钩子前置、有具体场景步骤、结尾互动钩子，每篇配图直接配在文章里。阅读版式按头条手机端排：正文栏宽约 375px、17px 字号、1.8 倍行高，每行约 20 字，段间空行——看到的行数就是发出去的行数，点「复制正文」直接粘贴，不用再排版。</p>
+            <p class="source-line" id="ttStatus">正在加载文章…</p>
+          </div>
+          <div id="ttArticles"></div>
+        </div>
+
+        <div data-tt-panel="rules" hidden>
         <div class="panel">
           <h2 class="panel-title">定位与用户画像（按事实数据）</h2>
           <ul class="plain-list">
@@ -295,6 +310,9 @@
 关键不是 AI 多聪明，是三条规矩：消息要溯源、跟过去重复的不推、数字对不上不写。AI 负责表达，人负责把关。
 
 你每天重复做的事，就是 AI 能替你的活。我是夏雨，后面天天分享实操。#AI工具 #职场效率 #人工智能</pre>
+        </div>
+      </div>
+
         </div>
       </div>
 

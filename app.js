@@ -1204,3 +1204,84 @@ fetchDeals();
 setInterval(fetchDeals, 10 * 60 * 1000);
 fetchRecords();
 setInterval(fetchRecords, 30000); // 跨局后自动刷新记录（同局内不重复抓）
+
+// 夏雨写文区：入口页签（写文区 / 规则与定位）
+document.querySelectorAll("[data-tt-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.getAttribute("data-tt-tab");
+    document.querySelectorAll("[data-tt-tab]").forEach((b) =>
+      b.classList.toggle("active", b === btn));
+    document.querySelectorAll("[data-tt-panel]").forEach((panel) => {
+      panel.hidden = panel.getAttribute("data-tt-panel") !== key;
+    });
+  });
+});
+
+// 夏雨写文区：文章数据在 toutiao-articles.json，每天生成后更新该文件与配图即可上站
+async function ttLoad() {
+  const box = $("ttArticles"), status = $("ttStatus");
+  if (!box) return;
+  try {
+    const res = await fetch("/toutiao-articles.json", { cache: "no-cache" });
+    if (!res.ok) throw new Error("http " + res.status);
+    const data = await res.json();
+    const list = data.articles || [];
+    status.textContent = "共 " + list.length + " 篇 · 最近更新 " + (data.updated || "") + " · 每篇单独审核，复制正文直接发头条";
+    box.innerHTML = "";
+    list.forEach((a) => {
+      const card = document.createElement("article");
+      card.className = "tt-article";
+      const head = document.createElement("div");
+      head.className = "tt-author";
+      head.innerHTML = '<img src="/toutiao-avatar.jpg" alt="夏雨头像"><div><div class="tt-author-name">夏雨</div><div class="tt-author-sub">AI 实操派 · ' + esc(a.date || "") + '</div></div><span class="tt-status">' + esc(a.status || "") + "</span>";
+      card.appendChild(head);
+      const title = document.createElement("h3");
+      title.className = "tt-title"; title.textContent = a.title || "";
+      card.appendChild(title);
+      const body = document.createElement("div");
+      body.className = "tt-body";
+      (a.paragraphs || []).forEach((p, i) => {
+        const el = document.createElement("p");
+        el.textContent = p;
+        body.appendChild(el);
+        if (i === 0 && a.image) {
+          const img = document.createElement("img");
+          img.src = a.image; img.alt = a.imageAlt || ""; img.loading = "lazy";
+          body.appendChild(img);
+        }
+      });
+      card.appendChild(body);
+      const tags = document.createElement("p");
+      tags.className = "tt-tags"; tags.textContent = a.tags || "";
+      card.appendChild(tags);
+      const actions = document.createElement("div");
+      actions.className = "tt-actions";
+      const bodyText = (a.paragraphs || []).join("\n\n") + "\n\n" + (a.tags || "");
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button"; copyBtn.className = "tt-btn primary"; copyBtn.textContent = "复制正文";
+      copyBtn.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(bodyText); copyBtn.textContent = "已复制，去头条粘贴"; }
+        catch (e) { copyBtn.textContent = "复制失败，长按正文复制"; }
+        setTimeout(() => { copyBtn.textContent = "复制正文"; }, 2500);
+      });
+      const copyAllBtn = document.createElement("button");
+      copyAllBtn.type = "button"; copyAllBtn.className = "tt-btn"; copyAllBtn.textContent = "复制标题+正文";
+      copyAllBtn.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText((a.title || "") + "\n\n" + bodyText); copyAllBtn.textContent = "已复制"; }
+        catch (e) { copyAllBtn.textContent = "复制失败"; }
+        setTimeout(() => { copyAllBtn.textContent = "复制标题+正文"; }, 2500);
+      });
+      actions.appendChild(copyBtn); actions.appendChild(copyAllBtn);
+      if (a.image) {
+        const dl = document.createElement("a");
+        dl.className = "tt-btn"; dl.href = a.image; dl.download = ""; dl.textContent = "下载配图";
+        actions.appendChild(dl);
+      }
+      card.appendChild(actions);
+      box.appendChild(card);
+    });
+  } catch (e) {
+    status.textContent = "文章加载失败，刷新再试。";
+  }
+}
+ttLoad();
