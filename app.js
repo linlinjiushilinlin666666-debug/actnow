@@ -1240,15 +1240,17 @@ async function ttLoad() {
       card.appendChild(title);
       const body = document.createElement("div");
       body.className = "tt-body";
+      const imgs = (a.images && a.images.length) ? a.images
+        : (a.image ? [{ src: a.image, alt: a.imageAlt || "", after: 0, kind: "配图" }] : []);
       (a.paragraphs || []).forEach((p, i) => {
         const el = document.createElement("p");
         el.textContent = p;
         body.appendChild(el);
-        if (i === 0 && a.image) {
+        imgs.filter((im) => (im.after || 0) === i).forEach((im) => {
           const img = document.createElement("img");
-          img.src = a.image; img.alt = a.imageAlt || ""; img.loading = "lazy";
+          img.src = im.src; img.alt = im.alt || ""; img.loading = "lazy";
           body.appendChild(img);
-        }
+        });
       });
       card.appendChild(body);
       const tags = document.createElement("p");
@@ -1272,11 +1274,12 @@ async function ttLoad() {
         setTimeout(() => { copyAllBtn.textContent = "复制标题+正文"; }, 2500);
       });
       actions.appendChild(copyBtn); actions.appendChild(copyAllBtn);
-      if (a.image) {
+      imgs.forEach((im, i) => {
         const dl = document.createElement("a");
-        dl.className = "tt-btn"; dl.href = a.image; dl.download = ""; dl.textContent = "下载配图";
+        dl.className = "tt-btn"; dl.href = im.src; dl.download = "";
+        dl.textContent = "下载" + (im.kind || ("配图" + (i + 1)));
         actions.appendChild(dl);
-      }
+      });
       card.appendChild(actions);
       box.appendChild(card);
     });
