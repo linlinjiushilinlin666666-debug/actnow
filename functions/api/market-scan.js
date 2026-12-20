@@ -333,6 +333,7 @@ export async function onRequestGet({ request, env }) {
           why: "命中「" + kw[0] + "」：" + kw[1] + (cls.kind === "report" ? "；这是报告/累计统计口径（" + cls.period + "），不是刚发生的新事件" : "") + "。新闻先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
           draft: newsDraft(coin, "news" + title.slice(0, 20), {
             when: timeLabel(pub, now), headline: headlineZh, kind: cls.kind, period: cls.period,
+            scheduleFacts: extractScheduleFacts(title + " " + desc),
             essence: cls.kind === "report" ? "累计数字反映的是统计期内的总暴露，不是单日新增；" + kw[1] : kw[1],
             implication: "资金会先按这个方向重新定价 $" + coin + "，但持续性要看后续数据和价格确认",
             impact: "价格和量能跟上，这条消息才算真变量；不跟，就是一闪而过的噪音。",
@@ -387,6 +388,7 @@ export async function onRequestGet({ request, env }) {
         why: "命中「" + kw[0] + "」：" + kw[1] + (item.important ? "；金十标为重要快讯" : "") + "。快讯先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
         draft: newsDraft(coin, "jin10" + headline.slice(0, 16), {
           when: timeLabel(pub, now), headline, ...classifyNews(headline, content),
+          scheduleFacts: extractScheduleFacts(content),
           essence: kw[1],
           implication: "短线资金会先交易这个预期，$" + coin + " 的方向要等价格和量能确认",
           impact: "快讯先动情绪、后动价格，量能跟上才算真变量，不跟就是噪音。",
@@ -647,6 +649,7 @@ function zhAmount(title) {
 // 报告/累计统计判定：强信号词命中即 report；「record high 价格创新高」是事件不是报告
 function classifyNews(title, desc) {
   const s = String(title || "") + " " + String(desc || "");
+  const isSchedule = /下周看点|本周看点|日程预览|公布日程|将于|定于|待公布|即将公布|数据前瞻|把脉/.test(s);
   const isReport = /\breport\b|\bstudy\b|\bsurvey\b|统计报告|年度报告|研究报告/i.test(s)
     || /year-to-date|\bytd\b|so far this year|今年以来|年初至今|全年累计|累计(超|达|突破)/i.test(s)
     || /\btopped\b|\bsurpassed\b.*\bin 20\d\d\b/i.test(s)
@@ -659,7 +662,7 @@ function classifyNews(title, desc) {
   else if (/annual|full[- ]year|全年/i.test(s)) period = "全年";
   else if (/quarter|季度/i.test(s)) period = "本季度";
   else if (/monthly|本月/i.test(s)) period = "本月";
-  return { kind: isReport ? "report" : "event", period };
+  return { kind: isSchedule ? "schedule" : isReport ? "report" : "event", period };
 }
 // 英文标题 → 中文要点（规则生成，不编造标题外信息）
 function zhHeadline(title, kwText, fallbackEntity) {
@@ -711,6 +714,17 @@ function zhHeadline(title, kwText, fallbackEntity) {
   const base = ents.slice(0, 2).join("、");
   return (base ? base + "相关消息" : "市场消息") + (amt ? "，涉及" + amt : "") +
     (kwText ? "（" + kwText + "）" : "");
+}
+// 日程预览关键数据提取：公布日期/预期值/概率原文有就必须进草稿（币安新规）
+function extractScheduleFacts(text) {
+  const t = String(text || ""), out = [];
+  const dates = [...new Set([...t.matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/g)].map((m) => m[1] + "月" + m[2] + "日"))];
+  if (dates.length) out.push("公布日期：" + dates.slice(0, 3).join("、"));
+  for (const label of ["预期", "概率"]) {
+    const m = t.match(new RegExp(label + "[^。；，,]{0,24}?(\\d+(?:\\.\\d+)?)\\s*%"));
+    if (m) out.push(label + " " + m[1] + "%");
+  }
+  return out.join("；");
 }
 // === 溯源核验与事实指纹（2026-12-20）===
 // __NEWS_VERIFY_START__
@@ -818,6 +832,14 @@ function verifyNewsItem(t, now) {
   if (rel.weakMacro)
     hard.push("相关性弱：国内或非主要经济体宏观数据/利率事件与BTC仅弱相关，降级不推，不得套用美国CPI/美联储降息路径");
   else checks.push("相关性:" + rel.level);
+  // 币安新规硬门：日程预览原文必须带公布日期，宏观数据必须带统计期/口径，
+  // 缺了就无法写清日期与具体数据，溯源不全降级不推（宁可漏，不发含糊帖）
+  if (/下周看点|本周看点|日程预览|将于|定于|待公布|即将公布|把脉/.test(original) &&
+      !/\d{1,2}\s*月\s*\d{1,2}\s*日/.test(original))
+    hard.push("日程预览原文缺公布日期，溯源不全降级不推");
+  if (/\bCPI\b|\bPPI\b|通胀|失业率|\bGDP\b|\bPMI\b|零售销售/.test(headline) &&
+      !/\d{1,2}\s*月|季度|同比|环比|year.on.year|month.on.month|\bQ[1-4]\b/i.test(original))
+    hard.push("宏观数据缺统计期/同比环比口径，溯源不全降级不推");
   if (RUMOR_RE.test(original) && !NAMED_SOURCE_RE.test(original))
     soft.push("传闻/二手转述且未标明消息源");
   if ((prov.tier || 0) < 50) soft.push("来源层级低（镜像/转述，无原始帖链接）");
@@ -866,6 +888,15 @@ function verifyNewsTriggers(list, now) {
     // 草稿口径复核：报告类必须写累计口径、不得冒充刚发生
     if (/统计报告|累计统计/.test(t.draft || "") && /就在昨天凌晨|刚刚发生/.test(t.draft || ""))
       v.hard.push("报告类草稿时间口径误标");
+    const origAll = String(t.originalText || t.originalTitle || "");
+    if (/下周看点|本周看点|日程预览|将于|定于|待公布|即将公布|把脉/.test(origAll) &&
+        /(?<!不是)刚放出|刚刚公布|刚公布|刚刚发布|突发/.test(t.draft || ""))
+      v.hard.push("日程预览草稿写成刚放出");
+    if (/下周看点|本周看点|日程预览|将于|定于|待公布|即将公布|把脉/.test(origAll)) {
+      const srcDates = [...origAll.matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/g)].map((m) => m[1] + "月" + m[2] + "日");
+      if (srcDates.length && !srcDates.some((d) => (t.draft || "").includes(d)))
+        v.hard.push("日程预览草稿缺公布日期");
+    }
     t.verification = {
       status: v.hard.length ? "held" : v.soft.length && !corroborated ? "held" : "verified",
       checks: v.checks, hard: v.hard, soft: v.soft,
@@ -1196,7 +1227,10 @@ function historyNote(text) {
 }
 function newsDraft(coin, seed, o, metrics) {
   // when 是消息发布时间，不是事件发生时间；报告类明说统计口径，禁止「就在昨天」式误标
-  const opening = o.kind === "report"
+  const opening = o.kind === "schedule"
+    ? "日程预览：" + o.headline + "。先分清：这是未来公布安排，不是刚放出的消息" +
+      (o.scheduleFacts ? "；关键数据——" + o.scheduleFacts : "") + "，数据落地前都只是预期定价。"
+    : o.kind === "report"
     ? "一份最新统计报告显示：" + o.headline + "。先分清口径：这是" + (o.period || "报告统计期内") +
       "的累计统计，不是刚发生的新事件，数字别当成今天的新增。"
     : (o.when ? o.when + "发布的一条消息显示：" : "一条最新消息显示：") + o.headline + "。";
@@ -1238,7 +1272,7 @@ function validateGeminiDraft(text, candidate, sourceText, factText) {
   // 日程预览/未来公布类不得写成刚放出；源里有公布日期/预期值/概率，正文必须带上。
   const src = String(sourceText || "");
   const isSchedulePreview = /下周看点|本周看点|日程预览|将于|定于|待公布|即将公布|公布日程/.test(src);
-  if (isSchedulePreview && /傍晚刚放出|刚放出|刚刚公布|刚公布|刚刚发布|突发消息|最新消息显示/.test(t))
+  if (isSchedulePreview && /傍晚刚放出|(?<!不是)刚放出|刚刚公布|刚公布|刚刚发布|突发消息|最新消息显示/.test(t))
     return { ok: false, reason: "schedule-as-breaking" };
   if (isNews) {
     const srcDates = [...src.matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/g)].map((m) => m[1] + "月" + m[2] + "日");

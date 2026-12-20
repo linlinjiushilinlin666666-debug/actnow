@@ -220,5 +220,22 @@ check("Gemini校验:小国宏观套降息路径拦截", validateGeminiDraft(
 check("Gemini prompt:含小国与口径时点规则", geminiPromptText.includes("阿曼等非主要经济体") &&
   geminiPromptText.includes("同比还是环比") && geminiPromptText.includes("扫描时点快照"), true);
 
+
+check("源码:日程预览模板明说未来安排", src.includes("这是未来公布安排，不是刚放出的消息"), true);
+check("源码:日程预览草稿复核拦截", src.includes("日程预览草稿写成刚放出") && src.includes("日程预览草稿缺公布日期"), true);
+
+
+check("拦截:日程预览缺公布日期", verifyNewsItem(newsItem({
+  source: "金十快讯", title: "PCE携GDP数据把脉美联储1月加息",
+  headline: "PCE携GDP数据把脉美联储1月加息", url: null, flashId: "995" }), NOW).hard
+  .some((x) => x.includes("缺公布日期")), true);
+check("放行:日程预览带日期预期概率", verifyNewsItem(newsItem({
+  source: "金十快讯", title: "下周看点：美国11月PCE将于12月23日公布，预期环比0.2%，美联储1月加息概率85%",
+  headline: "11月PCE将于12月23日公布", url: null, flashId: "994" }), NOW).hard.length === 0, true);
+check("拦截:宏观数据缺统计期口径", verifyNewsItem(newsItem({
+  source: "金十快讯", title: "美国CPI上涨3.1%",
+  headline: "美国CPI上涨3.1%", url: null, flashId: "993" }), NOW).hard
+  .some((x) => x.includes("缺统计期")), true);
+
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
