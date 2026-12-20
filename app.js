@@ -1310,3 +1310,29 @@ async function ttLoadTopics() {
   }
 }
 ttLoadTopics();
+
+// 夏雨今日AI热选题池
+async function ttLoadHot() {
+  const box = $("ttHot"), status = $("ttHotStatus");
+  if (!box) return;
+  try {
+    const res = await fetch("/api/toutiao-hot", { cache: "no-cache" });
+    if (!res.ok) throw new Error("http " + res.status);
+    const data = await res.json();
+    const src = (data.sources || []).map((s) => s.name + (s.ok ? "✓" + s.count : "✗")).join(" · ");
+    status.textContent = "更新 " + new Date(data.updated).toLocaleString("zh-CN", { hour12: false }) + " · " + src;
+    box.innerHTML = "";
+    const list = data.candidates || [];
+    if (!list.length) { box.innerHTML = "<li>这一刻各榜没有 AI 相关热点，今天用常青实操/避坑/生活类补齐，不硬蹭。</li>"; return; }
+    list.forEach((t, i) => {
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.href = t.url || "#"; a.target = "_blank"; a.rel = "noopener"; a.textContent = t.title;
+      li.append((i + 1) + ". ", a, "（" + (t.sources || []).join("、") + "）切入：" + (t.angle || ""));
+      box.appendChild(li);
+    });
+  } catch (e) {
+    status.textContent = "热选题池加载失败，刷新再试。";
+  }
+}
+ttLoadHot();
