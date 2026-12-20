@@ -133,6 +133,7 @@ const geminiPromptText = geminiPrompt({
 check("Gemini prompt:不含模板草稿", !geminiPromptText.includes("模板草稿哨兵句") && !geminiPromptText.includes("templateDraft"), true);
 check("Gemini prompt:含已核实事实清单", geminiPromptText.includes("verifiedFacts") && geminiPromptText.includes("1.25%上调到1.5%"), true);
 check("Gemini prompt:含六步骨架与标签封顶", geminiPromptText.includes("这很可能预示着") && geminiPromptText.includes("标签总数最多 4 个"), true);
+check("Gemini prompt:含蒸蚌IP人设", geminiPromptText.includes("蒸蚌") && geminiPromptText.includes("棒棒哒") && geminiPromptText.includes("绝不每篇硬塞") && geminiPromptText.includes("不能脱离清单"), true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
