@@ -1329,7 +1329,7 @@ function layoutParas(paras) {
 // 同一币种只保留最相关的一次（主币优先），其余降为普通币名；超额话题标签直接截断。
 function capPostTags(text, primaryCoin) {
   const src = String(text || "");
-  const re = /(^|[\s，。；：、（(【\[])(\$[A-Za-z][A-Za-z0-9]{1,14}|#[^\s#，。；：、,.!?！？;:)）】\]]+)/g;
+  const re = /(^|.)(\$[A-Za-z][A-Za-z0-9]{1,14}|#[^\s#，。；：、,.!?！？;:)）】\]]+)/g;
   const hits = [];
   let m;
   while ((m = re.exec(src))) hits.push({ start: m.index, prefix: m[1], token: m[2] });
