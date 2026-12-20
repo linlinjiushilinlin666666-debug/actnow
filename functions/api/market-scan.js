@@ -341,7 +341,7 @@ export async function onRequestGet({ request, env }) {
                             "我不急着下单。等 $" + coin + " 价格给出方向、费率别太挤，我再决定跟不跟。"], "news2" + title.slice(0, 12)),
           }, metrics),
         });
-        if (hit >= 3) break;
+        if (hit >= 10) break;
       }
       sources.push({ name: feed.name + " 新闻 RSS", ok: true, note: "扫描" + items.length + "条，命中" + hit + "条" });
     } catch (e) {
@@ -396,7 +396,7 @@ export async function onRequestGet({ request, env }) {
                           "我不追第一根K线。等 $" + coin + " 方向确认、费率不挤，我再决定跟不跟。"], "jin10b" + headline.slice(0, 12)),
         }, metrics),
       });
-      if (hit >= 3) break;
+      if (hit >= 10) break;
     }
     sources.push({ name: "金十数据快讯", ok: true, note: "扫描最新" + arr.length + "条，命中" + hit + "条" });
   } catch (e) {
@@ -583,6 +583,23 @@ export async function onRequestGet({ request, env }) {
     });
   }
 
+  // 相关性即优先级（2026-12-20 用户定）：越相关越靠前。
+  // 直接加密（BTC/ETH/ETF/爆仓/稳定币）> 强全球/主要经济体宏观 > 其他命中；
+  // 金十重要标记与新鲜度只作同档加分，不跨档。新闻只留相关性最高的 6 条进后续核验。
+  for (const t of triggers) {
+    if (t.type !== "news" && t.type !== "celeb") continue;
+    const rel = assessNewsRelevance(t.originalText || t.title, t.originalTitle || t.title);
+    t.relevance = rel.level;
+    let sc = rel.level === "direct" ? 92 : rel.level === "strong" ? 78 : 62;
+    if (t.score >= 80) sc += 4; // 金十重要快讯
+    if (t.type === "celeb") sc += 2;
+    if (t.pub && now - t.pub < 3600e3) sc += 3;
+    else if (t.pub && now - t.pub < 3 * 3600e3) sc += 1;
+    t.score = Math.min(99, sc);
+  }
+  const newsRanked = triggers.filter((t) => t.type === "news" || t.type === "celeb")
+    .sort((a, b) => b.score - a.score).slice(0, 6);
+  triggers = triggers.filter((t) => (t.type !== "news" && t.type !== "celeb") || newsRanked.includes(t));
   for (const t of triggers) if (t.priority == null) t.priority = t.type === "news" ? 1 : 2;
   // 新闻去重：同事件多源合并成一条（保留优先级最高/分数最高者），指纹随触发下发给推送端
   const dedupStats = dedupeNewsTriggers(triggers);
@@ -617,6 +634,13 @@ export async function onRequestGet({ request, env }) {
   const bjHour = new Date(now + 8 * 3600e3).getUTCHours();
   const aiCandidate = triggers[0] || (!isPushScan || bjHour >= 22 ? dataPosts[0] : null);
   const aiWriting = await enhanceDraftWithGemini(aiCandidate, metrics, env, now);
+  // 只要 Gemini 写的帖（2026-12-20 用户定）：推送扫描只下发 Gemini 改写成功的那一条，
+  // 模板稿一律不推——Gemini 失败/校验不合格本轮就不推，下一轮再试。
+  if (isPushScan) {
+    if (aiWriting.used && aiCandidate && triggers.includes(aiCandidate)) { triggers = [aiCandidate]; dataPosts = []; }
+    else if (aiWriting.used && aiCandidate && dataPosts.includes(aiCandidate)) { triggers = []; dataPosts = [aiCandidate]; }
+    else { triggers = []; dataPosts = []; }
+  }
   // 链上帖核实块在 Gemini 改写之后再附上，保证推送里一定有完整哈希+链接可查
   for (const t of triggers) if (t.verifyBlock && t.draft && !t.draft.includes(t.txid)) t.draft += "\n\n" + t.verifyBlock;
   for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
