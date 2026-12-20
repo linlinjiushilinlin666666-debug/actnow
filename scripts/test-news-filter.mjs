@@ -7,9 +7,9 @@ const block = src.split("// __NEWS_FILTER_START__")[1].split("// __NEWS_FILTER_E
 const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDUP_END__")[0];
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
-const { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft } =
+const { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock +
-    "; return { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft };")();
+    "; return { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -122,6 +122,17 @@ check("Gemini校验:编造新数字拦截", validateGeminiDraft(geminiGood.repla
 check("Gemini校验:编造新实体拦截", validateGeminiDraft(geminiGood.replace("日本央行", "币安"), { type: "news" }, geminiSource).ok, false);
 check("Gemini校验:缺预示骨架拦截", validateGeminiDraft(geminiGood.replace("这很可能预示着", "接下来"), { type: "news" }, geminiSource).ok, false);
 check("Gemini校验:喊单拦截", validateGeminiDraft(geminiGood + "必涨。", { type: "news" }, geminiSource).ok, false);
+
+// Gemini prompt：只给事实清单+规则原创表达，不给完整模板草稿复述
+const geminiPromptText = geminiPrompt({
+  type: "news", coin: "BTC", title: "日本央行12月18日加息至1.5%",
+  why: "影响日元套息交易", headlineZh: "日本央行加息至1.5%",
+  verifiedFacts: ["日本央行12月18日把政策利率从1.25%上调到1.5%，表决结果7比2。"],
+  draft: "模板草稿哨兵句，不应出现在 prompt 里。",
+}, { BTC: { px: 46490, chg24: -1.19, fundingApr: 11 } }, Date.UTC(2026, 11, 20, 7, 0));
+check("Gemini prompt:不含模板草稿", !geminiPromptText.includes("模板草稿哨兵句") && !geminiPromptText.includes("templateDraft"), true);
+check("Gemini prompt:含已核实事实清单", geminiPromptText.includes("verifiedFacts") && geminiPromptText.includes("1.25%上调到1.5%"), true);
+check("Gemini prompt:含六步骨架与标签封顶", geminiPromptText.includes("这很可能预示着") && geminiPromptText.includes("标签总数最多 4 个"), true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);

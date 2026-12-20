@@ -115,6 +115,16 @@ export async function onRequestGet({ request, env }) {
       type: "news", coin: "BTC", title: "日本央行12月18日加息至1.5%",
       headlineZh: "日本央行加息至1.5%，新利率12月21日生效",
       why: "日本利率上行影响日元套息交易与全球风险资产流动性",
+      // 只给 Gemini 事实清单原创表达；下方 draft 仅作校验失败/调用失败时的模板兜底，不进 prompt
+      verifiedFacts: [
+        "事件：日本央行12月18日把政策利率从1.25%上调到1.5%，表决结果7比2。",
+        "节奏：这是日本央行今年第三次加息，37年来首次一年加息三次；新利率12月21日生效。",
+        "历史同类：2024年7月底日本加息后，日经单日暴跌12.4%，日元套息资金集体平仓。",
+        "原因：日本11月核心通胀2.6%，连续三个月高于2%目标。",
+        "市场定价：加息落地前市场已计入约97%概率，落地后日元只小幅反弹，BTC暂时没有被带崩。",
+        "传导机制：低息借日元买全球资产的套息链条成本上升，风险资产的便宜钱变少，波动可能放大。",
+        "应对框架：12月21日前后不追高，观察日元是否突然走强；BTC站不稳就降仓位。",
+      ],
       draft: [
         "就在12月18日，日本央行把利率从1.25%加到1.5%，7比2通过，这是今年第三次加息，37年来头一回一年加三次，新利率12月21日生效。",
         "上次日本加息引发全球踩踏是2024年7月底，日经单日暴跌12.4%，套息资金一起往外跑。",
@@ -1148,8 +1158,9 @@ function newsDraft(coin, seed, o, metrics) {
 
 // === Gemini 写帖（2026-12-20 接入）===
 // Key 只从 Cloudflare Pages 环境变量 GEMINI_API_KEY 读取（Secret），不进代码/仓库/响应。
-// Gemini 只负责表达：事实、数字、时间只能用下方溯源材料与模板草稿已有内容；
-// 输出再经数字/实体/标签/合规校验，任何一项不合格就回退模板，宁可模板腔不编造。
+// Gemini 只负责原创表达：prompt 只给已核实事实清单+发文规则，不给完整模板草稿，
+// 避免它照模板复述；模板草稿仅作调用/校验失败时的兜底。事实、数字、时间锁死在
+// 事实清单内，输出再经数字/实体/标签/合规校验，不合格就回退模板，宁可模板腔不编造。
 // __GEMINI_WRITER_START__
 const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
 function geminiNumbers(text) {
@@ -1176,43 +1187,60 @@ function validateGeminiDraft(text, candidate, sourceText) {
   }
   return { ok: true };
 }
-function geminiPrompt(candidate, metrics, now) {
+function geminiFacts(candidate, metrics, now) {
   const coin = candidate.coin || "BTC";
   const m = (metrics && metrics[coin]) || {};
   const isNews = candidate.type === "news" || candidate.type === "celeb";
-  const facts = {
+  const r2 = (x) => x == null || !isFinite(x) ? null : Math.round(x * 100) / 100;
+  const r0 = (x) => x == null || !isFinite(x) ? null : Math.round(x);
+  return {
     scannedAtBeijing: new Date(now + 8 * 3600e3).toISOString().replace("T", " ").slice(0, 16),
     type: candidate.type, coin, title: candidate.title, why: candidate.why,
     headlineZh: candidate.headlineZh || null,
+    originalTitle: candidate.originalTitle || null,
+    originalText: candidate.originalText ? String(candidate.originalText).slice(0, 1200) : null,
     publishedAt: candidate.pub ? new Date(candidate.pub).toISOString() : null,
     provenance: candidate.provenance ? {
       source: candidate.provenance.source, publishedAt: candidate.provenance.publishedAt,
       originalTitle: candidate.provenance.originalTitle,
     } : null,
     followUp: candidate.followUp || null,
+    // 已核实事实清单：Gemini 唯一事实来源。没有模板草稿，表达必须原创。
+    verifiedFacts: Array.isArray(candidate.verifiedFacts) ? candidate.verifiedFacts : [],
+    historyNote: isNews && typeof historyNote === "function"
+      ? historyNote((candidate.headlineZh || candidate.title || "") + " " + (candidate.why || "")) : null,
     metrics: {
-      price: m.px ?? null, change24hPct: m.chg24 ?? null,
-      fundingAprPct: m.fundingApr ?? null, premiumPct: m.premium ?? null,
-      high24: m.high24 ?? null, low24: m.low24 ?? null,
-      ma24: m.ma24 ?? null, ma72: m.ma72 ?? null,
-      bias24Pct: m.bias24 ?? null, bias72Pct: m.bias72 ?? null,
-      openInterestUsd: m.oiUsd ?? null,
+      price: r0(m.px), change24hPct: r2(m.chg24),
+      fundingAprPct: r2(m.fundingApr), premiumPct: r2(m.premium),
+      high24: r0(m.high24), low24: r0(m.low24),
+      ma24: r0(m.ma24), ma72: r0(m.ma72),
+      bias24Pct: r2(m.bias24), bias72Pct: r2(m.bias72),
+      openInterestUsd: r0(m.oiUsd),
     },
-    templateDraft: candidate.draft,
   };
+}
+function geminiPrompt(candidate, metrics, now) {
+  const coin = candidate.coin || "BTC";
+  const isNews = candidate.type === "news" || candidate.type === "celeb";
+  const facts = geminiFacts(candidate, metrics, now);
   return [
-    "你是币安广场中文交易员 IP 作者。把下面已核实材料重写成一篇可直接复制手动发布的帖子，只输出帖子正文，不要标题、解释、Markdown 或代码块。",
-    "硬规则：",
-    "1. 事实、实体、金额、百分比、价格、日期只能使用材料中已有内容；不得新增或推算任何数字，不得编造历史事件、人物仓位、巨鲸传闻或个人持仓。历史类比只能用模板草稿已有内容。",
-    "2. 区分事件时间、报道/报告发布时间、统计期；发布时间不等于事件刚发生。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有材料已明确时才用。",
-    "3. 第一人称、观点先行、口语化日记感，不讲废话、不叠甲、不用“为什么重要：”“据XX报道”式 AI 腔；文中不提溯源。名人发言中人名本身可提。",
+    "你是币安广场中文交易员 IP 作者。下面只有已核实事实清单和发文规则，没有现成草稿——请你原创表达，写成一篇可直接复制手动发布的帖子。只输出帖子正文，不要标题、解释、Markdown 或代码块。",
+    "表达要求（把文写活，但不许编事实）：",
+    "- 用你自己的话组织，不要复述事实清单原句，不要套“消息本身不重要”“换个角度想”这类模板腔；句式长短错落，像真人交易日记随手记的判断。",
+    "- 开头第一句就要有钩子：具体事件/具体数字+一句带情绪的判断或悬念，让人想往下看；不要平铺直叙报新闻。",
+    "- 可以用生活化比喻解释机制（比喻只能解释清单里已有的传导关系，不能引入新事件、新人物、新数据）；观点要鲜明，敢下判断，但判断和事实分开，推测用“可能/大概率”标明。",
+    "- 数据对比着写：把清单里的数字互相参照（现价对区间/均线、费率挤不挤、预期计入多少），不要孤零零报数。",
+    "硬规则（违反任何一条整篇作废）：",
+    "1. 事实、实体、金额、百分比、价格、日期只能使用事实清单中已有内容，数字不得新增、推算或改写口径；不得编造历史事件、人物仓位、巨鲸传闻或个人持仓。历史类比只能用清单 historyNote / verifiedFacts 里已有的例子。",
+    "2. 区分事件时间、报道/报告发布时间、统计期；发布时间不等于事件刚发生。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有清单已明确时才用。",
+    "3. 第一人称、观点先行、口语化，不讲废话、不叠甲、不用“为什么重要：”“据XX报道”式 AI 腔；文中不提溯源。名人发言中人名本身可提。",
     isNews
-      ? "4. 新闻帖严格按六步骨架：发生/发布时间与事件 → 上次同类事件及后果（只能用模板已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带材料真实数据与数据对比）→ 我的应对（观察位/失效条件）。总长 280–420 字。"
+      ? "4. 新闻帖按六步骨架推进（不要把步骤名写出来）：发生/发布时间与事件钩子 → 上次同类事件及后果（只能用清单已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带清单真实数据与数据对比）→ 我的应对（观察位/失效条件）。总长 280–420 字。"
       : "4. 非新闻帖按：具体数字钩子 → 数据对比与本质 → 这很可能预示着什么 → 明确价位区间/观察位与失效条件 → 我的应对。总长 180–320 字。",
-    "5. 明确立场（偏多/偏空/不追/等确认），不喊单、不承诺收益、不写必涨必跌。每段 1–2 句、段间空一行，首段先给事件/数字钩子与后果悬念。",
-    "6. 结尾保留一句合规底线（个人观点，仓位自己管）。标签总数最多 4 个、币对标签最多 3 个，只标材料真正涉及的币，重复 $BTC 只保留一次；正文主币用 $" + coin + "。",
+    "5. 明确立场（偏多/偏空/不追/等确认），不喊单、不承诺收益、不写必涨必跌。每段 1–2 句、段间空一行。",
+    "6. 结尾保留一句合规底线（个人观点，仓位自己管）。标签总数最多 4 个、币对标签最多 3 个，只标清单真正涉及的币，重复 $BTC 只保留一次；正文主币用 $" + coin + "。",
     candidate.followUp ? "7. 这是同事件新进展，开头必须标明进展点，不得冒充全新事件。" : "7. 不要把旧闻或统计报告写成刚刚发生。",
-    "已核实材料 JSON：",
+    "已核实事实清单 JSON：",
     JSON.stringify(facts),
   ].join("\n");
 }
@@ -1233,7 +1261,7 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now) {
       headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: geminiPrompt(candidate, metrics, now) }] }],
-        generationConfig: { temperature: 0.65, maxOutputTokens: 900 },
+        generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: 900 },
       }),
     });
     if (!res.ok) { info.fallback = "http-" + res.status; return info; }
@@ -1244,10 +1272,9 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now) {
     if (candidate.followUp && !text.startsWith("这条是同事件的新进展"))
       text = "这条是同事件的新进展，不是旧闻重推。进展点：" +
         candidate.followUp.progress.join("；") + "。\n\n" + text;
-    const sourceText = [candidate.title, candidate.why, candidate.headlineZh,
-      candidate.provenance && candidate.provenance.originalTitle,
-      candidate.followUp && candidate.followUp.progress.join("；"), candidate.draft,
-      JSON.stringify(metrics || {}), new Date(now + 8 * 3600e3).toISOString()].join("\n");
+    // 校验口径与 prompt 一致：只认事实清单，模板草稿里的数字不再放行
+    const sourceText = JSON.stringify(geminiFacts(candidate, metrics, now)) + "\n" +
+      (candidate.followUp ? candidate.followUp.progress.join("；") : "");
     const v = validateGeminiDraft(text, candidate, sourceText);
     if (!v.ok) { info.fallback = "validation-" + v.reason; return info; }
     const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
