@@ -53,14 +53,26 @@ let openSourceName = "";
 let currentRoundStart = null;
 let lockedDecision = null; // {roundStart, deviation, dir}
 let openFetchAt = 0;
-/* EV 估算：胜率取正确结算口径回测（959局，2026-12-15 15:37 至 12-18 23:37，
+/* 分档押分（2026-12-20 调整）：旧门槛 ≥0.12% 在低波动时几乎不出手
+   （近24小时仅4.5%的局达到、近48局0局），改为两档：
+   ≥0.08% 主押当日初始分10%，0.05%–0.08% 小押4%，<0.05% 不押。
+   EV 胜率取正确结算口径回测（1029局，2026-12-17 06:15 至 12-20 20:05，
    决策价用第2、3根K线收盘均值近似2分半，基准为起始K线收盘价）；
    净赔付比率 0.542 为真实结算样本校准中位（赢净赚押注×0.542，输亏全部押注） */
 const NET_PAYOUT_RATIO = 0.542;
+const MAIN_THRESHOLD = 0.08;
+const SMALL_THRESHOLD = 0.05;
+function stakeForDeviation(initial, absDev) {
+  if (absDev == null || !isFinite(absDev)) return 0;
+  if (absDev >= MAIN_THRESHOLD) return Math.round(initial * 0.1);
+  if (absDev >= SMALL_THRESHOLD) return Math.round(initial * 0.04);
+  return 0;
+}
 function backtestWinRate(absDev) {
-  if (absDev >= 0.15) return 0.899; // 138局
-  if (absDev >= 0.12) return 0.849; // ≥0.12% 共212局
-  if (absDev >= 0.08) return 0.802; // ≥0.08% 共374局
+  if (absDev >= 0.15) return 0.921; // 89局
+  if (absDev >= 0.12) return 0.881; // ≥0.12% 共151局
+  if (absDev >= 0.08) return 0.857; // ≥0.08% 共279局
+  if (absDev >= 0.05) return 0.742; // 0.05%–0.08% 共209局
   return 0.5; // 门槛以下不押，EV 不展示此档
 }
 function evEstimate(stake, absDev) {
@@ -196,21 +208,27 @@ function renderPredict() {
   devEl.className = dev == null ? "" : dev >= 0 ? "pos" : "neg";
 
   const initial = dailyInitial(roundStart);
-  const stake = Math.round(initial * 0.1);
-  $("stake").textContent = stake + " 分（初始 " + initial + "）";
+  const mainStake = Math.round(initial * 0.1);
+  const smallStake = Math.round(initial * 0.04);
 
   // EV 估算：决策前按当前偏离预览，锁定后按决策时点偏离；不押为 0
   const evEl = $("evValue");
   const evNote = $("evNote");
   const evDev = lockedDecision && lockedDecision.roundStart === roundStart ? lockedDecision.deviation : dev;
+  const stake = stakeForDeviation(initial, evDev == null ? null : Math.abs(evDev));
+  $("stake").textContent = evDev == null
+    ? "主押 " + mainStake + " / 小押 " + smallStake + " 分"
+    : stake > 0
+      ? stake + " 分（" + (Math.abs(evDev) >= MAIN_THRESHOLD ? "主押" : "小押") + "，初始 " + initial + "）"
+      : "0 分（不押）";
   if (evDev == null) {
     evEl.textContent = "—";
     evEl.className = "";
     evNote.textContent = "期望值估算，非已证实收益";
-  } else if (Math.abs(evDev) < 0.12) {
+  } else if (Math.abs(evDev) < SMALL_THRESHOLD) {
     evEl.textContent = "0 分（不押）";
     evEl.className = "";
-    evNote.textContent = "未达 0.12% 门槛，本局不押";
+    evNote.textContent = "偏离未达 0.05%，本局不押";
   } else {
     const ev = evEstimate(stake, Math.abs(evDev));
     evEl.textContent = fmtSigned(ev) + " 分";
@@ -231,7 +249,8 @@ function renderPredict() {
     lockedDecision = {
       roundStart,
       deviation: dev,
-      dir: Math.abs(dev) < 0.12 ? "skip" : dev > 0 ? "up" : "down",
+      dir: Math.abs(dev) < SMALL_THRESHOLD ? "skip" : dev > 0 ? "up" : "down",
+      stake: stakeForDeviation(initial, Math.abs(dev)),
     };
   }
 
@@ -252,21 +271,22 @@ function renderPredict() {
     tag.textContent = "等待决策时点";
     main.textContent = "开盘后 2 分半出方向";
     sub.textContent =
-      "当前偏离 " + fmtPct(dev) + "（预览，会变）。偏离绝对值 ≥0.12% 才模拟押 " + stake +
-      " 分，否则本局不押、EV 为 0。";
+      "当前偏离 " + fmtPct(dev) + "（预览，会变）。偏离 ≥0.08% 主押 " + mainStake +
+      " 分，0.05%–0.08% 小押 " + smallStake + " 分，<0.05% 不押。";
   } else if (lockedDecision) {
     const d = lockedDecision;
     box.classList.add(d.dir);
     if (d.dir === "skip") {
       tag.textContent = elapsed < CUTOFF_AT ? "本局建议" : "本局已截止";
       main.textContent = "不押";
-      sub.textContent = "决策时点偏离 " + fmtPct(d.deviation) + "，未达 0.12% 门槛，这局放过，模拟押 0 分、EV 0。";
+      sub.textContent = "决策时点偏离 " + fmtPct(d.deviation) + "，未达 0.05%，这局放过，模拟押 0 分、EV 0。";
     } else {
       tag.textContent = elapsed < CUTOFF_AT ? "本局建议 · 截止前下注" : "本局已截止";
-      main.textContent = (d.dir === "up" ? "押涨 ↑" : "押跌 ↓") + " · 模拟押 " + stake + " 分";
+      main.textContent = (d.dir === "up" ? "押涨 ↑" : "押跌 ↓") + " · 模拟押 " + d.stake + " 分";
       sub.textContent =
-        "决策时点偏离 " + fmtPct(d.deviation) + "，顺偏离方向，固定押当日初始分 10%。" +
-        "本局 EV 估算 " + fmtSigned(evEstimate(stake, Math.abs(d.deviation))) +
+        "决策时点偏离 " + fmtPct(d.deviation) + "，顺偏离方向，" +
+        (Math.abs(d.deviation) >= MAIN_THRESHOLD ? "主押当日初始分 10%。" : "小押当日初始分 4%。") +
+        "本局 EV 估算 " + fmtSigned(evEstimate(d.stake, Math.abs(d.deviation))) +
         " 分（回测胜率 " + (backtestWinRate(Math.abs(d.deviation)) * 100).toFixed(1) +
         "%、净比率 0.542 假设，非已证实收益）。";
     }
@@ -336,9 +356,9 @@ function buildRecords(map, currentRoundStart) {
     const decidePx = (m1.c + m2.c) / 2;
     const dev = ((decidePx - open) / open) * 100;
     const close = m5.c; // 结算价 = 结束K线收盘价，实际窗口比标注晚1分钟
-    const stake = Math.round(dailyInitial(start) * 0.1);
+    const stake = stakeForDeviation(dailyInitial(start), Math.abs(dev));
     let dir = "skip", result = "不押", pnl = 0, ev = 0, betStake = 0;
-    if (Math.abs(dev) >= 0.12) {
+    if (stake > 0) {
       dir = dev > 0 ? "up" : "down";
       betStake = stake;
       ev = evEstimate(stake, Math.abs(dev));
@@ -408,7 +428,7 @@ function renderRecords(rows, source) {
   }).join("");
 
   $("recordsNote").textContent =
-    "口径（TopNod 结算规则）：" + source + " 回溯重建最近 " + rows.length + " 局；开盘价为起始 1 分钟 K 线收盘价，结算比较起始与结束两根 K 线收盘价（相同判涨），实际价格窗口比标注窗口晚 1 分钟。决策价用第 2、3 根 K 线收盘均值近似开盘后 2 分半价格，与实时记录可能有细微差异。模拟盈亏按净赔付比率 0.542 估算（赢 +" +
+    "口径（TopNod 结算规则）：" + source + " 按现行分档规则（≥0.08% 主押10%、0.05%–0.08% 小押4%、<0.05% 不押）回溯重建最近 " + rows.length + " 局；开盘价为起始 1 分钟 K 线收盘价，结算比较起始与结束两根 K 线收盘价（相同判涨），实际价格窗口比标注窗口晚 1 分钟。决策价用第 2、3 根 K 线收盘均值近似开盘后 2 分半价格，与实时记录可能有细微差异。模拟盈亏按净赔付比率 0.542 估算（赢 +" +
     "押分×0.542，输 −押分），EV 按回测胜率分档估算，均为估算、非已证实收益；彩池制实际赔付不锁定。";
 }
 

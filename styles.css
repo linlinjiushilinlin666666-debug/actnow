@@ -106,7 +106,7 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
 .pos{color:var(--up)} .neg{color:var(--down)}
 .meter{margin-top:24px}
 .meter-track{position:relative;height:12px;border-radius:999px;background:linear-gradient(90deg,rgba(251,113,133,.55),rgba(255,255,255,.14) 50%,rgba(52,211,153,.55))}
-.meter-zone{position:absolute;left:30%;right:30%;top:0;bottom:0;background:rgba(251,191,36,.28);border-left:1px dashed rgba(251,191,36,.8);border-right:1px dashed rgba(251,191,36,.8)}
+.meter-zone{position:absolute;left:41.67%;right:41.67%;top:0;bottom:0;background:rgba(251,191,36,.28);border-left:1px dashed rgba(251,191,36,.8);border-right:1px dashed rgba(251,191,36,.8)}
 .meter-needle{
   position:absolute;top:-5px;width:4px;height:22px;border-radius:2px;background:#fff;
   left:50%;transform:translateX(-50%);transition:left .5s ease;box-shadow:0 0 10px rgba(255,255,255,.8);
