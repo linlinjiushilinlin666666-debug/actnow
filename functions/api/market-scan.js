@@ -46,10 +46,10 @@ const JIN10_KEYWORDS = [
   ["数字货币", "数字货币相关快讯"], ["稳定币", "稳定币动向影响加密市场流动性"],
   ["爆仓", "大规模爆仓会放大单边波动"],
   ["美联储", "美联储政策影响美元流动性，BTC 对流动性敏感"],
-  ["鲍威尔", "美联储主席表态影响降息预期"], ["降息", "降息预期推升风险资产"],
-  ["加息", "加息预期压制风险资产"], ["利率决议", "利率决议影响美元流动性"],
-  ["CPI", "CPI 数据影响降息路径"], ["非农", "非农数据影响降息路径"],
-  ["通胀", "通胀数据影响降息路径"],
+  ["鲍威尔", "美联储主席表态影响美国降息预期"], ["降息", "利率预期变化影响风险资产（须确认是哪国央行）"],
+  ["加息", "利率预期变化影响风险资产（须确认是哪国央行）"], ["利率决议", "利率决议影响流动性（须确认是哪国央行）"],
+  ["CPI", "CPI 数据影响利率预期（须确认数据所属国家）"], ["非农", "美国非农数据影响美国降息路径"],
+  ["通胀", "通胀数据影响利率预期（须确认数据所属国家）"],
   ["美元指数", "美元强弱与 BTC 常呈反向"], ["美债收益率", "美债收益率上行压制风险资产估值"],
 ];
 // 「加密」须共现的加密语境（货币/资产/市场/BTC 等）
@@ -58,6 +58,7 @@ const CRYPTO_CONTEXT = /货币|资产|市场|行业|领域|交易|交易所|区�
 // 紧跟加密语境词的不算基建（「加密资产市场高速增长」不能误剔）
 const JIN10_INFRA = /加密(?!货币|资产|市场|行业|领域|交易|区块链|代币|ETF)[^，。；：、]{0,10}?(路网|高速|公路|铁路|航线|库区|交通|巡查|巡逻|防控|排查|网点|站点|班次|布局)/g;
 function jin10Match(content) {
+  if (assessNewsRelevance(content, content.slice(0, 80)).weakDomestic) return null; // 国内宏观弱相关不触发
   const low = content.toLowerCase();
   const strong = JIN10_KEYWORDS.find(([k]) => low.includes(k.toLowerCase()));
   if (strong) return strong;
@@ -79,6 +80,34 @@ function celebMatch(title) {
   const low = title.toLowerCase();
   return CELEB_KEYWORDS_EN.some((k) => new RegExp("\\b" + k + "\\b").test(low)) ||
     CELEB_KEYWORDS_ZH.some((k) => title.includes(k));
+}
+// 相关性门（2026-12-20 误推教训：社科院明年GDP增速4.5%~4.6%预测被硬扯
+// 降息预期/通胀路径/BTC）。传导链必须成立：中国增长预测→大宗需求/风险情绪
+// 只是弱相关，推导不出美国降息或通胀路径。国内宏观预测/数据（无加密直接锚点、
+// 无美联储/关税等强全球锚点）一律弱相关降级不推；正文顺带蹭到「通胀/降息」
+// 字眼不算锚点，锚点只认标题。例外：中国加密监管/挖矿禁令属直接相关，
+// 关税/贸易战/制裁属强全球相关，照常触发。
+const DOMESTIC_MACRO_RE = /社科院|GDP\s*增速|经济增速|国内经济|中国经济|财政部|发改委|统计局|社融|社会融资|\bM2\b|\bPMI\b|制造业采购经理|工业增加值|固定资产投资|社会消费品零售|贸易顺差|\bLPR\b|\bMLF\b|逆回购|降准|存款准备金|中国央行|人民银行|人民币汇率中间价/i;
+const DIRECT_CRYPTO_RE = /比特币|\bBTC\b|以太坊|\bETH\b|加密(货币|资产|市场|行业|交易)|数字货币|稳定币|爆仓|挖矿|矿工|现货\s*ETF/i;
+const STRONG_GLOBAL_RE = /美联储|鲍威尔|美国\s*CPI|美国通胀|美国非农|非农就业|美元指数|美债收益率|日本央行|日元套息|关税|贸易战|制裁|Federal Reserve|\bFed\b|Powell|US CPI|nonfarm/i;
+const US_RATE_ANCHOR_RE = /美联储|鲍威尔|美国.{0,8}(降息|加息|通胀|CPI|利率)|Federal Reserve|\bFed\b|Powell|US (CPI|inflation|rate)/i;
+function assessNewsRelevance(text, headline) {
+  const head = String(headline || text || ""), full = String(text || "");
+  const domestic = DOMESTIC_MACRO_RE.test(head) ||
+    (DOMESTIC_MACRO_RE.test(full) && /GDP|增速|社科院|预测|展望/.test(head));
+  const direct = DIRECT_CRYPTO_RE.test(head);
+  const strong = STRONG_GLOBAL_RE.test(head);
+  const weakDomestic = domestic && !direct && !strong;
+  return { level: direct ? "direct" : strong ? "strong" : weakDomestic ? "weak" : "none",
+    domestic, weakDomestic, usRateAnchor: US_RATE_ANCHOR_RE.test(full) };
+}
+// 传导链校验：草稿推导美国降息/通胀路径，事实清单里必须有美国/美联储锚点，
+// 否则就是硬扯（如国内GDP预测→降息预期），整稿作废回退/拦截。
+function unsupportedTransmission(draft, sourceText) {
+  const claim = /美国降息|美联储降息|降息预期|降息路径|降息节奏|降息窗口|通胀路径|推迟降息/.test(String(draft || ""));
+  if (claim && !US_RATE_ANCHOR_RE.test(String(sourceText || "")))
+    return "无美国/美联储锚点却推导降息/通胀路径";
+  return null;
 }
 // __NEWS_FILTER_END__
 // X 名人监控：公开 Nitter RSS 镜像（实测 2026-12-20 xcopy.uk 可抓，镜像随时可能失效，
@@ -770,6 +799,12 @@ function verifyNewsItem(t, now) {
   // 歧义词复核：金十原文须过语境过滤（防基建「加密路网」类漏网）
   if (t.source === "金十快讯" && typeof jin10Match === "function" && !jin10Match(original))
     hard.push("金十原文未过歧义词汇境过滤");
+  // 相关性硬门：国内宏观预测/数据与 BTC 仅弱相关，降级不推；
+  // 正文蹭到通胀/降息字眼不算锚点（锚点只认标题的直接/强全球相关）
+  const rel = assessNewsRelevance(original, t.originalTitle || headline);
+  if (rel.weakDomestic)
+    hard.push("相关性弱：国内宏观预测/数据与BTC仅弱相关（大宗/风险情绪），降级不推，不得推导美国降息/通胀路径");
+  else checks.push("相关性:" + rel.level);
   if (RUMOR_RE.test(original) && !NAMED_SOURCE_RE.test(original))
     soft.push("传闻/二手转述且未标明消息源");
   if ((prov.tier || 0) < 50) soft.push("来源层级低（镜像/转述，无原始帖链接）");
@@ -1019,9 +1054,9 @@ function cardFor(t, metrics) {
       if (/japan|日本|日元/i.test(s) && /加息|rate|利率/i.test(s))
         return C("日本加息，套息资金要撤", "日本利率上行", "便宜钱变贵", "等回踩，不追", "down");
       if (/rate hike|加息/i.test(s)) return C("加息预期升温，风险资产承压", "加息信号", "资金成本上升", "冲高不追", "down");
-      if (/rate cut|降息/i.test(s)) return C("降息预期升温，流动性转松", "降息信号", "风险资产受益", "防利好落地回落", "up");
+      if (/federal reserve|美联储|鲍威尔|美国.{0,8}降息|rate cut/i.test(s)) return C("美国降息预期升温，流动性转松", "降息信号", "风险资产受益", "防利好落地回落", "up");
       if (/federal reserve|美联储|鲍威尔/i.test(s)) return C("美联储表态，美元先动", "联储信号", "流动性预期变", "看价格确认", "neutral");
-      if (/cpi|inflation|通胀|非农/i.test(s)) return C("通胀数据，决定降息路径", "宏观数据", "预期重新定价", "数据落地再动", "neutral");
+      if (/美国.{0,8}(cpi|通胀)|\bcpi\b|inflation|非农/i.test(s)) return C("美国通胀数据，决定降息路径", "宏观数据", "预期重新定价", "数据落地再动", "neutral");
       if (/etf/i.test(s)) return C("ETF资金，决定现货买盘", "ETF消息", "预期先炒一波", "等资金流确认", "neutral");
       if (/report|study|topped|record|统计|报告|累计/i.test(s) && /hack|exploit|stolen|breach|theft|被盗|黑客|盗窃/i.test(s))
         return C("累计被盗创纪录，非单日新增", "统计报告", "存量风险暴露", "别当新增抛压", "neutral");
@@ -1129,8 +1164,8 @@ function pricePlan(coin, metrics) {
 const HISTORY_NOTES = [
   [/japan|日本|日元|日经/i, "历史名单摆一下：2024 年 3 月日本结束负利率，2024 年 7 月底再加息，几天后日经单日暴跌 12.4%，套息资金集体平仓逃命。每次便宜钱变贵，踩踏都先从拥挤仓位开始。"],
   [/rate hike|加息|interest rate/i, "以往加息预期升温时，风险资产通常先被砸，美元和美债收益率先动，加密这种高贝塔资产往往跌得更急。"],
-  [/rate cut|降息|federal reserve|美联储/i, "以往降息预期升温时，流动性先松，风险资产容易先冲一波；但预期打满后，利好落地反而容易回落。"],
-  [/cpi|inflation|通胀/i, "以往通胀数据超预期时，市场第一反应是推迟降息预期，美元走强，风险资产短线承压。"],
+  [/federal reserve|美联储|鲍威尔|美国.{0,8}降息/i, "以往美国降息预期升温时，流动性先松，风险资产容易先冲一波；但预期打满后，利好落地反而容易回落。"],
+  [/美国.{0,8}(cpi|通胀)|\bcpi\b|inflation/i, "以往美国通胀数据超预期时，市场第一反应是推迟美国降息预期，美元走强，风险资产短线承压。"],
   [/etf/i, "历史名单摆一下：2024 年 1 月比特币现货 ETF 获批、2024 年 7 月以太坊现货 ETF 上市，都是预期先冲、资金流数据出来后才定方向。ETF 消息别只看标题，净流入净流出对比着看才算数。"],
   [/hack|exploit|stolen|breach|theft|被盗|黑客/i, "历史名单摆一下：2025 年 2 月 Bybit 被盗约 15 亿美元，是当时最大单起盗窃。规律都一样：短线先砸信心，抛压往往在消息发酵后几小时才真正出来，金额越大、后续冻结追回进展越关键。"],
   [/liquidat|爆仓|清算/i, "历史名单摆一下：2020 年 3 月、2021 年 5 月、2022 年 11 月 FTX 暴雷，都是清算连锁把跌势自己加速，直到杠杆出清才停。清算数字越大，越别在第一波里接。"],
@@ -1189,6 +1224,8 @@ function validateGeminiDraft(text, candidate, sourceText) {
     if (!allowed.some((a) => Math.abs(a - n) < 0.001 || Math.abs(Math.round(a) - n) < 0.001))
       return { ok: false, reason: "new-number:" + n };
   }
+  const badChain = typeof unsupportedTransmission === "function" ? unsupportedTransmission(t, sourceText) : null;
+  if (badChain) return { ok: false, reason: "unsupported-transmission" };
   if (typeof VERIFY_ENTITIES !== "undefined") {
     for (const [re, name] of VERIFY_ENTITIES)
       if (re.test(t) && !re.test(sourceText)) return { ok: false, reason: "new-entity:" + name };
@@ -1240,7 +1277,8 @@ function geminiPrompt(candidate, metrics, now) {
     "- 可以用生活化比喻解释机制（比喻只能解释清单里已有的传导关系，不能引入新事件、新人物、新数据）；观点要鲜明，敢下判断，但判断和事实分开，推测用“可能/大概率”标明。",
     "- 数据对比着写：把清单里的数字互相参照（现价对区间/均线、费率挤不挤、预期计入多少），不要孤零零报数。",
     "硬规则（违反任何一条整篇作废）：",
-    "1. 事实、实体、金额、百分比、价格、日期只能使用事实清单中已有内容，数字不得新增、推算或改写口径，数字之间的关系（如某数值高于某目标、连续几个月）也必须照清单原样，不得偷换成另一个数值上方/下方；不得编造历史事件、人物仓位、巨鲸传闻或个人持仓。历史类比只能用清单 historyNote / verifiedFacts 里已有的例子。",
+    "1. 传导链必须成立：每个判断都要能从清单事实一步步推到市场，推不出的不写。国内宏观预测/数据（如中国GDP增速预测）与BTC只是弱相关（大宗需求、风险情绪），绝对不得推导美国降息预期、降息路径或通胀路径；清单里没有美国/美联储锚点，就不许出现降息预期/通胀路径这类说法。弱相关只许明说影响弱，或干脆不提。",
+    "1b. 事实、实体、金额、百分比、价格、日期只能使用事实清单中已有内容，数字不得新增、推算或改写口径，数字之间的关系（如某数值高于某目标、连续几个月）也必须照清单原样，不得偷换成另一个数值上方/下方；不得编造历史事件、人物仓位、巨鲸传闻或个人持仓。历史类比只能用清单 historyNote / verifiedFacts 里已有的例子。",
     "2. 区分事件时间、报道/报告发布时间、统计期；发布时间不等于事件刚发生。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有清单已明确时才用。",
     "3. 第一人称、观点先行、口语化，不讲废话、不叠甲、不用“为什么重要：”“据XX报道”式 AI 腔；文中不提溯源。名人发言中人名本身可提。",
     isNews

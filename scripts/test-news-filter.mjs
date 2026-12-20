@@ -7,9 +7,9 @@ const block = src.split("// __NEWS_FILTER_START__")[1].split("// __NEWS_FILTER_E
 const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDUP_END__")[0];
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
-const { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt } =
+const { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock +
-    "; return { jin10Match, celebMatch, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt };")();
+    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -134,6 +134,33 @@ check("Gemini prompt:不含模板草稿", !geminiPromptText.includes("模板草�
 check("Gemini prompt:含已核实事实清单", geminiPromptText.includes("verifiedFacts") && geminiPromptText.includes("1.25%上调到1.5%"), true);
 check("Gemini prompt:含六步骨架与标签封顶", geminiPromptText.includes("这很可能预示着") && geminiPromptText.includes("标签总数最多 4 个"), true);
 check("Gemini prompt:含蒸蚌IP人设", geminiPromptText.includes("蒸蚌") && geminiPromptText.includes("棒棒哒") && geminiPromptText.includes("绝不每篇硬塞") && geminiPromptText.includes("不能脱离清单"), true);
+
+// 相关性门：国内宏观预测不得硬扯美国降息/BTC（2026-12-20 社科院GDP误推）
+check("相关性:社科院GDP预测弱相关", assessNewsRelevance(
+  "社科院预计明年GDP增速4.5%到4.6%，通胀保持温和，降息空间仍存",
+  "社科院：明年GDP增速预计4.5%到4.6%").weakDomestic, true);
+check("金十不触发:社科院GDP蹭通胀降息", jin10Match(
+  "【社科院：明年GDP增速预计4.5%到4.6%】基准预测下通胀温和，降息空间仍存，宏观预期改善"), false);
+check("拦截:国内GDP预测降级不推", verifyNewsItem(newsItem({
+  source: "金十快讯", title: "社科院：明年GDP增速预计4.5%到4.6%",
+  text: "社科院给出明年GDP增速4.5%到4.6%基准预测，通胀温和，降息空间仍存",
+  headline: "社科院明年GDP增速预测4.5%到4.6%", url: null, flashId: "999" }), NOW).hard
+  .some((x) => x.includes("相关性弱")), true);
+check("放行:美国CPI强相关", verifyNewsItem(newsItem({
+  source: "金十快讯", title: "美国CPI同比上涨3.1%，高于预期",
+  headline: "美国CPI同比上涨3.1%", url: null, flashId: "998" }), NOW).hard.length === 0, true);
+check("放行:中国加密监管直接相关", verifyNewsItem(newsItem({
+  source: "金十快讯", title: "中国出台加密货币监管新规，比特币交易受限",
+  headline: "中国加密货币监管新规", url: null, flashId: "997" }), NOW).hard.length === 0, true);
+check("传导链:GDP推导降息预期拦截", !!unsupportedTransmission(
+  "宏观预期一变，降息预期升温，通胀路径被打底", "社科院明年GDP增速4.5%到4.6%"), true);
+check("传导链:美联储锚点放行", !unsupportedTransmission(
+  "降息预期升温", "美联储鲍威尔暗示降息"), true);
+check("Gemini校验:硬扯降息路径拦截", validateGeminiDraft(
+  geminiGood.replace("套息资金集体平仓", "降息预期升温、通胀路径明朗，套息资金集体平仓"),
+  { type: "news" }, "社科院明年GDP增速4.5%到4.6%，BTC现价46490，24小时-1.19%，费率年化11%，2024年7月日经跌12.4%，日本央行利率1.5%").ok, false);
+check("Gemini prompt:含传导链相关性规则", geminiPromptText.includes("传导链必须成立") &&
+  geminiPromptText.includes("不得推导美国降息"), true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
