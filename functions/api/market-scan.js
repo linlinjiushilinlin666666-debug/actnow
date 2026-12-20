@@ -20,9 +20,9 @@ const NEWS_FEEDS = [
 ];
 const KEYWORDS = [
   ["ETF", "ETF 资金流直接改变现货买盘"], ["SEC", "监管动作影响合规预期"],
-  ["Federal Reserve", "美联储政策影响美元流动性"], ["rate cut", "降息预期推升风险资产"],
-  ["rate hike", "加息预期压制风险资产"], ["inflation", "通胀数据影响降息路径"],
-  ["CPI", "CPI 数据影响降息路径"], ["hack", "安全事件打击市场信心"],
+  ["Federal Reserve", "美联储政策影响美元流动性"], ["rate cut", "主要央行降息影响流动性预期"],
+  ["rate hike", "主要央行加息抬高资金成本"], ["inflation", "主要经济体通胀数据影响利率预期"],
+  ["CPI", "主要经济体 CPI 数据影响利率预期"], ["hack", "安全事件打击市场信心"],
   ["exploit", "安全事件打击市场信心"], ["stolen", "被盗事件可能带来抛压"],
   ["liquidat", "大规模清算会放大单边波动"], ["unlock", "代币解锁带来潜在抛压"],
   ["listing", "上所消息带来增量买盘预期"], ["delist", "下架消息带来抛压"],
@@ -30,7 +30,7 @@ const KEYWORDS = [
   ["approval", "获批消息提振预期"], ["BlackRock", "机构资金动向影响现货买盘"],
   ["whale", "巨鲸动向可能预示大额买卖"], ["outflow", "资金流出交易所通常偏囤币"],
   ["inflow", "资金流入交易所可能预示抛压"],
-  ["sanction", "制裁消息影响交易所与资金通道"], ["interest rate", "利率变化影响美元流动性与风险资产"],
+  ["sanction", "制裁消息影响交易所与资金通道"], ["interest rate", "主要央行利率变化影响流动性与风险资产"],
   ["breach", "安全事件打击市场信心"], ["theft", "盗窃事件可能带来抛压与信心冲击"],
   ["license", "牌照消息影响合规与增量资金预期"], ["treasury", "机构/项目金库动向影响供需预期"],
 ];
@@ -46,10 +46,10 @@ const JIN10_KEYWORDS = [
   ["数字货币", "数字货币相关快讯"], ["稳定币", "稳定币动向影响加密市场流动性"],
   ["爆仓", "大规模爆仓会放大单边波动"],
   ["美联储", "美联储政策影响美元流动性，BTC 对流动性敏感"],
-  ["鲍威尔", "美联储主席表态影响美国降息预期"], ["降息", "利率预期变化影响风险资产（须确认是哪国央行）"],
-  ["加息", "利率预期变化影响风险资产（须确认是哪国央行）"], ["利率决议", "利率决议影响流动性（须确认是哪国央行）"],
-  ["CPI", "CPI 数据影响利率预期（须确认数据所属国家）"], ["非农", "美国非农数据影响美国降息路径"],
-  ["通胀", "通胀数据影响利率预期（须确认数据所属国家）"],
+  ["鲍威尔", "美联储主席表态影响美国降息预期"], ["降息", "主要央行降息影响流动性预期"],
+  ["加息", "主要央行加息抬高资金成本"], ["利率决议", "主要央行利率决议影响流动性"],
+  ["CPI", "主要经济体 CPI 数据影响利率预期"], ["非农", "美国非农数据影响美国降息路径"],
+  ["通胀", "主要经济体通胀数据影响利率预期"],
   ["美元指数", "美元强弱与 BTC 常呈反向"], ["美债收益率", "美债收益率上行压制风险资产估值"],
 ];
 // 「加密」须共现的加密语境（货币/资产/市场/BTC 等）
@@ -58,7 +58,7 @@ const CRYPTO_CONTEXT = /货币|资产|市场|行业|领域|交易|交易所|区�
 // 紧跟加密语境词的不算基建（「加密资产市场高速增长」不能误剔）
 const JIN10_INFRA = /加密(?!货币|资产|市场|行业|领域|交易|区块链|代币|ETF)[^，。；：、]{0,10}?(路网|高速|公路|铁路|航线|库区|交通|巡查|巡逻|防控|排查|网点|站点|班次|布局)/g;
 function jin10Match(content) {
-  if (assessNewsRelevance(content, content.slice(0, 80)).weakDomestic) return null; // 国内宏观弱相关不触发
+  if (assessNewsRelevance(content, content.slice(0, 80)).weakMacro) return null; // 国内/非主要经济体宏观弱相关不触发
   const low = content.toLowerCase();
   const strong = JIN10_KEYWORDS.find(([k]) => low.includes(k.toLowerCase()));
   if (strong) return strong;
@@ -81,15 +81,19 @@ function celebMatch(title) {
   return CELEB_KEYWORDS_EN.some((k) => new RegExp("\\b" + k + "\\b").test(low)) ||
     CELEB_KEYWORDS_ZH.some((k) => title.includes(k));
 }
-// 相关性门（2026-12-20 误推教训：社科院明年GDP增速4.5%~4.6%预测被硬扯
-// 降息预期/通胀路径/BTC）。传导链必须成立：中国增长预测→大宗需求/风险情绪
-// 只是弱相关，推导不出美国降息或通胀路径。国内宏观预测/数据（无加密直接锚点、
-// 无美联储/关税等强全球锚点）一律弱相关降级不推；正文顺带蹭到「通胀/降息」
-// 字眼不算锚点，锚点只认标题。例外：中国加密监管/挖矿禁令属直接相关，
-// 关税/贸易战/制裁属强全球相关，照常触发。
+// 相关性门（2026-12-20 两次误推教训：社科院GDP预测、阿曼11月CPI环比-0.32%
+// 都被硬扯成美国降息/通胀路径）。传导链必须成立：宏观数据/利率事件先认主体
+// 国家——只有美国/日本/欧元区/英国等主要经济体（及关税/制裁/OPEC等强全球
+// 事件）的 CPI/通胀/降息加息才可能传导到美元流动性与 BTC；国内宏观、阿曼
+// 等非主要经济体的小国数据、无国家主体的裸 CPI/通胀/降息，一律弱相关降级
+// 不推，绝不套用美国 CPI 框架。正文顺带蹭到「通胀/降息」字眼不算锚点。
+// 例外：加密直接相关（监管/挖矿/ETF等）照常触发。
 const DOMESTIC_MACRO_RE = /社科院|GDP\s*增速|经济增速|国内经济|中国经济|财政部|发改委|统计局|社融|社会融资|\bM2\b|\bPMI\b|制造业采购经理|工业增加值|固定资产投资|社会消费品零售|贸易顺差|\bLPR\b|\bMLF\b|逆回购|降准|存款准备金|中国央行|人民银行|人民币汇率中间价/i;
-const DIRECT_CRYPTO_RE = /比特币|\bBTC\b|以太坊|\bETH\b|加密(货币|资产|市场|行业|交易)|数字货币|稳定币|爆仓|挖矿|矿工|现货\s*ETF/i;
+const DIRECT_CRYPTO_RE = /比特币|bitcoin|\bBTC\b|以太坊|ethereum|\bETH\b|加密(货币|资产|市场|行业|交易)|数字货币|稳定币|stablecoin|crypto|爆仓|liquidat|挖矿|矿工|现货\s*ETF|spot\s+ETF/i;
 const STRONG_GLOBAL_RE = /美联储|鲍威尔|美国\s*CPI|美国通胀|美国非农|非农就业|美元指数|美债收益率|日本央行|日元套息|关税|贸易战|制裁|Federal Reserve|\bFed\b|Powell|US CPI|nonfarm/i;
+// 宏观事件本身（数据/利率）：命中后必须再有主要经济体锚点，否则弱相关
+const MACRO_EVENT_RE = /\bCPI\b|\bPPI\b|通胀|非农|失业率|\bGDP\b|\bPMI\b|零售销售|消费者物价|生产者物价|降息|加息|利率决议|政策利率|基准利率|inflation|consumer prices|unemployment|nonfarm|payrolls|rate (cut|hike)|interest rates?/i;
+const MAJOR_MACRO_RE = /美联储|鲍威尔|美国|美元指数|美债|日本央行|日本.{0,8}(通胀|CPI|加息|降息|利率)|日元套息|欧洲央行|欧元区|欧洲.{0,8}(通胀|CPI|利率)|英国央行|英格兰银行|英国.{0,8}(通胀|CPI|利率)|关税|贸易战|制裁|欧佩克|\bOPEC\b|原油.{0,6}(减产|增产|暴涨|暴跌)|全球经济|国际货币基金|\bIMF\b|\bG7\b|\bG20\b|Federal Reserve|\bFed\b|Powell|\bECB\b|Bank of England|eurozone|Japan.{0,24}(inflation|rate)|U\.?S\.?\s+(CPI|inflation|rate|jobs|payrolls)/i;
 const US_RATE_ANCHOR_RE = /美联储|鲍威尔|美国.{0,8}(降息|加息|通胀|CPI|利率)|Federal Reserve|\bFed\b|Powell|US (CPI|inflation|rate)/i;
 function assessNewsRelevance(text, headline) {
   const head = String(headline || text || ""), full = String(text || "");
@@ -97,9 +101,15 @@ function assessNewsRelevance(text, headline) {
     (DOMESTIC_MACRO_RE.test(full) && /GDP|增速|社科院|预测|展望/.test(head));
   const direct = DIRECT_CRYPTO_RE.test(head);
   const strong = STRONG_GLOBAL_RE.test(head);
+  const macro = MACRO_EVENT_RE.test(head);
+  const majorMacro = MAJOR_MACRO_RE.test(head);
   const weakDomestic = domestic && !direct && !strong;
-  return { level: direct ? "direct" : strong ? "strong" : weakDomestic ? "weak" : "none",
-    domestic, weakDomestic, usRateAnchor: US_RATE_ANCHOR_RE.test(full) };
+  // 阿曼CPI式漏洞：小国/无主体宏观数据不得借裸关键词触发，更不得套美国框架
+  const weakForeignMacro = macro && !direct && !majorMacro;
+  const weakMacro = weakDomestic || weakForeignMacro;
+  return { level: direct ? "direct" : strong || (macro && majorMacro) ? "strong" : weakMacro ? "weak" : "none",
+    domestic, weakDomestic, macro, majorMacro, weakForeignMacro, weakMacro,
+    usRateAnchor: US_RATE_ANCHOR_RE.test(full) };
 }
 // 传导链校验：草稿推导美国降息/通胀路径，事实清单里必须有美国/美联储锚点，
 // 否则就是硬扯（如国内GDP预测→降息预期），整稿作废回退/拦截。
@@ -308,6 +318,7 @@ export async function onRequestGet({ request, env }) {
         const low = title.toLowerCase();
         const kw = KEYWORDS.find(([k]) => low.includes(k.toLowerCase()));
         if (!kw) continue;
+        if (assessNewsRelevance(title + " " + desc, title).weakMacro) continue; // 小国宏观不触发
         const coin = coins.find((c) => (COIN_NAMES[c] || [c.toLowerCase()]).some((n) => low.includes(n))) || coins[0] || "BTC";
         const cls = classifyNews(title, desc);
         const headlineZh = zhHeadline(title, kw[1]);
@@ -580,6 +591,7 @@ export async function onRequestGet({ request, env }) {
   const bjHour = new Date(now + 8 * 3600e3).getUTCHours();
   const aiCandidate = triggers[0] || (!isPushScan || bjHour >= 22 ? dataPosts[0] : null);
   const aiWriting = await enhanceDraftWithGemini(aiCandidate, metrics, env, now);
+  for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
     dailyTarget: 5, rulesVersion: "2026-12-20-final", sources, aiWriting,
     dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged,
@@ -599,6 +611,7 @@ const ZH_ENTITIES = [
   [/federal reserve|\bfed\b/i, "美联储"], [/powell/i, "鲍威尔"], [/\bsec\b/i, "美国证交会"],
   [/trump/i, "特朗普"], [/musk/i, "马斯克"], [/saylor/i, "塞勒"], [/changpeng|\bcz\b/i, "赵长鹏"],
   [/vitalik/i, "Vitalik"], [/justin sun/i, "孙宇晨"], [/japan|\bboj\b/i, "日本央行"],
+  [/european central bank|\becb\b/i, "欧洲央行"], [/bank of england/i, "英国央行"],
   [/european union|\beu\b/i, "欧盟"], [/nasdaq/i, "纳斯达克"], [/bullish/i, "Bullish"],
   [/bitcoin|\bbtc\b/i, "比特币"], [/ethereum|\beth\b/i, "以太坊"], [/solana|\bsol\b/i, "Solana"],
   [/stablecoin/i, "稳定币"], [/crypto/i, "加密市场"],
@@ -799,11 +812,11 @@ function verifyNewsItem(t, now) {
   // 歧义词复核：金十原文须过语境过滤（防基建「加密路网」类漏网）
   if (t.source === "金十快讯" && typeof jin10Match === "function" && !jin10Match(original))
     hard.push("金十原文未过歧义词汇境过滤");
-  // 相关性硬门：国内宏观预测/数据与 BTC 仅弱相关，降级不推；
-  // 正文蹭到通胀/降息字眼不算锚点（锚点只认标题的直接/强全球相关）
+  // 相关性硬门：国内/非主要经济体宏观与 BTC 仅弱相关，降级不推；
+  // 正文蹭到通胀/降息字眼不算锚点（锚点只认标题主体国家/机构）
   const rel = assessNewsRelevance(original, t.originalTitle || headline);
-  if (rel.weakDomestic)
-    hard.push("相关性弱：国内宏观预测/数据与BTC仅弱相关（大宗/风险情绪），降级不推，不得推导美国降息/通胀路径");
+  if (rel.weakMacro)
+    hard.push("相关性弱：国内或非主要经济体宏观数据/利率事件与BTC仅弱相关，降级不推，不得套用美国CPI/美联储降息路径");
   else checks.push("相关性:" + rel.level);
   if (RUMOR_RE.test(original) && !NAMED_SOURCE_RE.test(original))
     soft.push("传闻/二手转述且未标明消息源");
@@ -867,6 +880,7 @@ function verifyNewsTriggers(list, now) {
     }
     t.why += "（溯源核验通过：来源" + t.verification.canonicalSource +
       (corroborated ? "，另有 " + (sources.size - 1) + " 个独立来源同事件交叉" : "") + "。）";
+    t._factText = t.originalText || t.originalTitle || ""; // 内部事实文本供 Gemini/校验，返回前剥离
     delete t.originalText; // 原文只留哈希+链接供溯源，不整段下发
     kept.push(t);
   }
@@ -1053,10 +1067,12 @@ function cardFor(t, metrics) {
       const s = title + " " + (t.why || "");
       if (/japan|日本|日元/i.test(s) && /加息|rate|利率/i.test(s))
         return C("日本加息，套息资金要撤", "日本利率上行", "便宜钱变贵", "等回踩，不追", "down");
-      if (/rate hike|加息/i.test(s)) return C("加息预期升温，风险资产承压", "加息信号", "资金成本上升", "冲高不追", "down");
-      if (/federal reserve|美联储|鲍威尔|美国.{0,8}降息|rate cut/i.test(s)) return C("美国降息预期升温，流动性转松", "降息信号", "风险资产受益", "防利好落地回落", "up");
+      if (/federal reserve|美联储|鲍威尔|美国.{0,8}降息/i.test(s) && /降息|rate cut/i.test(s)) return C("美国降息预期升温，流动性转松", "降息信号", "风险资产受益", "防利好落地回落", "up");
       if (/federal reserve|美联储|鲍威尔/i.test(s)) return C("美联储表态，美元先动", "联储信号", "流动性预期变", "看价格确认", "neutral");
-      if (/美国.{0,8}(cpi|通胀)|\bcpi\b|inflation|非农/i.test(s)) return C("美国通胀数据，决定降息路径", "宏观数据", "预期重新定价", "数据落地再动", "neutral");
+      if (/美国.{0,8}(cpi|通胀)|us cpi|u\.?s\.? inflation|非农/i.test(s)) return C("美国通胀数据，决定降息路径", "宏观数据", "预期重新定价", "数据落地再动", "neutral");
+      if (/欧洲央行|英国央行|ecb|bank of england/i.test(s) && /降息|加息|rate/i.test(s)) return C("欧洲利率信号，流动性重新定价", "利率信号", "资金成本变化", "看价格确认", "neutral");
+      if (/rate hike|加息/i.test(s)) return C("主要央行加息，风险资产承压", "加息信号", "资金成本上升", "冲高不追", "down");
+      if (/rate cut|降息/i.test(s)) return C("主要央行降息，流动性预期转松", "降息信号", "风险资产受益", "防利好落地回落", "up");
       if (/etf/i.test(s)) return C("ETF资金，决定现货买盘", "ETF消息", "预期先炒一波", "等资金流确认", "neutral");
       if (/report|study|topped|record|统计|报告|累计/i.test(s) && /hack|exploit|stolen|breach|theft|被盗|黑客|盗窃/i.test(s))
         return C("累计被盗创纪录，非单日新增", "统计报告", "存量风险暴露", "别当新增抛压", "neutral");
@@ -1141,7 +1157,7 @@ function timeLabel(ts, now) {
 function impactData(coin, metrics) {
   const m = metrics && metrics[coin];
   if (!m) return "盘面数据还没跟上，我先不下结论。";
-  let t = "数据对比一下：$" + coin + " 现价 $" + fmt(m.px) + "，24小时 " + pct(m.chg24 || 0) +
+  let t = "数据对比一下（扫描时点快照）：$" + coin + " 现价 $" + fmt(m.px) + "，24小时 " + pct(m.chg24 || 0) +
     "，资金费率年化 " + m.fundingApr.toFixed(0) + "%";
   if (m.high24 && m.low24 && m.high24 > m.low24) {
     const pos = Math.round((m.px - m.low24) / (m.high24 - m.low24) * 100);
@@ -1163,9 +1179,10 @@ function pricePlan(coin, metrics) {
 }
 const HISTORY_NOTES = [
   [/japan|日本|日元|日经/i, "历史名单摆一下：2024 年 3 月日本结束负利率，2024 年 7 月底再加息，几天后日经单日暴跌 12.4%，套息资金集体平仓逃命。每次便宜钱变贵，踩踏都先从拥挤仓位开始。"],
-  [/rate hike|加息|interest rate/i, "以往加息预期升温时，风险资产通常先被砸，美元和美债收益率先动，加密这种高贝塔资产往往跌得更急。"],
+  [/美联储|美国.{0,8}加息|federal reserve.{0,24}rate hike/i, "以往美国加息预期升温时，风险资产通常先被砸，美元和美债收益率先动，加密这种高贝塔资产往往跌得更急。"],
+  [/欧洲央行|英国央行|ecb|bank of england/i, "以往欧洲主要央行调整利率时，欧元和全球资金成本先重新定价，风险资产短线跟着波动，但传导弱于美联储，别把欧洲信号当美国信号交易。"],
   [/federal reserve|美联储|鲍威尔|美国.{0,8}降息/i, "以往美国降息预期升温时，流动性先松，风险资产容易先冲一波；但预期打满后，利好落地反而容易回落。"],
-  [/美国.{0,8}(cpi|通胀)|\bcpi\b|inflation/i, "以往美国通胀数据超预期时，市场第一反应是推迟美国降息预期，美元走强，风险资产短线承压。"],
+  [/美国.{0,8}(cpi|通胀)|us cpi|u\.?s\.? inflation|非农/i, "以往美国通胀数据超预期时，市场第一反应是推迟美国降息预期，美元走强，风险资产短线承压。"],
   [/etf/i, "历史名单摆一下：2024 年 1 月比特币现货 ETF 获批、2024 年 7 月以太坊现货 ETF 上市，都是预期先冲、资金流数据出来后才定方向。ETF 消息别只看标题，净流入净流出对比着看才算数。"],
   [/hack|exploit|stolen|breach|theft|被盗|黑客/i, "历史名单摆一下：2025 年 2 月 Bybit 被盗约 15 亿美元，是当时最大单起盗窃。规律都一样：短线先砸信心，抛压往往在消息发酵后几小时才真正出来，金额越大、后续冻结追回进展越关键。"],
   [/liquidat|爆仓|清算/i, "历史名单摆一下：2020 年 3 月、2021 年 5 月、2022 年 11 月 FTX 暴雷，都是清算连锁把跌势自己加速，直到杠杆出清才停。清算数字越大，越别在第一波里接。"],
@@ -1210,7 +1227,7 @@ function geminiNumbers(text) {
   return [...String(text || "").replace(/,/g, "").matchAll(/\d+(?:\.\d+)?/g)]
     .map((m) => parseFloat(m[0])).filter(isFinite);
 }
-function validateGeminiDraft(text, candidate, sourceText) {
+function validateGeminiDraft(text, candidate, sourceText, factText) {
   const t = String(text || "").trim();
   const isNews = candidate && (candidate.type === "news" || candidate.type === "celeb");
   if (t.length < 140 || t.length > 620) return { ok: false, reason: "length" };
@@ -1236,6 +1253,20 @@ function validateGeminiDraft(text, candidate, sourceText) {
     if (/资金费率\s*\d/.test(t) && !/资金费率年化/.test(t))
       return { ok: false, reason: "funding-rate-basis" };
   }
+  if (isNews) {
+    const factsOnly = String(factText != null ? factText : sourceText);
+    // 同比/环比口径不得偷换：草稿给某百分比标的口径须与原文该百分比口径一致
+    for (const m of t.matchAll(/(同比|环比)[^。；，,]{0,16}?(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s*%[^。；，,]{0,8}?(同比|环比)/g)) {
+      const label = m[1] || m[4], val = parseFloat(m[2] || m[3]);
+      const inSrc = [...factsOnly.matchAll(new RegExp("(同比|环比)[^。；，,]{0,16}?" + val + "\\s*%|" + val + "\\s*%[^。；，,]{0,8}?(同比|环比)", "g"))]
+        .map((x) => x[1] || x[2]);
+      if (inSrc.length && !inSrc.includes(label)) return { ok: false, reason: "caliber-swap:" + label + val };
+    }
+    // 宏观帖必须写明主体国家/央行，裸 CPI/通胀/降息不许发
+    if (/\bCPI\b|通胀|降息|加息/.test(t) && /\bCPI\b|通胀|降息|加息/.test(factsOnly) &&
+        !/美国|美联储|鲍威尔|日本|欧洲|英国|欧元区/.test(t))
+      return { ok: false, reason: "missing-macro-subject" };
+  }
   if (!/个人观点|仓位自己管|买卖自己决定|止损自己带好/.test(t)) return { ok: false, reason: "risk-tail" };
   const allowed = geminiNumbers(sourceText);
   for (const n of geminiNumbers(t)) {
@@ -1243,7 +1274,9 @@ function validateGeminiDraft(text, candidate, sourceText) {
     if (!allowed.some((a) => Math.abs(a - n) < 0.001 || Math.abs(Math.round(a) - n) < 0.001))
       return { ok: false, reason: "new-number:" + n };
   }
-  const badChain = typeof unsupportedTransmission === "function" ? unsupportedTransmission(t, sourceText) : null;
+  // 传导链只认原始事实文本：why/historyNote 是系统解释框架，不能反过来当美国锚点
+  const badChain = typeof unsupportedTransmission === "function"
+    ? unsupportedTransmission(t, factText != null ? factText : sourceText) : null;
   if (badChain) return { ok: false, reason: "unsupported-transmission" };
   if (typeof VERIFY_ENTITIES !== "undefined") {
     for (const [re, name] of VERIFY_ENTITIES)
@@ -1262,7 +1295,7 @@ function geminiFacts(candidate, metrics, now) {
     type: candidate.type, coin, title: candidate.title, why: candidate.why,
     headlineZh: candidate.headlineZh || null,
     originalTitle: candidate.originalTitle || null,
-    originalText: candidate.originalText ? String(candidate.originalText).slice(0, 1200) : null,
+    originalText: (candidate._factText || candidate.originalText) ? String(candidate._factText || candidate.originalText).slice(0, 1200) : null,
     publishedAt: candidate.pub ? new Date(candidate.pub).toISOString() : null,
     provenance: candidate.provenance ? {
       source: candidate.provenance.source, publishedAt: candidate.provenance.publishedAt,
@@ -1296,9 +1329,9 @@ function geminiPrompt(candidate, metrics, now) {
     "- 可以用生活化比喻解释机制（比喻只能解释清单里已有的传导关系，不能引入新事件、新人物、新数据）；观点要鲜明，敢下判断，但判断和事实分开，推测用“可能/大概率”标明。",
     "- 数据对比着写：把清单里的数字互相参照（现价对区间/均线、费率挤不挤、预期计入多少），不要孤零零报数。",
     "硬规则（违反任何一条整篇作废）：",
-    "1. 传导链必须成立：每个判断都要能从清单事实一步步推到市场，推不出的不写。国内宏观预测/数据（如中国GDP增速预测）与BTC只是弱相关（大宗需求、风险情绪），绝对不得推导美国降息预期、降息路径或通胀路径；清单里没有美国/美联储锚点，就不许出现降息预期/通胀路径这类说法。弱相关只许明说影响弱，或干脆不提。",
+    "1. 传导链必须成立：每个判断都要能从清单事实一步步推到市场，推不出的不写。宏观数据先认主体国家：国内宏观、阿曼等非主要经济体的小国 CPI/通胀/利率与BTC只是弱相关，绝对不得套用美国CPI框架、不得推导美联储/美国降息预期或通胀路径；只有美国/日本/欧元区/英国等主要经济体的宏观才可谈流动性传导。清单里没有美国/美联储锚点，就不许出现降息预期/通胀路径这类说法。清单里的 why 和 historyNote 是系统解释框架、不是事实源，不得据此新增国家、机构或传导关系。",
     "1b. 事实、实体、金额、百分比、价格、日期只能使用事实清单中已有内容，数字不得新增、推算或改写口径，数字之间的关系（如某数值高于某目标、连续几个月）也必须照清单原样，不得偷换成另一个数值上方/下方；不得编造历史事件、人物仓位、巨鲸传闻或个人持仓。历史类比只能用清单 historyNote / verifiedFacts 里已有的例子。",
-    "2. 消息日期与具体数据必须说明：清单里有公布日期、预期值、概率（如加息概率）就必须在正文写明具体日期与数值，资金费率必须标明年化口径；先溯源核实符合清单再写，不得省略关键数据。区分事件时间、报道/报告发布时间、统计期与未来公布日程；发布时间不等于事件刚发生，日程预览类（如\u201c下周看点\u201d、将于某日公布）绝对不得写成\u201c傍晚刚放出/刚刚公布\u201d，只能写清某月某日将公布什么、预期与概率多少。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有清单已明确时才用。",
+    "2. 数据口径与时点必须分清：宏观数据必须写明国家、统计月份、同比还是环比，口径不得偷换（环比下降不等于同比下降）；清单 metrics 是扫描时点快照（scannedAtBeijing），与新闻发布时间不是同一时点，现价/费率/区间只能写成现在/扫描时点，不得说成新闻发布当时。消息日期与具体数据必须说明：清单里有公布日期、预期值、概率（如加息概率）就必须在正文写明具体日期与数值，资金费率必须标明年化口径；先溯源核实符合清单再写，不得省略关键数据。区分事件时间、报道/报告发布时间、统计期与未来公布日程；发布时间不等于事件刚发生，日程预览类（如\u201c下周看点\u201d、将于某日公布）绝对不得写成\u201c傍晚刚放出/刚刚公布\u201d，只能写清某月某日将公布什么、预期与概率多少。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有清单已明确时才用。",
     "3. 第一人称、观点先行、口语化，不讲废话、不叠甲、不用“为什么重要：”“据XX报道”式 AI 腔；文中不提溯源。名人发言中人名本身可提。",
     isNews
       ? "4. 新闻帖按六步骨架推进（不要把步骤名写出来）：发生/发布时间与事件钩子 → 上次同类事件及后果（只能用清单已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带清单真实数据与数据对比）→ 我的应对（观察位/失效条件）。总长 280–420 字。"
@@ -1325,6 +1358,10 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
   const prompt = geminiPrompt(candidate, metrics, now);
   const sourceText = JSON.stringify(geminiFacts(candidate, metrics, now)) + "\n" +
     (candidate.followUp ? candidate.followUp.progress.join("；") : "");
+  // 原始事实文本（不含 why/historyNote 解释框架）：传导链与口径校验只认它
+  const factText = [candidate.originalTitle, candidate._factText || candidate.originalText,
+    candidate.headlineZh, ...(candidate.verifiedFacts || []),
+    candidate.followUp ? candidate.followUp.progress.join("；") : ""].filter(Boolean).join("\n");
   for (const model of models) {
     info.attempted = true; info.model = model;
     const ctrl = new AbortController();
@@ -1350,7 +1387,7 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
       if (candidate.followUp && !text.startsWith("这条是同事件的新进展"))
         text = "这条是同事件的新进展，不是旧闻重推。进展点：" +
           candidate.followUp.progress.join("；") + "。\n\n" + text;
-      const v = validateGeminiDraft(text, candidate, sourceText);
+      const v = validateGeminiDraft(text, candidate, sourceText, factText);
       if (!v.ok) { info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
       const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
       candidate.draft = capPostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC");

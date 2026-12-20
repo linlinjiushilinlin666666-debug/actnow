@@ -160,7 +160,7 @@ check("Gemini校验:硬扯降息路径拦截", validateGeminiDraft(
   geminiGood.replace("套息资金集体平仓", "降息预期升温、通胀路径明朗，套息资金集体平仓"),
   { type: "news" }, "社科院明年GDP增速4.5%到4.6%，BTC现价46490，24小时-1.19%，费率年化11%，2024年7月日经跌12.4%，日本央行利率1.5%").ok, false);
 check("Gemini prompt:含传导链相关性规则", geminiPromptText.includes("传导链必须成立") &&
-  geminiPromptText.includes("不得推导美国降息"), true);
+  geminiPromptText.includes("不得推导美联储/美国降息"), true);
 
 
 // 币安新规：日期/预期/概率必须说明，日程预览不得写成刚放出
@@ -173,6 +173,52 @@ check("币安新规:缺预期值拦截", validateGeminiDraft(pceGood.replace("�
 check("币安新规:缺概率拦截", validateGeminiDraft(pceGood.replace("1月加息概率已经到85%，", ""), { type: "news" }, pceSource).ok, false);
 check("币安新规:费率未标年化拦截", validateGeminiDraft(pceGood.replace("资金费率年化2.94%", "资金费率2.94%"), { type: "news" }, pceSource).ok, false);
 check("币安新规:prompt含日期数据规则", geminiPromptText.includes("消息日期与具体数据必须说明") && geminiPromptText.includes("日程预览"), true);
+
+
+// 相关性门泛化：小国/无主体宏观不得触发、不得套美国框架（2026-12-20 阿曼CPI误推）
+check("金十不触发:阿曼11月CPI环比下降", jin10Match("阿曼11月CPI环比下降0.32%。"), false);
+check("金十不触发:韩国CPI", jin10Match("韩国11月CPI同比上涨2.4%，高于预期"), false);
+check("金十不触发:印度通胀", jin10Match("印度11月通胀率降至5.1%"), false);
+check("金十不触发:巴西降息", jin10Match("巴西央行降息50个基点至11.25%"), false);
+check("金十不触发:土耳其加息", jin10Match("土耳其央行加息至40%"), false);
+check("金十不触发:澳大利亚CPI", jin10Match("澳大利亚第三季度CPI同比上涨3.2%"), false);
+check("金十不触发:无主体裸CPI", jin10Match("11月CPI环比下降0.32%，通胀压力缓解"), false);
+check("金十不触发:中国CPI", jin10Match("中国11月CPI同比上涨0.2%"), false);
+check("金十触发:美国CPI", jin10Match("美国11月CPI同比上涨3.1%，高于预期"), true);
+check("金十触发:日本央行加息", jin10Match("日本央行加息至1.5%，新利率12月21日生效"), true);
+check("金十触发:欧洲央行降息", jin10Match("欧洲央行降息25个基点"), true);
+check("金十触发:英国通胀", jin10Match("英国11月通胀率同比上涨3.4%"), true);
+check("相关性:阿曼CPI弱宏观", assessNewsRelevance("阿曼11月CPI环比下降0.32%", "阿曼11月CPI环比下降0.32%").weakMacro, true);
+check("拦截:阿曼CPI降级不推", verifyNewsItem(newsItem({
+  source: "金十快讯", title: "阿曼11月CPI环比下降0.32%",
+  headline: "阿曼11月CPI环比下降0.32%", url: null, flashId: "996" }), NOW).hard
+  .some((x) => x.includes("相关性弱")), true);
+check("拦截:英文小国通胀降级不推", verifyNewsItem(newsItem({
+  title: "Oman inflation eases to 2.5% in November",
+  headline: "阿曼11月通胀同比2.5%" }), NOW).hard.some((x) => x.includes("相关性弱")), true);
+check("放行:英文美国CPI", verifyNewsItem(newsItem({
+  title: "US CPI rises 3.1% year on year, above forecast",
+  headline: "美国CPI同比上涨3.1%" }), NOW).hard.length === 0, true);
+check("放行:通胀语境比特币直接相关", verifyNewsItem(newsItem({
+  title: "Inflation cools as Bitcoin rallies to record high",
+  headline: "比特币创新高" }), NOW).hard.length === 0, true);
+check("传导链:阿曼CPI推导降息预期拦截", !!unsupportedTransmission(
+  "通胀降温，降息预期升温，BTC受益", "阿曼11月CPI环比下降0.32%"), true);
+// 配图卡/历史类比不得裸CPI默认美国（源码断言）
+check("源码:配图卡无裸CPI美国化", !src.includes("美国.{0,8}(cpi|通胀)|\\bcpi\\b|inflation|非农"), true);
+check("源码:历史类比无裸CPI美国化", !src.includes("美国.{0,8}(cpi|通胀)|\\bcpi\\b|inflation/i, \"以往美国通胀"), true);
+check("源码:why不漏须确认", !src.includes("须确认数据所属国家") && !src.includes("须确认是哪国央行"), true);
+// Gemini 校验：口径偷换/缺宏观主体/解释框架冒充锚点
+const omanDraft = "阿曼11月CPI同比下降0.32%，通胀明显降温。\n\n以往美国通胀数据超预期时，市场第一反应是推迟美国降息预期，美元走强，风险资产短线承压。\n\n本质是物价压力缓解，利率预期跟着松动，资金成本有望下行。\n\n这很可能预示着降息预期升温，BTC流动性环境改善。\n\n数据上BTC现价46349，24小时-1.31%，资金费率年化-3%，价格在区间下沿。\n\n我先等确认，不追。个人观点，仓位自己管。$BTC #加密货币 #合约";
+check("Gemini校验:环比偷换同比拦截", validateGeminiDraft(omanDraft, { type: "news" },
+  omanDraft + " 阿曼11月CPI环比下降0.32% BTC现价46349 24小时-1.31% 费率年化-3%",
+  "阿曼11月CPI环比下降0.32%").ok, false);
+check("Gemini校验:小国宏观套降息路径拦截", validateGeminiDraft(
+  omanDraft.replace("同比下降", "环比下降"), { type: "news" },
+  omanDraft + " 阿曼11月CPI环比下降0.32% BTC现价46349 24小时-1.31% 费率年化-3% 以往美国通胀推迟美国降息预期",
+  "阿曼11月CPI环比下降0.32%").ok, false);
+check("Gemini prompt:含小国与口径时点规则", geminiPromptText.includes("阿曼等非主要经济体") &&
+  geminiPromptText.includes("同比还是环比") && geminiPromptText.includes("扫描时点快照"), true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
