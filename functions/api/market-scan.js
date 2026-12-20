@@ -1278,10 +1278,10 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
         headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: 900,
+          generationConfig: { temperature: 0.85, topP: 0.95, maxOutputTokens: /helium|hydrogen|neon|carbon/.test(model) ? 6000 : 900,
             // Helium/Hydrogen 默认 high thinking 写短帖会超时，压到 low；Flash-Lite 不带此字段
             ...(/helium|hydrogen|neon|carbon/.test(model)
-              ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}) },
+              ? { thinkingConfig: { thinkingLevel: "MINIMAL" } } : {}) },
         }),
       });
       if (!res.ok) { info.attempts.push({ model, result: "http-" + res.status }); continue; }
