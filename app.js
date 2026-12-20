@@ -1226,11 +1226,29 @@ async function ttLoad() {
     if (!res.ok) throw new Error("http " + res.status);
     const data = await res.json();
     const list = data.articles || [];
-    status.textContent = "共 " + list.length + " 篇 · 最近更新 " + (data.updated || "") + " · 每篇单独审核，复制正文直接发头条";
+    let pubMap = {};
+    try { const pr = await fetch("/api/toutiao-published", { cache: "no-store" }); if (pr.ok) pubMap = (await pr.json()).published || {}; } catch (e) {}
+    status.textContent = "共 " + list.length + " 篇 · 最近更新 " + (data.updated || "") + " · 发过的点「标记已发」打 √，方便统计";
+    const statsEl = $("ttStats");
+    const renderStats = () => {
+      const done = list.filter((a) => pubMap[a.title]).length;
+      if (statsEl) statsEl.textContent = "统计：共 " + list.length + " 篇 · 已发 √ " + done + " 篇 · 未发 " + (list.length - done) + " 篇";
+    };
+    renderStats();
+    let ttFilter = "all";
+    document.querySelectorAll("[data-tt-filter]").forEach((b) => b.addEventListener("click", () => {
+      ttFilter = b.dataset.ttFilter;
+      document.querySelectorAll("[data-tt-filter]").forEach((x) => x.classList.toggle("primary", x === b));
+      box.querySelectorAll(".tt-article").forEach((c) => {
+        const pub = c.dataset.published === "1";
+        c.style.display = (ttFilter === "all" || (ttFilter === "pub") === pub) ? "" : "none";
+      });
+    }));
     box.innerHTML = "";
     list.forEach((a) => {
       const card = document.createElement("article");
       card.className = "tt-article";
+      card.dataset.published = pubMap[a.title] ? "1" : "0";
       const head = document.createElement("div");
       head.className = "tt-author";
       head.innerHTML = '<img src="/toutiao-avatar.jpg" alt="夏雨头像"><div><div class="tt-author-name">夏雨</div><div class="tt-author-sub">AI 实操派 · ' + esc(a.date || "") + '</div></div><span class="tt-status">' + esc(a.status || "") + "</span>";
@@ -1273,6 +1291,24 @@ async function ttLoad() {
         catch (e) { copyAllBtn.textContent = "复制失败"; }
         setTimeout(() => { copyAllBtn.textContent = "复制标题+正文"; }, 2500);
       });
+      const pubBtn = document.createElement("button");
+      pubBtn.type = "button"; pubBtn.className = "tt-btn" + (pubMap[a.title] ? " primary" : "");
+      pubBtn.textContent = pubMap[a.title] ? "√ 已发布" : "☐ 标记已发";
+      pubBtn.addEventListener("click", async () => {
+        const next = !pubMap[a.title];
+        pubBtn.textContent = "保存中…";
+        try {
+          const r = await fetch("/api/toutiao-published", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: a.title, published: next }) });
+          const d = await r.json();
+          if (!d.ok) throw new Error(d.error || "save failed");
+          pubMap = d.published || {};
+          card.dataset.published = pubMap[a.title] ? "1" : "0";
+          pubBtn.className = "tt-btn" + (pubMap[a.title] ? " primary" : "");
+          pubBtn.textContent = pubMap[a.title] ? "√ 已发布" : "☐ 标记已发";
+          renderStats();
+        } catch (e) { pubBtn.textContent = "保存失败，再点一次"; }
+      });
+      actions.appendChild(pubBtn);
       actions.appendChild(copyBtn); actions.appendChild(copyAllBtn);
       imgs.forEach((im, i) => {
         const dl = document.createElement("a");

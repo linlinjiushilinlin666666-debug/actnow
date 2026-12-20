@@ -263,6 +263,12 @@
             <h2 class="panel-title">夏雨写文区 · 每天 5 篇</h2>
             <p class="source-line">生成的文章都放在这里，和头条上发的样子一致，先在这里审核效果再发。模拟与定稿同质量：钩子前置、有具体场景步骤、结尾互动钩子，每篇至少 3 张配图直接配在文章里：开篇图、关键点/难点图、结尾总结图，夏雨的表情和肢体动作配合内容，不同选题结尾动作也不同（夏雨不戴眼镜，道具随选题具象化情绪）。阅读版式按头条手机端排：正文栏宽约 375px、17px 字号、1.8 倍行高，每行约 20 字，段间空行——看到的行数就是发出去的行数，点「复制正文」直接粘贴，不用再排版。</p>
             <p class="source-line" id="ttStatus">正在加载文章…</p>
+            <p class="source-line" id="ttStats"></p>
+            <div class="tt-actions" id="ttFilters">
+              <button class="tt-btn primary" type="button" data-tt-filter="all">全部</button>
+              <button class="tt-btn" type="button" data-tt-filter="unpub">未发</button>
+              <button class="tt-btn" type="button" data-tt-filter="pub">已发 √</button>
+            </div>
           </div>
           <div id="ttArticles"></div>
         </div>
