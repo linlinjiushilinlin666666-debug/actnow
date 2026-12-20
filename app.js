@@ -1372,3 +1372,25 @@ async function ttLoadHot() {
   }
 }
 ttLoadHot();
+
+// 一键回到顶部：滚动一段距离后显示，点击平滑回顶
+(function initBackToTop() {
+  const btn = $("backToTop");
+  if (!btn) return;
+  let ticking = false;
+  const update = () => {
+    ticking = false;
+    const show = window.scrollY > 400;
+    btn.classList.toggle("show", show);
+    btn.setAttribute("aria-hidden", show ? "false" : "true");
+    btn.tabIndex = show ? 0 : -1;
+  };
+  window.addEventListener("scroll", () => {
+    if (!ticking) { ticking = true; window.requestAnimationFrame(update); }
+  }, { passive: true });
+  btn.addEventListener("click", () => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+  });
+  update();
+})();
