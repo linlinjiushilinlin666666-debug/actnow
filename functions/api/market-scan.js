@@ -527,7 +527,7 @@ export async function onRequestGet({ request, env }) {
   // ---- P3 数据分析补足帖（每日目标5篇，新闻不够用这3个方面补）----
   // 选型理由：①多空比看散户站队（反向指标）②乖离率看价格偏离均线（均值回归）
   // ③费率+持仓+溢价看杠杆拥挤度（清算风险）。三者分别对应情绪、位置、杠杆，互不重复。
-  const dataPosts = [];
+  let dataPosts = []; // 后面推送扫描会按 Gemini 结果重组，不能用 const
   const btc = metrics.BTC;
   try {
     const r = await fetch("https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H");
