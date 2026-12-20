@@ -1554,8 +1554,15 @@ async function kvdbFetch(method, body) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 4000);
   try {
-    return await fetch(PUSH_HISTORY_URL + (method === "PUT" ? "?ttl=" + Math.floor(PUSH_HISTORY_MS / 1000) : ""),
-      { method, body, signal: ctrl.signal, headers: { "User-Agent": "Mozilla/5.0 ActNow" } });
+    // 2026-12-20 重复推送教训：同一条金十预告 21:15/21:32/21:46 推了三次，
+    // 历史里只记下最后一次——GET 被边缘缓存读到旧值，上一轮的记录没看见。
+    // GET 加随机参数+no-store 绕缓存；PUT 后回读校验，记不上就撤下新闻不推。
+    const url = PUSH_HISTORY_URL + (method === "PUT"
+      ? "?ttl=" + Math.floor(PUSH_HISTORY_MS / 1000)
+      : "?t=" + Date.now() + Math.random().toString(36).slice(2));
+    return await fetch(url, { method, body, signal: ctrl.signal, cache: "no-store",
+      headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
+      cf: { cacheTtl: 0, cacheEverything: false } });
   } finally { clearTimeout(timer); }
 }
 async function applyServerNewsDedup(triggers, now) {
@@ -1611,6 +1618,11 @@ async function applyServerNewsDedup(triggers, now) {
     try {
       const r = await kvdbFetch("PUT", JSON.stringify(history.slice(-500)));
       if (!r.ok) throw new Error("HTTP " + r.status);
+      // 回读校验：确认这条真的写进历史了，下一轮能查到；校验不过撤下不推
+      const back = await kvdbFetch("GET");
+      const arr = back.ok ? JSON.parse(await back.text()) : null;
+      if (!Array.isArray(arr) || !arr.some((x) => x && x.ts === now && x.title === top.title))
+        throw new Error("history-write-unverified");
       info.recorded = top.title;
     } catch (e) {
       info.store = "kvdb-put-failed-held";
