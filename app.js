@@ -383,6 +383,7 @@ async function fetchRecords() {
     if (!rows.length) throw new Error("no rows");
     recordsForRound = roundStart;
     renderRecords(rows, source);
+    applyPlanSettlements(rows);
   } catch (e) {
     $("recordsSummary").textContent = "记录（数据暂不可用）";
     $("recordsStats").textContent = "记录数据暂时拿不到（公开 K 线接口连接失败），自动重试中；不编造记录。";
@@ -454,16 +455,91 @@ function planPercents(day, balance, mode) {
   if (day <= 6) return [10, 4];
   return mode === "gamble" ? [20, 8] : [5, 2];
 }
+function planStakeFor(plan, absDev) {
+  const balance = parseFloat(plan.balance);
+  const day = parseInt(plan.day, 10) || defaultCycleDay();
+  const [mainPct, smallPct] = planPercents(day, balance, plan.mode);
+  if (absDev >= MAIN_THRESHOLD) return { stake: Math.max(1, Math.round(balance * mainPct / 100)), pct: mainPct, tier: "主押档" };
+  if (absDev >= SMALL_THRESHOLD) return { stake: Math.max(1, Math.round(balance * smallPct / 100)), pct: smallPct, tier: "小押档" };
+  return { stake: 0, pct: 0, tier: "不押" };
+}
+/* 跨天自动加免费分：第2–6天+50、第7天+200、新一周清零后第1天=50 */
+function planRollover(plan) {
+  const today = bjDateStr(Date.now());
+  if (!plan.lastDate) { plan.lastDate = today; return plan; }
+  if (plan.lastDate === today) return plan;
+  const balance = parseFloat(plan.balance);
+  if (!isFinite(balance)) { plan.lastDate = today; return plan; }
+  let days = Math.round((Date.parse(today) - Date.parse(plan.lastDate)) / 86400000);
+  if (!(days > 0)) { plan.lastDate = today; return plan; }
+  let day = parseInt(plan.day, 10) || defaultCycleDay();
+  let bal = balance;
+  const notes = [];
+  while (days-- > 0) {
+    day = day % 7 + 1;
+    if (day === 1) { bal = 50; notes.push("新一周积分清零，第1天免费50分"); }
+    else if (day === 7) { bal += 200; notes.push("第7天免费分+200"); }
+    else { bal += 50; notes.push("第" + day + "天免费分+50"); }
+  }
+  plan.day = day;
+  plan.balance = Math.round(bal * 100) / 100;
+  plan.dayStart = plan.balance;
+  plan.lastDate = today;
+  if (plan.session && plan.session.active) {
+    plan.session.active = false;
+    plan.session.endedAt = Date.now();
+  }
+  plan.rolloverNote = notes.join("；");
+  return plan;
+}
+function syncPlanInputs(plan) {
+  const set = (id, v) => {
+    const el = $(id);
+    if (el && document.activeElement !== el && v != null && String(el.value) !== String(v)) el.value = v;
+  };
+  set("planBalance", plan.balance);
+  set("planDay", plan.day);
+  set("planMode", plan.mode || "guard");
+  set("planDayStart", plan.dayStart);
+}
 function renderPlan(dev) {
   const out = $("planOut");
   if (!out) return;
-  const plan = loadPlan();
+  let plan = loadPlan();
+  const before = JSON.stringify(plan);
+  plan = planRollover(plan);
+  if (JSON.stringify(plan) !== before) savePlan(plan);
+  syncPlanInputs(plan);
   const balance = parseFloat(plan.balance);
   const day = parseInt(plan.day, 10) || defaultCycleDay();
   $("planModeWrap").hidden = day !== 7;
-  if (!isFinite(balance) || balance < 0) {
+  const session = plan.session || {};
+  const startBtn = $("planStartBtn"), endBtn = $("planEndBtn"), skipBtn = $("planSkipBtn");
+  const info = $("planSessionInfo"), hist = $("planHistory");
+  const hasBalance = isFinite(balance) && balance >= 0;
+  startBtn.hidden = !hasBalance || !!session.active;
+  startBtn.textContent = "开始跟注（从 " + (hasBalance ? balance : "—") + " 分记起）";
+  endBtn.hidden = !session.active;
+  skipBtn.hidden = !session.active;
+  if (session.active) {
+    const applied = (session.applied || []).length;
+    info.textContent = "跟注中：起始 " + session.startBalance + " 分，已自动结算 " + applied +
+      " 局，当前 " + balance + " 分。每局赢按净比率0.542估算、输扣押分；实际分数对不上就直接改分数框。";
+  } else if (plan.rolloverNote) {
+    info.textContent = plan.rolloverNote + "。当前 " + balance + " 分，点开始跟注继续。";
+  } else if (hasBalance) {
+    info.textContent = "已保留 " + balance + " 分。点开始跟注后，每局自动测算分数。";
+  } else {
+    info.textContent = "";
+  }
+  const entries = (plan.history || []).slice(-5).reverse();
+  hist.textContent = entries.length
+    ? "最近记录：" + entries.map((h) => h.time + " " + h.dir + "押" + h.stake + "分 " + h.result + " " +
+        (h.pnl >= 0 ? "+" : "") + h.pnl + " → " + h.balanceAfter + "分").join("；")
+    : "";
+  if (!hasBalance) {
     out.className = "plan-out";
-    out.textContent = "先填你的当前分数，这里会按方案算出本局手动押几分。";
+    out.textContent = "先填你的当前分数，这里会按方案算出本局手动押几分，并弹出开始跟注。";
     return;
   }
   const [mainPct, smallPct] = planPercents(day, balance, plan.mode);
@@ -490,30 +566,86 @@ function renderPlan(dev) {
     out.textContent = "本局偏离未达0.05%，不押。主押档 " + mainStake + " 分 / 小押档 " + smallStake + " 分留给下一局。";
   }
 }
-function initPlan() {
+/* 跟注中：已结算局自动测算分数（赢+押分×0.542估算，输−押分） */
+function applyPlanSettlements(rows) {
   const plan = loadPlan();
-  if (plan.day == null) { plan.day = defaultCycleDay(); savePlan(plan); }
+  const session = plan.session;
+  if (!session || !session.startedAt) return;
+  session.applied = session.applied || [];
+  session.skipped = session.skipped || [];
+  plan.history = plan.history || [];
+  let changed = false;
+  rows.forEach((r) => {
+    const decideAt = r.start + DECIDE_AT;
+    if (decideAt < session.startedAt) return;
+    if (session.endedAt && decideAt > session.endedAt) return;
+    if (session.applied.includes(r.start) || session.skipped.includes(r.start)) return;
+    if (r.dir === "skip") { session.applied.push(r.start); changed = true; return; }
+    const { stake } = planStakeFor(plan, Math.abs(r.dev));
+    if (stake <= 0) { session.applied.push(r.start); changed = true; return; }
+    const pnl = r.result === "胜" ? Math.round(stake * NET_PAYOUT_RATIO * 100) / 100 : -stake;
+    plan.balance = Math.round((parseFloat(plan.balance) + pnl) * 100) / 100;
+    session.applied.push(r.start);
+    plan.history.push({
+      time: bjTime(r.start), dir: r.dir === "up" ? "涨" : "跌", stake,
+      result: r.result, pnl, balanceAfter: plan.balance,
+    });
+    changed = true;
+  });
+  if (changed) {
+    plan.history = plan.history.slice(-50);
+    savePlan(plan);
+    renderPredict();
+  }
+}
+function initPlan() {
+  let plan = loadPlan();
+  if (plan.day == null) plan.day = defaultCycleDay();
+  plan = planRollover(plan);
+  savePlan(plan);
   const bind = (id, key) => {
     const el = $(id);
     if (!el) return;
     if (plan[key] != null) el.value = plan[key];
-    el.addEventListener("input", () => {
+    const update = () => {
       const p = loadPlan();
       p[key] = el.value;
+      if (key === "balance" && !p.lastDate) p.lastDate = bjDateStr(Date.now());
       savePlan(p);
       renderPredict();
-    });
-    el.addEventListener("change", () => {
-      const p = loadPlan();
-      p[key] = el.value;
-      savePlan(p);
-      renderPredict();
-    });
+    };
+    el.addEventListener("input", update);
+    el.addEventListener("change", update);
   };
   bind("planBalance", "balance");
   bind("planDay", "day");
   bind("planMode", "mode");
   bind("planDayStart", "dayStart");
+  const startBtn = $("planStartBtn"), endBtn = $("planEndBtn"), skipBtn = $("planSkipBtn");
+  if (startBtn) startBtn.addEventListener("click", () => {
+    const p = loadPlan();
+    const balance = parseFloat(p.balance);
+    if (!isFinite(balance)) return;
+    p.session = { active: true, startedAt: Date.now(), endedAt: null, startBalance: balance, applied: [], skipped: [] };
+    p.rolloverNote = "";
+    savePlan(p);
+    renderPredict();
+  });
+  if (endBtn) endBtn.addEventListener("click", () => {
+    const p = loadPlan();
+    if (p.session) { p.session.active = false; p.session.endedAt = Date.now(); }
+    savePlan(p);
+    renderPredict();
+  });
+  if (skipBtn) skipBtn.addEventListener("click", () => {
+    const p = loadPlan();
+    if (p.session && currentRoundStart != null) {
+      p.session.skipped = p.session.skipped || [];
+      if (!p.session.skipped.includes(currentRoundStart)) p.session.skipped.push(currentRoundStart);
+      savePlan(p);
+    }
+    renderPredict();
+  });
 }
 
 /* ---------- 多空 ---------- */

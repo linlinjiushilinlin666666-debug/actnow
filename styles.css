@@ -306,3 +306,9 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
 .plan-out{margin-top:14px;font-size:18px;font-weight:800;line-height:1.6}
 .plan-out.warn{color:#fbbf24}
 .plan-note{color:var(--muted);font-size:13px;line-height:1.7;margin:10px 0 0}
+
+.plan-session{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px}
+.plan-btn{background:var(--accent);color:#fff;border:0;border-radius:999px;padding:10px 22px;font-size:16px;font-weight:800;cursor:pointer}
+.plan-btn.ghost{background:rgba(255,255,255,.08);color:inherit;border:1px solid rgba(167,139,250,.4)}
+.plan-session-info{color:var(--muted);font-size:14px;line-height:1.6}
+.plan-history{color:var(--muted);font-size:13px;line-height:1.8;margin-top:8px}

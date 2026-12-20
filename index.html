@@ -122,7 +122,14 @@
           <label>今日开始分数（可选）<input id="planDayStart" type="number" min="0" step="any" inputmode="decimal" placeholder="算单日亏损"></label>
         </div>
         <div class="plan-out" id="planOut">先填你的当前分数，这里会按方案算出本局手动押几分。</div>
-        <p class="plan-note">方案：积分每周清零，第1–6天每天免费50分、第7天200分。第1–2天主押余额20%/小押8%搏基数（余额≥1000降10%/4%）；第3–4天余额300–1000降15%/6%、≥1000降10%/4%；第5–6天10%/4%；第7天守分5%/2%或搏一把20%/8%。余额&lt;20分停押等明天免费分；单日亏25%停押。</p>
+        <div class="plan-session" id="planSession">
+          <button type="button" class="plan-btn" id="planStartBtn" hidden>开始跟注</button>
+          <button type="button" class="plan-btn" id="planEndBtn" hidden>结束跟注</button>
+          <button type="button" class="plan-btn ghost" id="planSkipBtn" hidden>本局没押</button>
+          <span class="plan-session-info" id="planSessionInfo"></span>
+        </div>
+        <div class="plan-history" id="planHistory"></div>
+        <p class="plan-note">方案：积分每周清零，第1–6天每天免费50分、第7天200分。第1–2天主押余额20%/小押8%搏基数（余额≥1000降10%/4%）；第3–4天余额300–1000降15%/6%、≥1000降10%/4%；第5–6天10%/4%；第7天守分5%/2%或搏一把20%/8%。余额&lt;20分停押等明天免费分；单日亏25%停押。点「开始跟注」后，每局按方案押分自动测算分数（赢按净比率0.542估算、输扣押分），点「结束跟注」保留剩余分数；跨天自动加免费分（第2–6天+50、第7天+200、新一周清零后+50）。实际赔付与估算有差时，直接改分数框与App对齐。</p>
       </div>
 
       <div class="meter" aria-hidden="true">
