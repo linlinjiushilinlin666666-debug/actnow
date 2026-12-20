@@ -632,8 +632,12 @@ export async function onRequestGet({ request, env }) {
   // 网站扫描候选排第一条/第一条数据帖），避免每轮全量生成耗尽免费额度。
   // 无 key、超时、HTTP/配额错误或输出校验不合格，一律保留模板草稿，推送不中断。
   const bjHour = new Date(now + 8 * 3600e3).getUTCHours();
-  const aiCandidate = triggers[0] || (!isPushScan || bjHour >= 22 ? dataPosts[0] : null);
-  const aiWriting = await enhanceDraftWithGemini(aiCandidate, metrics, env, now);
+  const aiCandidate = triggers[0] || (bjHour >= 22 ? dataPosts[0] : null);
+  // 省免费额度：只有推送扫描才调 Gemini（Helium 每天仅20次），网站手动扫描不调、
+  // 只看触发队列，避免看页面就把额度烧光导致正式推送没得写。
+  const aiWriting = isPushScan
+    ? await enhanceDraftWithGemini(aiCandidate, metrics, env, now)
+    : { configured: !!env.GEMINI_API_KEY, attempted: false, used: false, fallback: "site-scan-skip" };
   // 只要 Gemini 写的帖（2026-12-20 用户定）：推送扫描只下发 Gemini 改写成功的那一条，
   // 模板稿一律不推——Gemini 失败/校验不合格本轮就不推，下一轮再试。
   if (isPushScan) {
