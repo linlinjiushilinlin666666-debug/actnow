@@ -1169,7 +1169,8 @@ function newsDraft(coin, seed, o, metrics) {
 // 事实清单内，输出再经数字/实体/标签/合规校验，不合格就回退模板，宁可模板腔不编造。
 // __GEMINI_WRITER_START__
 const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
-const GEMINI_MODEL_CHAIN = [GEMINI_DEFAULT_MODEL];
+// 实测(2026-12-20): Helium 免费可用且写文最好(~7s); Hydrogen 多次超时/503 不进链; Neon 付费 429
+const GEMINI_MODEL_CHAIN = ["gemini-helium", GEMINI_DEFAULT_MODEL];
 function geminiNumbers(text) {
   return [...String(text || "").replace(/,/g, "").matchAll(/\d+(?:\.\d+)?/g)]
     .map((m) => parseFloat(m[0])).filter(isFinite);
