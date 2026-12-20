@@ -575,12 +575,18 @@ function applyPlanSettlements(rows) {
   session.skipped = session.skipped || [];
   plan.history = plan.history || [];
   let changed = false;
-  rows.forEach((r) => {
+  rows.slice().sort((a, b) => a.start - b.start).forEach((r) => {
     const decideAt = r.start + DECIDE_AT;
     if (decideAt < session.startedAt) return;
     if (session.endedAt && decideAt > session.endedAt) return;
     if (session.applied.includes(r.start) || session.skipped.includes(r.start)) return;
     if (r.dir === "skip") { session.applied.push(r.start); changed = true; return; }
+    /* 停押线在结算时也执行：余额<20 或单日亏≥25% 后不再扣分 */
+    const balNow = parseFloat(plan.balance);
+    const dayStart = parseFloat(plan.dayStart);
+    if (balNow < 20 || (isFinite(dayStart) && dayStart > 0 && balNow <= dayStart * 0.75)) {
+      session.applied.push(r.start); changed = true; return;
+    }
     const { stake } = planStakeFor(plan, Math.abs(r.dev));
     if (stake <= 0) { session.applied.push(r.start); changed = true; return; }
     const pnl = r.result === "胜" ? Math.round(stake * NET_PAYOUT_RATIO * 100) / 100 : -stake;
@@ -626,6 +632,8 @@ function initPlan() {
     const p = loadPlan();
     const balance = parseFloat(p.balance);
     if (!isFinite(balance)) return;
+    /* 没填今日开始余额时，以开始跟注的余额为单日停押线基准 */
+    if (!isFinite(parseFloat(p.dayStart)) || parseFloat(p.dayStart) <= 0) p.dayStart = balance;
     p.session = { active: true, startedAt: Date.now(), endedAt: null, startBalance: balance, applied: [], skipped: [] };
     p.rolloverNote = "";
     savePlan(p);
