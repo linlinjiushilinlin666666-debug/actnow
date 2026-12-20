@@ -1318,28 +1318,28 @@ function geminiNumbers(text) {
 function validateGeminiDraft(text, candidate, sourceText, factText) {
   const t = String(text || "").trim();
   const isNews = candidate && (candidate.type === "news" || candidate.type === "celeb");
-  if (t.length < 140 || t.length > 620) return { ok: false, reason: "length" };
-  if (/https?:\/\/|www\.|据[^，。]{0,12}报道|消息人士|未经证实|传闻/.test(t)) return { ok: false, reason: "source-or-rumor" };
-  if (/必涨|必跌|稳赚|保证收益|无风险|梭哈|满仓干|闭眼买|闭眼空/.test(t)) return { ok: false, reason: "compliance" };
-  if (isNews && !t.includes("这很可能预示着")) return { ok: false, reason: "skeleton" };
+  if (t.length < 140 || t.length > 620) return { ok: false, reason: "length", detail: "上一稿全文" + t.length + "字，长度不合格：全文须140–620字（新闻帖目标280–420字、非新闻帖180–320字），请" + (t.length < 140 ? "扩充内容" : "删减内容") + "到合格长度，不要靠重复句子凑字" };
+  if (/https?:\/\/|www\.|据[^，。]{0,12}报道|消息人士|未经证实|传闻/.test(t)) return { ok: false, reason: "source-or-rumor", detail: "上一稿出现了链接、据XX报道、消息人士、未经证实或传闻类表述，请全部删掉，只写事实清单里已核实的内容" };
+  if (/必涨|必跌|稳赚|保证收益|无风险|梭哈|满仓干|闭眼买|闭眼空/.test(t)) return { ok: false, reason: "compliance", detail: "上一稿出现了必涨/必跌/稳赚/保证收益/梭哈/满仓干等喊单承诺表述，请删掉，改成带观察位和失效条件的判断" };
+  if (isNews && !t.includes("这很可能预示着")) return { ok: false, reason: "skeleton", detail: "上一稿缺少新闻六步骨架的固定句，必须有一句以「这很可能预示着」起句" };
   // 币安新规(2026-12-20)：消息日期与具体数据必须说明，溯源核实符合后再写文推送。
   // 日程预览/未来公布类不得写成刚放出；源里有公布日期/预期值/概率，正文必须带上。
   const src = String(sourceText || "");
   const isSchedulePreview = /下周看点|本周看点|日程预览|将于|定于|待公布|即将公布|公布日程/.test(src);
   if (isSchedulePreview && /傍晚刚放出|(?<!不是)刚放出|刚刚公布|刚公布|刚刚发布|突发消息|最新消息显示/.test(t))
-    return { ok: false, reason: "schedule-as-breaking" };
+    return { ok: false, reason: "schedule-as-breaking", detail: "这是日程预览/未来公布，上一稿却写成了刚放出/刚刚公布，请改成写清某月某日将公布什么、预期与概率多少" };
   if (isNews) {
     const srcDates = [...src.matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/g)].map((m) => m[1] + "月" + m[2] + "日");
     const draftDates = new Set([...t.matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/g)].map((m) => m[1] + "月" + m[2] + "日"));
     if (srcDates.length && !srcDates.some((d) => draftDates.has(d)))
-      return { ok: false, reason: "missing-message-date" };
+      return { ok: false, reason: "missing-message-date", detail: "上一稿没写消息/公布日期，正文必须写明事实清单里的日期（" + [...new Set(srcDates)].join("、") + "中与事件对应的那个）" };
     for (const label of ["预期", "概率"]) {
       const m = src.match(new RegExp(label + "[^。；，,]{0,24}?(\\d+(?:\\.\\d+)?)\\s*%"));
       if (m && !(t.includes(label) && geminiNumbers(t).some((n) => Math.abs(n - parseFloat(m[1])) < 0.001)))
-        return { ok: false, reason: "missing-" + (label === "预期" ? "expected-value" : "probability") };
+        return { ok: false, reason: "missing-" + (label === "预期" ? "expected-value" : "probability"), detail: "上一稿漏了具体数据：正文必须写明" + label + m[1] + "%" };
     }
     if (/资金费率\s*\d/.test(t) && !/资金费率年化/.test(t))
-      return { ok: false, reason: "funding-rate-basis" };
+      return { ok: false, reason: "funding-rate-basis", detail: "上一稿写资金费率没标口径，必须写成「资金费率年化X%」" };
   }
   if (isNews) {
     const factsOnly = String(factText != null ? factText : sourceText);
@@ -1348,12 +1348,12 @@ function validateGeminiDraft(text, candidate, sourceText, factText) {
       const label = m[1] || m[4], val = parseFloat(m[2] || m[3]);
       const inSrc = [...factsOnly.matchAll(new RegExp("(同比|环比)[^。；，,]{0,16}?" + val + "\\s*%|" + val + "\\s*%[^。；，,]{0,8}?(同比|环比)", "g"))]
         .map((x) => x[1] || x[2]);
-      if (inSrc.length && !inSrc.includes(label)) return { ok: false, reason: "caliber-swap:" + label + val };
+      if (inSrc.length && !inSrc.includes(label)) return { ok: false, reason: "caliber-swap:" + label + val, detail: "上一稿把" + val + "%标成了" + label + "，与原文口径不一致，请按事实清单原口径写，同比/环比不得偷换" };
     }
     // 宏观帖必须写明主体国家/央行，裸 CPI/通胀/降息不许发
     if (/\bCPI\b|通胀|降息|加息/.test(t) && /\bCPI\b|通胀|降息|加息/.test(factsOnly) &&
         !/美国|美联储|鲍威尔|日本|欧洲|英国|欧元区/.test(t))
-      return { ok: false, reason: "missing-macro-subject" };
+      return { ok: false, reason: "missing-macro-subject", detail: "上一稿写了CPI/通胀/加息降息却没写主体国家或央行，必须先写明是哪个国家/央行的数据，裸CPI不许发" };
   }
   // 费率量级不得夸大（2026-12-20 用户纠正：年化 -4.88% 写「空头有点挤」说重了；
   // 实测 -1.34% 又被写成「空头气势挺凶」）。年化绝对值 <10% 只是轻微偏向/接近中性，
@@ -1363,22 +1363,22 @@ function validateGeminiDraft(text, candidate, sourceText, factText) {
   if (fundingMatch && Math.abs(parseFloat(fundingMatch[1])) < 10) {
     const stripped = t.replace(/不算拥挤|不拥挤|没有拥挤|没拥挤|不挤|不极端|没那么挤|谈不上拥挤/g, "");
     if (/拥挤|太挤|很挤|有点挤|气势挺凶|气势汹汹|来势汹汹|疯狂做多|疯狂做空|轧空燃料|清算燃料很足|燃料很足/.test(stripped))
-      return { ok: false, reason: "funding-magnitude-exaggerated" };
+      return { ok: false, reason: "funding-magnitude-exaggerated", detail: "资金费率年化绝对值小于10%，上一稿却写了拥挤/太挤/气势凶/燃料很足，量级夸大了，只能写轻微偏向或接近中性" };
   }
-  if (!/个人观点|仓位自己管|买卖自己决定|止损自己带好/.test(t)) return { ok: false, reason: "risk-tail" };
+  if (!/个人观点|仓位自己管|买卖自己决定|止损自己带好/.test(t)) return { ok: false, reason: "risk-tail", detail: "上一稿缺少合规结尾，必须保留一句「个人观点，仓位自己管」" };
   const allowed = geminiNumbers(sourceText);
   for (const n of geminiNumbers(t)) {
     // 允许原文数字的四舍五入到整数；其余新数字一律视为编造并回退
     if (!allowed.some((a) => Math.abs(a - n) < 0.001 || Math.abs(Math.round(a) - n) < 0.001))
-      return { ok: false, reason: "new-number:" + n };
+      return { ok: false, reason: "new-number:" + n, detail: "上一稿出现了事实清单里没有的数字" + n + "，请删掉或换回清单里的原数字，数字不得新增、推算或改口径" };
   }
   // 传导链只认原始事实文本：why/historyNote 是系统解释框架，不能反过来当美国锚点
   const badChain = typeof unsupportedTransmission === "function"
     ? unsupportedTransmission(t, factText != null ? factText : sourceText) : null;
-  if (badChain) return { ok: false, reason: "unsupported-transmission" };
+  if (badChain) return { ok: false, reason: "unsupported-transmission", detail: "上一稿的传导链推不通：清单里没有美国/美联储锚点时，不得推导降息预期或通胀路径，请删掉这段推导，只写清单事实能推出来的影响" };
   if (typeof VERIFY_ENTITIES !== "undefined") {
     for (const [re, name] of VERIFY_ENTITIES)
-      if (re.test(t) && !re.test(sourceText)) return { ok: false, reason: "new-entity:" + name };
+      if (re.test(t) && !re.test(sourceText)) return { ok: false, reason: "new-entity:" + name, detail: "上一稿出现了事实清单里没有的实体「" + name + "」，请删掉，只写清单里已核实的实体" };
   }
   return { ok: true };
 }
@@ -1496,7 +1496,7 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
         text = "这条是同事件的新进展，不是旧闻重推。进展点：" +
           candidate.followUp.progress.join("；") + "。\n\n" + text;
       const v = validateGeminiDraft(text, candidate, sourceText, factText);
-      if (!v.ok) { lastReject = v.reason; info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
+      if (!v.ok) { lastReject = v.detail || v.reason; info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
       const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
       candidate.draft = capPostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC");
       candidate.draftSource = "gemini";

@@ -248,5 +248,36 @@ check("Gemini校验:小费率说不拥挤通过", validateGeminiDraft(
 check("源码:链上事实清单带合计与最大单笔口径", src.includes("全部输出合计含找零/拆分，不等于单笔转账额"), true);
 check("Gemini prompt:含费率量级规则", geminiPromptText.includes("费率量级不得夸大"), true);
 
+
+// 重写反馈须是人话细节（2026-12-20）：只给英文原因码，Gemini 不知道往哪改、浪费重写次数
+check("Gemini重写:长度拒绝带当前字数", (validateGeminiDraft("太短了。", { type: "news" }, geminiSource).detail || "").includes("长度不合格"), true);
+check("Gemini重写:缺日期拒绝带应补日期", (validateGeminiDraft(pceGood.replaceAll("12月23日", "下周三"), { type: "news" }, pceSource).detail || "").includes("12月23日"), true);
+check("Gemini重写:编数字拒绝带该数字", (validateGeminiDraft(geminiGood.replace("46490", "99999"), { type: "news" }, geminiSource).detail || "").includes("99999"), true);
+check("源码:重写提示词用拒绝细节", src.includes("lastReject = v.detail || v.reason"), true);
+
+// 模拟完整重写链：第一稿太短被拒，第二稿合格；断言第二稿提示词带具体拒绝原因
+const layoutCapBlock = src.split("// __GEMINI_WRITER_END__")[1].split("function makeDraft")[0];
+const { enhanceDraftWithGemini } = new Function(block + dedupBlock + verifyBlock + geminiBlock + layoutCapBlock +
+  "; return { enhanceDraftWithGemini };")();
+const rewritePrompts = [];
+const realFetch = globalThis.fetch;
+let rewriteCall = 0;
+globalThis.fetch = async (url, opts) => {
+  rewritePrompts.push(JSON.parse(opts.body).contents[0].parts[0].text);
+  rewriteCall++;
+  const text = rewriteCall === 1 ? "太短了。" : geminiGood;
+  return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) };
+};
+try {
+  const cand = { type: "news", coin: "BTC", title: "日本央行加息", why: "套息成本抬升",
+    verifiedFacts: ["日本央行利率1.5%", "2024年7月日经单日跌12.4%"], draft: "模板稿" };
+  const info = await enhanceDraftWithGemini(cand,
+    { BTC: { px: 46490, chg24: -1.19, fundingApr: 11 } },
+    { GEMINI_API_KEY: "test-key" }, Date.now());
+  check("Gemini重写:第二稿通过并采用", info.used && cand.draftSource === "gemini", true);
+  check("Gemini重写:只调用两次", rewriteCall === 2, true);
+  check("Gemini重写:第二稿提示词带拒绝细节", rewritePrompts[1].includes("长度不合格") && rewritePrompts[1].includes("上一稿全文"), true);
+} finally { globalThis.fetch = realFetch; }
+
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
