@@ -7,9 +7,10 @@ const block = src.split("// __NEWS_FILTER_START__")[1].split("// __NEWS_FILTER_E
 const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDUP_END__")[0];
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
-const { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate } =
-  new Function(block + dedupBlock + verifyBlock + geminiBlock +
-    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate };")();
+const downgradeBlock = src.split("// __DOWNGRADE_START__")[1].split("// __DOWNGRADE_END__")[0];
+const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate } =
+  new Function(block + dedupBlock + verifyBlock + geminiBlock + downgradeBlock +
+    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, downgradeState, pickAiCandidate, nextTriggerState };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -257,7 +258,7 @@ check("源码:重写提示词用拒绝细节", src.includes("lastReject = v.deta
 
 // 模拟完整重写链：第一稿太短被拒，第二稿合格；断言第二稿提示词带具体拒绝原因
 const layoutCapBlock = src.split("// __GEMINI_WRITER_END__")[1].split("function makeDraft")[0];
-const { enhanceDraftWithGemini } = new Function(block + dedupBlock + verifyBlock + geminiBlock + layoutCapBlock +
+const { enhanceDraftWithGemini } = new Function(block + dedupBlock + verifyBlock + geminiBlock + downgradeBlock + layoutCapBlock +
   "; return { enhanceDraftWithGemini };")();
 const rewritePrompts = [];
 const realFetch = globalThis.fetch;
@@ -333,6 +334,24 @@ check("校验:约数改精确拦截", validateGeminiDraft(
 check("留痕:落选存储与接口返回", src.includes("news-rejected-v1") &&
   src.includes("revivedFromRejected") && src.includes("selection: { rejected:"), true);
 check("机制:规则版本标记", src.includes("2026-12-22-news-mechanism"), true);
+
+// 触发降级规则（2026-12-22）：10小时滚动窗口
+const DNOW = Date.parse("2026-12-22T12:00:00+08:00");
+const H = 3600e3;
+const dps = [{ type: "data_longshort" }, { type: "data_bias" }, { type: "data_crowding" }];
+check("降级:窗口内有触发帖维持严格", downgradeState({ lastTriggerAt: DNOW - 3 * H }, DNOW).mode === "strict", true);
+check("降级:严格状态白天无触发不出数据帖", pickAiCandidate([], dps, 12, { lastTriggerAt: DNOW - 3 * H }, DNOW), false);
+check("降级:严格状态22点后补数据帖", pickAiCandidate([], dps, 22, { lastTriggerAt: DNOW - 3 * H }, DNOW)?.type === "data_longshort", true);
+check("降级:超10小时无触发自动降级", downgradeState({ lastTriggerAt: DNOW - 11 * H }, DNOW).mode === "downgraded", true);
+check("降级:降级后白天数据帖提前承接", pickAiCandidate([], dps, 12, { lastTriggerAt: DNOW - 11 * H }, DNOW)?.type === "data_longshort", true);
+check("降级:数据帖同类型12h冷却轮换", pickAiCandidate([], dps, 12, { lastTriggerAt: DNOW - 11 * H, dataPostSentAt: { data_longshort: DNOW - H } }, DNOW)?.type === "data_bias", true);
+check("降级:数据帖全冷却不刷屏", pickAiCandidate([], dps, 12, { lastTriggerAt: DNOW - 11 * H, dataPostSentAt: { data_longshort: DNOW - H, data_bias: DNOW - H, data_crowding: DNOW - H } }, DNOW), false);
+check("降级:有触发帖永远优先于保底", pickAiCandidate([{ type: "news" }], dps, 12, { lastTriggerAt: DNOW - 11 * H }, DNOW)?.type === "news", true);
+const afterData = nextTriggerState({ lastTriggerAt: DNOW - 11 * H }, dps[0], false, DNOW);
+check("降级:保底数据帖不续命仍降级", downgradeState(afterData, DNOW).mode === "downgraded" && afterData.dataPostSentAt.data_longshort === DNOW, true);
+const afterTrigger = nextTriggerState({ lastTriggerAt: DNOW - 11 * H }, { type: "news" }, true, DNOW);
+check("降级:触发帖下发立即恢复严格", downgradeState(afterTrigger, DNOW).mode === "strict" && afterTrigger.lastTriggerAt === DNOW, true);
+check("降级:无历史记录按降级处理", downgradeState(null, DNOW).mode === "downgraded", true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);

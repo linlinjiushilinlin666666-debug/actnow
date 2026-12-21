@@ -244,6 +244,42 @@ function scoreNewsCandidate(t, now) {
   return { relevance, verifiability, increment, timeliness, total, pass: total >= 6 && timeliness > 0 };
 }
 // __NEWS_FILTER_END__
+// __DOWNGRADE_START__
+// 触发降级规则（2026-12-22 用户定，与新闻机制八块对齐）：
+// 10 小时滚动窗口内下发过触发帖（新闻/异动，非保底数据帖）→ 严格标准；
+// 连续 10 小时无触发帖 → 降级，保底数据帖提前承接（不等 22 点），
+// 但新闻分级/评分/淘汰门不放松；降级期间触发帖一下发立即恢复严格。
+// 保底数据帖不刷新触发计时，避免自己给自己续命。
+const DOWNGRADE_WINDOW_MS = 10 * 3600e3;
+const DATA_POST_COOLDOWN_MS = 12 * 3600e3; // 降级数据帖同类型冷却，防刷屏
+function downgradeState(state, now) {
+  const last = state && typeof state.lastTriggerAt === "number" ? state.lastTriggerAt : null;
+  const hours = last == null ? null : Math.round((now - last) / 3600e3 * 10) / 10;
+  const downgraded = last == null || now - last >= DOWNGRADE_WINDOW_MS;
+  return { mode: downgraded ? "downgraded" : "strict", downgraded,
+    lastTriggerAt: last ? new Date(last).toISOString() : null,
+    hoursSinceTrigger: hours, windowHours: 10 };
+}
+// 候选选择：有触发帖永远优先；无触发时严格状态只在22点后补数据帖，
+// 降级状态数据帖提前承接，但同类型12小时内发过的不重复下发。
+function pickAiCandidate(triggers, dataPosts, bjHour, state, now) {
+  if (triggers && triggers.length) return triggers[0];
+  const ds = downgradeState(state, now);
+  if (!dataPosts || !dataPosts.length) return null;
+  if (!ds.downgraded) return bjHour >= 22 ? dataPosts[0] : null;
+  const sent = (state && state.dataPostSentAt) || {};
+  return dataPosts.find((t) => !sent[t.type] || now - sent[t.type] >= DATA_POST_COOLDOWN_MS) || null;
+}
+// 下发后状态更新：触发帖刷新计时并恢复严格；数据帖只记自身冷却，不续命。
+function nextTriggerState(state, candidate, isTriggerPost, now) {
+  const next = { lastTriggerAt: (state && state.lastTriggerAt) || null,
+    lastTriggerType: (state && state.lastTriggerType) || null,
+    dataPostSentAt: { ...((state && state.dataPostSentAt) || {}) } };
+  if (isTriggerPost) { next.lastTriggerAt = now; next.lastTriggerType = candidate.type; }
+  else if (candidate) next.dataPostSentAt[candidate.type] = now;
+  return next;
+}
+// __DOWNGRADE_END__
 // X 名人监控：公开 Nitter RSS 镜像（实测 2026-12-20 xcopy.uk 可抓，镜像随时可能失效，
 // 抓不到如实标注待接入；替代信号是新闻源转述名人言论的关键词命中）。
 // 只抓能左右市场的人，关键词过滤加密/市场相关，日常闲聊不触发。
@@ -822,7 +858,10 @@ export async function onRequestGet({ request, env }) {
     } catch (e) { rejectedHistory = { applied: false, stored: 0, revived: [], error: "rejected-store-unavailable" }; }
   }
   const bjHour = new Date(now + 8 * 3600e3).getUTCHours();
-  const aiCandidate = triggers[0] || (bjHour >= 22 ? dataPosts[0] : null);
+  // 触发降级状态：服务端 kvdb 记录最近触发帖下发时间；网站扫描只读展示，推送扫描读写。
+  let triggerState = null;
+  try { triggerState = await readTriggerState(); } catch (e) { triggerState = null; }
+  const aiCandidate = pickAiCandidate(triggers, dataPosts, bjHour, triggerState, now);
   // 省免费额度：只有推送扫描才调 Gemini（Helium 每天仅20次），网站手动扫描不调、
   // 只看触发队列，避免看页面就把额度烧光导致正式推送没得写。
   const aiWriting = isPushScan
@@ -831,15 +870,23 @@ export async function onRequestGet({ request, env }) {
   // 只要 Gemini 写的帖（2026-12-20 用户定）：推送扫描只下发 Gemini 改写成功的那一条，
   // 模板稿一律不推——Gemini 失败/校验不合格本轮就不推，下一轮再试。
   if (isPushScan) {
-    if (aiWriting.used && aiCandidate && triggers.includes(aiCandidate)) { triggers = [aiCandidate]; dataPosts = []; }
+    const isTriggerPost = !!(aiCandidate && triggers.includes(aiCandidate));
+    if (aiWriting.used && aiCandidate && isTriggerPost) { triggers = [aiCandidate]; dataPosts = []; }
     else if (aiWriting.used && aiCandidate && dataPosts.includes(aiCandidate)) { triggers = []; dataPosts = [aiCandidate]; }
     else { triggers = []; dataPosts = []; }
+    // 实际下发才记状态：触发帖刷新10小时窗口（降级中则立即恢复严格），
+    // 保底数据帖只记自身冷却、不刷新触发计时。
+    if (aiWriting.used && aiCandidate) {
+      triggerState = nextTriggerState(triggerState, aiCandidate, isTriggerPost, now);
+      try { await writeTriggerState(triggerState); } catch (e) { /* 状态写失败不阻断推送 */ }
+    }
   }
   // 链上帖核实块在 Gemini 改写之后再附上，保证推送里一定有完整哈希+链接可查
   for (const t of triggers) if (t.verifyBlock && t.draft && !t.draft.includes(t.txid)) t.draft += "\n\n" + t.verifyBlock;
   for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade", sources, aiWriting,
+    downgrade: downgradeState(triggerState, now),
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
       grading: "S一手/A数据商/B专业媒体/C快讯线索；需S/A支撑或两家独立B印证",
@@ -1945,6 +1992,30 @@ function mergeRejected(prev, held, now) {
 }
 async function writeRejectedHistory(list, now) {
   const r = await rejectedFetch("PUT", JSON.stringify(list.slice(0, 200)));
+  if (!r.ok) throw new Error("HTTP " + r.status);
+}
+const TRIGGER_STATE_URL = PUSH_HISTORY_URL.replace("news-history-v1", "trigger-state-v1");
+async function triggerStateFetch(method, body) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const url = TRIGGER_STATE_URL + (method === "PUT"
+      ? "?ttl=" + Math.floor(PUSH_HISTORY_MS / 1000)
+      : "?t=" + Date.now() + Math.random().toString(36).slice(2));
+    return await fetch(url, { method, body, signal: ctrl.signal, cache: "no-store",
+      headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
+      cf: { cacheTtl: 0, cacheEverything: false } });
+  } finally { clearTimeout(timer); }
+}
+async function readTriggerState() {
+  const r = await triggerStateFetch("GET");
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const obj = JSON.parse(await r.text());
+  return obj && typeof obj === "object" ? obj : null;
+}
+async function writeTriggerState(state) {
+  const r = await triggerStateFetch("PUT", JSON.stringify(state));
   if (!r.ok) throw new Error("HTTP " + r.status);
 }
 function json(obj) {
