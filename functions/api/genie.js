@@ -65,17 +65,16 @@ function envelope(reply, source, resultType = "ASK_INF") {
   );
 }
 
-// Gemini 生成播报：只给已核实事实，口语短句；不可达/超时/校验不过回退模板。
-// 总预算约3秒（平台超时偶发开小差）：行情与Gemini共享同一deadline，超时快速回退模板。
-// 语音时限紧：Flash-Lite 首选（快、额度500/天），Helium 回退（实测1.8秒常超时）
-const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-helium"];
+// DashScope 生成播报：只给已核实事实，口语短句；不可达/超时/校验不过回退模板。
+// Gemini 已从天猫精灵链路移除（额度留给币安写文案，market-scan 不受影响）。
+// 总预算约3.5秒：行情与 DashScope 共享同一 deadline，超时快速回退模板。
 let lastGenieDebug = "none";
 let lastDashDebug = "none";
 function numbersIn(text) {
   return (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
 }
 
-// 阿里百炼 DashScope OpenAI 兼容接口：与 Gemini 并行竞速，谁先回合格文本用谁。
+// 阿里百炼 DashScope OpenAI 兼容接口：天猫精灵唯一模型，失败回退模板。
 // 密钥只读 Cloudflare 环境变量 DASHSCOPE_API_KEY，模型可用 DASHSCOPE_MODEL 覆盖（默认 deepseek-v4.1-flash-1214）。
 async function dashChat(env, prompt, deadlineAbs, maxTokens) {
   if (!env || !env.DASHSCOPE_API_KEY) { lastDashDebug = "no-key"; return null; }
@@ -101,72 +100,6 @@ async function dashChat(env, prompt, deadlineAbs, maxTokens) {
     lastDashDebug = text ? "ok" : "empty"; return text || null;
   } catch (e) { lastDashDebug = "err-" + ((e && e.name) || "x"); return null; } finally { clearTimeout(timer); }
 }
-async function firstValid(tasks) {
-  try {
-    return await Promise.any(tasks.map((t) => t.then((v) => { if (!v) throw new Error("empty"); return v; })));
-  } catch (e) { return null; }
-}
-
-async function geminiSpeak(env, intent, utterance, facts, template, deadlineAbs) {
-  if (!env || !env.GEMINI_API_KEY) { lastGenieDebug = "no-key"; return null; }
-  const dbg = [];
-  const allowed = numbersIn(facts + " " + template);
-  const prompt = [
-    "你是智能音箱里的行情播报员「行情哨兵」，把下面的已核实事实说成一句到两句口语播报。",
-    "硬规则：",
-    "1. 只能用事实清单里的数字，逐字照抄，不要换算、不要四舍五入、不要补充任何新数字。",
-    "2. 不荐股、不预测涨跌、不给买卖建议；可以点一句涨跌幅度大小的感受，但不能编原因。",
-    "3. 口语、简短，总长不超过90字，不要 markdown、不要表情、不要引号包裹。",
-    "4. 事实里没有行情数据时，就自然地引导用户问比特币、以太坊或英伟达。",
-    `用户意图：${intent}`,
-    `用户原话：${utterance || "（无）"}`,
-    "已核实事实清单：",
-    facts,
-  ].join("\n");
-  const deadline = deadlineAbs || (Date.now() + 2800);
-  for (const model of GEMINI_MODELS) {
-    const remain = deadline - Date.now();
-    if (remain < 700) break;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), Math.min(remain - 150, model === GEMINI_MODELS[0] ? 1600 : 1200));
-    try {
-      const res = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/" +
-          encodeURIComponent(model) + ":generateContent",
-        {
-          method: "POST", signal: ctrl.signal,
-          headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.7, maxOutputTokens: 400,
-              ...(/helium/.test(model) ? { thinkingConfig: { thinkingLevel: "MINIMAL" } } : {}) },
-          }),
-        }
-      );
-      if (!res.ok) { dbg.push(model + ":http-" + res.status); continue; }
-      const data = await res.json();
-      const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
-      const text = parts.map((x) => x.text || "").join("").trim()
-        .replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "")
-        .replace(/\s+/g, " ").trim();
-      if (!text || text.length < 6 || text.length > 160) { dbg.push(model + ":bad-len-" + text.length); continue; }
-      if (/买入|卖出|加仓|减仓|抄底|止损|止盈|荐股|保证收益/.test(text)) { dbg.push(model + ":banned-word"); continue; }
-      // 校验：回复里每个数字都必须在事实/模板里出现过
-      const bad = numbersIn(text).some(
-        (n) => !allowed.some((a) => Math.abs(a - n) < 0.001));
-      if (bad) { dbg.push(model + ":bad-number"); continue; }
-      lastGenieDebug = dbg.concat(model + ":ok").join(",");
-      return text;
-    } catch (e) {
-      dbg.push(model + ":" + (e && e.name === "AbortError" ? "timeout" : "request-failed"));
-      continue;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  lastGenieDebug = dbg.join(",") || "no-attempt";
-  return null;
-}
 async function speak(env, intent, utterance, result, deadlineAbs) {
   const allowed = numbersIn(result.facts + " " + result.template);
   const prompt = [
@@ -176,16 +109,15 @@ async function speak(env, intent, utterance, result, deadlineAbs) {
     "已核实事实清单：",
     result.facts,
   ].join("\n");
-  const dash = dashChat(env, prompt, deadlineAbs, 300).then((text) => {
-    if (!text || text.length < 6 || text.length > 160) return null;
-    if (/买入|卖出|加仓|减仓|抄底|止损|止盈|荐股|保证收益/.test(text)) return null;
-    if (numbersIn(text).some((n) => !allowed.some((a) => Math.abs(a - n) < 0.001))) return null;
+  const text = await dashChat(env, prompt, deadlineAbs, 300);
+  if (text && text.length >= 6 && text.length <= 160
+      && !/买入|卖出|加仓|减仓|抄底|止损|止盈|荐股|保证收益/.test(text)
+      && !numbersIn(text).some((n) => !allowed.some((a) => Math.abs(a - n) < 0.001))) {
+    lastGenieDebug = "dashscope:ok";
     return { reply: text, source: "dashscope" };
-  });
-  const gem = geminiSpeak(env, intent, utterance, result.facts, result.template, deadlineAbs)
-    .then((text) => (text ? { reply: text, source: "gemini" } : null));
-  const ai = await firstValid([dash, gem]);
-  return ai || { reply: result.template, source: "template" };
+  }
+  lastGenieDebug = "dashscope:" + lastDashDebug + ":template";
+  return { reply: result.template, source: "template" };
 }
 
 // 通用问答：像豆包一样什么都能问。只用模型已有知识，不编造实时信息。
@@ -193,7 +125,7 @@ const QA_FALLBACK = "这个问题我一时答不上来。你可以换个问法�
 async function generalQa(env, utterance) {
   const q = String(utterance || "").trim();
   if (!q) return { reply: "你想问什么？行情可以问比特币怎么样，别的也可以随便问，比如为什么天是蓝色的。", source: "template" };
-  if ((!env || !env.GEMINI_API_KEY) && (!env || !env.DASHSCOPE_API_KEY)) { lastGenieDebug = "qa-no-key"; return { reply: QA_FALLBACK, source: "template" }; }
+  if (!env || !env.DASHSCOPE_API_KEY) { lastGenieDebug = "qa-no-key"; return { reply: QA_FALLBACK, source: "template" }; }
   const prompt = [
     "你是智能音箱里的助手「行情哨兵」，用户问什么你答什么，像日常聊天一样自然。",
     "硬规则：",
@@ -203,64 +135,16 @@ async function generalQa(env, utterance) {
     "4. 问题听不懂或太含糊时，简短反问一句请用户说具体点。",
     `用户的问题：${q}`,
   ].join("\n");
-  const dbg = [];
-  const deadline = Date.now() + 2800;
-  const dashPromise = (env && env.DASHSCOPE_API_KEY)
-    ? dashChat(env, prompt, deadline, 400).then((dashText) => {
-        if (!dashText || dashText.length < 2) return null;
-        let text = dashText;
-        if (text.length > 180) {
-          const cut = text.slice(0, 160);
-          const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
-          text = idx > 40 ? cut.slice(0, idx + 1) : cut;
-        }
-        return { reply: text, source: "dashscope-qa" };
-      })
-    : Promise.resolve(null);
-  const gemPromise = (async () => {
-  for (const model of GEMINI_MODELS) {
-    const remain = deadline - Date.now();
-    if (remain < 700) break;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), Math.min(remain - 150, model === GEMINI_MODELS[0] ? 1900 : 1200));
-    try {
-      const res = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/" +
-          encodeURIComponent(model) + ":generateContent",
-        {
-          method: "POST", signal: ctrl.signal,
-          headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.7, maxOutputTokens: 500,
-              ...(/helium/.test(model) ? { thinkingConfig: { thinkingLevel: "MINIMAL" } } : {}) },
-          }),
-        }
-      );
-      if (!res.ok) { dbg.push(model + ":http-" + res.status); continue; }
-      const data = await res.json();
-      const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
-      let text = parts.map((x) => x.text || "").join("").trim()
-        .replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "")
-        .replace(/[*#>`]/g, "").replace(/\s+/g, " ").trim();
-      if (!text || text.length < 2) { dbg.push(model + ":bad-len-" + text.length); continue; }
-      if (text.length > 180) {
-        const cut = text.slice(0, 160);
-        const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
-        text = idx > 40 ? cut.slice(0, idx + 1) : cut;
-      }
-      return { reply: text, source: "gemini-qa" };
-    } catch (e) {
-      dbg.push(model + ":" + (e && e.name === "AbortError" ? "timeout" : "request-failed"));
-      continue;
-    } finally { clearTimeout(timer); }
+  const deadline = Date.now() + 3500;
+  let text = await dashChat(env, prompt, deadline, 400);
+  if (!text || text.length < 2) { lastGenieDebug = "dashscope-qa:" + lastDashDebug + ":template"; return { reply: QA_FALLBACK, source: "template" }; }
+  if (text.length > 180) {
+    const cut = text.slice(0, 160);
+    const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
+    text = idx > 40 ? cut.slice(0, idx + 1) : cut;
   }
-  return null;
-  })();
-  const ai = await firstValid([dashPromise, gemPromise]);
-  if (ai) { lastGenieDebug = ai.source + ":qa-ok" + (dbg.length ? "," + dbg.join(",") : ""); return ai; }
-  lastGenieDebug = dbg.join(",") || "qa-no-attempt";
-  return { reply: QA_FALLBACK, source: "template" };
+  lastGenieDebug = "dashscope-qa:ok";
+  return { reply: text, source: "dashscope-qa" };
 }
 
 // 判断是不是行情问题：提到币/股且问价格涨跌；问原理历史等算通用问题。
@@ -465,7 +349,7 @@ export async function onRequest(context) {
   const intent = intentName.toLowerCase();
 
   const env = context.env || {};
-  const deadlineAbs = Date.now() + 3000;
+  const deadlineAbs = Date.now() + 3500;
   try {
     // 去掉唤醒词后剩下的才是问题本体
     const question = (utterance || slotText || "")
