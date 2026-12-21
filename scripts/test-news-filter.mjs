@@ -7,9 +7,9 @@ const block = src.split("// __NEWS_FILTER_START__")[1].split("// __NEWS_FILTER_E
 const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDUP_END__")[0];
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
-const { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt } =
+const { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock +
-    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt };")();
+    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -278,6 +278,61 @@ try {
   check("Gemini重写:只调用两次", rewriteCall === 2, true);
   check("Gemini重写:第二稿提示词带拒绝细节", rewritePrompts[1].includes("长度不合格") && rewritePrompts[1].includes("上一稿全文"), true);
 } finally { globalThis.fetch = realFetch; }
+
+
+// === 新闻抓取与筛选机制八块（2026-12-22）===
+// ①六板块分类
+check("板块:政策监管", classifySector("SEC发布加密监管新规，稳定币法案推进").id === "policy", true);
+check("板块:货币宏观", classifySector("FOMC点阵图显示降息路径，CPI与非农待公布").id === "macro", true);
+check("板块:ETF资金", classifySector("IBIT净流入5亿美元，比特币ETF申赎活跃").id === "etf", true);
+check("板块:链上持仓", classifySector("交易所余额下降，长期持有者增持，巨鲸转账").id === "onchain", true);
+check("板块:矿工供给", classifySector("难度调整临近，哈希率与hashprice承压，矿企抛售").id === "miner", true);
+check("板块:人物公司", classifySector("MicroStrategy增持比特币，财库公司配置").id === "people", true);
+check("检索:金十矿工词触发", jin10Match("比特币难度调整预计下调，哈希率回落"), true);
+check("检索:金十ETF流触发", jin10Match("比特币ETF净流入5亿美元，IBIT领涨"), true);
+// ②时间硬门48h
+check("时间门:49小时淘汰", verifyNewsItem(newsItem({
+  title: "Bitcoin ETF inflow $500 million", headline: "比特币ETF净流入5亿美元",
+  pub: NOW - 49 * 3600e3 }), NOW).hard.some((x) => x.includes("48小时")), true);
+check("时间门:47小时过门", verifyNewsItem(newsItem({
+  title: "Bitcoin ETF inflow $500 million", headline: "比特币ETF净流入5亿美元",
+  pub: NOW - 47 * 3600e3 }), NOW).hard.length === 0, true);
+// ③来源分级
+check("分级:mempool为S", sourceGradeOf({ source: "mempool.space" }) === "S", true);
+check("分级:Farside为A", sourceGradeOf({ source: "Farside" }) === "A", true);
+check("分级:Cointelegraph为B", sourceGradeOf({ source: "Cointelegraph" }) === "B", true);
+check("分级:金十快讯为C", sourceGradeOf({ source: "金十快讯" }) === "C", true);
+check("分级:X名人转述为C", sourceGradeOf({ source: "马斯克本人账号", sourceType: "primary_actor" }) === "C", true);
+check("支撑:只有C级不支持", gradeSupport({ source: "金十快讯", provenance: { source: "金十快讯" } }).supported === false, true);
+check("支撑:两家B印证", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
+  mergedProvenance: [{ source: "Decrypt" }] }).supported === true, true);
+check("支撑:A级单源可", gradeSupport({ source: "Farside", provenance: { source: "Farside" } }).supported === true, true);
+// ④四项评分
+const scoreItem = (o) => scoreNewsCandidate({ type: "news", relevance: o.rel, pub: o.pub,
+  originalTitle: o.title, originalText: o.title, source: o.source,
+  provenance: { source: o.source }, mergedProvenance: o.merged || [] }, NOW);
+check("评分:直接相关新鲜B级达标", scoreItem({ rel: "direct", pub: NOW - 3600e3,
+  title: "Bitcoin ETF inflow $500 million", source: "Cointelegraph" }).pass, true);
+check("评分:弱相关旧闻不达标", scoreItem({ rel: "none", pub: NOW - 47 * 3600e3,
+  title: "Some company mentions crypto", source: "金十快讯" }).pass, false);
+check("评分:超48h时效0淘汰", scoreItem({ rel: "direct", pub: NOW - 49 * 3600e3,
+  title: "Bitcoin ETF inflow $500 million", source: "Cointelegraph" }).timeliness === 0, true);
+// ⑥淘汰清单
+check("淘汰:目标价核心", !!eliminationReason({ originalTitle: "分析师上调比特币目标价至20万美元" }), true);
+check("淘汰:敏感军事细节", !!eliminationReason({ originalTitle: "科学家在德黑兰遇害，导弹空袭细节曝光" }), true);
+check("淘汰:纯价格波动", !!eliminationReason({ originalTitle: "某币价格上涨12%" }), true);
+check("不淘汰:ETF净流入", !eliminationReason({ originalTitle: "比特币ETF净流入5亿美元" }), true);
+// ⑤⑦摘取与口径进prompt/校验
+check("摘取:prompt含八块摘取规则", geminiPromptText.includes("摘取规则") &&
+  geminiPromptText.includes("目标价与评级不摘") && geminiPromptText.includes("据X口径"), true);
+check("校验:目标价拦截", validateGeminiDraft(geminiGood + "分析师目标价20万。", { type: "news" }, geminiSource).ok, false);
+check("校验:约数改精确拦截", validateGeminiDraft(
+  geminiGood.replace("46490", "500"), { type: "news" },
+  geminiSource + " 机构约500枚", "机构买入约500枚比特币").ok, false);
+// ⑧落选留痕源码
+check("留痕:落选存储与接口返回", src.includes("news-rejected-v1") &&
+  src.includes("revivedFromRejected") && src.includes("selection: { rejected:"), true);
+check("机制:规则版本标记", src.includes("2026-12-22-news-mechanism"), true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);

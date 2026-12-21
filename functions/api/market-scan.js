@@ -17,6 +17,8 @@
 const NEWS_FEEDS = [
   { name: "Cointelegraph", url: "https://cointelegraph.com/rss" },
   { name: "Decrypt", url: "https://decrypt.co/feed" },
+  { name: "The Block", url: "https://www.theblock.co/rss.xml" },
+  { name: "CryptoSlate", url: "https://cryptoslate.com/feed/" },
 ];
 const KEYWORDS = [
   ["ETF", "ETF 资金流直接改变现货买盘"], ["SEC", "监管动作影响合规预期"],
@@ -33,6 +35,21 @@ const KEYWORDS = [
   ["sanction", "制裁消息影响交易所与资金通道"], ["interest rate", "主要央行利率变化影响流动性与风险资产"],
   ["breach", "安全事件打击市场信心"], ["theft", "盗窃事件可能带来抛压与信心冲击"],
   ["license", "牌照消息影响合规与增量资金预期"], ["treasury", "机构/项目金库动向影响供需预期"],
+  // 六板块检索扩展（2026-12-22 新闻抓取与筛选机制）
+  ["CFTC", "监管动作影响合规预期"], ["OCC", "监管动作影响银行托管与稳定币预期"],
+  ["stablecoin bill", "稳定币立法影响美元流动性入口"], ["crypto tax", "加密税制影响持有与交易成本"],
+  ["FOMC", "美联储会议影响利率路径"], ["dot plot", "点阵图影响利率路径预期"],
+  ["PPI", "主要经济体 PPI 影响通胀与利率预期"], ["PCE", "主要经济体 PCE 影响利率预期"],
+  ["retail sales", "美国零售销售影响增长与利率预期"], ["dollar index", "美元强弱与 BTC 常呈反向"],
+  ["treasury yield", "美债收益率上行压制风险资产估值"],
+  ["IBIT", "现货比特币 ETF 申赎影响现货买盘"], ["FBTC", "现货比特币 ETF 申赎影响现货买盘"],
+  ["ETF holdings", "ETF 持仓变化反映机构配置"], ["exchange balance", "交易所余额变化反映囤币/抛压"],
+  ["long-term holder", "长期持有者动向反映供给锁定"], ["whale transfer", "巨鲸转账可能预示大额买卖"],
+  ["CME", "CME 持仓反映机构杠杆方向"], ["open interest", "持仓变化反映杠杆拥挤度"],
+  ["funding rate", "资金费率反映杠杆拥挤度"], ["difficulty adjustment", "难度调整反映矿工供给压力"],
+  ["hashrate", "哈希率变化反映矿工成本与抛售压力"], ["hashprice", "hashprice 反映矿工盈利与抛售压力"],
+  ["miner", "矿企动向影响 BTC 供给"], ["mining", "矿业动向影响 BTC 供给"],
+  ["bitcoin treasury", "财库公司增持影响机构配置"], ["strategic reserve", "战略储备消息影响机构配置预期"],
 ];
 // 金十快讯关键词：BTC/加密直接相关 + 高度影响 BTC 的宏观（美联储/利率/CPI/非农/ETF）
 // 歧义词教训（2026-12-20 误推「重庆江龙高速建成通车 加密三峡库区高速路网」）：
@@ -51,6 +68,17 @@ const JIN10_KEYWORDS = [
   ["CPI", "主要经济体 CPI 数据影响利率预期"], ["非农", "美国非农数据影响美国降息路径"],
   ["通胀", "主要经济体通胀数据影响利率预期"],
   ["美元指数", "美元强弱与 BTC 常呈反向"], ["美债收益率", "美债收益率上行压制风险资产估值"],
+  // 六板块检索扩展（中文侧，2026-12-22）
+  ["加密监管", "监管动作影响合规预期"], ["加密货币立法", "立法进展影响合规预期"],
+  ["稳定币法案", "稳定币立法影响美元流动性入口"], ["加密税", "加密税制影响持有与交易成本"],
+  ["点阵图", "点阵图影响利率路径预期"], ["PCE", "主要经济体 PCE 影响利率预期"],
+  ["PPI", "主要经济体 PPI 影响通胀与利率预期"], ["零售销售", "美国零售销售影响增长与利率预期"],
+  ["ETF净流入", "现货比特币 ETF 净流入改变现货买盘"], ["ETF净流出", "现货比特币 ETF 净流出改变现货买盘"],
+  ["IBIT", "现货比特币 ETF 申赎影响现货买盘"], ["交易所余额", "交易所余额变化反映囤币/抛压"],
+  ["长期持有者", "长期持有者动向反映供给锁定"], ["巨鲸转账", "巨鲸转账可能预示大额买卖"],
+  ["难度调整", "难度调整反映矿工供给压力"], ["哈希率", "哈希率变化反映矿工成本与抛售压力"],
+  ["算力", "算力变化反映矿工成本与抛售压力"], ["矿企", "矿企动向影响 BTC 供给"],
+  ["增持比特币", "财库/上市公司增持影响机构配置"], ["比特币储备", "储备配置消息影响机构配置预期"],
 ];
 // 「加密」须共现的加密语境（货币/资产/市场/BTC 等）
 const CRYPTO_CONTEXT = /货币|资产|市场|行业|领域|交易|交易所|区块链|代币|币圈|挖矿|矿工|钱包|稳定币|比特币|以太坊|BTC|ETH|ETF|合约|杠杆|爆仓|清算|托管|储备/i;
@@ -118,6 +146,102 @@ function unsupportedTransmission(draft, sourceText) {
   if (claim && !US_RATE_ANCHOR_RE.test(String(sourceText || "")))
     return "无美国/美联储锚点却推导降息/通胀路径";
   return null;
+}
+
+// === 新闻抓取与筛选机制（2026-12-22 用户定，八块接入）===
+// ①检索六板块 ②时间硬门48h ③来源分级S/A/B/C ④四项评分<6不发
+// ⑤摘取规则 ⑥淘汰清单 ⑦口径冲突 ⑧落选留痕（留痕存储在文件尾部）
+const NEWS_SECTORS = [
+  { id: "policy", label: "政策与监管", classRank: 0,
+    re: /监管|立法|法案|\bSEC\b|\bCFTC\b|\bOCC\b|稳定币(法案|规则|立法)|加密税|加密货币税|regulation|regulatory|legislation|\bbill\b|stablecoin (bill|law|rules)|crypto tax|license|牌照|禁令|\bban\b|制裁|sanction/i },
+  { id: "macro", label: "货币与宏观", classRank: 0,
+    re: /美联储|鲍威尔|\bFOMC\b|利率|降息|加息|点阵图|dot plot|\bCPI\b|\bPPI\b|\bPCE\b|通胀|inflation|非农|nonfarm|payroll|零售销售|retail sales|美元指数|dollar index|美债|treasury yield|日本央行|欧洲央行|英国央行|关税|tariff|federal reserve|\bfed\b|powell|rate (cut|hike)/i },
+  { id: "etf", label: "ETF与资金", classRank: 1,
+    re: /\bETF\b|\bIBIT\b|\bFBTC\b|净流入|净流出|inflow|outflow|申赎|持仓变化|etf holdings/i },
+  { id: "onchain", label: "链上与持仓", classRank: 1,
+    re: /交易所余额|exchange balance|长期持有者|long-term holder|浮亏供给|巨鲸|whale|\bCME\b|永续|资金费率|funding rate|爆仓|清算|liquidat|未平仓|open interest|链上|on-chain|onchain/i },
+  { id: "miner", label: "矿工与供给", classRank: 1,
+    re: /难度调整|difficulty adjustment|哈希率|hashrate|hashprice|矿企|矿工|挖矿|算力|\bminer\b|\bmining\b/i },
+  { id: "people", label: "人物与公司", classRank: 2,
+    re: /财库|treasury company|增持|上市公司|microstrategy|blackrock|贝莱德|coinbase|binance|币安|交易所|机构|institution/i },
+];
+function classifySector(text) {
+  const t = String(text || "");
+  let best = null, bestHits = 0;
+  for (const sec of NEWS_SECTORS) {
+    const hits = (t.match(new RegExp(sec.re.source, "gi")) || []).length;
+    if (hits > bestHits) { best = sec; bestHits = hits; }
+  }
+  return best ? { id: best.id, label: best.label, classRank: best.classRank }
+              : { id: "other", label: "其他/盘面情绪", classRank: 3 };
+}
+// 来源分级：S一手公告/原始数据，A一手数据商，B专业媒体，C快讯聚合/转述线索
+const OFFICIAL_SOURCE_RE = /美联储|federal reserve|日本央行|欧洲央行|英国央行|\bSEC\b|\bCFTC\b|\bOCC\b|统计局|劳工统计|bureau of labor|财政部|treasury department|官方公告|监管公告/i;
+const DATA_VENDOR_RE = /farside|sosovalue|cryptoquant|glassnode|mempool\.space|hyperliquid|okx|finra|chartexchange/i;
+const B_MEDIA_RE = /cointelegraph|decrypt|the block|cryptoslate|coindesk|ainvest|路透|reuters|彭博|bloomberg/i;
+function sourceGradeOf(prov, fallbackSource) {
+  const name = String((prov && (prov.upstreamSource || prov.source)) || fallbackSource || "");
+  const type = String((prov && prov.sourceType) || "");
+  if (/mempool/i.test(name)) return "S"; // 链上浏览器原始数据
+  if (OFFICIAL_SOURCE_RE.test(name) && (type === "primary_linked" || /公告/.test(name))) return "S";
+  if (DATA_VENDOR_RE.test(name)) return "A";
+  if (B_MEDIA_RE.test(name)) return "B";
+  return "C"; // 金十快讯/X名人/聚合转述：只当线索，须向上追溯或双源印证
+}
+function gradeSupport(t) {
+  const grades = [sourceGradeOf(t.provenance, t.source)];
+  const names = new Set([t.provenance && t.provenance.source].filter(Boolean));
+  for (const mp of t.mergedProvenance || []) {
+    grades.push(sourceGradeOf(mp, mp && mp.source));
+    if (mp && mp.source) names.add(mp.source);
+  }
+  const bCount = grades.filter((g) => g === "B").length;
+  const hasSA = grades.some((g) => g === "S" || g === "A");
+  return { grades, best: ["S","A","B","C"].find((g) => grades.includes(g)) || "C",
+    supported: hasSA || bCount >= 2, bCount, sourceCount: names.size };
+}
+// 淘汰清单（命中任一即弃）：目标价/评级核心、敏感人物负面/地缘军事、纯价格波动无结构
+const TARGET_PRICE_RE = /目标价|price target|上调评级|下调评级|维持评级|评级上调|评级下调|analyst rating|upgrade[sd]? to|downgrade[sd]? to/i;
+const SENSITIVE_RE = /遇害|刺杀|暗杀|空袭|导弹|军事行动|阵亡|assassination|airstrike|missile strike|killed in/i;
+function eliminationReason(t) {
+  const text = String(t.originalText || t._factText || t.originalTitle || t.title || "");
+  const head = String(t.originalTitle || t.headlineZh || t.title || "");
+  if (TARGET_PRICE_RE.test(head) && !/批准|法案|净流入|净流出|增持|买入|卖出|inflow|outflow|approved/i.test(head))
+    return "淘汰:核心只是券商目标价/评级";
+  if (SENSITIVE_RE.test(text)) return "淘汰:涉及敏感人物负面/地缘军事细节";
+  if (/(涨|跌|上涨|下跌|surge|rally|drop|fall|rise)[^。]{0,20}\d+(\.\d+)?\s*%/i.test(head) &&
+      classifySector(head).id === "other" && !/因为|due to|after|amid| following/i.test(head))
+    return "淘汰:纯价格波动且无结构性信息";
+  return null;
+}
+// 口径冲突：同币种金额多源差异>20%且无S级原始披露=无法判定；有S级以S级为准
+function caliberConflict(t) {
+  const mine = typeof parseAmounts === "function" ? parseAmounts(t.originalText || t._factText || "") : [];
+  const others = [];
+  for (const mp of t.mergedProvenance || []) if (mp && mp.amounts) others.push(...mp.amounts);
+  const conflicts = [];
+  for (const a of mine) for (const b of others)
+    if (a.currency === b.currency && a.currency !== "UNKNOWN" &&
+        Math.abs(a.value - b.value) / Math.max(a.value, b.value) > 0.2)
+      conflicts.push({ currency: a.currency, values: [a.value, b.value] });
+  return conflicts;
+}
+// 四项评分各0-3：相关度/可核查性/信息增量/时效性，总分<6不发
+function scoreNewsCandidate(t, now) {
+  const rel = t.relevance || assessNewsRelevance(t.originalText || t._factText || t.title, t.originalTitle || t.title).level;
+  const relevance = rel === "direct" ? 3 : rel === "strong" ? 2 : rel === "none" ? 1 : 0;
+  const text = String(t.originalText || t._factText || t.originalTitle || "");
+  const support = gradeSupport(t);
+  let verifiability = 0;
+  if (/\d/.test(text) && (typeof parseAmounts !== "function" || parseAmounts(text).length || parsePercents(text).length)) verifiability++;
+  if (support.best === "S" || support.best === "A" || support.best === "B") verifiability++;
+  if (support.sourceCount >= 2 || NAMED_SOURCE_RE.test(text)) verifiability++;
+  const cls = typeof classifyNews === "function" ? classifyNews(t.originalTitle || "", text) : { kind: "event" };
+  const increment = t.followUp ? 3 : cls.kind === "report" ? 1 : cls.kind === "schedule" ? 2 : 2;
+  const ageH = t.pub ? (now - t.pub) / 3600e3 : 999;
+  const timeliness = ageH <= 24 ? 3 : ageH <= 48 ? 2 : 0;
+  const total = relevance + verifiability + increment + timeliness;
+  return { relevance, verifiability, increment, timeliness, total, pass: total >= 6 && timeliness > 0 };
 }
 // __NEWS_FILTER_END__
 // X 名人监控：公开 Nitter RSS 镜像（实测 2026-12-20 xcopy.uk 可抓，镜像随时可能失效，
@@ -314,7 +438,7 @@ export async function onRequestGet({ request, env }) {
         const desc = clean(tag(block, "description")).replace(/<[^>]+>/g, " ");
         const link = clean(tag(block, "link"));
         const pub = Date.parse(tag(block, "pubDate") || "");
-        if (!title || (pub && now - pub > 24 * 3600e3)) continue;
+        if (!title || !pub || now - pub > 48 * 3600e3) continue; // 时间硬门48h+须有明确时间戳
         const low = title.toLowerCase();
         const kw = KEYWORDS.find(([k]) => low.includes(k.toLowerCase()));
         if (!kw) continue;
@@ -362,9 +486,9 @@ export async function onRequestGet({ request, env }) {
       const raw = ((item.data && item.data.title) || "") + " " + ((item.data && item.data.content) || "");
       const content = raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
       if (!content) continue;
-      // 快讯时间为北京时间，近12小时内才算触发
+      // 快讯时间为北京时间；时间硬门48h（最新50条实际远新于此），无时间戳不用
       const pub = Date.parse(String(item.time || "").replace(" ", "T") + "+08:00");
-      if (pub && now - pub > 12 * 3600e3) continue;
+      if (!pub || now - pub > 48 * 3600e3) continue;
       const kw = jin10Match(content);
       if (!kw) continue;
       const coin = /以太坊|ETH/i.test(content) && coins.includes("ETH") ? "ETH" : (coins[0] || "BTC");
@@ -425,7 +549,7 @@ export async function onRequestGet({ request, env }) {
         const statusId = (rawLink.match(/status\/(\d+)/) || [])[1] || null;
         const link = statusId ? "https://x.com/" + celeb.handle + "/status/" + statusId : rawLink;
         const pub = Date.parse(tag(block, "pubDate") || "");
-        if (!title || title.length < 12 || (pub && now - pub > 12 * 3600e3)) continue;
+        if (!title || title.length < 12 || !pub || now - pub > 48 * 3600e3) continue;
         if (!celebMatch(title)) continue;
         const coin = /ethereum|\beth\b/i.test(title) && coins.includes("ETH") ? "ETH"
           : /\bbnb\b/i.test(title) && coins.includes("BNB") ? "BNB" : (coins[0] || "BTC");
@@ -520,9 +644,40 @@ export async function onRequestGet({ request, env }) {
   } catch (e) {
     sources.push({ name: "mempool.space 链上扫描", ok: false, note: e.message });
   }
+  // ---- 矿工与供给：mempool.space 难度调整（S级原始数据，免费公开）----
+  try {
+    const dr = await fetch("https://mempool.space/api/v1/difficulty-adjustment");
+    if (!dr.ok) throw new Error("HTTP " + dr.status);
+    const d = await dr.json();
+    const chg = parseFloat(d.difficultyChange), remain = parseInt(d.remainingBlocks, 10);
+    sources.push({ name: "mempool.space 难度调整/矿工供给（S级）", ok: true,
+      note: "预计难度变化 " + (isFinite(chg) ? chg.toFixed(2) + "%" : "未知") + "，距调整约 " + remain + " 个区块" });
+    if (isFinite(chg) && Math.abs(chg) >= 3 && remain <= 144) {
+      triggers.push({
+        type: "miner_difficulty", coin: "BTC", score: 66, priority: 2,
+        title: "BTC 难度调整临近：预计" + (chg > 0 ? "上调" : "下调") + " " + Math.abs(chg).toFixed(1) + "%，约 " + remain + " 个区块后",
+        why: "难度调整反映矿工算力进出与成本变化：难度下调说明矿工承压离场、抛售压力可能缓解；上调说明算力涌入、成本抬升。",
+        verifiedFacts: [
+          "链上原始数据（mempool.space）：预计难度变化 " + chg.toFixed(2) + "%，距下次调整约 " + remain + " 个区块。",
+          "口径：预计值随出块速度变化，不是已落地调整；不得写成难度已经调整。",
+        ],
+        draft: makeDraft("BTC", "miner" + Math.round(chg), [
+          "矿工面有个信号：$BTC 下次难度调整预计" + (chg > 0 ? "上调" : "下调") + "约 " + Math.abs(chg).toFixed(1) + "%，还剩约 " + remain + " 个区块。",
+          chg < 0 ? "难度往下调，说明有矿工扛不住成本在关机。历史上矿工投降出清之后，抛售压力往往反而减轻，但这不是立刻反转的保证。"
+                  : "难度往上调，说明算力还在涌入，矿工成本抬升。成本线抬高对价格是支撑，但也意味着矿工需要卖币覆盖电费，供给面不轻松。",
+          "先看调整落地后算力稳不稳、矿企有没有抛售动作。供给面的信号要配合价格结构看，单看难度不定方向。",
+        ]),
+      });
+    }
+  } catch (e) {
+    sources.push({ name: "mempool.space 难度调整/矿工供给（S级）", ok: false, note: e.message });
+  }
   sources.push({ name: "Whale Alert / Etherscan 巨鲸监控", ok: false, note: "待接入：无免费无 key 接口" });
   sources.push({ name: "宏观日历 CPI/FOMC", ok: false, note: "待接入：需日历数据源" });
   sources.push({ name: "CoinDesk 新闻 RSS", ok: false, note: "实测 429 限流，未接入" });
+  sources.push({ name: "Farside/SoSoValue ETF资金流（A级）", ok: false, note: "待接入：无免费稳定接口，ETF流暂靠B级媒体转述+双源印证，不编数据" });
+  sources.push({ name: "CryptoQuant/Glassnode 链上指标（A级）", ok: false, note: "待接入：需API key，交易所余额/长持者暂无一手数据" });
+  sources.push({ name: "官方公告直连 SEC/CFTC/FOMC（S级）", ok: false, note: "待接入：暂靠金十转引原始链接定级追溯" });
 
   // ---- P3 数据分析补足帖（每日目标5篇，新闻不够用这3个方面补）----
   // 选型理由：①多空比看散户站队（反向指标）②乖离率看价格偏离均线（均值回归）
@@ -590,20 +745,37 @@ export async function onRequestGet({ request, env }) {
     if (t.type !== "news" && t.type !== "celeb") continue;
     const rel = assessNewsRelevance(t.originalText || t.title, t.originalTitle || t.title);
     t.relevance = rel.level;
-    let sc = rel.level === "direct" ? 92 : rel.level === "strong" ? 78 : 62;
-    if (t.score >= 80) sc += 4; // 金十重要快讯
-    if (t.type === "celeb") sc += 2;
-    if (t.pub && now - t.pub < 3600e3) sc += 3;
-    else if (t.pub && now - t.pub < 3 * 3600e3) sc += 1;
-    t.score = Math.min(99, sc);
+    // 六板块标签 + 来源分级 + 四项评分（2026-12-22 机制）：与相关性分档整合，
+    // 排序=板块类别（政策宏观>数据>事件人物>盘面情绪）→四项总分→相关性→新鲜度
+    t.sector = classifySector((t.originalTitle || "") + " " + (t.originalText || ""));
+    t.sourceGrade = sourceGradeOf(t.provenance, t.source);
+    t.selection = scoreNewsCandidate(t, now);
+    const relBase = rel.level === "direct" ? 92 : rel.level === "strong" ? 78 : 62;
+    t.score = (3 - t.sector.classRank) * 100 + t.selection.total * 10 + relBase / 10 +
+      (t.pub && now - t.pub < 3600e3 ? 0.5 : 0);
   }
-  const newsRanked = triggers.filter((t) => t.type === "news" || t.type === "celeb")
-    .sort((a, b) => b.score - a.score).slice(0, 6);
-  triggers = triggers.filter((t) => (t.type !== "news" && t.type !== "celeb") || newsRanked.includes(t));
-  for (const t of triggers) if (t.priority == null) t.priority = t.type === "news" ? 1 : 2;
-  // 新闻去重：同事件多源合并成一条（保留优先级最高/分数最高者），指纹随触发下发给推送端
+  // 先跨源合并同事件再排名截断：双源印证的事件不能在合并前被排名挤掉（机制③④）
   const dedupStats = dedupeNewsTriggers(triggers);
-  const verifyStats = verifyNewsTriggers(dedupStats.list, now);
+  triggers = dedupStats.list;
+  const newsAll = triggers.filter((t) => t.type === "news" || t.type === "celeb")
+    .sort((a, b) => b.score - a.score);
+  const newsRanked = newsAll.slice(0, 6);
+  // 排名落选也留痕（机制⑧），不静默丢弃
+  const newsTrimmed = newsAll.slice(6).map((t) => ({ title: t.title, source: t.source,
+    sector: t.sector || null, sourceGrade: t.sourceGrade || null,
+    selection: t.selection || null, dedup: t.dedup || dedupFeatures(t.title), pub: t.pub || null,
+    reasons: ["落选:本轮相关性/评分排名未进前6，排队等下一轮"] }));
+  triggers = triggers.filter((t) => (t.type !== "news" && t.type !== "celeb") || newsRanked.includes(t));
+  for (const t of triggers) {
+    if (t.priority == null) t.priority = t.type === "news" ? 1 : 2;
+    if (!t.sector) t.sector = t.type === "miner_difficulty" ? { id: "miner", label: "矿工与供给", classRank: 1 }
+      : t.type && t.type.startsWith("onchain") ? { id: "onchain", label: "链上与持仓", classRank: 1 }
+      : { id: "other", label: "其他/盘面情绪", classRank: 3 };
+    if (!t.sourceGrade && t.type && t.type.startsWith("onchain")) t.sourceGrade = "S";
+    if (!t.sourceGrade && t.type === "miner_difficulty") t.sourceGrade = "S";
+  }
+  const verifyStats = verifyNewsTriggers(triggers, now);
+  verifyStats.held.push(...newsTrimmed);
   triggers = verifyStats.list;
   // 配图观点标题与草稿同步产出：大标题一句话核心判断 + 事件→影响→应对三格 + 方向
   for (const t of [...triggers, ...dataPosts]) t.card = cardFor(t, metrics);
@@ -631,6 +803,24 @@ export async function onRequestGet({ request, env }) {
   // Gemini 只重写本轮实际候选（推送端排第一条；无触发且北京时间22点后才候选数据补足帖，
   // 网站扫描候选排第一条/第一条数据帖），避免每轮全量生成耗尽免费额度。
   // 无 key、超时、HTTP/配额错误或输出校验不合格，一律保留模板草稿，推送不中断。
+  // 落选留痕（2026-12-22 机制⑧）：淘汰候选与原因记服务端 kvdb（只存标题/指纹/
+  // 原因/时间/板块/分级/评分），下一轮先查是否有新权威进展，避免反复捡废料。
+  // 只有推送扫描读写，网站扫描只返回本轮落选清单不落库。
+  let rejectedHistory = { applied: false, stored: 0, revived: [] };
+  if (isPushScan) {
+    try {
+      const prev = await readRejectedHistory(now);
+      const prevFps = new Set(prev.map((x) => x.fp).filter(Boolean));
+      for (const t of triggers)
+        if (t.dedup && prevFps.has(t.dedup.fp)) {
+          t.revivedFromRejected = true;
+          rejectedHistory.revived.push(t.title);
+        }
+      const merged = mergeRejected(prev, verifyStats.held, now);
+      await writeRejectedHistory(merged, now);
+      rejectedHistory = { applied: true, stored: merged.length, revived: rejectedHistory.revived };
+    } catch (e) { rejectedHistory = { applied: false, stored: 0, revived: [], error: "rejected-store-unavailable" }; }
+  }
   const bjHour = new Date(now + 8 * 3600e3).getUTCHours();
   const aiCandidate = triggers[0] || (bjHour >= 22 ? dataPosts[0] : null);
   // 省免费额度：只有推送扫描才调 Gemini（Helium 每天仅20次），网站手动扫描不调、
@@ -649,7 +839,11 @@ export async function onRequestGet({ request, env }) {
   for (const t of triggers) if (t.verifyBlock && t.draft && !t.draft.includes(t.txid)) t.draft += "\n\n" + t.verifyBlock;
   for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-20-final", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism", sources, aiWriting,
+    selection: { rejected: verifyStats.held, rejectedHistory,
+      sectors: NEWS_SECTORS.map((x) => x.label),
+      grading: "S一手/A数据商/B专业媒体/C快讯线索；需S/A支撑或两家独立B印证",
+      scoring: "相关度/可核查性/信息增量/时效性各0-3，总分<6不发" },
     dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged,
       heldUnverified: verifyStats.held, historyWindowDays: 7, server: serverDedup } });
 }
@@ -856,7 +1050,7 @@ function verifyNewsItem(t, now) {
   else checks.push("原始标题保留");
   if (!t.pub || !isFinite(t.pub)) hard.push("缺发布时间");
   else if (t.pub > now + 10 * 60e3) hard.push("发布时间在未来");
-  else if (now - t.pub > 24 * 3600e3) hard.push("发布时间超24小时");
+  else if (now - t.pub > 48 * 3600e3) hard.push("淘汰:发布时间超48小时时间硬门");
   else checks.push("发布时间可核");
   const traceable = (prov.url && /^https:\/\//.test(prov.url)) || prov.flashId || prov.statusId;
   if (!traceable) hard.push("无原始链接/快讯ID/帖子ID，不可溯源");
@@ -951,6 +1145,25 @@ function verifyNewsTriggers(list, now) {
       if (srcDates.length && !srcDates.some((d) => (t.draft || "").includes(d)))
         v.hard.push("日程预览草稿缺公布日期");
     }
+    // 机制门（2026-12-22）：淘汰清单 / 来源分级支撑 / 四项评分<6 / 口径冲突
+    const elim = typeof eliminationReason === "function" ? eliminationReason(t) : null;
+    if (elim) v.hard.push(elim);
+    const support = typeof gradeSupport === "function" ? gradeSupport(t) : { supported: true, best: "B", grades: [] };
+    if (!support.supported)
+      v.hard.push("淘汰:只有C级快讯/转述线索且追溯不到S/A级支撑或两家独立B级印证，尚待确认不推");
+    if (typeof scoreNewsCandidate === "function") {
+      t.selection = scoreNewsCandidate(t, now); // 合并后重算（可核查性含双源印证）
+      if (!t.selection.pass)
+        v.hard.push("淘汰:四项评分" + t.selection.total + "分<6（相关" + t.selection.relevance +
+          "/可核查" + t.selection.verifiability + "/增量" + t.selection.increment +
+          "/时效" + t.selection.timeliness + "）");
+    }
+    const conflicts = typeof caliberConflict === "function" ? caliberConflict(t) : [];
+    if (conflicts.length && support.best !== "S")
+      v.hard.push("淘汰:数据口径冲突且无S级原始披露无法判定（" +
+        conflicts.map((c) => c.currency + " " + c.values.join(" vs ")).join("；") + "）");
+    else if (conflicts.length) t.caliberNote = "口径冲突以S级原始披露为准";
+    t.sourceGrade = support.best;
     t.verification = {
       status: v.hard.length ? "held" : v.soft.length && !corroborated ? "held" : "verified",
       checks: v.checks, hard: v.hard, soft: v.soft,
@@ -959,7 +1172,9 @@ function verifyNewsTriggers(list, now) {
       canonicalTier: t.provenance ? t.provenance.tier : null,
     };
     if (t.verification.status === "held") {
-      held.push({ title: t.title, source: t.source,
+      held.push({ title: t.title, source: t.source, sector: t.sector || null,
+        sourceGrade: t.sourceGrade || null, selection: t.selection || null,
+        dedup: t.dedup || null, pub: t.pub || null,
         reasons: [...v.hard, ...(corroborated ? [] : v.soft)] });
       continue;
     }
@@ -1096,7 +1311,7 @@ function dedupeNewsTriggers(list) {
     if (hit) {
       hit.mergedCount = (hit.mergedCount || 0) + 1;
       (hit.mergedTitles = hit.mergedTitles || []).push((t.source ? t.source + "：" : "") + t.title);
-      (hit.mergedProvenance = hit.mergedProvenance || []).push(t.provenance || { source: t.source });
+      (hit.mergedProvenance = hit.mergedProvenance || []).push({ ...(t.provenance || { source: t.source }), amounts: parseAmounts(t.originalText || "") });
       merged.push({ kept: hit.title, dropped: t.title });
     } else kept.push(t);
   }
@@ -1365,6 +1580,14 @@ function validateGeminiDraft(text, candidate, sourceText, factText) {
     if (/拥挤|太挤|很挤|有点挤|气势挺凶|气势汹汹|来势汹汹|疯狂做多|疯狂做空|轧空燃料|清算燃料很足|燃料很足/.test(stripped))
       return { ok: false, reason: "funding-magnitude-exaggerated", detail: "资金费率年化绝对值小于10%，上一稿却写了拥挤/太挤/气势凶/燃料很足，量级夸大了，只能写轻微偏向或接近中性" };
   }
+  if (/目标价|price target|上调评级|下调评级|维持评级/.test(t))
+    return { ok: false, reason: "target-price", detail: "上一稿写了研报目标价/评级，摘取规则禁止摘这类内容，请删掉，只写主体动作、数字口径时间和发布时间出处" };
+  const factForApprox = String(factText != null ? factText : sourceText);
+  for (const m of factForApprox.matchAll(/(约|超过|近|逾)\s*([\d,]+(?:\.\d+)?)\s*(亿|万|%|美元|BTC|枚)?/g)) {
+    const val = m[2].replace(/,/g, "");
+    if (t.includes(val) && !new RegExp("(约|超过|近|逾|多|以上)[^。]{0,6}" + val.replace(".", "\\.")).test(t))
+      return { ok: false, reason: "approx-as-exact:" + val, detail: "原文是「" + m[0] + "」的约数/下限，上一稿写成了精确值，请恢复「约/超过」口径，不得改精确" };
+  }
   if (!/个人观点|仓位自己管|买卖自己决定|止损自己带好/.test(t)) return { ok: false, reason: "risk-tail", detail: "上一稿缺少合规结尾，必须保留一句「个人观点，仓位自己管」" };
   const allowed = geminiNumbers(sourceText);
   for (const n of geminiNumbers(t)) {
@@ -1400,6 +1623,8 @@ function geminiFacts(candidate, metrics, now) {
       originalTitle: candidate.provenance.originalTitle,
     } : null,
     followUp: candidate.followUp || null,
+    sector: candidate.sector || null, sourceGrade: candidate.sourceGrade || null,
+    selection: candidate.selection || null, caliberNote: candidate.caliberNote || null,
     // 已核实事实清单：Gemini 唯一事实来源。没有模板草稿，表达必须原创。
     verifiedFacts: Array.isArray(candidate.verifiedFacts) ? candidate.verifiedFacts : [],
     historyNote: isNews && typeof historyNote === "function"
@@ -1437,6 +1662,7 @@ function geminiPrompt(candidate, metrics, now) {
     "5. 明确立场（偏多/偏空/不追/等确认），不喊单、不承诺收益、不写必涨必跌。每段 1–2 句、段间空一行。",
     "6. 结尾保留一句合规底线（个人观点，仓位自己管）。标签总数最多 4 个、币对标签最多 3 个，只标清单真正涉及的币，重复 $BTC 只保留一次；正文主币用 $" + coin + "。",
     candidate.followUp ? "7. 这是同事件新进展，开头必须标明进展点，不得冒充全新事件。" : "7. 不要把旧闻、统计报告或日程预览写成刚刚发生/刚放出。",
+    "8. 摘取规则（2026-12-22 机制）：新闻只摘三样——主体与动作（谁、做了什么、依据什么文件或决议）、数字（多少、什么口径、什么时间）、发布时间与出处；不摘媒体的评论、预测和立场句。新闻正文里的价格涨跌不摘，行情只用清单 metrics 扫描时点快照；研报目标价与评级不摘。一条新闻只取一个切面，不混写多切面。原文写「约/超过/近」的数字不得改成精确值；不同统计区间的数字不得拼在一起。口径冲突时优先S级原始披露；无原始披露则整条数字不写、只保留方向性判断；确需使用必须写明「据X口径，截至某UTC时间」。",
     "已核实事实清单 JSON：",
     JSON.stringify(facts),
   ].join("\n");
@@ -1683,6 +1909,43 @@ async function applyServerNewsDedup(triggers, now) {
     }
   }
   return { triggers: kept, info };
+}
+const REJECTED_URL = PUSH_HISTORY_URL.replace("news-history-v1", "news-rejected-v1");
+async function rejectedFetch(method, body) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const url = REJECTED_URL + (method === "PUT"
+      ? "?ttl=" + Math.floor(PUSH_HISTORY_MS / 1000)
+      : "?t=" + Date.now() + Math.random().toString(36).slice(2));
+    return await fetch(url, { method, body, signal: ctrl.signal, cache: "no-store",
+      headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
+      cf: { cacheTtl: 0, cacheEverything: false } });
+  } finally { clearTimeout(timer); }
+}
+async function readRejectedHistory(now) {
+  const r = await rejectedFetch("GET");
+  if (r.status === 404) return [];
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const arr = JSON.parse(await r.text());
+  if (!Array.isArray(arr)) return [];
+  return arr.filter((x) => x && typeof x.ts === "number" && now - x.ts < PUSH_HISTORY_MS);
+}
+function mergeRejected(prev, held, now) {
+  const byKey = new Map();
+  for (const x of prev) byKey.set((x.fp || x.title) + "|" + (x.reasons || []).join(";"), x);
+  for (const h of held || []) {
+    const entry = { title: h.title, fp: h.dedup ? h.dedup.fp : null,
+      reasons: h.reasons || [], sector: h.sector ? h.sector.label : null,
+      sourceGrade: h.sourceGrade || null,
+      selectionTotal: h.selection ? h.selection.total : null, ts: now };
+    byKey.set((entry.fp || entry.title) + "|" + entry.reasons.join(";"), entry);
+  }
+  return [...byKey.values()].sort((a, b) => b.ts - a.ts).slice(0, 200);
+}
+async function writeRejectedHistory(list, now) {
+  const r = await rejectedFetch("PUT", JSON.stringify(list.slice(0, 200)));
+  if (!r.ok) throw new Error("HTTP " + r.status);
 }
 function json(obj) {
   return new Response(JSON.stringify(obj), {
