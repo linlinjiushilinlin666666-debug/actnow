@@ -342,3 +342,19 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
 .cta-end h2{font-size:clamp(24px,5vw,36px);font-weight:900;margin-bottom:10px}
 .cta-end p{color:var(--muted);line-height:1.75;margin-bottom:22px}
 @media(max-width:760px){.fact-grid,.flow,.mech-grid{grid-template-columns:1fr}.cards{grid-template-columns:1fr}}
+
+/* ---- 精简升级覆盖层（A套暗金 v2，用户2026-12-22确认预览后落地） ---- */
+body{font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,sans-serif;letter-spacing:-.01em}
+h1,h2,h3,.decision-main,.fact strong{letter-spacing:-.02em}
+.panel,.card,.fact,.flow-step,.mech,.rules-box{background:var(--panel)}
+.card:hover{transform:none;border-color:var(--accent)}
+.btn-primary{background:var(--accent);color:#1d1812;box-shadow:none}
+.btn-ghost{background:transparent}
+.hero h1{background:none;-webkit-background-clip:initial;background-clip:initial;color:var(--text)}
+.hero h1 em{font-style:normal;color:var(--accent)}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:11px 13px;font-size:15px}
+input:focus,select:focus,textarea:focus{outline:2px solid rgba(210,171,98,.55);outline-offset:1px}
+button{font-family:inherit}
+details.fold,details.panel{border-radius:14px}
+.fact span{font-size:13px}
+.sec-sub,.hero-sub{max-width:640px}

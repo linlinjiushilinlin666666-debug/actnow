@@ -33,7 +33,7 @@
   <section class="page" id="page-home">
     <div class="hero">
       <p class="hero-kicker">先看清，再行动</p>
-      <h1>ActNow</h1>
+      <h1>Act<em>Now</em></h1>
       <p class="hero-sub">预测、多空、撸毛情报、教程——把决策需要的信号放在一个地方。规则写在明处，数据来自公开接口，每一局都可复盘。</p>
       <div class="hero-cta">
         <a class="btn btn-primary" href="#predict">看本局预测</a>
@@ -41,28 +41,29 @@
       </div>
     </div>
     <div class="fact-grid">
-      <div class="fact"><strong>2分半</strong><span>5分钟局决策时点：开盘后2分半顺偏离给方向，距4分钟截止留1分半下注。</span></div>
-      <div class="fact"><strong>≥0.08%</strong><span>偏离达主押档才出手，0.05%–0.08%小押，&lt;0.05%不押——不押也是决策。</span></div>
-      <div class="fact"><strong>全记录</strong><span>每局预测、结算、胜率与模拟盈亏逐局记录，口径公开，不挑样本。</span></div>
+      <div class="fact"><strong>2分半</strong><span>决策时点，距截止留1分半</span></div>
+      <div class="fact"><strong>≥0.08%</strong><span>偏离达主押档才出手</span></div>
+      <div class="fact"><strong>全记录</strong><span>逐局结算与胜率公开</span></div>
     </div>
     <div class="land-sec">
       <h2>信号流程</h2>
       <p class="sec-sub">从开盘到结算，四步走完一局，中间不换口径。</p>
       <div class="flow">
-        <div class="flow-step"><b>1</b><h3>开盘价定格</h3><p>取起始1分钟K线收盘价为基准，与平台结算口径逐字对齐。</p></div>
-        <div class="flow-step"><b>2</b><h3>偏离测算</h3><p>实时价相对基准的偏离百分比，决定本局档位。</p></div>
-        <div class="flow-step"><b>3</b><h3>2分半决策</h3><p>顺偏离方向给建议与押分，决策版块自动刷新到点出结果。</p></div>
-        <div class="flow-step"><b>4</b><h3>结算复盘</h3><p>按结束K线收盘结算，胜负与模拟盈亏入账，逐局可查。</p></div>
+        <div class="flow-step"><b>1</b><h3>开盘价定格</h3></div>
+        <div class="flow-step"><b>2</b><h3>偏离测算</h3></div>
+        <div class="flow-step"><b>3</b><h3>2分半决策</h3></div>
+        <div class="flow-step"><b>4</b><h3>结算复盘</h3></div>
       </div>
     </div>
+    <details class="panel fold" style="margin-top:14px"><summary>流程解释（点开看）</summary><div class="fold-body"><p>基准取起始1分钟K线收盘价，与平台结算口径对齐；2分半顺偏离给方向与分档押分；按结束K线收盘结算，逐局入账复盘。</p></div></details>
     <div class="land-sec">
       <h2>四大板块</h2>
       <p class="sec-sub">预测看方向，多空看拥挤，情报薅羊毛，教程补认知。</p>
       <div class="cards">
-        <a class="card" href="#predict"><span class="card-icon">◎</span><h2>预测</h2><p>BTC 5分钟局：2分半顺偏离给方向，分档押分，自建跟注自动测算。</p><span class="card-go">进入 →</span></a>
-        <a class="card" href="#longshort"><span class="card-icon">⇅</span><h2>多空</h2><p>资金费率、持仓量、标记价与现货溢价等公开指标，看多空哪边更拥挤。</p><span class="card-go">进入 →</span></a>
-        <a class="card" href="#deals"><span class="card-icon">✦</span><h2>撸毛情报</h2><p>免费领、满减、限免与好价情报，公开数据源实时抓取、去重评分，标注来源与截止。</p><span class="card-go">进入 →</span></a>
-        <a class="card" href="#tutorials"><span class="card-icon">▤</span><h2>教程</h2><p>基差、展期、保证金、资金费率、订单类型——把刷题里的问题讲成人话。</p><span class="card-go">进入 →</span></a>
+        <a class="card" href="#predict"><span class="card-icon">◎</span><h2>预测</h2><p>BTC 5分钟局分档决策</p><span class="card-go">进入 →</span></a>
+        <a class="card" href="#longshort"><span class="card-icon">⇅</span><h2>多空</h2><p>看哪边更拥挤</p><span class="card-go">进入 →</span></a>
+        <a class="card" href="#deals"><span class="card-icon">✦</span><h2>撸毛情报</h2><p>好价与免费领，去重评分</p><span class="card-go">进入 →</span></a>
+        <a class="card" href="#tutorials"><span class="card-icon">▤</span><h2>教程</h2><p>把术语讲成人话</p><span class="card-go">进入 →</span></a>
       </div>
     </div>
     <div class="home-deals" id="homeDeals" hidden>
@@ -80,12 +81,10 @@
     </div>
     <div class="land-sec">
       <h2>规则口径</h2>
-      <div class="rules-box">
-        <p><strong>结算：</strong>比较起始分钟与结束分钟两根1分钟K线的收盘价，相同判涨。</p>
-        <p><strong>决策：</strong>开盘后2分半，偏离≥0.08%主押、0.05%–0.08%小押、&lt;0.05%不押；下注截止为开盘后4分钟。</p>
-        <p><strong>赔付估算：</strong>模拟盈亏按真实结算样本校准的净比率0.542估算，是估算值不是到账承诺，页面均有标注。</p>
-        <p><strong>周期：</strong>积分每周清零，周一08:00（北京时间）开启新一周，前6天每天50分、第7天200分。</p>
-      </div>
+      <details class="panel fold"><summary>结算口径</summary><div class="fold-body"><p>比较起始分钟与结束分钟两根1分钟K线的收盘价，相同判涨。</p></div></details>
+      <details class="panel fold"><summary>决策与分档</summary><div class="fold-body"><p>开盘后2分半，偏离≥0.08%主押、0.05%–0.08%小押、&lt;0.05%不押；下注截止为开盘后4分钟。</p></div></details>
+      <details class="panel fold"><summary>赔付估算</summary><div class="fold-body"><p>模拟盈亏按真实结算样本校准的净比率0.542估算，是估算值不是到账承诺，页面均有标注。</p></div></details>
+      <details class="panel fold"><summary>周期与免费分</summary><div class="fold-body"><p>积分每周清零，周一08:00（北京时间）开启新一周，前6天每天50分、第7天200分。</p></div></details>
     </div>
     <div class="land-sec faq">
       <h2>常见问题</h2>
@@ -156,7 +155,7 @@
           <span class="plan-session-info" id="planSessionInfo"></span>
         </div>
         <div class="plan-history" id="planHistory"></div>
-        <p class="plan-note">方案：积分每周清零，第1–6天每天免费50分、第7天200分。第1–2天主押余额20%/小押8%搏基数（余额≥1000降10%/4%）；第3–4天余额300–1000降15%/6%、≥1000降10%/4%；第5–6天10%/4%；第7天守分5%/2%或搏一把20%/8%。余额&lt;20分停押等明天免费分；单日亏25%停押。点「开始跟注」后，每局按方案押分自动测算分数（赢按净比率0.542估算、输扣押分），点「结束跟注」保留剩余分数；跨天自动加免费分（第2–6天+50、第7天+200、新一周清零后+50）。实际赔付与估算有差时，直接改分数框与App对齐。</p>
+        <details class="fold plan-note-fold"><summary>跟注方案参数（点开看）</summary><p class="plan-note">方案：积分每周清零，第1–6天每天免费50分、第7天200分。第1–2天主押余额20%/小押8%搏基数（余额≥1000降10%/4%）；第3–4天余额300–1000降15%/6%、≥1000降10%/4%；第5–6天10%/4%；第7天守分5%/2%或搏一把20%/8%。余额&lt;20分停押等明天免费分；单日亏25%停押。点「开始跟注」后，每局按方案押分自动测算分数（赢按净比率0.542估算、输扣押分），点「结束跟注」保留剩余分数；跨天自动加免费分（第2–6天+50、第7天+200、新一周清零后+50）。实际赔付与估算有差时，直接改分数框与App对齐。</p></details>
       </div>
 
       <div class="meter" aria-hidden="true">
@@ -214,15 +213,17 @@
       </div>
       <p class="source-line" id="lsSource">指标连接中…</p>
     </div>
-    <div class="panel">
-      <h2 class="panel-title">怎么读</h2>
+    <details class="panel fold">
+      <summary>怎么读（点开看）</summary>
+      <div class="fold-body">
       <ul class="plain-list">
         <li><strong>资金费率为正</strong>：多头付费给空头，说明多头更拥挤；为负则空头付费。</li>
         <li><strong>持仓量上升</strong>：新资金进场开仓（多空同时增加），不代表方向；价涨而持仓量降，多为空头平仓推动，动力可能有限。</li>
         <li><strong>合约溢价</strong>：标记价高于现货指数的幅度，溢价过高时多头情绪偏热。</li>
         <li><strong>多空账户比</strong>：<span id="lsRatio">待接入</span></li>
       </ul>
-    </div>
+      </div>
+    </details>
     <p class="fineprint">指标为公开市场数据，仅供参考，不构成投资建议。</p>
   </section>
 
