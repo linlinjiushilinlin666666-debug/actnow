@@ -137,6 +137,73 @@ async function speak(env, intent, utterance, result) {
   return ai ? { reply: ai, source: "gemini" } : { reply: result.template, source: "template" };
 }
 
+// 通用问答：像豆包一样什么都能问。只用模型已有知识，不编造实时信息。
+const QA_FALLBACK = "这个问题我一时答不上来。你可以换个问法再问，或者问我比特币、英伟达的行情。";
+async function generalQa(env, utterance) {
+  const q = String(utterance || "").trim();
+  if (!q) return { reply: "你想问什么？行情可以问比特币怎么样，别的也可以随便问，比如为什么天是蓝色的。", source: "template" };
+  if (!env || !env.GEMINI_API_KEY) { lastGenieDebug = "qa-no-key"; return { reply: QA_FALLBACK, source: "template" }; }
+  const prompt = [
+    "你是智能音箱里的助手「行情哨兵」，用户问什么你答什么，像日常聊天一样自然。",
+    "硬规则：",
+    "1. 语音播报：口语、简短，总长不超过120字，不要 markdown、不要列表、不要表情、不要引号包裹。",
+    "2. 只用你已有的知识回答；不确定的就直说不知道，不要编造。涉及今天、现在、最新、天气、新闻、比分等实时信息时，说明你查不到实时信息，不要猜。",
+    "3. 涉及医疗、法律、金融投资时，先给简短常识性回答，再加一句提醒：仅供参考，重要决定请咨询专业人士；不给具体买卖、诊断或法律结论。",
+    "4. 问题听不懂或太含糊时，简短反问一句请用户说具体点。",
+    `用户的问题：${q}`,
+  ].join("\n");
+  const dbg = [];
+  const deadline = Date.now() + 4000;
+  for (const model of GEMINI_MODELS) {
+    const remain = deadline - Date.now();
+    if (remain < 600) break;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), Math.min(remain, model === GEMINI_MODELS[0] ? 2200 : 2600));
+    try {
+      const res = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+          encodeURIComponent(model) + ":generateContent",
+        {
+          method: "POST", signal: ctrl.signal,
+          headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.7, maxOutputTokens: 500,
+              ...(/helium/.test(model) ? { thinkingConfig: { thinkingLevel: "MINIMAL" } } : {}) },
+          }),
+        }
+      );
+      if (!res.ok) { dbg.push(model + ":http-" + res.status); continue; }
+      const data = await res.json();
+      const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+      let text = parts.map((x) => x.text || "").join("").trim()
+        .replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "")
+        .replace(/[*#>`]/g, "").replace(/\s+/g, " ").trim();
+      if (!text || text.length < 2) { dbg.push(model + ":bad-len-" + text.length); continue; }
+      if (text.length > 180) {
+        const cut = text.slice(0, 160);
+        const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
+        text = idx > 40 ? cut.slice(0, idx + 1) : cut;
+      }
+      lastGenieDebug = dbg.concat(model + ":qa-ok").join(",");
+      return { reply: text, source: "gemini-qa" };
+    } catch (e) {
+      dbg.push(model + ":" + (e && e.name === "AbortError" ? "timeout" : "request-failed"));
+      continue;
+    } finally { clearTimeout(timer); }
+  }
+  lastGenieDebug = dbg.join(",") || "qa-no-attempt";
+  return { reply: QA_FALLBACK, source: "template" };
+}
+
+// 判断是不是行情问题：提到币/股且问价格涨跌；问原理历史等算通用问题。
+function isMarketQuestion(haystack) {
+  const h = String(haystack || "");
+  if (!matchEntry(COINS, h) && !matchEntry(STOCKS, h)) return false;
+  if (/为什么|是谁|发明|历史|原理|区别|介绍|怎么买|如何买|能不能买|该不该/.test(h)) return false;
+  return /怎么样|涨|跌|价格|行情|多少钱|多少|异动|走势|现价|报价|市值|贵不贵/.test(h) || h.replace(/行情哨兵|打开|问一下|查一下|请问/g, "").trim().length <= 8;
+}
+
 // 从请求体里尽量宽容地抽意图名、整句原文、槽位标准值。
 // 平台字段随版本略有差异，slotEntities 未标注时为空，此时整句兜底。
 function parseBody(body) {
@@ -160,7 +227,7 @@ function parseBody(body) {
       for (const k of ["slotEntities", "entities", "slots", "parameters", "params"]) collect(v[k]);
       // 参数对象形态：{ coin: { standardValue: "BTC" } } 或 { coin: "BTC" }
       for (const [k, val] of Object.entries(v)) {
-        if (typeof val === "string" && /coin|stock|symbol|name/i.test(k) && val.trim()) slots.push(val.trim());
+        if (typeof val === "string" && /coin|stock|symbol|name|query|question/i.test(k) && val.trim()) slots.push(val.trim());
         else if (val && typeof val === "object" && /coin|stock|symbol/i.test(k)) collect(val);
       }
     }
@@ -327,26 +394,35 @@ export async function onRequest(context) {
 
   const env = context.env || {};
   try {
+    // 去掉唤醒词后剩下的才是问题本体
+    const question = (utterance || slotText || "")
+      .replace(/打开行情哨兵|行情哨兵/g, "").trim();
+    const isQaIntent = /general_qa|generalqa|^qa$|chat|ask/.test(intent);
+    const market = isMarketQuestion(haystack);
     let result, kind;
-    if (intent.includes("welcome") || (!intent && !haystack)) {
+    if (!question && (intent.includes("welcome") || !intent)) {
       kind = "welcome";
       result = {
-        template: "行情哨兵在。问我比特币怎么样，或者以太坊有没有异动，也可以问英伟达涨了吗。",
-        facts: "用户刚打开行情哨兵，没有行情数据。欢迎他，引导他问比特币、以太坊或英伟达的行情。",
+        template: "行情哨兵在。行情可以问我比特币怎么样、英伟达涨了吗；别的也可以随便问，比如为什么天是蓝色的。",
+        facts: "用户刚打开行情哨兵，没有行情数据。欢迎他，告诉他既可以问比特币、英伟达行情，也可以随便问别的问题。",
       };
-    } else if (intent.includes("stock")) {
-      kind = "query_stock"; result = await stockReply(haystack);
-    } else if (intent.includes("coin")) {
+    } else if (market && matchEntry(COINS, haystack)) {
       kind = "query_coin"; result = await coinReply(haystack);
-    } else if (matchEntry(COINS, haystack)) {
-      kind = "query_coin"; result = await coinReply(haystack);
-    } else if (matchEntry(STOCKS, haystack)) {
+    } else if (market && matchEntry(STOCKS, haystack)) {
       kind = "query_stock"; result = await stockReply(haystack);
+    } else if (intent.includes("coin") && matchEntry(COINS, haystack) && !/为什么|是谁|发明|历史|原理|区别|介绍|怎么买|如何买/.test(question)) {
+      kind = "query_coin"; result = await coinReply(haystack);
+    } else if (intent.includes("stock") && matchEntry(STOCKS, haystack) && !/为什么|是谁|发明|历史|原理|区别|介绍|怎么买|如何买/.test(question)) {
+      kind = "query_stock"; result = await stockReply(haystack);
+    } else if (question) {
+      // general_qa / qa / chat / 未知意图，或 welcome/query_* 但问的不是行情
+      const { reply, source } = await generalQa(env, question);
+      return envelope(reply, source);
     } else {
       kind = "welcome";
       result = {
-        template: "行情哨兵在。你可以问我比特币怎么样，或者英伟达涨了吗。",
-        facts: "没听清用户想问什么，没有行情数据。引导他问比特币或英伟达。",
+        template: "行情哨兵在。行情可以问我比特币怎么样、英伟达涨了吗；别的也可以随便问，比如为什么天是蓝色的。",
+        facts: "没听清用户想问什么。告诉他既可以问行情，也可以随便问别的问题。",
       };
     }
     const { reply, source } = await speak(env, kind, utterance, result);
