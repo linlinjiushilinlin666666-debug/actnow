@@ -6,7 +6,7 @@
 <title>ActNow｜预测 · 多空 · 撸毛情报 · 教程</title>
 <meta name="description" content="ActNow：BTC 5分钟预测、多空指标、撸毛情报与交易教程。先看清，再行动。">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<meta name="theme-color" content="#1d1812">
+<meta name="theme-color" content="#0e1113">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -17,14 +17,14 @@
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#home" aria-label="ActNow 首页"><svg class="brand-logo" viewBox="0 0 360 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ActNow"><path fill="#f3ead8" d="M60 6 L114 114 H88 L60 52 L32 114 H6 Z"/><path fill="#1d1812" d="M22 78 H98 L104 90 H16 Z"/><path fill="#1d1812" d="M36 52 H84 L89 62 H31 Z"/><path fill="#d2ab62" d="M60 26 L82 56 H69 V96 H51 V56 H38 Z"/><text x="132" y="82" font-family="Arial,Helvetica,sans-serif" font-size="54" font-weight="800" letter-spacing="-1"><tspan fill="#f3ead8">Act</tspan><tspan fill="#d2ab62">Now</tspan></text></svg></a>
+  <a class="brand" href="#home" aria-label="ActNow 首页"><svg class="brand-logo" viewBox="0 0 360 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ActNow"><path fill="#eceff1" d="M60 6 L114 114 H88 L60 52 L32 114 H6 Z"/><path fill="#0e1113" d="M22 78 H98 L104 90 H16 Z"/><path fill="#0e1113" d="M36 52 H84 L89 62 H31 Z"/><path fill="#2ebd85" d="M60 26 L82 56 H69 V96 H51 V56 H38 Z"/><text x="132" y="82" font-family="Arial,Helvetica,sans-serif" font-size="54" font-weight="800" letter-spacing="-1"><tspan fill="#eceff1">Act</tspan><tspan fill="#2ebd85">Now</tspan></text></svg></a>
   <nav class="nav" id="nav">
-    <a href="#home" data-route="home">首页</a>
-    <a href="#predict" data-route="predict">预测</a>
-    <a href="#longshort" data-route="longshort">多空</a>
-    <a href="#deals" data-route="deals">撸毛情报</a>
-    <a href="#automation" data-route="automation">自动化</a>
-    <a href="#tutorials" data-route="tutorials">教程</a>
+    <a href="#home" data-route="home">总览</a>
+    <a href="#predict" data-route="predict">平台预测</a>
+    <a href="#longshort" data-route="longshort">多空拥挤度</a>
+    <a href="#deals" data-route="deals">今日羊毛</a>
+    <a href="#automation" data-route="automation">内容工厂</a>
+    <a href="#tutorials" data-route="tutorials">搞懂再押</a>
   </nav>
 </header>
 
@@ -61,10 +61,10 @@
       <h2>四大板块</h2>
       <p class="sec-sub">预测看方向，多空看拥挤，情报薅羊毛，教程补认知。</p>
       <div class="cards">
-        <a class="card" href="#predict"><span class="card-icon">◎</span><h2>预测</h2><p>BTC 5分钟局分档决策</p><span class="card-go">进入 →</span></a>
-        <a class="card" href="#longshort"><span class="card-icon">⇅</span><h2>多空</h2><p>看哪边更拥挤</p><span class="card-go">进入 →</span></a>
-        <a class="card" href="#deals"><span class="card-icon">✦</span><h2>撸毛情报</h2><p>好价与免费领，去重评分</p><span class="card-go">进入 →</span></a>
-        <a class="card" href="#tutorials"><span class="card-icon">▤</span><h2>教程</h2><p>把术语讲成人话</p><span class="card-go">进入 →</span></a>
+        <a class="card" data-sec="predict" href="#predict"><span class="card-icon">◎</span><h2>平台预测</h2><p>TopNod · BTC 5分钟局</p><span class="card-go">进入 →</span></a>
+        <a class="card" data-sec="longshort" href="#longshort"><span class="card-icon">⇅</span><h2>多空拥挤度</h2><p>看哪边更拥挤</p><span class="card-go">进入 →</span></a>
+        <a class="card" data-sec="deals" href="#deals"><span class="card-icon">✦</span><h2>今日羊毛</h2><p>好价与免费领，去重评分</p><span class="card-go">进入 →</span></a>
+        <a class="card" data-sec="tutorials" href="#tutorials"><span class="card-icon">▤</span><h2>搞懂再押</h2><p>把术语讲成人话</p><span class="card-go">进入 →</span></a>
       </div>
     </div>
     <div class="home-deals" id="homeDeals" hidden>
@@ -104,8 +104,13 @@
 
   <!-- 预测 -->
   <section class="page" id="page-predict" hidden>
+    <div class="pf-tabs">
+      <button type="button" class="pf-tab on">TopNod<small>BTC 5-MIN · LIVE</small></button>
+      <button type="button" class="pf-tab soon" disabled>新平台<small>COMING SOON</small></button>
+      <button type="button" class="pf-tab soon" disabled>算分工具<small>COMING SOON</small></button>
+    </div>
     <div class="section-head">
-      <h1>BTC 5 分钟预测</h1>
+      <h1>平台预测</h1>
       <p>Top Win 积分局 · 2 分半决策轨 · 北京时间</p>
     </div>
 
@@ -137,7 +142,7 @@
       </div>
 
       <div class="plan-box" id="planBox">
-        <div class="plan-head"><strong>自建押分方案</strong><span>输入你自己的分数，自动算本局押几分；分数只存在你自己的浏览器里，每个人独立，互不影响。</span></div>
+        <div class="plan-head"><strong>我的押分</strong><span>输入你自己的分数，自动算本局押几分；分数只存在你自己的浏览器里，每个人独立，互不影响。</span></div>
         <div class="plan-inputs">
           <label>我的当前分数<input id="planBalance" type="number" min="0" step="any" inputmode="decimal" placeholder="如 50"></label>
           <label>本周第几天<select id="planDay">
@@ -180,7 +185,7 @@
     </details>
 
     <details class="panel fold">
-      <summary>规则说明（点开看）</summary>
+      <summary>怎么押（点开看）</summary>
       <div class="fold-body">
         <p><strong>时机：</strong>每 5 分钟一局，开盘后 4 分钟内截止下注。本页在开盘后 2 分半给出方向，留约 1 分半手动下注。</p>
         <p><strong>结算口径：</strong>按 TopNod 规则，价格来自 Hyperliquid 1 分钟 K 线收盘价。00:00–00:05 的市场比较的是 00:00 和 00:05 两根 1 分钟 K 线的收盘价，相同以涨结算。K 线以起始分钟命名，所以实际比较的是开盘后 1 分钟与结束后 1 分钟的价格，价格窗口比标注窗口晚 1 分钟。本页开盘价即起始 K 线收盘价，开盘后 1 分钟定格。</p>
@@ -231,7 +236,7 @@
   <!-- 撸毛情报 -->
   <section class="page" id="page-deals" hidden>
     <div class="section-head">
-      <h1>撸毛情报</h1>
+      <h1>今日羊毛</h1>
       <p>快人一步的信息差：公开数据源实时抓取 · 去重评分 · 标注来源与截止</p>
     </div>
     <p class="deals-status" id="dealsStatus">情报加载中…</p>
