@@ -345,6 +345,27 @@ export async function onRequest(context) {
     body = { intentName: u.searchParams.get("intent") || "", utterance: u.searchParams.get("q") || "" };
   }
   const { intentName, utterance, slotText } = parseBody(body);
+  // 轻量请求日志：区分真机/在线测试是否打到 webhook。标识脱敏截断，不记密钥。
+  try {
+    const b = body && typeof body === "object" ? body : {};
+    const pick = (...vals) => {
+      for (const v of vals) if (v != null && String(v).trim()) return String(v).trim();
+      return "";
+    };
+    const mask = (s) => (s ? s.slice(0, 6) + "***" + s.slice(-4) : "-");
+    const deviceId = pick(b.deviceId, b.device_id, b.deviceUnionId, b.targetIdentity, b.device && b.device.id, b.context && b.context.deviceId);
+    const sessionId = pick(b.sessionId, b.session_id, b.session && b.session.id, b.context && b.context.sessionId, b.requestId);
+    const userId = pick(b.userId, b.user_id, b.userUnionId, b.context && b.context.userId);
+    console.log("[genie-req]", JSON.stringify({
+      ts: new Date().toISOString(),
+      method: req.method,
+      intentName: intentName || "-",
+      utterance: utterance.slice(0, 120),
+      device: mask(deviceId),
+      session: mask(sessionId),
+      user: mask(userId),
+    }));
+  } catch (e) { /* 日志失败不影响播报 */ }
   const haystack = `${slotText} ${utterance}`.trim();
   const intent = intentName.toLowerCase();
 
