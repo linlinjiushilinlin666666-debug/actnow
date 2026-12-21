@@ -7,11 +7,12 @@ export async function onRequestPost({ request }) {
   const content = String(body.content || "").slice(0, 500);
   const summary = String(body.summary || content).slice(0, 100);
   if (!/^SPT_[A-Za-z0-9]+$/.test(spt) || !content) return json({ ok: false, error: "spt/content invalid" }, 400);
-  const url = "https://wxpusher.zjiecode.com/api/send/message/simple-push?spt=" +
-    encodeURIComponent(spt) + "&content=" + encodeURIComponent(content) +
-    "&summary=" + encodeURIComponent(summary);
   try {
-    const r = await fetch(url);
+    const r = await fetch("https://wxpusher.zjiecode.com/api/send/message/simple-push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ spt, content, summary }),
+    });
     const data = await r.json().catch(() => ({}));
     return json({ ok: data.code === 1000, code: data.code, msg: data.msg || "" });
   } catch (e) {
