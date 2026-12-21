@@ -79,7 +79,7 @@ function numbersIn(text) {
 async function dashChat(env, prompt, deadlineAbs, maxTokens) {
   if (!env || !env.DASHSCOPE_API_KEY) { lastDashDebug = "no-key"; return null; }
   const remain = deadlineAbs - Date.now();
-  if (remain < 500) return null;
+  if (remain < 500) { lastDashDebug = "no-time"; return null; }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(400, remain - 120));
   try {
@@ -135,15 +135,28 @@ async function generalQa(env, utterance) {
     "4. 问题听不懂或太含糊时，简短反问一句请用户说具体点。",
     `用户的问题：${q}`,
   ].join("\n");
-  const deadline = Date.now() + 3500;
-  let text = await dashChat(env, prompt, deadline, 400);
+  // QA 总预算约4.6秒（平台总超时内尽量给足）：首调上限3秒，
+  // AbortError/超时/5xx/空回复后短间隔重试一次（更短输出上限），再失败才模板兜底。
+  const deadline = Date.now() + 4600;
+  let text = await dashChat(env, prompt, Date.now() + 3000, 280);
+  let retried = false;
+  if (!text || text.length < 2) {
+    const firstDebug = lastDashDebug;
+    if (deadline - Date.now() > 1000) {
+      retried = true;
+      await new Promise((r) => setTimeout(r, 150));
+      text = await dashChat(env, prompt, deadline, 200);
+      if (text && text.length >= 2) lastDashDebug = "retry-ok(1st:" + firstDebug + ")";
+      else lastDashDebug = "retry-" + lastDashDebug + "(1st:" + firstDebug + ")";
+    }
+  }
   if (!text || text.length < 2) { lastGenieDebug = "dashscope-qa:" + lastDashDebug + ":template"; return { reply: QA_FALLBACK, source: "template" }; }
   if (text.length > 180) {
     const cut = text.slice(0, 160);
     const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
     text = idx > 40 ? cut.slice(0, idx + 1) : cut;
   }
-  lastGenieDebug = "dashscope-qa:ok";
+  lastGenieDebug = retried ? "dashscope-qa:retry-ok" : "dashscope-qa:ok";
   return { reply: text, source: "dashscope-qa" };
 }
 
