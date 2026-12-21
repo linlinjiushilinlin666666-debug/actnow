@@ -60,18 +60,20 @@ function envelope(reply, source) {
       returnValue: { reply, replyType: "TEXT", resultType: "RESULT", executeCode: "SUCCESS" },
     }),
     { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
-        "x-genie-source": source || "template" } }
+        "x-genie-source": source || "template", "x-genie-debug": lastGenieDebug } }
   );
 }
 
 // Gemini 生成播报：只给已核实事实，口语短句；不可达/超时/校验不过回退模板。
 // 模型链与 market-scan 一致（Helium 首选、Flash-Lite 回退），总预算约4秒。
 const GEMINI_MODELS = ["gemini-helium", "gemini-3.5-flash-lite"];
+let lastGenieDebug = "none";
 function numbersIn(text) {
   return (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
 }
 async function geminiSpeak(env, intent, utterance, facts, template) {
-  if (!env || !env.GEMINI_API_KEY) return null;
+  if (!env || !env.GEMINI_API_KEY) { lastGenieDebug = "no-key"; return null; }
+  const dbg = [];
   const allowed = numbersIn(facts + " " + template);
   const prompt = [
     "你是智能音箱里的行情播报员「行情哨兵」，把下面的已核实事实说成一句到两句口语播报。",
@@ -90,7 +92,7 @@ async function geminiSpeak(env, intent, utterance, facts, template) {
     const remain = deadline - Date.now();
     if (remain < 600) break;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), Math.min(remain, 2600));
+    const timer = setTimeout(() => ctrl.abort(), Math.min(remain, model === GEMINI_MODELS[0] ? 1800 : 2600));
     try {
       const res = await fetch(
         "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -105,25 +107,28 @@ async function geminiSpeak(env, intent, utterance, facts, template) {
           }),
         }
       );
-      if (!res.ok) continue;
+      if (!res.ok) { dbg.push(model + ":http-" + res.status); continue; }
       const data = await res.json();
       const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
       const text = parts.map((x) => x.text || "").join("").trim()
         .replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "")
         .replace(/\s+/g, " ").trim();
-      if (!text || text.length < 6 || text.length > 160) continue;
-      if (/买入|卖出|加仓|减仓|抄底|止损|止盈|荐股|保证收益/.test(text)) continue;
+      if (!text || text.length < 6 || text.length > 160) { dbg.push(model + ":bad-len-" + text.length); continue; }
+      if (/买入|卖出|加仓|减仓|抄底|止损|止盈|荐股|保证收益/.test(text)) { dbg.push(model + ":banned-word"); continue; }
       // 校验：回复里每个数字都必须在事实/模板里出现过
       const bad = numbersIn(text).some(
         (n) => !allowed.some((a) => Math.abs(a - n) < 0.001));
-      if (bad) continue;
+      if (bad) { dbg.push(model + ":bad-number"); continue; }
+      lastGenieDebug = dbg.concat(model + ":ok").join(",");
       return text;
     } catch (e) {
+      dbg.push(model + ":" + (e && e.name === "AbortError" ? "timeout" : "request-failed"));
       continue;
     } finally {
       clearTimeout(timer);
     }
   }
+  lastGenieDebug = dbg.join(",") || "no-attempt";
   return null;
 }
 async function speak(env, intent, utterance, result) {
