@@ -255,6 +255,7 @@ function renderPredict() {
       dir: Math.abs(dev) < SMALL_THRESHOLD ? "skip" : dev > 0 ? "up" : "down",
       stake: stakeForDeviation(initial, Math.abs(dev)),
     };
+    if (elapsed < CUTOFF_AT) quickPushDecision(lockedDecision);
   }
 
   const box = $("decisionBox");
@@ -1668,3 +1669,71 @@ ttLoadHot();
   });
   update();
 })();
+
+/* ---------- 快捷预测：决策时点推 WxPusher（网页开着时） ---------- */
+const QUICK_KEY = "actnow_quick_v1";
+function loadQuick() { try { return JSON.parse(localStorage.getItem(QUICK_KEY)) || {}; } catch { return {}; } }
+function saveQuick(q) { localStorage.setItem(QUICK_KEY, JSON.stringify(q)); }
+async function sendQuickPush(content, summary) {
+  const q = loadQuick();
+  const spt = (q.spt || "").trim();
+  if (!spt) return { ok: false, msg: "未填 SPT" };
+  try {
+    const r = await fetch("/api/quick-push", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ spt, content, summary }),
+    });
+    return await r.json();
+  } catch { return { ok: false, msg: "网络失败" }; }
+}
+function quickPushDecision(d) {
+  const q = loadQuick();
+  if (!q.on || d.dir === "skip" || q.lastRound === d.roundStart) return;
+  q.lastRound = d.roundStart; saveQuick(q);
+  let stake = d.stake, stakeLabel = "模拟押";
+  try {
+    const plan = loadPlan();
+    if (plan && plan.balance > 0) {
+      const ps = planStakeFor(plan, Math.abs(d.deviation));
+      if (ps.stake > 0) { stake = ps.stake; stakeLabel = "手动押"; }
+    }
+  } catch {}
+  const t = bjTime(d.roundStart);
+  const dirText = d.dir === "up" ? "押涨 ↑" : "押跌 ↓";
+  const tier = Math.abs(d.deviation) >= MAIN_THRESHOLD ? "主押" : "小押";
+  const content = t + "局 " + dirText + " " + stakeLabel + " " + stake + " 分（" + tier +
+    "，偏离 " + fmtPct(d.deviation) + "）。4分钟截止，尽快下注。";
+  sendQuickPush(content, t + "局 " + dirText + " " + stake + "分").then((res) => {
+    const el = $("quickInfo");
+    if (el) el.textContent = res.ok ? "已推送 " + t + "局：" + dirText + " " + stake + "分" : "推送失败：" + (res.msg || res.error || "未知");
+  });
+}
+function initQuick() {
+  const sptEl = $("quickSpt"), btn = $("quickStartBtn"), info = $("quickInfo");
+  if (!sptEl || !btn) return;
+  const q = loadQuick();
+  if (q.spt) sptEl.value = q.spt;
+  const paint = () => {
+    const cur = loadQuick();
+    btn.textContent = cur.on ? "停止快捷预测" : "开始快捷预测";
+    if (cur.on) info.textContent = "快捷预测进行中：每局决策时点推送（网页需保持打开）";
+  };
+  btn.addEventListener("click", () => {
+    const cur = loadQuick();
+    cur.spt = sptEl.value.trim();
+    if (!cur.on && !/^SPT_[A-Za-z0-9]+$/.test(cur.spt)) { info.textContent = "SPT 格式不对，应以 SPT_ 开头"; return; }
+    cur.on = !cur.on;
+    saveQuick(cur); paint();
+    if (cur.on) sendQuickPush("快捷预测已开始：每局5分钟决策时点推送押注建议，不押的局不推。", "快捷预测已开始")
+      .then((res) => { if (!res.ok) info.textContent = "开始推送失败：" + (res.msg || res.error || "检查 SPT"); });
+    else info.textContent = "已停止快捷预测";
+  });
+  $("quickTestBtn").addEventListener("click", () => {
+    const cur = loadQuick(); cur.spt = sptEl.value.trim(); saveQuick(cur);
+    info.textContent = "测试推送发送中…";
+    sendQuickPush("ActNow 快捷预测测试：收到这条说明推送通了。", "快捷预测测试")
+      .then((res) => { info.textContent = res.ok ? "测试推送已发送，去 WxPusher 看" : "测试失败：" + (res.msg || res.error || "检查 SPT"); });
+  });
+  paint();
+}
+initQuick();
