@@ -53,6 +53,7 @@ let priceSourceName = "";
 let openSourceName = "";
 let currentRoundStart = null;
 let lockedDecision = null; // {roundStart, deviation, dir}
+let livePriceAt = null; // 实时价最后更新时间（自动刷新指示）
 let openFetchAt = 0;
 /* 分档押分（2026-12-20 调整）：旧门槛 ≥0.12% 在低波动时几乎不出手
    （近24小时仅4.5%的局达到、近48局0局），改为两档：
@@ -117,6 +118,7 @@ async function fetchLivePrice() {
       const r = await fn();
       livePrice = r.price;
       priceSourceName = r.source;
+      livePriceAt = Date.now();
       return true;
     } catch (e) { /* 试下一个源 */ }
   }
@@ -299,6 +301,9 @@ function renderPredict() {
       : "数据源：" + priceSourceName + "（实时价）" +
         (openSourceName ? " · " + openSourceName + "（开盘价）" : "") +
         " · 更新于北京时间 " + bjTime(now) + " · " + bjDateStr(now);
+  const refreshEl = $("decisionRefresh");
+  if (refreshEl) refreshEl.textContent = "自动刷新中（只刷新本版块）" +
+    (livePriceAt ? " · 价格更新 " + bjTime(livePriceAt) + ":" + String(new Date(livePriceAt).getSeconds()).padStart(2, "0") : "");
   renderPlan(evDev);
 }
 
@@ -1446,6 +1451,28 @@ fetchLivePrice().then(renderPredict);
 fetchLongShort();
 setInterval(renderPredict, 250);
 setInterval(() => fetchLivePrice().then(renderPredict), 2000);
+/* 决策版块关键时点自动刷新：开盘价定格(1分)、2分半出决策、4分截止、局结束，
+   到点立刻拉新价并只重绘决策版块，不整页刷新 */
+let keypointRound = null;
+function scheduleKeypoints() {
+  const now = Date.now();
+  const roundStart = Math.floor(now / ROUND_MS) * ROUND_MS;
+  if (keypointRound === roundStart) return;
+  keypointRound = roundStart;
+  [60000, DECIDE_AT, CUTOFF_AT, ROUND_MS].forEach((offset) => {
+    const delay = roundStart + offset - now;
+    if (delay < 0) return;
+    setTimeout(() => {
+      fetchLivePrice().then(renderPredict);
+      if (offset === ROUND_MS) { fetchRecords(); scheduleKeypoints(); }
+    }, delay + 50);
+  });
+}
+scheduleKeypoints();
+setInterval(scheduleKeypoints, 5000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { fetchLivePrice().then(renderPredict); fetchRecords(); }
+});
 setInterval(fetchLongShort, 30000);
 fetchDeals();
 setInterval(fetchDeals, 10 * 60 * 1000);

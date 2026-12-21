@@ -312,3 +312,5 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
 .plan-btn.ghost{background:rgba(255,255,255,.08);color:inherit;border:1px solid rgba(167,139,250,.4)}
 .plan-session-info{color:var(--muted);font-size:14px;line-height:1.6}
 .plan-history{color:var(--muted);font-size:13px;line-height:1.8;margin-top:8px}
+
+.decision-refresh{margin-top:8px;font-size:12px;opacity:.65;text-align:center}
