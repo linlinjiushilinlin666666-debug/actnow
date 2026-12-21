@@ -66,7 +66,8 @@ function envelope(reply, source) {
 
 // Gemini 生成播报：只给已核实事实，口语短句；不可达/超时/校验不过回退模板。
 // 模型链与 market-scan 一致（Helium 首选、Flash-Lite 回退），总预算约4秒。
-const GEMINI_MODELS = ["gemini-helium", "gemini-3.5-flash-lite"];
+// 语音时限紧：Flash-Lite 首选（快、额度500/天），Helium 回退（实测1.8秒常超时）
+const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-helium"];
 let lastGenieDebug = "none";
 function numbersIn(text) {
   return (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
