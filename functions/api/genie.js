@@ -143,6 +143,50 @@ async function fetchJson(url, ms = 6000) {
   }
 }
 
+// 币价三源容错：币安公开数据站 → Kraken → Hyperliquid。
+// 实测 Cloudflare 出口访问 data-api.binance.vision 会失败，必须有备源，
+// 否则线上只能播「没取到」。任一源成功即播，全部失败才回兜底句，绝不编价格。
+async function fetchCoin(symbol) {
+  const base = symbol.replace(/USDT$/, "");
+  try {
+    const d = await fetchJson(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${symbol}`, 4000);
+    return {
+      price: Number(d.lastPrice), pct: Number(d.priceChangePercent), pctLabel: "过去二十四小时",
+      high: Number(d.highPrice), low: Number(d.lowPrice),
+    };
+  } catch (e) { /* 落到备源 */ }
+  try {
+    const pair = base === "BTC" ? "XBTUSD" : base === "DOGE" ? "XDGUSD" : `${base}USD`;
+    const d = await fetchJson(`https://api.kraken.com/0/public/Ticker?pair=${pair}`, 4000);
+    const t = d && d.result && Object.values(d.result)[0];
+    if (!t) throw new Error("no ticker");
+    const price = Number(t.c[0]);
+    const open = Number(t.o);
+    return {
+      price, pct: open ? ((price - open) / open) * 100 : NaN, pctLabel: "较今日开盘",
+      high: Number(t.h[1]), low: Number(t.l[1]),
+    };
+  } catch (e) { /* 落到备源 */ }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    const r = await fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST", signal: ctrl.signal,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "metaAndAssetCtxs" }),
+    });
+    if (!r.ok) throw new Error("http " + r.status);
+    const [meta, ctxs] = await r.json();
+    const i = meta.universe.findIndex((u) => u.name === base && !u.isDelisted);
+    if (i < 0) throw new Error("not listed");
+    const price = Number(ctxs[i].markPx);
+    const prev = Number(ctxs[i].prevDayPx);
+    return { price, pct: prev ? ((price - prev) / prev) * 100 : NaN, pctLabel: "过去二十四小时", high: NaN, low: NaN };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function coinReply(haystack) {
   const hit = matchEntry(COINS, haystack);
   if (!hit) {
@@ -150,13 +194,14 @@ async function coinReply(haystack) {
   }
   const [, symbol, name] = hit;
   try {
-    const d = await fetchJson(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${symbol}`);
-    const price = fmtPrice(Number(d.lastPrice));
-    const pct = fmtPct(d.priceChangePercent);
-    const high = fmtPrice(Number(d.highPrice));
-    const low = fmtPrice(Number(d.lowPrice));
+    const d = await fetchCoin(symbol);
+    const price = fmtPrice(d.price);
+    if (!price) throw new Error("bad price");
+    const pct = fmtPct(d.pct);
+    const high = fmtPrice(d.high);
+    const low = fmtPrice(d.low);
     let s = `${name}现在${price}美元`;
-    if (pct) s += `，过去二十四小时${pct}`;
+    if (pct) s += `，${d.pctLabel}${pct}`;
     if (high && low) s += `，最高${high}，最低${low}`;
     return s + "。数据是刚刚的。";
   } catch (e) {
