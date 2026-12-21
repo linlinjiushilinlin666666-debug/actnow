@@ -205,20 +205,19 @@ async function generalQa(env, utterance) {
   ].join("\n");
   const dbg = [];
   const deadline = Date.now() + 2800;
-  if (env && env.DASHSCOPE_API_KEY) {
-    const dashText = await dashChat(env, prompt, Math.min(deadline, Date.now() + 1700), 400);
-    if (dashText && dashText.length >= 2) {
-      let text = dashText;
-      if (text.length > 180) {
-        const cut = text.slice(0, 160);
-        const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
-        text = idx > 40 ? cut.slice(0, idx + 1) : cut;
-      }
-      lastGenieDebug = "dashscope:qa-ok";
-      return { reply: text, source: "dashscope-qa" };
-    }
-    dbg.push("dashscope:miss");
-  }
+  const dashPromise = (env && env.DASHSCOPE_API_KEY)
+    ? dashChat(env, prompt, deadline, 400).then((dashText) => {
+        if (!dashText || dashText.length < 2) return null;
+        let text = dashText;
+        if (text.length > 180) {
+          const cut = text.slice(0, 160);
+          const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
+          text = idx > 40 ? cut.slice(0, idx + 1) : cut;
+        }
+        return { reply: text, source: "dashscope-qa" };
+      })
+    : Promise.resolve(null);
+  const gemPromise = (async () => {
   for (const model of GEMINI_MODELS) {
     const remain = deadline - Date.now();
     if (remain < 700) break;
@@ -250,13 +249,16 @@ async function generalQa(env, utterance) {
         const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
         text = idx > 40 ? cut.slice(0, idx + 1) : cut;
       }
-      lastGenieDebug = dbg.concat(model + ":qa-ok").join(",");
       return { reply: text, source: "gemini-qa" };
     } catch (e) {
       dbg.push(model + ":" + (e && e.name === "AbortError" ? "timeout" : "request-failed"));
       continue;
     } finally { clearTimeout(timer); }
   }
+  return null;
+  })();
+  const ai = await firstValid([dashPromise, gemPromise]);
+  if (ai) { lastGenieDebug = ai.source + ":qa-ok" + (dbg.length ? "," + dbg.join(",") : ""); return ai; }
   lastGenieDebug = dbg.join(",") || "qa-no-attempt";
   return { reply: QA_FALLBACK, source: "template" };
 }
