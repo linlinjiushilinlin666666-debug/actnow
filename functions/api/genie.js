@@ -90,7 +90,7 @@ async function dashChat(env, prompt, deadlineAbs, maxTokens) {
       body: JSON.stringify({
         model: env.DASHSCOPE_MODEL || "deepseek-v4.1-flash-1214",
         messages: [{ role: "user", content: prompt }],
-        temperature: 0.7, max_tokens: maxTokens || 400, stream: false,
+        temperature: 0.7, max_tokens: maxTokens || 400, stream: false, enable_thinking: false,
       }),
     });
     if (!res.ok) { lastDashDebug = "http-" + res.status; return null; }
