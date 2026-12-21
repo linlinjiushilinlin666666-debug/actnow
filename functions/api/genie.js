@@ -52,15 +52,83 @@ const STOCKS = [
   [["小米", "01810", "1810"], "1810.HK", "小米集团", "港元"],
 ];
 
-function envelope(reply) {
+function envelope(reply, source) {
   return new Response(
     JSON.stringify({
       returnCode: "0",
       returnMessage: "success",
       returnValue: { reply, replyType: "TEXT", resultType: "RESULT", executeCode: "SUCCESS" },
     }),
-    { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } }
+    { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
+        "x-genie-source": source || "template" } }
   );
+}
+
+// Gemini 生成播报：只给已核实事实，口语短句；不可达/超时/校验不过回退模板。
+// 模型链与 market-scan 一致（Helium 首选、Flash-Lite 回退），总预算约4秒。
+const GEMINI_MODELS = ["gemini-helium", "gemini-3.5-flash-lite"];
+function numbersIn(text) {
+  return (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
+}
+async function geminiSpeak(env, intent, utterance, facts, template) {
+  if (!env || !env.GEMINI_API_KEY) return null;
+  const allowed = numbersIn(facts + " " + template);
+  const prompt = [
+    "你是智能音箱里的行情播报员「行情哨兵」，把下面的已核实事实说成一句到两句口语播报。",
+    "硬规则：",
+    "1. 只能用事实清单里的数字，逐字照抄，不要换算、不要四舍五入、不要补充任何新数字。",
+    "2. 不荐股、不预测涨跌、不给买卖建议；可以点一句涨跌幅度大小的感受，但不能编原因。",
+    "3. 口语、简短，总长不超过90字，不要 markdown、不要表情、不要引号包裹。",
+    "4. 事实里没有行情数据时，就自然地引导用户问比特币、以太坊或英伟达。",
+    `用户意图：${intent}`,
+    `用户原话：${utterance || "（无）"}`,
+    "已核实事实清单：",
+    facts,
+  ].join("\n");
+  const deadline = Date.now() + 4000;
+  for (const model of GEMINI_MODELS) {
+    const remain = deadline - Date.now();
+    if (remain < 600) break;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), Math.min(remain, 2600));
+    try {
+      const res = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/" +
+          encodeURIComponent(model) + ":generateContent",
+        {
+          method: "POST", signal: ctrl.signal,
+          headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.7, maxOutputTokens: 400,
+              ...(/helium/.test(model) ? { thinkingConfig: { thinkingLevel: "MINIMAL" } } : {}) },
+          }),
+        }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      const parts = (((data.candidates || [])[0] || {}).content || {}).parts || [];
+      const text = parts.map((x) => x.text || "").join("").trim()
+        .replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "")
+        .replace(/\s+/g, " ").trim();
+      if (!text || text.length < 6 || text.length > 160) continue;
+      if (/买入|卖出|加仓|减仓|抄底|止损|止盈|荐股|保证收益/.test(text)) continue;
+      // 校验：回复里每个数字都必须在事实/模板里出现过
+      const bad = numbersIn(text).some(
+        (n) => !allowed.some((a) => Math.abs(a - n) < 0.001));
+      if (bad) continue;
+      return text;
+    } catch (e) {
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+async function speak(env, intent, utterance, result) {
+  const ai = await geminiSpeak(env, intent, utterance, result.facts, result.template);
+  return ai ? { reply: ai, source: "gemini" } : { reply: result.template, source: "template" };
 }
 
 // 从请求体里尽量宽容地抽意图名、整句原文、槽位标准值。
@@ -190,7 +258,8 @@ async function fetchCoin(symbol) {
 async function coinReply(haystack) {
   const hit = matchEntry(COINS, haystack);
   if (!hit) {
-    return "没听清是哪种币。你可以问我：比特币怎么样，或者以太坊涨了还是跌了。";
+    const t = "没听清是哪种币。你可以问我：比特币怎么样，或者以太坊涨了还是跌了。";
+    return { template: t, facts: "没听清用户问的是哪种币，没有行情数据。" };
   }
   const [, symbol, name] = hit;
   try {
@@ -203,16 +272,19 @@ async function coinReply(haystack) {
     let s = `${name}现在${price}美元`;
     if (pct) s += `，${d.pctLabel}${pct}`;
     if (high && low) s += `，最高${high}，最低${low}`;
-    return s + "。数据是刚刚的。";
+    const template = s + "。数据是刚刚的。";
+    return { template, facts: template };
   } catch (e) {
-    return `${name}的行情暂时没取到，稍后再问我一次。`;
+    const t = `${name}的行情暂时没取到，稍后再问我一次。`;
+    return { template: t, facts: `${name}行情暂时没取到，没有数据，不要编价格。` };
   }
 }
 
 async function stockReply(haystack) {
   const hit = matchEntry(STOCKS, haystack);
   if (!hit) {
-    return "股票这边我先认常见标的，比如苹果、英伟达、特斯拉、茅台。你报一个名字，我帮你查。";
+    const t = "股票这边我先认常见标的，比如苹果、英伟达、特斯拉、茅台。你报一个名字，我帮你查。";
+    return { template: t, facts: "没认出用户问的股票标的，没有行情数据。常见标的有苹果、英伟达、特斯拉、茅台。" };
   }
   const [, code, name, currency] = hit;
   try {
@@ -225,9 +297,11 @@ async function stockReply(haystack) {
     const pct = meta.regularMarketChangePercent != null ? fmtPct(meta.regularMarketChangePercent) : null;
     let s = `${name}现在${price}${currency}`;
     if (pct) s += `，今天${pct}`;
-    return s + "。数据来自公开行情，可能有延迟。";
+    const template = s + "。数据来自公开行情，可能有延迟。";
+    return { template, facts: template };
   } catch (e) {
-    return `${name}的股票行情暂时没取到，数据源还在接，稍后再问我一次。`;
+    const t = `${name}的股票行情暂时没取到，数据源还在接，稍后再问我一次。`;
+    return { template: t, facts: `${name}股票行情暂时没取到，没有数据，不要编价格。` };
   }
 }
 
@@ -245,17 +319,33 @@ export async function onRequest(context) {
   const haystack = `${slotText} ${utterance}`.trim();
   const intent = intentName.toLowerCase();
 
+  const env = context.env || {};
   try {
+    let result, kind;
     if (intent.includes("welcome") || (!intent && !haystack)) {
-      return envelope("行情哨兵在。问我比特币怎么样，或者以太坊有没有异动，也可以问英伟达涨了吗。");
+      kind = "welcome";
+      result = {
+        template: "行情哨兵在。问我比特币怎么样，或者以太坊有没有异动，也可以问英伟达涨了吗。",
+        facts: "用户刚打开行情哨兵，没有行情数据。欢迎他，引导他问比特币、以太坊或英伟达的行情。",
+      };
+    } else if (intent.includes("stock")) {
+      kind = "query_stock"; result = await stockReply(haystack);
+    } else if (intent.includes("coin")) {
+      kind = "query_coin"; result = await coinReply(haystack);
+    } else if (matchEntry(COINS, haystack)) {
+      kind = "query_coin"; result = await coinReply(haystack);
+    } else if (matchEntry(STOCKS, haystack)) {
+      kind = "query_stock"; result = await stockReply(haystack);
+    } else {
+      kind = "welcome";
+      result = {
+        template: "行情哨兵在。你可以问我比特币怎么样，或者英伟达涨了吗。",
+        facts: "没听清用户想问什么，没有行情数据。引导他问比特币或英伟达。",
+      };
     }
-    if (intent.includes("stock")) return envelope(await stockReply(haystack));
-    if (intent.includes("coin")) return envelope(await coinReply(haystack));
-    // 意图名缺失/未知时按内容兜底：先认币，再认股票
-    if (matchEntry(COINS, haystack)) return envelope(await coinReply(haystack));
-    if (matchEntry(STOCKS, haystack)) return envelope(await stockReply(haystack));
-    return envelope("行情哨兵在。你可以问我比特币怎么样，或者英伟达涨了吗。");
+    const { reply, source } = await speak(env, kind, utterance, result);
+    return envelope(reply, source);
   } catch (e) {
-    return envelope("行情服务开小差了，稍后再问我一次。");
+    return envelope("行情暂时没查到，稍后再问我一次。", "template");
   }
 }
