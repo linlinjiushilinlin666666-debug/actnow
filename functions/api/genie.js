@@ -1,6 +1,7 @@
 // 天猫精灵「行情哨兵」后端：接收平台意图请求，查真实行情，返回语音播报信封。
 // 响应信封（已由本机占位后端在线测试验证）：
-// { returnCode:"0", returnValue:{ reply, replyType:"TEXT", resultType:"RESULT", executeCode:"SUCCESS" } }
+// { returnCode:"0", returnValue:{ reply, replyType:"TEXT", resultType:"ASK_INF"(连续聊自动开麦,不带askedInfos)/退出时"RESULT", executeCode:"SUCCESS" } }
+// 只读请求体 utterance 整句，不读 query 槽位（平台无自由文本实体）。
 // 币价源：data-api.binance.vision 24hr ticker（可直连、无需 key）。
 // 股票源：Yahoo Finance chart 公开接口（美股代码 / A股 .SS .SZ），失败时回占位说明，绝不编价格。
 
@@ -52,12 +53,12 @@ const STOCKS = [
   [["小米", "01810", "1810"], "1810.HK", "小米集团", "港元"],
 ];
 
-function envelope(reply, source) {
+function envelope(reply, source, resultType = "ASK_INF") {
   return new Response(
     JSON.stringify({
       returnCode: "0",
       returnMessage: "success",
-      returnValue: { reply, replyType: "TEXT", resultType: "RESULT", executeCode: "SUCCESS" },
+      returnValue: { reply, replyType: "TEXT", resultType, executeCode: "SUCCESS" },
     }),
     { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
         "x-genie-source": source || "template", "x-genie-debug": lastGenieDebug } }
@@ -213,8 +214,8 @@ function parseBody(body) {
     b.intentName || intentObj.intentName || intentObj.name || b.intentIdName || ""
   ).trim();
   const utterance = String(
-    b.utterance || b.query || b.text || b.voiceText || b.inputText ||
-    intentObj.utterance || (b.request && (b.request.utterance || b.request.query)) || ""
+    b.utterance || b.text || b.voiceText || b.inputText ||
+    intentObj.utterance || (b.request && b.request.utterance) || ""
   ).trim();
   const slots = [];
   const collect = (v) => {
@@ -227,7 +228,7 @@ function parseBody(body) {
       for (const k of ["slotEntities", "entities", "slots", "parameters", "params"]) collect(v[k]);
       // 参数对象形态：{ coin: { standardValue: "BTC" } } 或 { coin: "BTC" }
       for (const [k, val] of Object.entries(v)) {
-        if (typeof val === "string" && /coin|stock|symbol|name|query|question/i.test(k) && val.trim()) slots.push(val.trim());
+        if (typeof val === "string" && /coin|stock|symbol|name/i.test(k) && val.trim()) slots.push(val.trim());
         else if (val && typeof val === "object" && /coin|stock|symbol/i.test(k)) collect(val);
       }
     }
@@ -397,6 +398,9 @@ export async function onRequest(context) {
     // 去掉唤醒词后剩下的才是问题本体
     const question = (utterance || slotText || "")
       .replace(/打开行情哨兵|行情哨兵/g, "").trim();
+    if (/^(退出|不用了|结束|拜拜|再见|没事了|好了|就这样)[。！!？?\s]*$/.test(question) || /退出行情哨兵|不用了谢谢/.test(question)) {
+      return envelope("好的，行情哨兵先退下了，想查行情或聊天随时喊我。", "template", "RESULT");
+    }
     const isQaIntent = /general_qa|generalqa|^qa$|chat|ask/.test(intent);
     const market = isMarketQuestion(haystack);
     let result, kind;
