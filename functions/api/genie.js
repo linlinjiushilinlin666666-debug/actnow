@@ -61,7 +61,7 @@ function envelope(reply, source, resultType = "ASK_INF") {
       returnValue: { reply, replyType: "TEXT", resultType, executeCode: "SUCCESS" },
     }),
     { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
-        "x-genie-source": source || "template", "x-genie-debug": lastGenieDebug, "x-genie-bail": lastBailDebug } }
+        "x-genie-source": source || "template", "x-genie-debug": lastGenieDebug, "x-genie-dash": lastDashDebug } }
   );
 }
 
@@ -70,36 +70,36 @@ function envelope(reply, source, resultType = "ASK_INF") {
 // 语音时限紧：Flash-Lite 首选（快、额度500/天），Helium 回退（实测1.8秒常超时）
 const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-helium"];
 let lastGenieDebug = "none";
-let lastBailDebug = "none";
+let lastDashDebug = "none";
 function numbersIn(text) {
   return (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
 }
 
-// 百灵（Ant Ling）OpenAI 兼容接口：与 Gemini 并行竞速，谁先回合格文本用谁。
-// 密钥只读 Cloudflare 环境变量 ANT_LING_API_KEY，模型可用 ANT_LING_MODEL 覆盖（默认 Ling-3.2-flash；低延迟可试 Ling-3.0-tiny）。
-async function bailChat(env, prompt, deadlineAbs, maxTokens) {
-  if (!env || !env.ANT_LING_API_KEY) { lastBailDebug = "no-key"; return null; }
+// 阿里百炼 DashScope OpenAI 兼容接口：与 Gemini 并行竞速，谁先回合格文本用谁。
+// 密钥只读 Cloudflare 环境变量 DASHSCOPE_API_KEY，模型可用 DASHSCOPE_MODEL 覆盖（默认 deepseek-v4.1-flash-1214）。
+async function dashChat(env, prompt, deadlineAbs, maxTokens) {
+  if (!env || !env.DASHSCOPE_API_KEY) { lastDashDebug = "no-key"; return null; }
   const remain = deadlineAbs - Date.now();
   if (remain < 500) return null;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(400, remain - 120));
   try {
-    const res = await fetch("https://api.ant-ling.com/v1/chat/completions", {
+    const res = await fetch("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions", {
       method: "POST", signal: ctrl.signal,
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + env.ANT_LING_API_KEY },
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + env.DASHSCOPE_API_KEY },
       body: JSON.stringify({
-        model: env.ANT_LING_MODEL || "Ling-3.2-flash",
+        model: env.DASHSCOPE_MODEL || "deepseek-v4.1-flash-1214",
         messages: [{ role: "user", content: prompt }],
         temperature: 0.7, max_tokens: maxTokens || 400, stream: false,
       }),
     });
-    if (!res.ok) { lastBailDebug = "http-" + res.status; return null; }
+    if (!res.ok) { lastDashDebug = "http-" + res.status; return null; }
     const data = await res.json();
     const text = String((((data.choices || [])[0] || {}).message || {}).content || "")
       .trim().replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "")
       .replace(/[*#>`]/g, "").replace(/\s+/g, " ").trim();
-    lastBailDebug = text ? "ok" : "empty"; return text || null;
-  } catch (e) { lastBailDebug = "err-" + ((e && e.name) || "x"); return null; } finally { clearTimeout(timer); }
+    lastDashDebug = text ? "ok" : "empty"; return text || null;
+  } catch (e) { lastDashDebug = "err-" + ((e && e.name) || "x"); return null; } finally { clearTimeout(timer); }
 }
 async function firstValid(tasks) {
   try {
@@ -176,15 +176,15 @@ async function speak(env, intent, utterance, result, deadlineAbs) {
     "已核实事实清单：",
     result.facts,
   ].join("\n");
-  const bail = bailChat(env, prompt, deadlineAbs, 300).then((text) => {
+  const dash = dashChat(env, prompt, deadlineAbs, 300).then((text) => {
     if (!text || text.length < 6 || text.length > 160) return null;
     if (/买入|卖出|加仓|减仓|抄底|止损|止盈|荐股|保证收益/.test(text)) return null;
     if (numbersIn(text).some((n) => !allowed.some((a) => Math.abs(a - n) < 0.001))) return null;
-    return { reply: text, source: "bailing" };
+    return { reply: text, source: "dashscope" };
   });
   const gem = geminiSpeak(env, intent, utterance, result.facts, result.template, deadlineAbs)
     .then((text) => (text ? { reply: text, source: "gemini" } : null));
-  const ai = await firstValid([bail, gem]);
+  const ai = await firstValid([dash, gem]);
   return ai || { reply: result.template, source: "template" };
 }
 
@@ -193,7 +193,7 @@ const QA_FALLBACK = "这个问题我一时答不上来。你可以换个问法�
 async function generalQa(env, utterance) {
   const q = String(utterance || "").trim();
   if (!q) return { reply: "你想问什么？行情可以问比特币怎么样，别的也可以随便问，比如为什么天是蓝色的。", source: "template" };
-  if ((!env || !env.GEMINI_API_KEY) && (!env || !env.ANT_LING_API_KEY)) { lastGenieDebug = "qa-no-key"; return { reply: QA_FALLBACK, source: "template" }; }
+  if ((!env || !env.GEMINI_API_KEY) && (!env || !env.DASHSCOPE_API_KEY)) { lastGenieDebug = "qa-no-key"; return { reply: QA_FALLBACK, source: "template" }; }
   const prompt = [
     "你是智能音箱里的助手「行情哨兵」，用户问什么你答什么，像日常聊天一样自然。",
     "硬规则：",
@@ -205,19 +205,19 @@ async function generalQa(env, utterance) {
   ].join("\n");
   const dbg = [];
   const deadline = Date.now() + 2800;
-  if (env && env.ANT_LING_API_KEY) {
-    const bailText = await bailChat(env, prompt, Math.min(deadline, Date.now() + 1700), 400);
-    if (bailText && bailText.length >= 2) {
-      let text = bailText;
+  if (env && env.DASHSCOPE_API_KEY) {
+    const dashText = await dashChat(env, prompt, Math.min(deadline, Date.now() + 1700), 400);
+    if (dashText && dashText.length >= 2) {
+      let text = dashText;
       if (text.length > 180) {
         const cut = text.slice(0, 160);
         const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
         text = idx > 40 ? cut.slice(0, idx + 1) : cut;
       }
-      lastGenieDebug = "bailing:qa-ok";
-      return { reply: text, source: "bailing-qa" };
+      lastGenieDebug = "dashscope:qa-ok";
+      return { reply: text, source: "dashscope-qa" };
     }
-    dbg.push("bailing:miss");
+    dbg.push("dashscope:miss");
   }
   for (const model of GEMINI_MODELS) {
     const remain = deadline - Date.now();
