@@ -33,13 +33,14 @@ function bjDateStr(ts) {
   const p = (x) => String(x).padStart(2, "0");
   return d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate());
 }
-/* 每日初始分：2026-12-14 起 50；12-15..20 每天50，12-21 为200；之后7天一轮（前6天50，第7天200） */
+/* 每日初始分（2026-12-21 用户截图校正）：周期按 UTC，周一08:00北京时间清零开启新一周；
+   2026-12-21 为新一周第1天50分，前6天50、第7天200。12-21之前历史模拟保持每天50不改写 */
 function dailyInitial(ts) {
   const dayMs = 86400000;
-  const bjDay = Math.floor((ts + 8 * 3600 * 1000) / dayMs);
-  const anchor = Math.floor(Date.UTC(2026, 11, 15) / dayMs); // 2026-12-15 为本轮第1天
-  if (bjDay < anchor) return 50;
-  return (bjDay - anchor) % 7 === 6 ? 200 : 50;
+  const utcDay = Math.floor(ts / dayMs);
+  const anchor = Math.floor(Date.UTC(2026, 11, 21) / dayMs);
+  if (utcDay < anchor) return 50;
+  return (utcDay - anchor) % 7 === 6 ? 200 : 50;
 }
 
 /* ---------- 预测 ---------- */
@@ -445,9 +446,9 @@ function savePlan(plan) {
 }
 function defaultCycleDay() {
   const dayMs = 86400000;
-  const bjDay = Math.floor((Date.now() + 8 * 3600 * 1000) / dayMs);
-  const anchor = Math.floor(Date.UTC(2026, 11, 15) / dayMs); // 2026-12-15 为一轮第1天
-  return ((bjDay - anchor) % 7 + 7) % 7 + 1;
+  const utcDay = Math.floor(Date.now() / dayMs); // 周期按 UTC，周一08:00北京时间开启
+  const anchor = Math.floor(Date.UTC(2026, 11, 21) / dayMs); // 2026-12-21 新一周第1天
+  return ((utcDay - anchor) % 7 + 7) % 7 + 1;
 }
 function planPercents(day, balance, mode) {
   if (day <= 2) return balance >= 1000 ? [10, 4] : [20, 8];
@@ -465,7 +466,7 @@ function planStakeFor(plan, absDev) {
 }
 /* 跨天自动加免费分：第2–6天+50、第7天+200、新一周清零后第1天=50 */
 function planRollover(plan) {
-  const today = bjDateStr(Date.now());
+  const today = bjDateStr(Date.now() - 8 * 3600 * 1000); // UTC日期，08:00北京时间换日
   if (!plan.lastDate) { plan.lastDate = today; return plan; }
   if (plan.lastDate === today) return plan;
   const balance = parseFloat(plan.balance);
@@ -606,6 +607,7 @@ function applyPlanSettlements(rows) {
 }
 function initPlan() {
   let plan = loadPlan();
+  if (plan.cycleAnchor !== "2026-12-21") { plan.day = defaultCycleDay(); plan.cycleAnchor = "2026-12-21"; }
   if (plan.day == null) plan.day = defaultCycleDay();
   plan = planRollover(plan);
   savePlan(plan);
@@ -616,7 +618,7 @@ function initPlan() {
     const update = () => {
       const p = loadPlan();
       p[key] = el.value;
-      if (key === "balance" && !p.lastDate) p.lastDate = bjDateStr(Date.now());
+      if (key === "balance" && !p.lastDate) p.lastDate = bjDateStr(Date.now() - 8 * 3600 * 1000);
       savePlan(p);
       renderPredict();
     };
