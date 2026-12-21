@@ -134,7 +134,7 @@ async function generalQa(env, utterance) {
   const prompt = [
     "你是智能音箱里的助手「行情哨兵」，用户问什么你答什么，像日常聊天一样自然。",
     "硬规则：",
-    "1. 语音播报：口语、简短，总长60到80字，最多不超过90字，不要 markdown、不要列表、不要表情、不要引号包裹。写诗只给四句短诗，讲笑话/故事只讲最短版，一两句收尾。",
+    "1. 语音播报：口语、极简，总长40到60字，一两句话说完，最多不超过70字，不要 markdown、不要列表、不要表情、不要引号包裹。自我介绍只用一句话。写诗只给四句短诗、每句尽量短，讲笑话/故事只讲最短版，一两句收尾。",
     "2. 只用你已有的知识回答；不确定的就直说不知道，不要编造。涉及今天、现在、最新、天气、新闻、比分等实时信息时，说明你查不到实时信息，不要猜。",
     "3. 涉及医疗、法律、金融投资时，先给简短常识性回答，再加一句提醒：仅供参考，重要决定请咨询专业人士；不给具体买卖、诊断或法律结论。",
     "4. 问题听不懂或太含糊时，简短反问一句请用户说具体点。",
@@ -144,23 +144,23 @@ async function generalQa(env, utterance) {
   // 天猫平台 webhook 超时未知；真机实测5.7秒响应能回来（落模板），故6.5秒大概率在平台限内，
   // 压短回复后正常生成应在2-3秒，6.5秒只是兜底上限。
   const deadline = Date.now() + 6500;
-  let text = await dashChat(env, prompt, Date.now() + 4000, 140);
+  let text = await dashChat(env, prompt, Date.now() + 4000, 100);
   let retried = false;
   if (!text || text.length < 2) {
     const firstDebug = lastDashDebug;
     if (deadline - Date.now() > 1000) {
       retried = true;
       await new Promise((r) => setTimeout(r, 150));
-      text = await dashChat(env, prompt, deadline, 100);
+      text = await dashChat(env, prompt, deadline, 70);
       if (text && text.length >= 2) lastDashDebug = "retry-ok(1st:" + firstDebug + ")";
       else lastDashDebug = "retry-" + lastDashDebug + "(1st:" + firstDebug + ")";
     }
   }
   if (!text || text.length < 2) { lastGenieDebug = "dashscope-qa:" + lastDashDebug + ":template"; return { reply: QA_FALLBACK, source: "template" }; }
-  if (text.length > 120) {
-    const cut = text.slice(0, 110);
+  if (text.length > 90) {
+    const cut = text.slice(0, 85);
     const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
-    text = idx > 40 ? cut.slice(0, idx + 1) : cut;
+    text = idx > 30 ? cut.slice(0, idx + 1) : cut;
   }
   lastGenieDebug = retried ? "dashscope-qa:retry-ok" : "dashscope-qa:ok";
   return { reply: text, source: "dashscope-qa" };
