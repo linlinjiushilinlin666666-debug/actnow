@@ -1,0 +1,216 @@
+// 天猫精灵「行情哨兵」后端：接收平台意图请求，查真实行情，返回语音播报信封。
+// 响应信封（已由本机占位后端在线测试验证）：
+// { returnCode:"0", returnValue:{ reply, replyType:"TEXT", resultType:"RESULT", executeCode:"SUCCESS" } }
+// 币价源：data-api.binance.vision 24hr ticker（可直连、无需 key）。
+// 股票源：Yahoo Finance chart 公开接口（美股代码 / A股 .SS .SZ），失败时回占位说明，绝不编价格。
+
+const COINS = [
+  // [别名列表, 交易对, 播报名]
+  [["比特币", "btc", "bitcoin", "大饼"], "BTCUSDT", "比特币"],
+  [["以太坊", "eth", "ethereum", "以太", "二饼"], "ETHUSDT", "以太坊"],
+  [["狗狗币", "doge", "dogecoin", "狗币"], "DOGEUSDT", "狗狗币"],
+  [["sol", "索拉纳", "solana"], "SOLUSDT", "SOL"],
+  [["bnb", "币安币"], "BNBUSDT", "BNB"],
+  [["xrp", "瑞波币", "瑞波"], "XRPUSDT", "瑞波币"],
+  [["ada", "艾达币"], "ADAUSDT", "艾达币"],
+  [["avax", "雪崩"], "AVAXUSDT", "AVAX"],
+  [["link", "链克"], "LINKUSDT", "LINK"],
+  [["ltc", "莱特币"], "LTCUSDT", "莱特币"],
+  [["dot", "波卡"], "DOTUSDT", "波卡"],
+  [["uni"], "UNIUSDT", "UNI"],
+  [["near"], "NEARUSDT", "NEAR"],
+  [["sui"], "SUIUSDT", "SUI"],
+  [["pepe", "佩佩"], "PEPEUSDT", "PEPE"],
+  [["trx", "波场"], "TRXUSDT", "波场"],
+  [["atom", "宇宙币"], "ATOMUSDT", "ATOM"],
+  [["fil", "文件币"], "FILUSDT", "FIL"],
+  [["arb"], "ARBUSDT", "ARB"],
+  [["op"], "OPUSDT", "OP"],
+];
+
+const STOCKS = [
+  // [别名列表, Yahoo 代码, 播报名, 币种名]
+  [["苹果", "aapl", "apple"], "AAPL", "苹果", "美元"],
+  [["英伟达", "nvda", "nvidia"], "NVDA", "英伟达", "美元"],
+  [["特斯拉", "tsla", "tesla"], "TSLA", "特斯拉", "美元"],
+  [["微软", "msft"], "MSFT", "微软", "美元"],
+  [["谷歌", "googl", "goog"], "GOOGL", "谷歌", "美元"],
+  [["亚马逊", "amzn"], "AMZN", "亚马逊", "美元"],
+  [["meta", "脸书"], "META", "Meta", "美元"],
+  [["amd"], "AMD", "AMD", "美元"],
+  [["台积电", "tsm"], "TSM", "台积电", "美元"],
+  [["阿里巴巴", "baba", "阿里"], "BABA", "阿里巴巴", "美元"],
+  [["拼多多", "pdd"], "PDD", "拼多多", "美元"],
+  [["茅台", "贵州茅台", "600519"], "600519.SS", "贵州茅台", "元"],
+  [["宁德时代", "300750"], "300750.SZ", "宁德时代", "元"],
+  [["比亚迪", "002594"], "002594.SZ", "比亚迪", "元"],
+  [["平安银行", "000001"], "000001.SZ", "平安银行", "元"],
+  [["招商银行", "600036"], "600036.SS", "招商银行", "元"],
+  [["中国平安", "601318"], "601318.SS", "中国平安", "元"],
+  [["五粮液", "000858"], "000858.SZ", "五粮液", "元"],
+  [["腾讯", "00700", "0700"], "0700.HK", "腾讯控股", "港元"],
+  [["小米", "01810", "1810"], "1810.HK", "小米集团", "港元"],
+];
+
+function envelope(reply) {
+  return new Response(
+    JSON.stringify({
+      returnCode: "0",
+      returnMessage: "success",
+      returnValue: { reply, replyType: "TEXT", resultType: "RESULT", executeCode: "SUCCESS" },
+    }),
+    { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } }
+  );
+}
+
+// 从请求体里尽量宽容地抽意图名、整句原文、槽位标准值。
+// 平台字段随版本略有差异，slotEntities 未标注时为空，此时整句兜底。
+function parseBody(body) {
+  const b = body && typeof body === "object" ? body : {};
+  const intentObj = b.intent || b.intentInfo || {};
+  const intentName = String(
+    b.intentName || intentObj.intentName || intentObj.name || b.intentIdName || ""
+  ).trim();
+  const utterance = String(
+    b.utterance || b.query || b.text || b.voiceText || b.inputText ||
+    intentObj.utterance || (b.request && (b.request.utterance || b.request.query)) || ""
+  ).trim();
+  const slots = [];
+  const collect = (v) => {
+    if (!v) return;
+    if (Array.isArray(v)) return v.forEach(collect);
+    if (typeof v === "object") {
+      for (const k of ["standardValue", "value", "originalValue", "slotValue", "entityValue"]) {
+        if (v[k] != null && String(v[k]).trim()) slots.push(String(v[k]).trim());
+      }
+      for (const k of ["slotEntities", "entities", "slots", "parameters", "params"]) collect(v[k]);
+      // 参数对象形态：{ coin: { standardValue: "BTC" } } 或 { coin: "BTC" }
+      for (const [k, val] of Object.entries(v)) {
+        if (typeof val === "string" && /coin|stock|symbol|name/i.test(k) && val.trim()) slots.push(val.trim());
+        else if (val && typeof val === "object" && /coin|stock|symbol/i.test(k)) collect(val);
+      }
+    }
+  };
+  collect(b.slotEntities);
+  collect(intentObj.slotEntities);
+  collect(b.slots);
+  collect(b.parameters);
+  collect(intentObj.parameters);
+  return { intentName, utterance, slotText: slots.join(" ") };
+}
+
+function matchEntry(table, haystack) {
+  const h = haystack.toLowerCase();
+  let best = null;
+  for (const entry of table) {
+    for (const alias of entry[0]) {
+      const a = alias.toLowerCase();
+      // 英文别名要求词边界，避免 op 命中 open 之类
+      const hit = /^[a-z0-9]+$/.test(a)
+        ? new RegExp(`(^|[^a-z0-9])${a}([^a-z0-9]|$)`).test(h)
+        : h.includes(a);
+      if (hit && (!best || a.length > best.aliasLen)) best = { entry, aliasLen: a.length };
+    }
+  }
+  return best ? best.entry : null;
+}
+
+function fmtPrice(p) {
+  if (!isFinite(p)) return "";
+  if (p >= 1000) return String(Math.round(p));
+  if (p >= 100) return p.toFixed(1).replace(/\.0$/, "");
+  if (p >= 1) return p.toFixed(2).replace(/0$/, "").replace(/\.$/, "");
+  if (p >= 0.01) return p.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  return p.toPrecision(2);
+}
+
+function fmtPct(x) {
+  const v = Number(x);
+  if (!isFinite(v)) return null;
+  const dir = v > 0.005 ? "涨" : v < -0.005 ? "跌" : "基本持平，变动";
+  return `${dir}百分之${Math.abs(v).toFixed(2).replace(/0$/, "").replace(/\.$/, "")}`;
+}
+
+async function fetchJson(url, ms = 6000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal, headers: { "user-agent": "Mozilla/5.0 ActNow-Genie" } });
+    if (!r.ok) throw new Error("http " + r.status);
+    return await r.json();
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function coinReply(haystack) {
+  const hit = matchEntry(COINS, haystack);
+  if (!hit) {
+    return "没听清是哪种币。你可以问我：比特币怎么样，或者以太坊涨了还是跌了。";
+  }
+  const [, symbol, name] = hit;
+  try {
+    const d = await fetchJson(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${symbol}`);
+    const price = fmtPrice(Number(d.lastPrice));
+    const pct = fmtPct(d.priceChangePercent);
+    const high = fmtPrice(Number(d.highPrice));
+    const low = fmtPrice(Number(d.lowPrice));
+    let s = `${name}现在${price}美元`;
+    if (pct) s += `，过去二十四小时${pct}`;
+    if (high && low) s += `，最高${high}，最低${low}`;
+    return s + "。数据是刚刚的。";
+  } catch (e) {
+    return `${name}的行情暂时没取到，稍后再问我一次。`;
+  }
+}
+
+async function stockReply(haystack) {
+  const hit = matchEntry(STOCKS, haystack);
+  if (!hit) {
+    return "股票这边我先认常见标的，比如苹果、英伟达、特斯拉、茅台。你报一个名字，我帮你查。";
+  }
+  const [, code, name, currency] = hit;
+  try {
+    const d = await fetchJson(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code)}?range=1d&interval=5m`
+    );
+    const meta = d && d.chart && d.chart.result && d.chart.result[0] && d.chart.result[0].meta;
+    if (!meta || meta.regularMarketPrice == null) throw new Error("no meta");
+    const price = fmtPrice(Number(meta.regularMarketPrice));
+    const pct = meta.regularMarketChangePercent != null ? fmtPct(meta.regularMarketChangePercent) : null;
+    let s = `${name}现在${price}${currency}`;
+    if (pct) s += `，今天${pct}`;
+    return s + "。数据来自公开行情，可能有延迟。";
+  } catch (e) {
+    return `${name}的股票行情暂时没取到，数据源还在接，稍后再问我一次。`;
+  }
+}
+
+export async function onRequest(context) {
+  const req = context.request;
+  let body = {};
+  if (req.method === "POST") {
+    try { body = await req.json(); } catch (e) { body = {}; }
+  } else {
+    // GET 便于 curl 自检：/api/genie?intent=query_coin&q=比特币怎么样
+    const u = new URL(req.url);
+    body = { intentName: u.searchParams.get("intent") || "", utterance: u.searchParams.get("q") || "" };
+  }
+  const { intentName, utterance, slotText } = parseBody(body);
+  const haystack = `${slotText} ${utterance}`.trim();
+  const intent = intentName.toLowerCase();
+
+  try {
+    if (intent.includes("welcome") || (!intent && !haystack)) {
+      return envelope("行情哨兵在。问我比特币怎么样，或者以太坊有没有异动，也可以问英伟达涨了吗。");
+    }
+    if (intent.includes("stock")) return envelope(await stockReply(haystack));
+    if (intent.includes("coin")) return envelope(await coinReply(haystack));
+    // 意图名缺失/未知时按内容兜底：先认币，再认股票
+    if (matchEntry(COINS, haystack)) return envelope(await coinReply(haystack));
+    if (matchEntry(STOCKS, haystack)) return envelope(await stockReply(haystack));
+    return envelope("行情哨兵在。你可以问我比特币怎么样，或者英伟达涨了吗。");
+  } catch (e) {
+    return envelope("行情服务开小差了，稍后再问我一次。");
+  }
+}
