@@ -280,7 +280,7 @@ main{max-width:980px;margin:0 auto;padding:clamp(18px,4vw,40px) clamp(14px,4vw,3
 .back-to-top{
   position:fixed;right:max(16px,env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));z-index:60;
   width:52px;height:52px;border-radius:50%;border:1px solid rgba(227,192,127,.55);
-  background:linear-gradient(135deg,rgba(210,171,98,.96),rgba(109,40,217,.96));color:#fff;
+  background:linear-gradient(135deg,#d2ab62,#a87f3d);color:#1d1812;
   box-shadow:0 10px 28px rgba(0,0,0,.38),0 4px 14px rgba(160,120,60,.45);
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
   cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;
