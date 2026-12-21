@@ -358,3 +358,7 @@ button{font-family:inherit}
 details.fold,details.panel{border-radius:14px}
 .fact span{font-size:13px}
 .sec-sub,.hero-sub{max-width:640px}
+
+.alert-bar{max-width:980px;margin:14px auto 0;padding:12px 18px;border:1px solid var(--accent);border-radius:14px;background:rgba(210,171,98,.1);color:var(--text);font-size:15px;line-height:1.7}
+.alert-bar .a-tag{color:var(--accent2);font-weight:800;margin-right:8px}
+@media(max-width:760px){.alert-bar{margin:12px 14px 0}}

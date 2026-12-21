@@ -678,6 +678,7 @@ async function fetchLongShort() {
     const mark = parseFloat(ctx.markPx);
     const oracle = parseFloat(ctx.oraclePx);
     const funding = parseFloat(ctx.funding); // 每小时
+    window.__lsFundingApr = funding * 24 * 365 * 100; renderAlerts();
     const oi = parseFloat(ctx.openInterest);
     const premium = parseFloat(ctx.premium);
     const vol = parseFloat(ctx.dayNtlVlm);
@@ -1669,3 +1670,45 @@ ttLoadHot();
   update();
 })();
 
+
+/* ---------- 异动播报条 + 宏观事件倒计时（触发才显示） ---------- */
+const MACRO_EVENTS = [
+  { name: "美国PCE物价 + Q3 GDP终值", at: "2026-12-23T21:30:00+08:00" },
+  { name: "美国非农就业", at: "2027-01-08T21:30:00+08:00" },
+  { name: "美国CPI", at: "2027-01-13T21:30:00+08:00" },
+  { name: "美联储利率决议", at: "2027-01-28T03:00:00+08:00" },
+];
+const priceSamples = [];
+function renderAlerts() {
+  const bar = $("alertBar");
+  if (!bar) return;
+  const now = Date.now();
+  if (livePrice != null) {
+    priceSamples.push({ t: now, p: livePrice });
+    while (priceSamples.length && now - priceSamples[0].t > 16 * 60000) priceSamples.shift();
+  }
+  const msgs = [];
+  const move = (mins) => {
+    const old = priceSamples.find((x) => now - x.t >= mins * 60000 - 30000);
+    return old && livePrice ? (livePrice / old.p - 1) * 100 : null;
+  };
+  const m5 = move(5), m15 = move(15);
+  if (m5 != null && Math.abs(m5) >= 0.5)
+    msgs.push("BTC 5分钟" + (m5 > 0 ? "急涨 " : "急跌 ") + fmtPct(m5) + "，现价 $" + fmtUSD(livePrice) + "，波动放大，预测局偏离质量下降");
+  else if (m15 != null && Math.abs(m15) >= 0.8)
+    msgs.push("BTC 15分钟" + (m15 > 0 ? "上涨 " : "下跌 ") + fmtPct(m15) + "，现价 $" + fmtUSD(livePrice));
+  const apr = window.__lsFundingApr;
+  if (apr != null && Math.abs(apr) >= 50)
+    msgs.push("资金费率年化 " + apr.toFixed(0) + "%，" + (apr > 0 ? "多头" : "空头") + "拥挤极端，反转风险高");
+  const next = MACRO_EVENTS.map((e) => ({ ...e, ts: Date.parse(e.at) })).find((e) => e.ts > now);
+  if (next && next.ts - now < 72 * 3600000) {
+    const hrs = (next.ts - now) / 3600000;
+    const when = hrs >= 24 ? Math.floor(hrs / 24) + "天" + Math.round(hrs % 24) + "小时" : Math.floor(hrs) + "小时" + Math.round((hrs % 1) * 60) + "分";
+    msgs.push(next.name + " 将于北京时间 " + bjDateStr(next.ts) + " " + bjTime(next.ts) + " 公布（还有" + when + "），波动窗口临近（以官方为准）");
+  }
+  if (!msgs.length) { bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.innerHTML = msgs.map((m) => '<span class="a-tag">播报</span>' + m).join("<br>");
+}
+setInterval(renderAlerts, 15000);
+renderAlerts();
