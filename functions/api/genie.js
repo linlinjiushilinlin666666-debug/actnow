@@ -61,7 +61,7 @@ function envelope(reply, source, resultType = "ASK_INF") {
       returnValue: { reply, replyType: "TEXT", resultType, executeCode: "SUCCESS" },
     }),
     { headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store",
-        "x-genie-source": source || "template", "x-genie-debug": lastGenieDebug } }
+        "x-genie-source": source || "template", "x-genie-debug": lastGenieDebug, "x-genie-bail": lastBailDebug } }
   );
 }
 
@@ -70,6 +70,7 @@ function envelope(reply, source, resultType = "ASK_INF") {
 // 语音时限紧：Flash-Lite 首选（快、额度500/天），Helium 回退（实测1.8秒常超时）
 const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-helium"];
 let lastGenieDebug = "none";
+let lastBailDebug = "none";
 function numbersIn(text) {
   return (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
 }
@@ -77,7 +78,7 @@ function numbersIn(text) {
 // 百灵（Ant Ling）OpenAI 兼容接口：与 Gemini 并行竞速，谁先回合格文本用谁。
 // 密钥只读 Cloudflare 环境变量 ANT_LING_API_KEY，模型可用 ANT_LING_MODEL 覆盖（默认 Ling-3.2-flash；低延迟可试 Ling-3.0-tiny）。
 async function bailChat(env, prompt, deadlineAbs, maxTokens) {
-  if (!env || !env.ANT_LING_API_KEY) return null;
+  if (!env || !env.ANT_LING_API_KEY) { lastBailDebug = "no-key"; return null; }
   const remain = deadlineAbs - Date.now();
   if (remain < 500) return null;
   const ctrl = new AbortController();
@@ -92,13 +93,13 @@ async function bailChat(env, prompt, deadlineAbs, maxTokens) {
         temperature: 0.7, max_tokens: maxTokens || 400, stream: false,
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) { lastBailDebug = "http-" + res.status; return null; }
     const data = await res.json();
     const text = String((((data.choices || [])[0] || {}).message || {}).content || "")
       .trim().replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "")
       .replace(/[*#>`]/g, "").replace(/\s+/g, " ").trim();
-    return text || null;
-  } catch (e) { return null; } finally { clearTimeout(timer); }
+    lastBailDebug = text ? "ok" : "empty"; return text || null;
+  } catch (e) { lastBailDebug = "err-" + ((e && e.name) || "x"); return null; } finally { clearTimeout(timer); }
 }
 async function firstValid(tasks) {
   try {
