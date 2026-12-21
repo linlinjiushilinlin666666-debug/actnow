@@ -84,7 +84,7 @@ async function dashChat(env, prompt, deadlineAbs, maxTokens) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(400, remain - 120));
   try {
-    const res = await fetch("https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions", {
+    const res = await fetch("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions", {
       method: "POST", signal: ctrl.signal,
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + env.DASHSCOPE_API_KEY },
       body: JSON.stringify({
