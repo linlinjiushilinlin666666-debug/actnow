@@ -66,14 +66,14 @@ function envelope(reply, source, resultType = "ASK_INF") {
 }
 
 // Gemini 生成播报：只给已核实事实，口语短句；不可达/超时/校验不过回退模板。
-// 模型链与 market-scan 一致（Helium 首选、Flash-Lite 回退），总预算约4秒。
+// 总预算约3秒（平台超时偶发开小差）：行情与Gemini共享同一deadline，超时快速回退模板。
 // 语音时限紧：Flash-Lite 首选（快、额度500/天），Helium 回退（实测1.8秒常超时）
 const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-helium"];
 let lastGenieDebug = "none";
 function numbersIn(text) {
   return (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
 }
-async function geminiSpeak(env, intent, utterance, facts, template) {
+async function geminiSpeak(env, intent, utterance, facts, template, deadlineAbs) {
   if (!env || !env.GEMINI_API_KEY) { lastGenieDebug = "no-key"; return null; }
   const dbg = [];
   const allowed = numbersIn(facts + " " + template);
@@ -89,12 +89,12 @@ async function geminiSpeak(env, intent, utterance, facts, template) {
     "已核实事实清单：",
     facts,
   ].join("\n");
-  const deadline = Date.now() + 4000;
+  const deadline = deadlineAbs || (Date.now() + 2800);
   for (const model of GEMINI_MODELS) {
     const remain = deadline - Date.now();
-    if (remain < 600) break;
+    if (remain < 700) break;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), Math.min(remain, model === GEMINI_MODELS[0] ? 1800 : 2600));
+    const timer = setTimeout(() => ctrl.abort(), Math.min(remain - 150, model === GEMINI_MODELS[0] ? 1600 : 1200));
     try {
       const res = await fetch(
         "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -133,8 +133,8 @@ async function geminiSpeak(env, intent, utterance, facts, template) {
   lastGenieDebug = dbg.join(",") || "no-attempt";
   return null;
 }
-async function speak(env, intent, utterance, result) {
-  const ai = await geminiSpeak(env, intent, utterance, result.facts, result.template);
+async function speak(env, intent, utterance, result, deadlineAbs) {
+  const ai = await geminiSpeak(env, intent, utterance, result.facts, result.template, deadlineAbs);
   return ai ? { reply: ai, source: "gemini" } : { reply: result.template, source: "template" };
 }
 
@@ -154,12 +154,12 @@ async function generalQa(env, utterance) {
     `用户的问题：${q}`,
   ].join("\n");
   const dbg = [];
-  const deadline = Date.now() + 4000;
+  const deadline = Date.now() + 2800;
   for (const model of GEMINI_MODELS) {
     const remain = deadline - Date.now();
-    if (remain < 600) break;
+    if (remain < 700) break;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), Math.min(remain, model === GEMINI_MODELS[0] ? 2200 : 2600));
+    const timer = setTimeout(() => ctrl.abort(), Math.min(remain - 150, model === GEMINI_MODELS[0] ? 1900 : 1200));
     try {
       const res = await fetch(
         "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -285,51 +285,51 @@ async function fetchJson(url, ms = 6000) {
   }
 }
 
-// 币价三源容错：币安公开数据站 → Kraken → Hyperliquid。
-// 实测 Cloudflare 出口访问 data-api.binance.vision 会失败，必须有备源，
-// 否则线上只能播「没取到」。任一源成功即播，全部失败才回兜底句，绝不编价格。
-async function fetchCoin(symbol) {
+// 币价三源并行竞速 + 30秒内存缓存（同 isolate 内复用，冷启动自然失效）。
+// 实测 Cloudflare 出口访问 data-api.binance.vision 会失败，Kraken 可用；
+// 并行取最快成功源，避免串行容错把延迟叠到平台超时。
+const coinCache = new Map();
+const stockCache = new Map();
+const CACHE_MS = 30000;
+async function fetchCoin(symbol, budgetMs = 1300) {
+  const hit = coinCache.get(symbol);
+  if (hit && Date.now() - hit.ts < CACHE_MS) return hit.data;
   const base = symbol.replace(/USDT$/, "");
-  try {
-    const d = await fetchJson(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${symbol}`, 4000);
-    return {
-      price: Number(d.lastPrice), pct: Number(d.priceChangePercent), pctLabel: "过去二十四小时",
-      high: Number(d.highPrice), low: Number(d.lowPrice),
-    };
-  } catch (e) { /* 落到备源 */ }
-  try {
-    const pair = base === "BTC" ? "XBTUSD" : base === "DOGE" ? "XDGUSD" : `${base}USD`;
-    const d = await fetchJson(`https://api.kraken.com/0/public/Ticker?pair=${pair}`, 4000);
-    const t = d && d.result && Object.values(d.result)[0];
-    if (!t) throw new Error("no ticker");
-    const price = Number(t.c[0]);
-    const open = Number(t.o);
-    return {
-      price, pct: open ? ((price - open) / open) * 100 : NaN, pctLabel: "较今日开盘",
-      high: Number(t.h[1]), low: Number(t.l[1]),
-    };
-  } catch (e) { /* 落到备源 */ }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4000);
-  try {
-    const r = await fetch("https://api.hyperliquid.xyz/info", {
-      method: "POST", signal: ctrl.signal,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: "metaAndAssetCtxs" }),
-    });
-    if (!r.ok) throw new Error("http " + r.status);
-    const [meta, ctxs] = await r.json();
-    const i = meta.universe.findIndex((u) => u.name === base && !u.isDelisted);
-    if (i < 0) throw new Error("not listed");
-    const price = Number(ctxs[i].markPx);
-    const prev = Number(ctxs[i].prevDayPx);
-    return { price, pct: prev ? ((price - prev) / prev) * 100 : NaN, pctLabel: "过去二十四小时", high: NaN, low: NaN };
-  } finally {
-    clearTimeout(timer);
-  }
+  const ms = Math.max(400, budgetMs);
+  const attempts = [
+    (async () => {
+      const pair = base === "BTC" ? "XBTUSD" : base === "DOGE" ? "XDGUSD" : `${base}USD`;
+      const d = await fetchJson(`https://api.kraken.com/0/public/Ticker?pair=${pair}`, ms);
+      const t = d && d.result && Object.values(d.result)[0];
+      if (!t) throw new Error("no ticker");
+      const price = Number(t.c[0]); const open = Number(t.o);
+      return { price, pct: open ? ((price - open) / open) * 100 : NaN, pctLabel: "较今日开盘", high: Number(t.h[1]), low: Number(t.l[1]) };
+    })(),
+    (async () => {
+      const d = await fetchJson(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${symbol}`, ms);
+      return { price: Number(d.lastPrice), pct: Number(d.priceChangePercent), pctLabel: "过去二十四小时", high: Number(d.highPrice), low: Number(d.lowPrice) };
+    })(),
+    (async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), ms);
+      try {
+        const r = await fetch("https://api.hyperliquid.xyz/info", { method: "POST", signal: ctrl.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "metaAndAssetCtxs" }) });
+        if (!r.ok) throw new Error("http " + r.status);
+        const [meta, ctxs] = await r.json();
+        const i = meta.universe.findIndex((u) => u.name === base && !u.isDelisted);
+        if (i < 0) throw new Error("not listed");
+        const price = Number(ctxs[i].markPx); const prev = Number(ctxs[i].prevDayPx);
+        return { price, pct: prev ? ((price - prev) / prev) * 100 : NaN, pctLabel: "过去二十四小时", high: NaN, low: NaN };
+      } finally { clearTimeout(timer); }
+    })(),
+  ];
+  const data = await Promise.any(attempts);
+  if (!isFinite(data.price) || data.price <= 0) throw new Error("bad price");
+  coinCache.set(symbol, { ts: Date.now(), data });
+  return data;
 }
 
-async function coinReply(haystack) {
+async function coinReply(haystack, deadlineAbs) {
   const hit = matchEntry(COINS, haystack);
   if (!hit) {
     const t = "没听清是哪种币。你可以问我：比特币怎么样，或者以太坊涨了还是跌了。";
@@ -337,7 +337,7 @@ async function coinReply(haystack) {
   }
   const [, symbol, name] = hit;
   try {
-    const d = await fetchCoin(symbol);
+    const d = await fetchCoin(symbol, Math.min(1300, Math.max(400, (deadlineAbs||Date.now()+1300) - Date.now() - 900)));
     const price = fmtPrice(d.price);
     if (!price) throw new Error("bad price");
     const pct = fmtPct(d.pct);
@@ -354,16 +354,19 @@ async function coinReply(haystack) {
   }
 }
 
-async function stockReply(haystack) {
+async function stockReply(haystack, deadlineAbs) {
   const hit = matchEntry(STOCKS, haystack);
   if (!hit) {
     const t = "股票这边我先认常见标的，比如苹果、英伟达、特斯拉、茅台。你报一个名字，我帮你查。";
     return { template: t, facts: "没认出用户问的股票标的，没有行情数据。常见标的有苹果、英伟达、特斯拉、茅台。" };
   }
   const [, code, name, currency] = hit;
+  const cached = stockCache.get(code);
+  if (cached && Date.now() - cached.ts < CACHE_MS) return cached.data;
   try {
+    const budget = Math.min(1400, Math.max(400, (deadlineAbs||Date.now()+1400) - Date.now() - 900));
     const d = await fetchJson(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code)}?range=1d&interval=5m`
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code)}?range=1d&interval=5m`, budget
     );
     const meta = d && d.chart && d.chart.result && d.chart.result[0] && d.chart.result[0].meta;
     if (!meta || meta.regularMarketPrice == null) throw new Error("no meta");
@@ -372,7 +375,9 @@ async function stockReply(haystack) {
     let s = `${name}现在${price}${currency}`;
     if (pct) s += `，今天${pct}`;
     const template = s + "。数据来自公开行情，可能有延迟。";
-    return { template, facts: template };
+    const out = { template, facts: template };
+    stockCache.set(code, { ts: Date.now(), data: out });
+    return out;
   } catch (e) {
     const t = `${name}的股票行情暂时没取到，数据源还在接，稍后再问我一次。`;
     return { template: t, facts: `${name}股票行情暂时没取到，没有数据，不要编价格。` };
@@ -394,6 +399,7 @@ export async function onRequest(context) {
   const intent = intentName.toLowerCase();
 
   const env = context.env || {};
+  const deadlineAbs = Date.now() + 3000;
   try {
     // 去掉唤醒词后剩下的才是问题本体
     const question = (utterance || slotText || "")
@@ -411,13 +417,13 @@ export async function onRequest(context) {
         facts: "用户刚打开行情哨兵，没有行情数据。欢迎他，告诉他既可以问比特币、英伟达行情，也可以随便问别的问题。",
       };
     } else if (market && matchEntry(COINS, haystack)) {
-      kind = "query_coin"; result = await coinReply(haystack);
+      kind = "query_coin"; result = await coinReply(haystack, deadlineAbs);
     } else if (market && matchEntry(STOCKS, haystack)) {
-      kind = "query_stock"; result = await stockReply(haystack);
+      kind = "query_stock"; result = await stockReply(haystack, deadlineAbs);
     } else if (intent.includes("coin") && matchEntry(COINS, haystack) && !/为什么|是谁|发明|历史|原理|区别|介绍|怎么买|如何买/.test(question)) {
-      kind = "query_coin"; result = await coinReply(haystack);
+      kind = "query_coin"; result = await coinReply(haystack, deadlineAbs);
     } else if (intent.includes("stock") && matchEntry(STOCKS, haystack) && !/为什么|是谁|发明|历史|原理|区别|介绍|怎么买|如何买/.test(question)) {
-      kind = "query_stock"; result = await stockReply(haystack);
+      kind = "query_stock"; result = await stockReply(haystack, deadlineAbs);
     } else if (question) {
       // general_qa / qa / chat / 未知意图，或 welcome/query_* 但问的不是行情
       const { reply, source } = await generalQa(env, question);
@@ -429,7 +435,7 @@ export async function onRequest(context) {
         facts: "没听清用户想问什么。告诉他既可以问行情，也可以随便问别的问题。",
       };
     }
-    const { reply, source } = await speak(env, kind, utterance, result);
+    const { reply, source } = await speak(env, kind, utterance, result, deadlineAbs);
     return envelope(reply, source);
   } catch (e) {
     return envelope("行情暂时没查到，稍后再问我一次。", "template");
