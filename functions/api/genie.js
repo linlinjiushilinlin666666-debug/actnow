@@ -73,6 +73,39 @@ let lastGenieDebug = "none";
 function numbersIn(text) {
   return (String(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
 }
+
+// 百灵（Ant Ling）OpenAI 兼容接口：与 Gemini 并行竞速，谁先回合格文本用谁。
+// 密钥只读 Cloudflare 环境变量 ANT_LING_API_KEY，模型可用 ANT_LING_MODEL 覆盖（默认 Ling-3.2-flash；低延迟可试 Ling-3.0-tiny）。
+async function bailChat(env, prompt, deadlineAbs, maxTokens) {
+  if (!env || !env.ANT_LING_API_KEY) return null;
+  const remain = deadlineAbs - Date.now();
+  if (remain < 500) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Math.max(400, remain - 120));
+  try {
+    const res = await fetch("https://api.ant-ling.com/v1/chat/completions", {
+      method: "POST", signal: ctrl.signal,
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + env.ANT_LING_API_KEY },
+      body: JSON.stringify({
+        model: env.ANT_LING_MODEL || "Ling-3.2-flash",
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.7, max_tokens: maxTokens || 400, stream: false,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const text = String((((data.choices || [])[0] || {}).message || {}).content || "")
+      .trim().replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "")
+      .replace(/[*#>`]/g, "").replace(/\s+/g, " ").trim();
+    return text || null;
+  } catch (e) { return null; } finally { clearTimeout(timer); }
+}
+async function firstValid(tasks) {
+  try {
+    return await Promise.any(tasks.map((t) => t.then((v) => { if (!v) throw new Error("empty"); return v; })));
+  } catch (e) { return null; }
+}
+
 async function geminiSpeak(env, intent, utterance, facts, template, deadlineAbs) {
   if (!env || !env.GEMINI_API_KEY) { lastGenieDebug = "no-key"; return null; }
   const dbg = [];
@@ -134,8 +167,24 @@ async function geminiSpeak(env, intent, utterance, facts, template, deadlineAbs)
   return null;
 }
 async function speak(env, intent, utterance, result, deadlineAbs) {
-  const ai = await geminiSpeak(env, intent, utterance, result.facts, result.template, deadlineAbs);
-  return ai ? { reply: ai, source: "gemini" } : { reply: result.template, source: "template" };
+  const allowed = numbersIn(result.facts + " " + result.template);
+  const prompt = [
+    "你是智能音箱里的行情播报员「行情哨兵」，把下面的已核实事实说成一句到两句口语播报。",
+    "硬规则：只能用事实清单里的数字逐字照抄，不换算不补充新数字；不荐股不预测不编原因；口语简短不超过90字，不要 markdown 和表情。",
+    `用户原话：${utterance || "（无）"}`,
+    "已核实事实清单：",
+    result.facts,
+  ].join("\n");
+  const bail = bailChat(env, prompt, deadlineAbs, 300).then((text) => {
+    if (!text || text.length < 6 || text.length > 160) return null;
+    if (/买入|卖出|加仓|减仓|抄底|止损|止盈|荐股|保证收益/.test(text)) return null;
+    if (numbersIn(text).some((n) => !allowed.some((a) => Math.abs(a - n) < 0.001))) return null;
+    return { reply: text, source: "bailing" };
+  });
+  const gem = geminiSpeak(env, intent, utterance, result.facts, result.template, deadlineAbs)
+    .then((text) => (text ? { reply: text, source: "gemini" } : null));
+  const ai = await firstValid([bail, gem]);
+  return ai || { reply: result.template, source: "template" };
 }
 
 // 通用问答：像豆包一样什么都能问。只用模型已有知识，不编造实时信息。
@@ -143,7 +192,7 @@ const QA_FALLBACK = "这个问题我一时答不上来。你可以换个问法�
 async function generalQa(env, utterance) {
   const q = String(utterance || "").trim();
   if (!q) return { reply: "你想问什么？行情可以问比特币怎么样，别的也可以随便问，比如为什么天是蓝色的。", source: "template" };
-  if (!env || !env.GEMINI_API_KEY) { lastGenieDebug = "qa-no-key"; return { reply: QA_FALLBACK, source: "template" }; }
+  if ((!env || !env.GEMINI_API_KEY) && (!env || !env.ANT_LING_API_KEY)) { lastGenieDebug = "qa-no-key"; return { reply: QA_FALLBACK, source: "template" }; }
   const prompt = [
     "你是智能音箱里的助手「行情哨兵」，用户问什么你答什么，像日常聊天一样自然。",
     "硬规则：",
@@ -155,6 +204,20 @@ async function generalQa(env, utterance) {
   ].join("\n");
   const dbg = [];
   const deadline = Date.now() + 2800;
+  if (env && env.ANT_LING_API_KEY) {
+    const bailText = await bailChat(env, prompt, Math.min(deadline, Date.now() + 1700), 400);
+    if (bailText && bailText.length >= 2) {
+      let text = bailText;
+      if (text.length > 180) {
+        const cut = text.slice(0, 160);
+        const idx = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("！"), cut.lastIndexOf("？"));
+        text = idx > 40 ? cut.slice(0, idx + 1) : cut;
+      }
+      lastGenieDebug = "bailing:qa-ok";
+      return { reply: text, source: "bailing-qa" };
+    }
+    dbg.push("bailing:miss");
+  }
   for (const model of GEMINI_MODELS) {
     const remain = deadline - Date.now();
     if (remain < 700) break;
