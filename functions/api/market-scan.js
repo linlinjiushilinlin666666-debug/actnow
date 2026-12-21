@@ -1150,7 +1150,7 @@ function verifyNewsTriggers(list, now) {
     if (elim) v.hard.push(elim);
     const support = typeof gradeSupport === "function" ? gradeSupport(t) : { supported: true, best: "B", grades: [] };
     if (!support.supported)
-      v.hard.push("淘汰:只有C级快讯/转述线索且追溯不到S/A级支撑或两家独立B级印证，尚待确认不推");
+      v.hard.push("淘汰:来源支撑不足（无S/A级支撑且不足两家独立B级印证，C级线索追溯不到原始出处），尚待确认不推");
     if (typeof scoreNewsCandidate === "function") {
       t.selection = scoreNewsCandidate(t, now); // 合并后重算（可核查性含双源印证）
       if (!t.selection.pass)
