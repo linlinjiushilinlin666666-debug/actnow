@@ -352,8 +352,8 @@ export async function onRequestGet({ request, env }) {
         "上次日本加息引发全球踩踏是2024年7月底，日经单日暴跌12.4%，套息资金一起往外跑。",
         "本质是日本11月核心通胀2.6%，连续三个月高于2%目标，央行没法再装看不见，低息借日元买全球资产这条链在松动。",
         "这很可能预示着套息交易慢慢退潮，风险资产的便宜钱越来越少，波动会比前两年大。",
-        "市场提前计入了约97%的加息概率，落地后日元只小幅反弹，$BTC暂时没被带崩，真正的考验在12月21日生效之后。",
-        "我的应对是12月21日前后不追高，观察日元会不会突然走强，$BTC站不稳就降仓位。$BTC #加密货币 #合约\n\n合约杠杆会放大亏损，可能损失全部本金，本文不构成投资建议。",
+        "市场提前计入了约97%的加息概率，落地后日元只小幅反弹，BTC暂时没被带崩，真正的考验在12月21日生效之后。",
+        "我的应对是12月21日前后不追高，观察日元会不会突然走强，BTC站不稳就降仓位。\n\n$BTC #蒸蚌看盘 #加密货币 #合约\n\n合约杠杆会放大亏损，可能损失全部本金，本文不构成投资建议。",
       ].join("\n\n"),
     };
     // 预览可指定模型实测免费可用性（白名单，固定素材防滥用）；指定时只试该模型不回退，便于看真实状态
@@ -923,7 +923,7 @@ export async function onRequestGet({ request, env }) {
   for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
@@ -1514,7 +1514,7 @@ function pick(arr, seed) {
 // 每行约 22-24 个汉字。故：首段钩子控制在 2 行内（约 46 字，事件+时间先行），
 // 前 3 行内给出后果/悬念；正文每段 1-2 句、不超过约 3 行（72 字），段间空一行；
 // 合规尾巴与标签单独成段放文末。深度新闻帖总长目标 280-420 字，数据帖 150-260 字。
-// 标签封顶：币对标签≤3、币对+话题总标签≤4，正文重复 $BTC 也计入并自动截断。
+// 标签口径（2026-12-22 定）：cashtag 1个（按选题）+ #蒸蚌看盘 必带 + 其它话题≤2，总数≤4，服务端统一组装。
 
 // 定稿骨架（2026-12-20 用户定稿）：发生时间 → 上次同类事件及后果 → 本质原因 →
 // 这很可能预示什么 → 对现在市场的影响（带真实数据）→ 我的应对。
@@ -1627,6 +1627,35 @@ function appendDisclaimer(text) {
     .replace(/\n{3,}/g, "\n\n").trim();
   return body + "\n\n" + DISCLAIMER_LINE;
 }
+// 标签规则（2026-12-22 用户定）：每帖末尾标签区固定含话题标签 #蒸蚌看盘 +
+// 按选题一个币种 cashtag（BTC 选题 $BTC、ETH 选题 $ETH、其它币种带其 cashtag、
+// 纯宏观无明确币种默认 $BTC）。#蒸蚌看盘 是话题标签、$BTC/$ETH 是币种标签，
+// 两者不混写；不写 $BTCUSDT 等交易对文本、不挂永续交易对卡片。
+// 服务端统一组装最可靠（同免责行做法）：剥掉稿内自写标签（正文 cashtag 降为
+// 普通币名、话题标签收进标签区最多留 2 个），重组为
+// 正文 → 标签行（cashtag 在前、#蒸蚌看盘 及话题标签在后）→ 免责行（appendDisclaimer 追加）。
+// 标签口径：cashtag 1 个 + #蒸蚌看盘 必带 + 其它话题最多 2 个，总数仍 ≤4。
+const BRAND_TOPIC_TAG = "#蒸蚌看盘";
+const COIN_HASHTAG_RE = /#\s?(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|LINK|AVAX|DOT|MATIC|ARB|OP|PEPE|SHIB|TRX|LTC|NEAR|UNI|ATOM|FIL|APT|SUI|INJ|TIA)\b/i;
+function normalizePostTags(text, coin) {
+  const symbol = String(coin || "BTC").toUpperCase().replace(/[^A-Z0-9]/g, "") || "BTC";
+  let body = String(text || "");
+  const topics = [];
+  for (const m of body.matchAll(/#[^\s#，。；：、,.!?！？;:)）】\]]+/g)) {
+    const tag = m[0];
+    if (tag === BRAND_TOPIC_TAG || COIN_HASHTAG_RE.test(tag)) continue;
+    if (!topics.includes(tag) && topics.length < 2) topics.push(tag);
+  }
+  body = body
+    .replace(/#[^\s#，。；：、,.!?！？;:)）】\]]+/g, "")
+    .replace(/\$([A-Za-z][A-Za-z0-9]{1,14})/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+([，。；：！？])/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  const tagLine = ["$" + symbol, BRAND_TOPIC_TAG, ...topics].join(" ");
+  return body + "\n\n" + tagLine;
+}
 function geminiNumbers(text) {
   return [...String(text || "").replace(/,/g, "").matchAll(/\d+(?:\.\d+)?/g)]
     .map((m) => parseFloat(m[0])).filter(isFinite);
@@ -1642,6 +1671,16 @@ function validateGeminiDraft(text, candidate, sourceText, factText) {
     if (t.includes(w)) return { ok: false, reason: "ban-word:" + w, detail: "上一稿出现了禁词「" + w + "」，请删掉换成平实说法。禁词全表：暴涨、起飞、稳了、干进去、综上所述、值得注意的是、在当今、总体来看、不得不说" };
   if (/[！!]/.test(t)) return { ok: false, reason: "exclamation", detail: "上一稿用了感叹号，请全部改成句号或逗号，两轨语气都不用感叹号" };
   if (/🚀|🌕|🌙|🌚/.test(t)) return { ok: false, reason: "ban-emoji", detail: "上一稿用了火箭/月亮表情，请删掉" };
+  // 标签区分（2026-12-22 定）：#蒸蚌看盘 是话题标签、$币种 是 cashtag，不混写；
+  // 缺标签不用管（服务端统一组装补齐），混写/交易对文本/错 cashtag 打回重写。
+  if (/\$\s?蒸蚌看盘/.test(t)) return { ok: false, reason: "tag-mixed-brand", detail: "上一稿把话题标签写成了 $蒸蚌看盘，蒸蚌看盘是话题标签必须写 #蒸蚌看盘，$ 只用于币种 cashtag，请改正" };
+  if (COIN_HASHTAG_RE.test(t)) return { ok: false, reason: "tag-mixed-coin", detail: "上一稿把币种写成了 #BTC 这类话题式标签，币种标签必须用 cashtag（如 $BTC、$ETH），# 只用于话题标签如 #蒸蚌看盘，请改正" };
+  if (/\$?[A-Z]{2,10}USDT\b|\b[A-Z]{2,10}\/(USDT|USD)\b/.test(t)) return { ok: false, reason: "tag-pair-text", detail: "上一稿出现了 $BTCUSDT/BTC/USDT 这类交易对文本，不许写交易对、不挂永续交易对卡片，币种只写 cashtag（如 $BTC），请删掉交易对写法" };
+  const wantCashtag = "$" + String((candidate && candidate.coin) || "BTC").toUpperCase();
+  for (const m of t.matchAll(/\$([A-Za-z][A-Za-z0-9]{1,14})/g)) {
+    if (("$" + m[1].toUpperCase()) !== wantCashtag)
+      return { ok: false, reason: "tag-wrong-cashtag:" + m[1].toUpperCase(), detail: "本帖选题币种是 " + wantCashtag.slice(1) + "，上一稿却带了 $" + m[1].toUpperCase() + "，每帖只带一个按选题的 cashtag " + wantCashtag + "，其它币种写普通名称不要带 $，请改正" };
+  }
   const bangCount = (t.match(/棒棒哒/g) || []).length;
   if (toneTrackOf(candidate) === "fundamental" && bangCount > 0)
     return { ok: false, reason: "tone-track-bang", detail: "这是基本面/数据类帖子，走克制研究员风，上一稿用了口头禅「棒棒哒」，请删掉，陈述为主、不喊单、不口号结尾" };
@@ -1775,7 +1814,7 @@ function geminiPrompt(candidate, metrics, now) {
       ? "4. 新闻帖按六步骨架推进（不要把步骤名写出来）：首句核心判断（带发生/发布时间与事件钩子）→ 上次同类事件及后果（只能用清单已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带清单真实数据与数据对比）→ 末段我的应对与判断失效条件。总长 280–420 字。"
       : "4. 非新闻帖按三段推进：先一句话核心判断（带具体数字钩子）→ 支撑判断的可核查依据（数据对比与本质、这很可能预示着什么）→ 末段判断失效条件与我的应对。总长 180–320 字。",
     "5. 明确立场（偏多/偏空/不追/等确认），不喊单、不承诺收益、不写必涨必跌。每段 1–2 句、段间空一行。",
-    "6. 不要写免责行或「个人观点，仓位自己管」式合规尾巴，系统会在结尾统一追加固定免责行且不占正文字数。标签总数最多 4 个、币对标签最多 3 个，只标清单真正涉及的币，重复 $BTC 只保留一次；正文主币用 $" + coin + "。",
+    "6. 不要写免责行或「个人观点，仓位自己管」式合规尾巴，系统会在结尾统一追加固定免责行且不占正文字数。标签区分（2026-12-22 定）：#蒸蚌看盘 是话题标签，$" + coin + " 是币种 cashtag，两者不要混写——不许写 $蒸蚌看盘、不许写 #BTC 这类话题式币种标签、不许写 $BTCUSDT 或 BTC/USDT 交易对文本、不挂永续交易对卡片。标签区由系统在正文末尾统一组装（$" + coin + " + #蒸蚌看盘 + 最多2个话题标签，标签总数最多 4 个），你只需在正文末尾可带最多2个话题标签（#开头），正文币名写普通名称（如 BTC、ETH）不要带 $，更不要自写 cashtag。",
     candidate.followUp ? "7. 这是同事件新进展，开头必须标明进展点，不得冒充全新事件。" : "7. 不要把旧闻、统计报告或日程预览写成刚刚发生/刚放出。",
     "8b. 禁词与失效条件（2026-12-22 定）：禁用暴涨、起飞、稳了、干进去、综上所述、值得注意的是、在当今、总体来看、不得不说；不用感叹号，不用火箭和月亮表情。每帖末段必须写判断失效条件且写具体：哪个指标回落、哪条数据转向、哪个价位收回或跌破时判断作废，不许只写「注意风险」这类空话。",
     "8. 摘取规则（2026-12-22 机制）：新闻只摘三样——主体与动作（谁、做了什么、依据什么文件或决议）、数字（多少、什么口径、什么时间）、发布时间与出处；不摘媒体的评论、预测和立场句。新闻正文里的价格涨跌不摘，行情只用清单 metrics 扫描时点快照；研报目标价与评级不摘。一条新闻只取一个切面，不混写多切面。原文写「约/超过/近」的数字不得改成精确值；不同统计区间的数字不得拼在一起。口径冲突时优先S级原始披露；无原始披露则整条数字不写、只保留方向性判断；确需使用必须写明「据X口径，截至某UTC时间」。",
@@ -1840,7 +1879,7 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
       const v = validateGeminiDraft(text, candidate, sourceText, factText);
       if (!v.ok) { lastReject = v.detail || v.reason; info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
       const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-      candidate.draft = appendDisclaimer(capPostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC"));
+      candidate.draft = appendDisclaimer(normalizePostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC"));
       candidate.draftSource = "gemini";
       info.used = true; info.fallback = null;
       info.attempts.push({ model, result: "ok" });
@@ -1870,50 +1909,9 @@ function layoutParas(paras) {
   return chunks;
 }
 
-// 标签封顶（2026-12-20 用户规则）：币对标签最多 3 个（币安官方上限），
-// 币对 + 话题标签总数最多 4 个；正文里重复出现的 $BTC 等也计入，
-// 同一币种只保留最相关的一次（主币优先），其余降为普通币名；超额话题标签直接截断。
-function capPostTags(text, primaryCoin) {
-  const src = String(text || "");
-  const re = /(^|.)(\$[A-Za-z][A-Za-z0-9]{1,14}|#[^\s#，。；：、,.!?！？;:)）】\]]+)/g;
-  const hits = [];
-  let m;
-  while ((m = re.exec(src))) hits.push({ start: m.index, prefix: m[1], token: m[2] });
-  if (!hits.length) return src;
-  const primary = primaryCoin ? "$" + String(primaryCoin).toUpperCase() : "";
-  const firstCoins = [], seenCoins = new Set();
-  for (const h of hits) {
-    if (!h.token.startsWith("$")) continue;
-    const key = h.token.toUpperCase();
-    if (!seenCoins.has(key)) { seenCoins.add(key); firstCoins.push(h); }
-  }
-  const orderedCoins = [
-    ...firstCoins.filter((h) => h.token.toUpperCase() === primary),
-    ...firstCoins.filter((h) => h.token.toUpperCase() !== primary),
-  ];
-  const keep = new Set(orderedCoins.slice(0, 3));
-  let topicBudget = Math.max(0, 4 - keep.size);
-  const seenTopics = new Set();
-  for (const h of hits) {
-    if (!h.token.startsWith("#") || topicBudget <= 0) continue;
-    const key = h.token.toLowerCase();
-    if (seenTopics.has(key)) continue;
-    seenTopics.add(key); keep.add(h); topicBudget--;
-  }
-  let out = src;
-  for (const h of [...hits].reverse()) {
-    if (keep.has(h)) continue;
-    const replacement = h.token.startsWith("$")
-      ? h.prefix + h.token.slice(1)
-      : (/^\s+$/.test(h.prefix) ? "" : h.prefix);
-    out = out.slice(0, h.start) + replacement + out.slice(h.start + h.prefix.length + h.token.length);
-  }
-  return out.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([，。；：！？])/g, "$1").trim();
-}
-
 function makeDraft(coin, seed, paras) {
-  const tags = "$" + coin + (coin !== "BTC" ? " $BTC" : "") + " #加密货币 #合约";
-  return capPostTags(layoutParas(paras).join("\n\n") + "\n\n" + tags, coin) + "\n\n" + pick(RISK_TAILS, seed + "risk");
+  const tags = "#加密货币 #合约";
+  return normalizePostTags(layoutParas(paras).join("\n\n") + "\n\n" + tags, coin) + "\n\n" + pick(RISK_TAILS, seed + "risk");
 }
 function tag(block, name) {
   const m = block.match(new RegExp("<" + name + ">([\\s\\S]*?)</" + name + ">"));

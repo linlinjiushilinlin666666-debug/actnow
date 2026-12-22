@@ -8,9 +8,9 @@ const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDU
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
 const downgradeBlock = src.split("// __DOWNGRADE_START__")[1].split("// __DOWNGRADE_END__")[0];
-const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted } =
+const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock + downgradeBlock +
-    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, downgradeState, pickAiCandidate, nextTriggerState };")();
+    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, downgradeState, pickAiCandidate, nextTriggerState };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -397,6 +397,35 @@ check("重试:失败满3次放弃", retryExhausted([{ fp: "a", attempts: 3 }], "
 check("重试:无记录可重试", retryExhausted([], "a"), false);
 check("老化:超6小时封顶不霸队", queueBonus({ ...etfNews, pub: DNOW - 41 * H }, DNOW).aging === queueBonus({ ...etfNews, pub: DNOW - 6 * H }, DNOW).aging, true);
 check("重试:无指纹不误杀", retryExhausted([{ fp: "a", attempts: 9 }], null), false);
+
+// 标签规则（2026-12-22 定）：#蒸蚌看盘 话题标签 + 按选题一个 cashtag，服务端统一组装
+const tagBody = "我的判断是先等确认。BTC 现价 46490，跌破区间下沿收不回判断作废。";
+check("标签:BTC帖组装", normalizePostTags(tagBody, "BTC").endsWith("$BTC #蒸蚌看盘"), true);
+check("标签:ETH帖组装", normalizePostTags("以太坊走弱，站不稳就降预期。", "ETH").endsWith("$ETH #蒸蚌看盘"), true);
+check("标签:其它币种cashtag", normalizePostTags("Solana 异动，收不回就作废。", "SOL").endsWith("$SOL #蒸蚌看盘"), true);
+check("标签:纯宏观默认BTC", normalizePostTags(tagBody, null).endsWith("$BTC #蒸蚌看盘"), true);
+check("标签:稿内自写标签剥掉重组不重复", (() => {
+  const out = normalizePostTags("$BTC 先等确认，跌破收不回作废。$BTC #蒸蚌看盘 #加密货币", "BTC");
+  return (out.match(/\$BTC/g) || []).length === 1 && (out.match(/#蒸蚌看盘/g) || []).length === 1
+    && out.endsWith("$BTC #蒸蚌看盘 #加密货币") && out.startsWith("BTC 先等确认");
+})(), true);
+check("标签:话题最多2个总数≤4", (() => {
+  const out = normalizePostTags(tagBody + " #加密货币 #合约 #链上数据 #交易日记", "BTC");
+  const line = out.split("\n\n").pop();
+  return line === "$BTC #蒸蚌看盘 #加密货币 #合约" && line.split(" ").length === 4;
+})(), true);
+check("标签:金额不动", normalizePostTags("现价 $46,490，流出约 $900M，跌破作废。", "BTC").includes("$46,490") , true);
+check("标签:免责行在标签行之后", (() => {
+  const out = appendDisclaimer(normalizePostTags(tagBody, "ETH"));
+  return out.endsWith(DISCLAIMER_LINE) && out.indexOf("$ETH #蒸蚌看盘") < out.indexOf(DISCLAIMER_LINE);
+})(), true);
+check("标签校验:$蒸蚌看盘混写拦截", validateGeminiDraft(geminiGood + " $蒸蚌看盘", { type: "news", coin: "BTC" }, geminiSource).ok, false);
+check("标签校验:#BTC混写拦截", validateGeminiDraft(geminiGood.replace("$BTC #加密货币", "#BTC #加密货币"), { type: "news", coin: "BTC" }, geminiSource).ok, false);
+check("标签校验:$BTCUSDT拦截", validateGeminiDraft(geminiGood + " $BTCUSDT", { type: "news", coin: "BTC" }, geminiSource).ok, false);
+check("标签校验:BTC/USDT拦截", validateGeminiDraft(geminiGood.replace("$BTC #加密货币", "BTC/USDT #加密货币"), { type: "news", coin: "BTC" }, geminiSource).ok, false);
+check("标签校验:错cashtag拦截", validateGeminiDraft(geminiGood.replace("$BTC #加密货币", "$ETH #加密货币"), { type: "news", coin: "BTC" }, geminiSource).ok, false);
+check("标签校验:缺标签不误杀(服务端补齐)", validateGeminiDraft(geminiGood.replace("$BTC #加密货币 #合约", ""), { type: "news", coin: "BTC" }, geminiSource).ok, true);
+check("标签prompt:含区分说明", geminiPromptText.includes("#蒸蚌看盘 是话题标签") && geminiPromptText.includes("不许写 $BTCUSDT"), true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
