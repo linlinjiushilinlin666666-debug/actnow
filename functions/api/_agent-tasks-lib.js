@@ -63,7 +63,7 @@ export function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), { status,
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
-// 写入端鉴权：环境变量 AGENT_TASK_TOKEN 存在时校验 Bearer；未设置先放行（报告注明需加 secret）
+// 鉴权范围：AGENT_TASK_TOKEN 只校验 POST /api/agent-tasks 投递端；claim/result/GET 不校验（领单方 Muse 定时任务不持有 token）。环境变量未设置时投递端先放行
 export function checkAuth(context) {
   const token = context.env && context.env.AGENT_TASK_TOKEN;
   if (!token) return null;
