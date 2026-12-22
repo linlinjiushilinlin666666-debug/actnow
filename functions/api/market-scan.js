@@ -250,8 +250,11 @@ function scoreNewsCandidate(t, now) {
 // 只改排序不改门槛：分级/评分<6/淘汰照旧。
 function queueBonus(t, now) {
   const ageH = t.pub ? Math.max(0, (now - t.pub) / 3600e3) : 0;
-  const ageEff = Math.min(ageH, 6); // 老化封顶6小时：更旧的已过首推时效，不再加分霸队
-  const aging = Math.round((ageEff * 8 + Math.max(0, ageEff - 4) * 55) * 10) / 10;
+  const ageEff = Math.min(ageH, 6);
+  // 超6小时已过首推时效、推送扫描必丢弃，老化分归零不再霸队（2026-12-22 排查：
+  // 两条46h/15h政策新闻靠封顶158分长期占队首，新鲜新闻被挤出前6永远轮不到核验）
+  const aging = ageH > 6 ? 0
+    : Math.round((ageEff * 8 + Math.max(0, ageEff - 4) * 55) * 10) / 10;
   const text = String(t.originalTitle || "") + " " + String(t.originalText || t._factText || t.title || "");
   const btcDirect = t.relevance === "direct" &&
     ["etf", "onchain", "people", "miner"].includes(t.sector && t.sector.id) &&
@@ -819,13 +822,10 @@ export async function onRequestGet({ request, env }) {
   triggers = dedupStats.list;
   const newsAll = triggers.filter((t) => t.type === "news" || t.type === "celeb")
     .sort((a, b) => b.score - a.score);
-  const newsRanked = newsAll.slice(0, 6);
-  // 排名落选也留痕（机制⑧），不静默丢弃
-  const newsTrimmed = newsAll.slice(6).map((t) => ({ title: t.title, source: t.source,
-    sector: t.sector || null, sourceGrade: t.sourceGrade || null,
-    selection: t.selection || null, dedup: t.dedup || dedupFeatures(t.title), pub: t.pub || null,
-    reasons: ["落选:本轮相关性/评分排名未进前6，排队等下一轮"] }));
-  triggers = triggers.filter((t) => (t.type !== "news" && t.type !== "celeb") || newsRanked.includes(t));
+  // 核验回填（2026-12-22 排查修复）：先对全部候选核验、再取核验通过的前6，
+  // 不再先截前6再核验——旧逻辑前6里4条被单源门拦下后不递补，
+  // 排第7名后的新鲜合格新闻永远进不了队，队里只剩超期旧闻。
+  triggers = triggers.filter((t) => t.type !== "news" && t.type !== "celeb").concat(newsAll);
   for (const t of triggers) {
     if (t.priority == null) t.priority = t.type === "news" ? 1 : 2;
     if (!t.sector) t.sector = t.type === "miner_difficulty" ? { id: "miner", label: "矿工与供给", classRank: 1 }
@@ -835,8 +835,18 @@ export async function onRequestGet({ request, env }) {
     if (!t.sourceGrade && t.type === "miner_difficulty") t.sourceGrade = "S";
   }
   const verifyStats = verifyNewsTriggers(triggers, now);
-  verifyStats.held.push(...newsTrimmed);
   triggers = verifyStats.list;
+  // 核验通过的新闻只留前6进队，其余合格但排名靠后的留痕排队（机制⑧）
+  const verifiedNews = triggers.filter((t) => t.type === "news" || t.type === "celeb")
+    .sort((a, b) => b.score - a.score);
+  if (verifiedNews.length > 6) {
+    const excess = verifiedNews.slice(6);
+    verifyStats.held.push(...excess.map((t) => ({ title: t.title, source: t.source,
+      sector: t.sector || null, sourceGrade: t.sourceGrade || null,
+      selection: t.selection || null, dedup: t.dedup || dedupFeatures(t.title), pub: t.pub || null,
+      reasons: ["落选:核验通过但排名未进前6，排队等下一轮"] })));
+    triggers = triggers.filter((t) => !excess.includes(t));
+  }
   // 配图观点标题与草稿同步产出：大标题一句话核心判断 + 事件→影响→应对三格 + 方向
   for (const t of [...triggers, ...dataPosts]) t.card = cardFor(t, metrics);
   triggers.sort((a, b) => a.priority - b.priority || b.score - a.score);
@@ -923,7 +933,7 @@ export async function onRequestGet({ request, env }) {
   for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
