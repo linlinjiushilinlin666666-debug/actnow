@@ -106,8 +106,14 @@ const CELEB_KEYWORDS_EN = ["bitcoin", "btc", "crypto", "ethereum", "eth", "bnb",
 const CELEB_KEYWORDS_ZH = ["比特币", "加密货币", "加密资产", "加密市场", "稳定币", "区块链"];
 function celebMatch(title) {
   const low = title.toLowerCase();
-  return CELEB_KEYWORDS_EN.some((k) => new RegExp("\\b" + k + "\\b").test(low)) ||
-    CELEB_KEYWORDS_ZH.some((k) => title.includes(k));
+  if (CELEB_KEYWORDS_EN.some((k) => new RegExp("\\b" + k + "\\b").test(low)) ||
+    CELEB_KEYWORDS_ZH.some((k) => title.includes(k))) return true;
+  // 科技-加密交叉词（2026-12-23 Anthropic量子笔记漏抓教训）：Anthropic/quantum/
+  // 量子本身不触发，必须与 BTC/加密语境共现，防纯科技新闻混入
+  if (/anthropic|quantum|量子/i.test(title) &&
+      /bitcoin|\bbtc\b|crypto|ethereum|\beth\b|比特币|以太坊|加密(货币|资产|市场)|数字货币|区块链/i.test(title))
+    return true;
+  return false;
 }
 // 相关性门（2026-12-20 两次误推教训：社科院GDP预测、阿曼11月CPI环比-0.32%
 // 都被硬扯成美国降息/通胀路径）。传导链必须成立：宏观数据/利率事件先认主体
@@ -196,6 +202,9 @@ function gradeSupport(t) {
   for (const e of entries) {
     e.name = String((e.prov && e.prov.source) || "");
     e.isJin10 = /^金十/.test(e.name);
+    // C级快讯印证方：金十快讯 + X加密权威博主（Watcher Guru/WuBlockchain/
+    // lookonchain/Whale Alert，2026-12-23 用户定时刻关注）；名人本人账号不算
+    e.isAuthority = /X权威博主|Watcher ?Guru|WuBlockchain|lookonchain|Whale ?Alert/i.test(e.name);
     e.upstream = String((e.prov && e.prov.upstreamSource) || "");
   }
   const grades = entries.map((e) => e.grade);
@@ -205,16 +214,23 @@ function gradeSupport(t) {
   // B+金十印证（2026-12-22 用户批准）：1条非金十B级专业媒体 + 1条金十同事件
   // 快讯（已由跨源合并判定同事件）算印证；金十转引的正是该B媒体时不算独立。
   const bMedia = entries.filter((e) => e.grade === "B" && !e.isJin10);
-  const jin10 = entries.filter((e) => e.isJin10 && !bMedia.some((b) =>
+  const independent = (e) => !bMedia.some((b) =>
     e.upstream && (b.name.toLowerCase().includes(e.upstream.toLowerCase()) ||
-      e.upstream.toLowerCase().includes(b.name.toLowerCase()))));
+      e.upstream.toLowerCase().includes(b.name.toLowerCase())));
+  const jin10 = entries.filter((e) => e.isJin10 && independent(e));
+  // B+C级快讯印证（2026-12-23 扩展）：金十或X权威博主任一同报即算印证；
+  // 博主/金十转引的正是该B媒体时不算独立，防一条冒充双源
+  const cFlash = entries.filter((e) => (e.isJin10 || e.isAuthority) && independent(e));
   const bPlusJin10 = bMedia.length >= 1 && jin10.length >= 1;
-  const supported = hasSA || bCount >= 2 || bPlusJin10;
+  const bPlusCFlash = bMedia.length >= 1 && cFlash.length >= 1;
+  const supported = hasSA || bCount >= 2 || bPlusCFlash;
   const best = ["S","A","B","C"].find((g) => grades.includes(g)) || "C";
-  // 仅靠B+金十过门时标注构成，让接口/落选原因看得出印证方式
-  const label = supported && !hasSA && bCount < 2 && bPlusJin10 ? "B+金十印证" : best;
-  return { grades, best, label, supported, bCount, bPlusJin10,
+  // 仅靠B+C快讯过门时标注构成，让接口/落选原因看得出印证方式
+  const label = supported && !hasSA && bCount < 2 && bPlusCFlash
+    ? (bPlusJin10 ? "B+金十印证" : "B+C级快讯印证") : best;
+  return { grades, best, label, supported, bCount, bPlusJin10, bPlusCFlash,
     bMediaNames: bMedia.map((e) => e.name), jin10Count: jin10.length,
+    cFlashNames: cFlash.map((e) => e.name),
     composition: entries.map((e) => e.name + "(" + e.grade + ")").join("+"),
     sourceCount: names.size };
 }
@@ -334,6 +350,12 @@ const CELEBS = [
   { name: "Vitalik", handle: "VitalikButerin" },
   { name: "孙宇晨", handle: "justinsuntron" },
   { name: "Saylor", handle: "saylor" },
+  // 加密权威博主（2026-12-23 用户定时刻关注，起因 Watcher Guru Anthropic
+  // 量子笔记新闻漏抓）：C级线索与金十同级，可与单B同事件印证，单独不推
+  { name: "Watcher Guru", handle: "WatcherGuru", authority: true },
+  { name: "WuBlockchain", handle: "WuBlockchain", authority: true },
+  { name: "lookonchain", handle: "lookonchain", authority: true },
+  { name: "Whale Alert", handle: "whale_alert", authority: true },
 ];
 const COIN_NAMES = { BTC: ["bitcoin", "btc"], ETH: ["ethereum", "eth"], SOL: ["solana", "sol"],
   XRP: ["xrp", "ripple"], DOGE: ["dogecoin", "doge"], BNB: ["bnb", "binance coin"],
@@ -607,9 +629,10 @@ export async function onRequestGet({ request, env }) {
   }
 
 
-  // ---- X 名人消息（公开 RSS 镜像，关键词过滤）----
+  // ---- X 名人+加密权威博主消息（公开 RSS 镜像，关键词过滤）----
   {
     let okCount = 0, hit = 0;
+    const xStatus = [];
     for (const celeb of CELEBS) {
       let xml = null;
       for (const inst of X_INSTANCES) {
@@ -618,8 +641,9 @@ export async function onRequestGet({ request, env }) {
           if (res.ok) { const t = await res.text(); if (t.includes("<item>")) { xml = t; break; } }
         } catch (e) { /* 镜像失效换下一个 */ }
       }
-      if (!xml) continue;
+      if (!xml) { xStatus.push(celeb.name + ":抓不到"); continue; }
       okCount++;
+      xStatus.push(celeb.name + ":ok");
       const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 10);
       for (const [, block] of items) {
         const title = clean(tag(block, "title")).replace(/^RT by @\w+:\s*/, "");
@@ -634,15 +658,23 @@ export async function onRequestGet({ request, env }) {
           : /\bbnb\b/i.test(title) && coins.includes("BNB") ? "BNB" : (coins[0] || "BTC");
         const headlineZh = zhHeadline(title, "", celeb.name);
         hit++;
+        // 权威博主转引B级媒体时标上游，印证判定不算独立（防一条冒充双源）
+        const upstreamHit = celeb.authority
+          ? ["Cointelegraph", "Decrypt", "The Block", "CryptoSlate", "CoinDesk"]
+              .find((m) => (title + " " + desc).toLowerCase().includes(m.toLowerCase())) : null;
         triggers.push({
-          type: "celeb", coin, score: 82, priority: 1, source: celeb.name, pub: pub || null,
+          type: "celeb", coin, score: celeb.authority ? 78 : 82, priority: 1, source: celeb.name, pub: pub || null,
           link: link || null, originalTitle: title, originalText: title + " " + desc, headlineZh,
-          provenance: makeProvenance({ source: celeb.name + "本人账号", sourceType: "primary_actor",
-            tier: statusId ? 90 : 45, url: link || null, publishedAt: pub || null,
+          provenance: makeProvenance({ source: celeb.authority ? celeb.name + "（X权威博主）" : celeb.name + "本人账号",
+            sourceType: celeb.authority ? "authority_flash" : "primary_actor",
+            tier: celeb.authority ? 70 : statusId ? 90 : 45, url: link || null, publishedAt: pub || null,
             originalTitle: title, originalText: title + " " + desc, statusId,
+            upstreamSource: upstreamHit || null,
             transport: "公开RSS镜像" }),
-          title: celeb.name + " 发声：" + title.slice(0, 60),
-          why: celeb.name + " 是能左右市场情绪的人，其加密/市场相关发言常引发跟随交易；先看 $" + coin + " 价格是否跟随，名人喊话不等于趋势。",
+          title: celeb.name + (celeb.authority ? " 快讯：" : " 发声：") + title.slice(0, 60),
+          why: celeb.authority
+            ? celeb.name + " 是加密权威快讯账号，其报道常先于专业媒体；C级线索须与B级媒体同事件印证才推，单独不推防谣言。先看 $" + coin + " 价格是否跟随。"
+            : celeb.name + " 是能左右市场情绪的人，其加密/市场相关发言常引发跟随交易；先看 $" + coin + " 价格是否跟随，名人喊话不等于趋势。",
           draft: newsDraft(coin, "celeb" + celeb.handle + title.slice(0, 14), {
             when: timeLabel(pub, now), headline: headlineZh.startsWith(celeb.name) ? headlineZh : celeb.name + "开口了：" + headlineZh, kind: "event",
             essence: "这种级别的人发言，动的是市场情绪和跟随资金，不是基本面本身",
@@ -655,9 +687,9 @@ export async function onRequestGet({ request, env }) {
         break; // 每人每轮最多一条
       }
     }
-    sources.push({ name: "X 名人消息（CZ/马斯克/特朗普/Vitalik/孙宇晨/Saylor）", ok: okCount > 0,
-      note: okCount ? "RSS镜像抓到 " + okCount + "/" + CELEBS.length + " 人，关键词命中 " + hit + " 条（镜像不稳定，失效自动标注）"
-                     : "待接入：RSS镜像当前不可达，靠新闻源转述名人言论兜底" });
+    sources.push({ name: "X 名人+权威博主（CZ/马斯克/特朗普/Vitalik/孙宇晨/Saylor/Watcher Guru/WuBlockchain/lookonchain/Whale Alert）", ok: okCount > 0,
+      note: okCount ? "RSS镜像抓到 " + okCount + "/" + CELEBS.length + " 个账号，关键词命中 " + hit + " 条；逐个状态 " + xStatus.join("、") + "（镜像不稳定，抓不到如实标注）"
+                     : "待接入：RSS镜像当前不可达，靠新闻源转述兜底；逐个状态 " + xStatus.join("、") });
   }
 
   // ---- 链上：mempool.space ----
@@ -751,7 +783,7 @@ export async function onRequestGet({ request, env }) {
   } catch (e) {
     sources.push({ name: "mempool.space 难度调整/矿工供给（S级）", ok: false, note: e.message });
   }
-  sources.push({ name: "Whale Alert / Etherscan 巨鲸监控", ok: false, note: "待接入：无免费无 key 接口" });
+  sources.push({ name: "Whale Alert / Etherscan 巨鲸监控", ok: false, note: "API待接入：无免费无 key 接口；X账号@whale_alert已纳入权威博主关注（C级线索）" });
   sources.push({ name: "宏观日历 CPI/FOMC", ok: false, note: "待接入：需日历数据源" });
   sources.push({ name: "CoinDesk 新闻 RSS", ok: false, note: "实测 429 限流，未接入" });
   sources.push({ name: "Farside/SoSoValue ETF资金流（A级）", ok: false, note: "待接入：无免费稳定接口，ETF流暂靠B级媒体转述+双源印证，不编数据" });
@@ -952,7 +984,7 @@ export async function onRequestGet({ request, env }) {
     for (const mp of t.mergedProvenance || []) delete mp._origText; }
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
@@ -1264,7 +1296,7 @@ function verifyNewsTriggers(list, now) {
     if (elim) v.hard.push(elim);
     const support = typeof gradeSupport === "function" ? gradeSupport(t) : { supported: true, best: "B", grades: [] };
     if (!support.supported)
-      v.hard.push("淘汰:来源支撑不足（无S/A级支撑、不足两家独立B级印证、也无B级+金十同事件印证，单B/单C尚待确认不推）");
+      v.hard.push("淘汰:来源支撑不足（无S/A级支撑、不足两家独立B级印证、也无B级+C级快讯（金十/X权威博主）同事件印证，单B/单C尚待确认不推）");
     if (typeof scoreNewsCandidate === "function") {
       t.selection = scoreNewsCandidate(t, now); // 合并后重算（可核查性含双源印证）
       if (!t.selection.pass)
@@ -1282,7 +1314,7 @@ function verifyNewsTriggers(list, now) {
       status: v.hard.length ? "held" : v.soft.length && !corroborated ? "held" : "verified",
       checks: v.checks, hard: v.hard, soft: v.soft,
       corroboration: { sources: [...sources], count: sources.size, composition: support.composition || null,
-        bPlusJin10: !!support.bPlusJin10 },
+        bPlusJin10: !!support.bPlusJin10, bPlusCFlash: !!support.bPlusCFlash },
       canonicalSource: t.provenance ? t.provenance.source : t.source,
       canonicalTier: t.provenance ? t.provenance.tier : null,
     };
@@ -1294,12 +1326,12 @@ function verifyNewsTriggers(list, now) {
       continue;
     }
     t.why += "（溯源核验通过：来源" + t.verification.canonicalSource +
-      (support.bPlusJin10 && support.label === "B+金十印证"
-        ? "，B级媒体与金十同事件印证，数字以B级原文为准"
+      (support.bPlusCFlash && /印证/.test(support.label || "")
+        ? "，B级媒体与C级快讯同事件印证，数字以B级原文为准"
         : corroborated ? "，另有 " + (sources.size - 1) + " 个独立来源同事件交叉" : "") + "。）";
     t._factText = t.originalText || t.originalTitle || ""; // 内部事实文本供 Gemini/校验，返回前剥离
-    // B+金十印证且准绳是金十快讯时，事实文本换B级原文：金十只作印证不作数字来源
-    if (support.bPlusJin10 && /^金十/.test(String(t.provenance && t.provenance.source || ""))) {
+    // B+C快讯印证且准绳是C级快讯时，事实文本换B级原文：快讯只作印证不作数字来源
+    if (support.bPlusCFlash && /^(金十|Watcher|WuBlockchain|lookonchain|Whale)/.test(String(t.provenance && t.provenance.source || ""))) {
       const bEntry = (t.mergedProvenance || []).find((mp) => mp && mp._origText &&
         sourceGradeOf(mp, mp.source) === "B" && !/^金十/.test(String(mp.source || "")));
       if (bEntry) { t._factText = bEntry._origText; t.factSource = bEntry.source; }
@@ -1330,6 +1362,7 @@ const DEDUP_ENTITIES = [ // [概念名, 匹配, 是否具体实体（公司/人/
   ["fed", /federal reserve|\bfed\b|美联储/i, 0], ["sec", /\bsec\b|证券交易委员会/i, 0],
   ["bitcoin", /bitcoin|比特币|\bbtc\b/i, 0], ["ethereum", /ethereum|以太坊|\beth\b/i, 0],
   ["solana", /solana|\bsol\b/i, 0],
+  ["anthropic", /anthropic|\bclaude\b/i, 1], ["quantum", /quantum|量子/i, 0],
 ];
 const DEDUP_ACTIONS = [
   ["sanction", /sanction|制裁/i], ["hack", /hack|exploit|breach|stolen|theft|被盗|黑客|盗窃/i],

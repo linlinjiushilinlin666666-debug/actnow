@@ -339,6 +339,24 @@ check("印证:数字冲突检出(B与金十金额差>20%)", caliberConflict({
 check("印证:数字一致不冲突", caliberConflict({
   originalText: "Bitcoin ETF weekly outflows reached $900 million",
   mergedProvenance: [{ source: "金十快讯", amounts: parseAmounts("比特币ETF周流出9亿美元") }] }).length === 0, true);
+// ③c X加密权威博主（2026-12-23 用户定时刻关注：Watcher Guru Anthropic量子笔记漏抓）
+check("博主:WatcherGuru为C级", sourceGradeOf({ source: "Watcher Guru（X权威博主）", sourceType: "authority_flash" }) === "C", true);
+check("印证:B+WatcherGuru同事件放行", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
+  mergedProvenance: [{ source: "Watcher Guru（X权威博主）" }] }).supported === true, true);
+check("印证:B+博主标注构成", gradeSupport({ source: "Watcher Guru（X权威博主）", provenance: { source: "Watcher Guru（X权威博主）" },
+  mergedProvenance: [{ source: "The Block" }] }).label === "B+C级快讯印证", true);
+check("印证:博主单独仍拦", gradeSupport({ source: "Watcher Guru（X权威博主）",
+  provenance: { source: "Watcher Guru（X权威博主）" } }).supported === false, true);
+check("印证:博主转引同一B媒体不算独立", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
+  mergedProvenance: [{ source: "Watcher Guru（X权威博主）", upstreamSource: "Cointelegraph" }] }).bPlusCFlash === false, true);
+check("印证:WuBlockchain同事件放行", gradeSupport({ source: "Decrypt", provenance: { source: "Decrypt" },
+  mergedProvenance: [{ source: "WuBlockchain（X权威博主）" }] }).supported === true, true);
+check("印证:名人本人不算C快讯印证", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
+  mergedProvenance: [{ source: "马斯克本人账号" }] }).supported === false, true);
+check("关键词:Anthropic量子+BTC共现命中", celebMatch("Anthropic releases AI research on Bitcoin cryptography upgrade against quantum attacks"), true);
+check("关键词:纯量子科技无加密不命中", celebMatch("Quantum computer startup raises funding for research"), false);
+check("关键词:量子+比特币中文命中", celebMatch("Anthropic发布比特币密码学升级研究，含抗量子攻击方法"), true);
+check("名单:四权威博主在CELEBS", ["WatcherGuru", "WuBlockchain", "lookonchain", "whale_alert"].every((h) => src.includes('handle: "' + h + '"')), true);
 // ④四项评分
 const scoreItem = (o) => scoreNewsCandidate({ type: "news", relevance: o.rel, pub: o.pub,
   originalTitle: o.title, originalText: o.title, source: o.source,
