@@ -1986,8 +1986,7 @@ const PUSH_NEWS_FRESH_MS = 6 * 3600e3; // 推送只推发布 6h 内的新闻，�
 async function kvdbPut(url, body, ttlSec) {
   const variants = [
     { name: "ttl", url: url + "?ttl=" + ttlSec,
-      init: { headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
-        cache: "no-store", cf: { cacheTtl: 0, cacheEverything: false } } },
+      init: { headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" } } },
     { name: "plain", url,
       init: { headers: { "User-Agent": "Mozilla/5.0 ActNow" } } },
     { name: "minimal", url: url + "?ttl=" + ttlSec, init: {} },
@@ -2011,9 +2010,8 @@ async function kvdbGet(url) {
   try {
     // GET 加随机参数+no-store 绕边缘缓存（2026-12-20 重复推送教训）
     return await fetch(url + "?t=" + Date.now() + Math.random().toString(36).slice(2),
-      { signal: ctrl.signal, cache: "no-store",
-        headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
-        cf: { cacheTtl: 0, cacheEverything: false } });
+      { signal: ctrl.signal,
+        headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" } });
   } finally { clearTimeout(timer); }
 }
 const RETRY_URL = PUSH_HISTORY_URL.replace("news-history-v1", "news-retry-v1");
