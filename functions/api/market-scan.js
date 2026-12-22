@@ -250,7 +250,8 @@ function scoreNewsCandidate(t, now) {
 // 只改排序不改门槛：分级/评分<6/淘汰照旧。
 function queueBonus(t, now) {
   const ageH = t.pub ? Math.max(0, (now - t.pub) / 3600e3) : 0;
-  const aging = Math.round((Math.min(ageH, 6) * 8 + Math.max(0, ageH - 4) * 55) * 10) / 10;
+  const ageEff = Math.min(ageH, 6); // 老化封顶6小时：更旧的已过首推时效，不再加分霸队
+  const aging = Math.round((ageEff * 8 + Math.max(0, ageEff - 4) * 55) * 10) / 10;
   const text = String(t.originalTitle || "") + " " + String(t.originalText || t._factText || t.title || "");
   const btcDirect = t.relevance === "direct" &&
     ["etf", "onchain", "people", "miner"].includes(t.sector && t.sector.id) &&

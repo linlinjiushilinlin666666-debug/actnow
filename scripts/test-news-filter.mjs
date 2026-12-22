@@ -395,6 +395,7 @@ check("排队:新鲜ETF仍不压新鲜政策(类别优先保留)",
 check("重试:失败2次仍可重试", retryExhausted([{ fp: "a", attempts: 2 }], "a"), false);
 check("重试:失败满3次放弃", retryExhausted([{ fp: "a", attempts: 3 }], "a"), true);
 check("重试:无记录可重试", retryExhausted([], "a"), false);
+check("老化:超6小时封顶不霸队", queueBonus({ ...etfNews, pub: DNOW - 41 * H }, DNOW).aging === queueBonus({ ...etfNews, pub: DNOW - 6 * H }, DNOW).aging, true);
 check("重试:无指纹不误杀", retryExhausted([{ fp: "a", attempts: 9 }], null), false);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
