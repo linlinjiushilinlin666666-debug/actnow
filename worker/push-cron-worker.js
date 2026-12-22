@@ -405,10 +405,41 @@ async function runScan(env) {
   return logs;
 }
 
+// === Agent 任务队列领单（豆包投递 → 队列 → 领单执行 → 结果回写）===
+// Worker 只能执行白名单内的简单任务（echo/测试）；其余领单后标 pending_approval
+// 挂起等 Muse/人工处理，不自动放行、不替用户点审批。
+async function runAgentTasks(env) {
+  const base = "https://actnow-cwi.pages.dev/api/agent-tasks";
+  const headers = { "content-type": "application/json" };
+  if (env.AGENT_TASK_TOKEN) headers.authorization = "Bearer " + env.AGENT_TASK_TOKEN;
+  const logs = [];
+  try {
+    const r = await fetch(base + "?status=pending");
+    const d = await r.json();
+    if (!d.ok || !d.tasks.length) { logs.push("agent队列：无pending"); return logs; }
+    const task = d.tasks[0];
+    const cr = await fetch(base + "/" + task.id + "/claim",
+      { method: "POST", headers, body: JSON.stringify({ claimedBy: "worker" }) });
+    if (cr.status === 409) { logs.push("agent队列：已被领 " + task.id); return logs; }
+    if (!cr.ok) { logs.push("agent队列：claim失败 http " + cr.status); return logs; }
+    const isEcho = /echo|测试|test/i.test(task.title + " " + (task.description || ""));
+    const payload = isEcho
+      ? { status: "done", result: "echo: " + (task.description || task.title), artifacts: [] }
+      : { status: "pending_approval", error: "超出Worker白名单，挂起等Claude/人工执行" };
+    const rr = await fetch(base + "/" + task.id + "/result",
+      { method: "POST", headers, body: JSON.stringify(payload) });
+    logs.push("agent队列：" + task.id + " -> " + payload.status + " http " + rr.status);
+  } catch (e) { logs.push("agent队列失败：" + e.message); }
+  return logs;
+}
+
 export default {
   // Cron Trigger 每 15 分钟自动跑（在 Worker Settings → Triggers 里加 */15 * * * *）
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runScan(env).then((l) => console.log(l.join("\n"))).catch((e) => console.error(e)));
+    ctx.waitUntil((async () => {
+      console.log((await runScan(env)).join("\n"));
+      console.log((await runAgentTasks(env)).join("\n"));
+    })().catch((e) => console.error(e)));
   },
   // 手动测试：打开 Worker 网址/?test=1 推一条测试；/?run=1 立即跑一轮扫描
   async fetch(request, env) {
