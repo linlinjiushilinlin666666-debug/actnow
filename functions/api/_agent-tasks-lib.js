@@ -9,17 +9,15 @@ async function kvdbGet() {
   const timer = setTimeout(() => ctrl.abort(), 4000);
   try {
     return await fetch(KV_URL + "?t=" + Date.now() + Math.random().toString(36).slice(2),
-      { signal: ctrl.signal, cache: "no-store",
-        headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
-        cf: { cacheTtl: 0, cacheEverything: false } });
+      { signal: ctrl.signal,
+        headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" } });
   } finally { clearTimeout(timer); }
 }
 // 三路重试写入（沿用 market-scan 2026-12-22 根因修复口径）
 async function kvdbPut(body) {
   const variants = [
     { name: "ttl", url: KV_URL + "?ttl=" + TTL_SEC,
-      init: { headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
-        cache: "no-store", cf: { cacheTtl: 0, cacheEverything: false } } },
+      init: { headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" } } },
     { name: "plain", url: KV_URL, init: { headers: { "User-Agent": "Mozilla/5.0 ActNow" } } },
     { name: "minimal", url: KV_URL + "?ttl=" + TTL_SEC, init: {} },
   ];
