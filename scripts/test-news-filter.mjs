@@ -8,9 +8,9 @@ const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDU
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
 const downgradeBlock = src.split("// __DOWNGRADE_START__")[1].split("// __DOWNGRADE_END__")[0];
-const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted } =
+const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock + downgradeBlock +
-    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, downgradeState, pickAiCandidate, nextTriggerState };")();
+    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict, downgradeState, pickAiCandidate, nextTriggerState };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -309,6 +309,36 @@ check("支撑:只有C级不支持", gradeSupport({ source: "金十快讯", prove
 check("支撑:两家B印证", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
   mergedProvenance: [{ source: "Decrypt" }] }).supported === true, true);
 check("支撑:A级单源可", gradeSupport({ source: "Farside", provenance: { source: "Farside" } }).supported === true, true);
+// ③b B+金十同事件印证（2026-12-22 用户批准方案②）
+check("印证:B+金十同事件放行", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
+  mergedProvenance: [{ source: "金十快讯" }] }).supported === true, true);
+check("印证:B+金十标注构成", gradeSupport({ source: "金十快讯", provenance: { source: "金十快讯" },
+  mergedProvenance: [{ source: "The Block" }] }).label === "B+金十印证", true);
+check("印证:单B仍拦", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" } }).supported === false, true);
+check("印证:金十单独仍拦", gradeSupport({ source: "金十快讯", provenance: { source: "金十快讯" },
+  mergedProvenance: [{ source: "金十快讯" }] }).supported === false, true);
+check("印证:金十转引B媒体单条不冒充双源", gradeSupport({ source: "金十快讯",
+  provenance: { source: "金十快讯转引Cointelegraph", upstreamSource: "Cointelegraph" } }).supported === false, true);
+check("印证:金十转引同一B媒体不算独立", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
+  mergedProvenance: [{ source: "金十快讯转引Cointelegraph", upstreamSource: "Cointelegraph" }] }).bPlusJin10 === false, true);
+check("印证:不同事件不误配(合并判定)", isDupNews(
+  dedupFeatures("新闻触发：Bitcoin ETF sees $900 million weekly outflows"),
+  dedupFeatures("金十快讯：日本央行维持利率不变，日元走弱"), 0), false);
+check("印证:同事件中英可配对(合并判定)", isDupNews(
+  dedupFeatures("新闻触发：Strategy buys 1,500 BTC lifting treasury holdings"),
+  dedupFeatures("金十快讯：Strategy增持1500枚比特币，财库持仓再创新高"), 0), true);
+check("印证:ETF流出中英可配对", isDupNews(
+  dedupFeatures("新闻触发：Bitcoin slips below $46k after $900M in weekly ETF outflows"),
+  dedupFeatures("金十快讯：比特币现货ETF周流出9亿美元，价格跌破4.6万美元"), 0), true);
+check("印证:同币种不同数字不误配", isDupNews(
+  dedupFeatures("新闻触发：Bitcoin ETF sees $900 million weekly outflows"),
+  dedupFeatures("金十快讯：比特币ETF单日净流入2亿美元"), 0), false);
+check("印证:数字冲突检出(B与金十金额差>20%)", caliberConflict({
+  originalText: "Bitcoin ETF weekly outflows reached $900 million",
+  mergedProvenance: [{ source: "金十快讯", amounts: parseAmounts("比特币ETF周流出5亿美元") }] }).length > 0, true);
+check("印证:数字一致不冲突", caliberConflict({
+  originalText: "Bitcoin ETF weekly outflows reached $900 million",
+  mergedProvenance: [{ source: "金十快讯", amounts: parseAmounts("比特币ETF周流出9亿美元") }] }).length === 0, true);
 // ④四项评分
 const scoreItem = (o) => scoreNewsCandidate({ type: "news", relevance: o.rel, pub: o.pub,
   originalTitle: o.title, originalText: o.title, source: o.source,

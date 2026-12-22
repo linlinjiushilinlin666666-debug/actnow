@@ -189,16 +189,34 @@ function sourceGradeOf(prov, fallbackSource) {
   return "C"; // 金十快讯/X名人/聚合转述：只当线索，须向上追溯或双源印证
 }
 function gradeSupport(t) {
-  const grades = [sourceGradeOf(t.provenance, t.source)];
-  const names = new Set([t.provenance && t.provenance.source].filter(Boolean));
-  for (const mp of t.mergedProvenance || []) {
-    grades.push(sourceGradeOf(mp, mp && mp.source));
-    if (mp && mp.source) names.add(mp.source);
+  // 每条来源独立记账：金十条目单独标记，防「金十转引某B媒体」一条冒充两源
+  const entries = [{ prov: t.provenance, grade: sourceGradeOf(t.provenance, t.source) }];
+  for (const mp of t.mergedProvenance || [])
+    entries.push({ prov: mp, grade: sourceGradeOf(mp, mp && mp.source) });
+  for (const e of entries) {
+    e.name = String((e.prov && e.prov.source) || "");
+    e.isJin10 = /^金十/.test(e.name);
+    e.upstream = String((e.prov && e.prov.upstreamSource) || "");
   }
+  const grades = entries.map((e) => e.grade);
+  const names = new Set(entries.map((e) => e.name).filter(Boolean));
   const bCount = grades.filter((g) => g === "B").length;
   const hasSA = grades.some((g) => g === "S" || g === "A");
-  return { grades, best: ["S","A","B","C"].find((g) => grades.includes(g)) || "C",
-    supported: hasSA || bCount >= 2, bCount, sourceCount: names.size };
+  // B+金十印证（2026-12-22 用户批准）：1条非金十B级专业媒体 + 1条金十同事件
+  // 快讯（已由跨源合并判定同事件）算印证；金十转引的正是该B媒体时不算独立。
+  const bMedia = entries.filter((e) => e.grade === "B" && !e.isJin10);
+  const jin10 = entries.filter((e) => e.isJin10 && !bMedia.some((b) =>
+    e.upstream && (b.name.toLowerCase().includes(e.upstream.toLowerCase()) ||
+      e.upstream.toLowerCase().includes(b.name.toLowerCase()))));
+  const bPlusJin10 = bMedia.length >= 1 && jin10.length >= 1;
+  const supported = hasSA || bCount >= 2 || bPlusJin10;
+  const best = ["S","A","B","C"].find((g) => grades.includes(g)) || "C";
+  // 仅靠B+金十过门时标注构成，让接口/落选原因看得出印证方式
+  const label = supported && !hasSA && bCount < 2 && bPlusJin10 ? "B+金十印证" : best;
+  return { grades, best, label, supported, bCount, bPlusJin10,
+    bMediaNames: bMedia.map((e) => e.name), jin10Count: jin10.length,
+    composition: entries.map((e) => e.name + "(" + e.grade + ")").join("+"),
+    sourceCount: names.size };
 }
 // 淘汰清单（命中任一即弃）：目标价/评级核心、敏感人物负面/地缘军事、纯价格波动无结构
 const TARGET_PRICE_RE = /目标价|price target|上调评级|下调评级|维持评级|评级上调|评级下调|analyst rating|upgrade[sd]? to|downgrade[sd]? to/i;
@@ -930,14 +948,15 @@ export async function onRequestGet({ request, env }) {
   }
   // 链上帖核实块在 Gemini 改写之后再附上，保证推送里一定有完整哈希+链接可查
   for (const t of triggers) if (t.verifyBlock && t.draft && !t.draft.includes(t.txid)) t.draft += "\n\n" + t.verifyBlock;
-  for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
+  for (const t of [...triggers, ...dataPosts]) { delete t._factText; // 内部事实文本不下发
+    for (const mp of t.mergedProvenance || []) delete mp._origText; }
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
-      grading: "S一手/A数据商/B专业媒体/C快讯线索；需S/A支撑或两家独立B印证",
+      grading: "S一手/A数据商/B专业媒体/C快讯线索；需S/A支撑、两家独立B印证，或B级+金十同事件印证（数字以B级原文为准）",
       scoring: "相关度/可核查性/信息增量/时效性各0-3，总分<6不发" },
     dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged,
       heldUnverified: verifyStats.held, historyWindowDays: 7, server: serverDedup } });
@@ -1245,7 +1264,7 @@ function verifyNewsTriggers(list, now) {
     if (elim) v.hard.push(elim);
     const support = typeof gradeSupport === "function" ? gradeSupport(t) : { supported: true, best: "B", grades: [] };
     if (!support.supported)
-      v.hard.push("淘汰:来源支撑不足（无S/A级支撑且不足两家独立B级印证，C级线索追溯不到原始出处），尚待确认不推");
+      v.hard.push("淘汰:来源支撑不足（无S/A级支撑、不足两家独立B级印证、也无B级+金十同事件印证，单B/单C尚待确认不推）");
     if (typeof scoreNewsCandidate === "function") {
       t.selection = scoreNewsCandidate(t, now); // 合并后重算（可核查性含双源印证）
       if (!t.selection.pass)
@@ -1258,11 +1277,12 @@ function verifyNewsTriggers(list, now) {
       v.hard.push("淘汰:数据口径冲突且无S级原始披露无法判定（" +
         conflicts.map((c) => c.currency + " " + c.values.join(" vs ")).join("；") + "）");
     else if (conflicts.length) t.caliberNote = "口径冲突以S级原始披露为准";
-    t.sourceGrade = support.best;
+    t.sourceGrade = support.label || support.best;
     t.verification = {
       status: v.hard.length ? "held" : v.soft.length && !corroborated ? "held" : "verified",
       checks: v.checks, hard: v.hard, soft: v.soft,
-      corroboration: { sources: [...sources], count: sources.size },
+      corroboration: { sources: [...sources], count: sources.size, composition: support.composition || null,
+        bPlusJin10: !!support.bPlusJin10 },
       canonicalSource: t.provenance ? t.provenance.source : t.source,
       canonicalTier: t.provenance ? t.provenance.tier : null,
     };
@@ -1274,8 +1294,16 @@ function verifyNewsTriggers(list, now) {
       continue;
     }
     t.why += "（溯源核验通过：来源" + t.verification.canonicalSource +
-      (corroborated ? "，另有 " + (sources.size - 1) + " 个独立来源同事件交叉" : "") + "。）";
+      (support.bPlusJin10 && support.label === "B+金十印证"
+        ? "，B级媒体与金十同事件印证，数字以B级原文为准"
+        : corroborated ? "，另有 " + (sources.size - 1) + " 个独立来源同事件交叉" : "") + "。）";
     t._factText = t.originalText || t.originalTitle || ""; // 内部事实文本供 Gemini/校验，返回前剥离
+    // B+金十印证且准绳是金十快讯时，事实文本换B级原文：金十只作印证不作数字来源
+    if (support.bPlusJin10 && /^金十/.test(String(t.provenance && t.provenance.source || ""))) {
+      const bEntry = (t.mergedProvenance || []).find((mp) => mp && mp._origText &&
+        sourceGradeOf(mp, mp.source) === "B" && !/^金十/.test(String(mp.source || "")));
+      if (bEntry) { t._factText = bEntry._origText; t.factSource = bEntry.source; }
+    }
     delete t.originalText; // 原文只留哈希+链接供溯源，不整段下发
     kept.push(t);
   }
@@ -1293,7 +1321,7 @@ function verifyNewsTriggers(list, now) {
 // __NEWS_DEDUP_START__
 const DEDUP_ENTITIES = [ // [概念名, 匹配, 是否具体实体（公司/人/国家，区别于 SEC/美联储这类机构）]
   ["binance", /binance|币安/i, 1], ["kucoin", /kucoin/i, 1], ["coinbase", /coinbase/i, 1],
-  ["blackrock", /blackrock|贝莱德/i, 1], ["microstrategy", /microstrategy/i, 1],
+  ["blackrock", /blackrock|贝莱德/i, 1], ["microstrategy", /microstrategy|\bstrategy\b|微策略/i, 1],
   ["trump", /trump|特朗普/i, 1], ["musk", /musk|马斯克/i, 1],
   ["cz", /changpeng|赵长鹏|\bcz\b/i, 1], ["saylor", /saylor|塞勒/i, 1],
   ["vitalik", /vitalik|布特林/i, 1], ["justinsun", /justin sun|孙宇晨/i, 1],
@@ -1313,6 +1341,7 @@ const DEDUP_ACTIONS = [
   ["ban", /\bban(s|ned)?\b|禁止|禁令/i], ["lawsuit", /lawsuit|\bsues?\b|诉讼|起诉/i],
   ["approval", /approv|获批|批准/i], ["whale", /whale|巨鲸/i],
   ["inflow", /inflow|净流入|流入/i], ["outflow", /outflow|净流出|流出/i],
+  ["buy", /\bbuys?\b|\bbought\b|增持|买入|购入/i], ["sell", /\bsells?\b|\bsold\b|减持|卖出|抛售/i],
   ["etf", /\betf\b/i], ["stablecoin", /stablecoin|稳定币/i],
   ["tokenization", /tokeniz|代币化/i], ["license", /license|licence|牌照/i],
   ["tariff", /tariff|关税/i], ["arrest", /arrest|逮捕|被捕/i],
@@ -1343,7 +1372,14 @@ function dedupFeatures(title) {
     const w = dedupStem(m[0]);
     if (!DEDUP_STOP.has(w)) tokens.add(w);
   }
-  for (const m of raw.matchAll(/\d+(?:\.\d+)?/g)) tokens.add("n:" + m[0]);
+  // 数字归一化到百万口径:9亿美元=$900M、1500枚=1,500,中英同事件靠同数字配对
+  for (const m of raw.replace(/(\d),(\d)/g, "$1$2").matchAll(/(\d+(?:\.\d+)?)\s*(billion|million|bn|[bm]\b|亿|万)?/gi)) {
+    const v = parseFloat(m[1]), u = (m[2] || "").toLowerCase();
+    const norm = u === "亿" ? v * 100 : u === "万" ? v / 100
+      : u === "billion" || u === "bn" || u === "b" ? v * 1000
+      : u === "million" || u === "m" ? v : v;
+    tokens.add("n:" + Math.round(norm * 1000) / 1000);
+  }
   const zh = raw.replace(/报道|消息|显示|指出|表示|认为|市场|投资者|分析师/g, "")
     .replace(/[的了和与在为将已对从到被把让向于之其这那有无不也都就还又再]/g, "");
   for (const seq of zh.matchAll(/[一-鿿]{2,}/g))
@@ -1380,6 +1416,9 @@ function isDupNews(a, b, ageMs) {
       (sharedSpecific.length >= 2 || containment >= 0.28 || sharedNumbers >= 1 ||
        sharedActions.some((x) => STRONG.includes(x)))) return true;
   const sharedEntities = shared(a.entities, b.entities);
+  if (sharedEntities.length && sharedNumbers >= 1 &&
+      sharedActions.some((x) => STRONG.includes(x) || x === "etf" || x === "buy" || x === "sell"))
+    return true;
   if (sharedEntities.some((e) => e === "fed" || e === "japan") &&
       sharedActions.some((x) => DEDUP_MACRO.has(x))) return true;
   return false;
@@ -1406,7 +1445,7 @@ function dedupeNewsTriggers(list) {
     if (hit) {
       hit.mergedCount = (hit.mergedCount || 0) + 1;
       (hit.mergedTitles = hit.mergedTitles || []).push((t.source ? t.source + "：" : "") + t.title);
-      (hit.mergedProvenance = hit.mergedProvenance || []).push({ ...(t.provenance || { source: t.source }), amounts: parseAmounts(t.originalText || "") });
+      (hit.mergedProvenance = hit.mergedProvenance || []).push({ ...(t.provenance || { source: t.source }), amounts: parseAmounts(t.originalText || ""), _origText: t.originalText || t.originalTitle || "" });
       merged.push({ kept: hit.title, dropped: t.title });
     } else kept.push(t);
   }
