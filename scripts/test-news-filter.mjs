@@ -8,9 +8,9 @@ const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDU
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
 const downgradeBlock = src.split("// __DOWNGRADE_START__")[1].split("// __DOWNGRADE_END__")[0];
-const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate } =
+const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock + downgradeBlock +
-    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, downgradeState, pickAiCandidate, nextTriggerState };")();
+    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, downgradeState, pickAiCandidate, nextTriggerState };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -372,6 +372,30 @@ check("降级:保底数据帖不续命仍降级", downgradeState(afterData, DNOW
 const afterTrigger = nextTriggerState({ lastTriggerAt: DNOW - 11 * H }, { type: "news" }, true, DNOW);
 check("降级:触发帖下发立即恢复严格", downgradeState(afterTrigger, DNOW).mode === "strict" && afterTrigger.lastTriggerAt === DNOW, true);
 check("降级:无历史记录按降级处理", downgradeState(null, DNOW).mode === "downgraded", true);
+
+
+// 排队老化+BTC直相关加权（2026-12-22 修排队饥饿）
+const etfNews = { relevance: "direct", sector: { id: "etf", classRank: 1 },
+  originalTitle: "Bitcoin slips after $900M weekly ETF outflows", originalText: "bitcoin ETF outflow", pub: DNOW - 5 * H };
+const freshPolicy = { relevance: "direct", sector: { id: "policy", classRank: 0 },
+  originalTitle: "Senate confirms SEC commissioners", originalText: "SEC crypto oversight", pub: DNOW - 0.2 * H };
+check("老化:等待越久加分越多", queueBonus(etfNews, DNOW).aging > queueBonus(freshPolicy, DNOW).aging, true);
+check("老化:临近6小时过期加速出队(老化分>类别差100)", queueBonus({ ...etfNews, pub: DNOW - 5.8 * H }, DNOW).aging > 100, true);
+check("加权:BTC直相关ETF新闻加45", queueBonus(etfNews, DNOW).btcDirect === 45, true);
+check("加权:政策类不吃BTC直相关加权", queueBonus(freshPolicy, DNOW).btcDirect === 0, true);
+check("加权:非BTC点名不加权", queueBonus({ ...etfNews, originalTitle: "Solana ETF outflows", originalText: "solana etf" }, DNOW).btcDirect === 0, true);
+// 模拟排队：5小时ETF新闻(基础分约200+80+9)靠老化+加权反超新鲜政策新闻(300+90+9)
+const etfTotal = 200 + 80 + 9.2 + queueBonus(etfNews, DNOW).total;
+const polTotal = 300 + 90 + 9.2 + queueBonus(freshPolicy, DNOW).total;
+check("排队:久等BTC新闻反超新鲜政策新闻进前排", etfTotal > polTotal, true);
+check("排队:新鲜ETF仍不压新鲜政策(类别优先保留)",
+  (200 + 80 + 9.2 + queueBonus({ ...etfNews, pub: DNOW }, DNOW).total) <
+  (300 + 90 + 9.2 + queueBonus({ ...freshPolicy, pub: DNOW }, DNOW).total), true);
+// Gemini失败重试上限
+check("重试:失败2次仍可重试", retryExhausted([{ fp: "a", attempts: 2 }], "a"), false);
+check("重试:失败满3次放弃", retryExhausted([{ fp: "a", attempts: 3 }], "a"), true);
+check("重试:无记录可重试", retryExhausted([], "a"), false);
+check("重试:无指纹不误杀", retryExhausted([{ fp: "a", attempts: 9 }], null), false);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);

@@ -243,6 +243,27 @@ function scoreNewsCandidate(t, now) {
   const total = relevance + verifiability + increment + timeliness;
   return { relevance, verifiability, increment, timeliness, total, pass: total >= 6 && timeliness > 0 };
 }
+// 排队老化+BTC直相关加权（2026-12-22 修排队饥饿）：板块类别差100分，
+// ETF流/财库增持等BTC直接新闻长期被政策类压在前6外，排到超6小时首推时效被丢。
+// 老化：等待越久加分越多，临近6小时过期加速出队（6h时老化分158>类别差）；
+// BTC直相关（ETF/链上持仓/人物公司/矿工板块且直接点名BTC）同档加45。
+// 只改排序不改门槛：分级/评分<6/淘汰照旧。
+function queueBonus(t, now) {
+  const ageH = t.pub ? Math.max(0, (now - t.pub) / 3600e3) : 0;
+  const aging = Math.round((Math.min(ageH, 6) * 8 + Math.max(0, ageH - 4) * 55) * 10) / 10;
+  const text = String(t.originalTitle || "") + " " + String(t.originalText || t._factText || t.title || "");
+  const btcDirect = t.relevance === "direct" &&
+    ["etf", "onchain", "people", "miner"].includes(t.sector && t.sector.id) &&
+    /bitcoin|\bbtc\b|比特币/i.test(text) ? 45 : 0;
+  return { aging, btcDirect, total: aging + btcDirect, ageH: Math.round(ageH * 10) / 10 };
+}
+// Gemini失败重试上限判定：同一新闻失败满3轮不再重试（防死循环烧额度）
+const NEWS_RETRY_MAX = 3;
+function retryExhausted(retryList, fp) {
+  if (!fp || !Array.isArray(retryList)) return false;
+  const e = retryList.find((x) => x && x.fp === fp);
+  return !!(e && e.attempts >= NEWS_RETRY_MAX);
+}
 // __NEWS_FILTER_END__
 // __DOWNGRADE_START__
 // 触发降级规则（2026-12-22 用户定，与新闻机制八块对齐）：
@@ -787,8 +808,10 @@ export async function onRequestGet({ request, env }) {
     t.sourceGrade = sourceGradeOf(t.provenance, t.source);
     t.selection = scoreNewsCandidate(t, now);
     const relBase = rel.level === "direct" ? 92 : rel.level === "strong" ? 78 : 62;
-    t.score = (3 - t.sector.classRank) * 100 + t.selection.total * 10 + relBase / 10 +
+    t.baseScore = (3 - t.sector.classRank) * 100 + t.selection.total * 10 + relBase / 10 +
       (t.pub && now - t.pub < 3600e3 ? 0.5 : 0);
+    t.queueBonus = queueBonus(t, now); // 老化出队+BTC直相关加权，只排序不放松门槛
+    t.score = t.baseScore + t.queueBonus.total;
   }
   // 先跨源合并同事件再排名截断：双源印证的事件不能在合并前被排名挤掉（机制③④）
   const dedupStats = dedupeNewsTriggers(triggers);
@@ -831,10 +854,12 @@ export async function onRequestGet({ request, env }) {
   const srcParam = u.searchParams.get("src");
   const isPushScan = srcParam === "push" || (!srcParam && !u.searchParams.has("th15"));
   let serverDedup = { applied: false };
+  let pushHistory = [], pushHistoryOk = false;
   if (isPushScan) {
     const r = await applyServerNewsDedup(triggers, now);
     triggers = r.triggers;
     serverDedup = r.info;
+    pushHistory = r.history || []; pushHistoryOk = !!r.historyOk;
   }
   // Gemini 只重写本轮实际候选（推送端排第一条；无触发且北京时间22点后才候选数据补足帖，
   // 网站扫描候选排第一条/第一条数据帖），避免每轮全量生成耗尽免费额度。
@@ -875,18 +900,30 @@ export async function onRequestGet({ request, env }) {
     else if (aiWriting.used && aiCandidate && dataPosts.includes(aiCandidate)) { triggers = []; dataPosts = [aiCandidate]; }
     else { triggers = []; dataPosts = []; }
     // 实际下发才记状态：触发帖刷新10小时窗口（降级中则立即恢复严格），
-    // 保底数据帖只记自身冷却、不刷新触发计时。
+    // 保底数据帖只记自身冷却、不刷新触发计时。已推历史也在下发后记，
+    // 写失败不撤稿（Worker端去重兜底），状态回传 serverDedup.write 诊断。
     if (aiWriting.used && aiCandidate) {
       triggerState = nextTriggerState(triggerState, aiCandidate, isTriggerPost, now);
-      try { await writeTriggerState(triggerState); } catch (e) { /* 状态写失败不阻断推送 */ }
+      try { serverDedup.triggerStateWrite = await writeTriggerState(triggerState); }
+      catch (e) { serverDedup.triggerStateWrite = { ok: false, error: String(e && e.message || e) }; }
+      if (isTriggerPost && pushHistoryOk) {
+        try { serverDedup.write = await recordDelivered(aiCandidate, pushHistory, now);
+          serverDedup.recorded = aiCandidate.title; }
+        catch (e) { serverDedup.write = { ok: false, error: String(e && e.message || e) }; }
+      }
+    } else if (aiCandidate && (aiCandidate.type === "news" || aiCandidate.type === "celeb")) {
+      // Gemini失败新闻不进已推历史，记重试次数，下一轮可再试（满3轮放弃）
+      try { serverDedup.retryWrite = await recordRetryAttempt(aiCandidate, now); }
+      catch (e) { serverDedup.retryWrite = { ok: false, error: String(e && e.message || e) }; }
     }
   }
   // 链上帖核实块在 Gemini 改写之后再附上，保证推送里一定有完整哈希+链接可查
   for (const t of triggers) if (t.verifyBlock && t.draft && !t.draft.includes(t.txid)) t.draft += "\n\n" + t.verifyBlock;
   for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
+  const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone", sources, aiWriting,
-    downgrade: downgradeState(triggerState, now),
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging", sources, aiWriting,
+    downgrade: downgradeState(triggerState, now), diag,
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
       grading: "S一手/A数据商/B专业媒体/C快讯线索；需S/A支撑或两家独立B印证",
@@ -1894,27 +1931,92 @@ function pct(n) { return (n >= 0 ? "+" : "") + (+n).toFixed(2) + "%"; }
 const PUSH_HISTORY_URL = "https://kvdb.io/ECbA2cUeQ6NNwHRrKN7ezo/news-history-v1";
 const PUSH_HISTORY_MS = 7 * 24 * 3600e3;
 const PUSH_NEWS_FRESH_MS = 6 * 3600e3; // 推送只推发布 6h 内的新闻，旧闻不首推
-async function kvdbFetch(method, body) {
+// kvdb 写入多路重试（2026-12-22 根因修复）：自12-20 21:45起云端所有kvdb PUT
+// 静默失败（历史停在6条、trigger-state/rejected两键从未写成），新闻因「记不上
+// 历史就撤下」被整条吞掉、只剩链上帖顶上；本地直连PUT正常。写入改三路重试
+// （带ttl/不带ttl/极简头），并把每路状态码回传接口诊断，不再静默。
+async function kvdbPut(url, body, ttlSec) {
+  const variants = [
+    { name: "ttl", url: url + "?ttl=" + ttlSec,
+      init: { headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
+        cache: "no-store", cf: { cacheTtl: 0, cacheEverything: false } } },
+    { name: "plain", url,
+      init: { headers: { "User-Agent": "Mozilla/5.0 ActNow" } } },
+    { name: "minimal", url: url + "?ttl=" + ttlSec, init: {} },
+  ];
+  const attempts = [];
+  for (const v of variants) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      const r = await fetch(v.url, { method: "PUT", body, signal: ctrl.signal, ...v.init });
+      attempts.push(v.name + ":" + r.status);
+      if (r.ok) return { ok: true, variant: v.name, attempts };
+    } catch (e) { attempts.push(v.name + ":" + (e && e.name === "AbortError" ? "timeout" : "fetch-error")); }
+    finally { clearTimeout(timer); }
+  }
+  return { ok: false, variant: null, attempts };
+}
+async function kvdbGet(url) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 4000);
   try {
-    // 2026-12-20 重复推送教训：同一条金十预告 21:15/21:32/21:46 推了三次，
-    // 历史里只记下最后一次——GET 被边缘缓存读到旧值，上一轮的记录没看见。
-    // GET 加随机参数+no-store 绕缓存；PUT 后回读校验，记不上就撤下新闻不推。
-    const url = PUSH_HISTORY_URL + (method === "PUT"
-      ? "?ttl=" + Math.floor(PUSH_HISTORY_MS / 1000)
-      : "?t=" + Date.now() + Math.random().toString(36).slice(2));
-    return await fetch(url, { method, body, signal: ctrl.signal, cache: "no-store",
-      headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
-      cf: { cacheTtl: 0, cacheEverything: false } });
+    // GET 加随机参数+no-store 绕边缘缓存（2026-12-20 重复推送教训）
+    return await fetch(url + "?t=" + Date.now() + Math.random().toString(36).slice(2),
+      { signal: ctrl.signal, cache: "no-store",
+        headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
+        cf: { cacheTtl: 0, cacheEverything: false } });
   } finally { clearTimeout(timer); }
+}
+const RETRY_URL = PUSH_HISTORY_URL.replace("news-history-v1", "news-retry-v1");
+async function readRetryList(now) {
+  try {
+    const r = await kvdbGet(RETRY_URL);
+    if (!r.ok) return [];
+    const arr = JSON.parse(await r.text());
+    return Array.isArray(arr) ? arr.filter((x) => x && x.fp && now - (x.ts || 0) < PUSH_HISTORY_MS) : [];
+  } catch (e) { return []; }
+}
+// Gemini写稿失败的新闻记重试次数（满3轮放弃），不再被已推历史吞掉
+async function recordRetryAttempt(candidate, now) {
+  const fp = candidate && candidate.dedup && candidate.dedup.fp;
+  if (!fp) return { ok: false, attempts: ["no-fp"] };
+  const list = await readRetryList(now);
+  const e = list.find((x) => x.fp === fp);
+  if (e) { e.attempts = (e.attempts || 0) + 1; e.ts = now; }
+  else list.push({ fp, title: candidate.title, attempts: 1, ts: now });
+  return kvdbPut(RETRY_URL, JSON.stringify(list.slice(-200)), Math.floor(PUSH_HISTORY_MS / 1000));
+}
+// 实际下发后才记已推历史/冷却（2026-12-22 改：此前写稿前先记，Gemini失败
+// 或kvdb写失败都会把新闻整条吞掉）。写失败不撤稿：Worker端Cache去重兜底，
+// 状态回传诊断，宁可冒小概率重复也不再让新闻帖整类消失。
+async function recordDelivered(candidate, history, now) {
+  const isNews = candidate.type === "news" || candidate.type === "celeb";
+  history.push({ dedup: candidate.dedup || null, facts: candidate.facts || null,
+    title: candidate.title, ts: now,
+    cooldownKey: isNews ? null : (candidate.coin || "BTC") + ":" + candidate.type,
+    provenance: candidate.provenance ? { source: candidate.provenance.source,
+      url: candidate.provenance.url, publishedAt: candidate.provenance.publishedAt,
+      tier: candidate.provenance.tier } : null });
+  const w = await kvdbPut(PUSH_HISTORY_URL, JSON.stringify(history.slice(-500)),
+    Math.floor(PUSH_HISTORY_MS / 1000));
+  let verified = false;
+  if (w.ok) {
+    try {
+      const back = await kvdbGet(PUSH_HISTORY_URL);
+      const arr = back.ok ? JSON.parse(await back.text()) : null;
+      verified = Array.isArray(arr) && arr.some((x) => x && x.ts === now && x.title === candidate.title);
+    } catch (e) { verified = false; }
+  }
+  return { ...w, verified };
 }
 async function applyServerNewsDedup(triggers, now) {
   const info = { applied: true, store: "kvdb", history: 0, historyWindowDays: 7,
-    droppedDup: [], droppedStale: [], droppedNoHistory: [], followUps: [], recorded: null };
+    droppedDup: [], droppedStale: [], droppedNoHistory: [], droppedRetryExhausted: [],
+    followUps: [], recorded: null };
   let history = [], historyOk = false;
   try {
-    const r = await kvdbFetch("GET");
+    const r = await kvdbGet(PUSH_HISTORY_URL);
     if (r.ok) {
       const arr = JSON.parse(await r.text());
       if (Array.isArray(arr)) {
@@ -1927,11 +2029,10 @@ async function applyServerNewsDedup(triggers, now) {
     else info.store = "kvdb-http-" + r.status + "-held";
   } catch (e) { info.store = "kvdb-unreachable-held"; }
   info.history = history.length;
+  const retryList = historyOk ? await readRetryList(now) : [];
   const kept = [];
   for (const t of triggers) {
-    // 非新闻冷却也记服务端（2026-12-20 用户问模板帖来源）：Gemini 只改写排第一条，
-    // 推送端跳过冷却中的第一条会推到没改写的模板稿。服务端先把冷却中的撤下，
-    // 保证排第一的=真正推送的=Gemini 改写的那条。
+    // 非新闻冷却记服务端：冷却中的先撤下，保证排第一=真正推送=Gemini改写那条
     if (t.type !== "news" && t.type !== "celeb" && historyOk) {
       const key = (t.coin || "BTC") + ":" + t.type;
       if (history.some((x) => x.cooldownKey === key && now - x.ts < 2 * 3600e3)) {
@@ -1943,6 +2044,10 @@ async function applyServerNewsDedup(triggers, now) {
       // 准确优先：历史读不到就无法证明没推过，新闻降级不推，非新闻照常
       if (!historyOk) { info.droppedNoHistory.push(t.title); continue; }
       if (!t.pub || now - t.pub > PUSH_NEWS_FRESH_MS) { info.droppedStale.push(t.title); continue; }
+      // Gemini连续失败满3轮的新闻放弃，不死循环烧额度
+      if (retryExhausted(retryList, t.dedup && t.dedup.fp)) {
+        info.droppedRetryExhausted.push(t.title); continue;
+      }
       const matches = history.map((x) => ({ x, m: classifyHistoryMatch(t, x, now) })).filter((y) => y.m.dup);
       if (matches.length) {
         const noProgress = matches.find((y) => !y.m.followUp);
@@ -1950,7 +2055,6 @@ async function applyServerNewsDedup(triggers, now) {
           info.droppedDup.push(t.title + " ← 7天内已推《" + (noProgress.x.title || "") + "》，无新事实");
           continue;
         }
-        // 同事件有实质进展：放行并在草稿/标题/why 标明进展点，不冒充全新事件
         const best = matches.sort((a, b) => b.x.ts - a.x.ts)[0];
         t.followUp = { progress: best.m.progress, previousTitle: best.x.title || null,
           previousAt: new Date(best.x.ts).toISOString() };
@@ -1963,46 +2067,12 @@ async function applyServerNewsDedup(triggers, now) {
     }
     kept.push(t);
   }
-  // 旧 Worker 每轮只推排序第一条：若第一条是新闻，先记入历史再返回防下轮重复；
-  // 历史写不进则撤下该新闻（宁可漏一条不冒重复），非新闻/数据帖仍可推。
-  const top = kept[0];
-  if (top && historyOk && ((top.type === "news" || top.type === "celeb") ? top.dedup : true)) {
-    history.push({ dedup: top.dedup || null, facts: top.facts || null, title: top.title, ts: now,
-      cooldownKey: (top.type === "news" || top.type === "celeb") ? null : (top.coin || "BTC") + ":" + top.type,
-      provenance: top.provenance ? { source: top.provenance.source, url: top.provenance.url,
-        publishedAt: top.provenance.publishedAt, tier: top.provenance.tier } : null });
-    try {
-      const r = await kvdbFetch("PUT", JSON.stringify(history.slice(-500)));
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      // 回读校验：确认这条真的写进历史了，下一轮能查到；校验不过撤下不推
-      const back = await kvdbFetch("GET");
-      const arr = back.ok ? JSON.parse(await back.text()) : null;
-      if (!Array.isArray(arr) || !arr.some((x) => x && x.ts === now && x.title === top.title))
-        throw new Error("history-write-unverified");
-      info.recorded = top.title;
-    } catch (e) {
-      info.store = "kvdb-put-failed-held";
-      info.droppedNoHistory.push(top.title);
-      kept.shift();
-    }
-  }
-  return { triggers: kept, info };
+  // 不再写稿前预记历史：下发成功后由 recordDelivered 记，失败走重试计数
+  return { triggers: kept, info, history, historyOk };
 }
 const REJECTED_URL = PUSH_HISTORY_URL.replace("news-history-v1", "news-rejected-v1");
-async function rejectedFetch(method, body) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4000);
-  try {
-    const url = REJECTED_URL + (method === "PUT"
-      ? "?ttl=" + Math.floor(PUSH_HISTORY_MS / 1000)
-      : "?t=" + Date.now() + Math.random().toString(36).slice(2));
-    return await fetch(url, { method, body, signal: ctrl.signal, cache: "no-store",
-      headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
-      cf: { cacheTtl: 0, cacheEverything: false } });
-  } finally { clearTimeout(timer); }
-}
 async function readRejectedHistory(now) {
-  const r = await rejectedFetch("GET");
+  const r = await kvdbGet(REJECTED_URL);
   if (r.status === 404) return [];
   if (!r.ok) throw new Error("HTTP " + r.status);
   const arr = JSON.parse(await r.text());
@@ -2022,32 +2092,32 @@ function mergeRejected(prev, held, now) {
   return [...byKey.values()].sort((a, b) => b.ts - a.ts).slice(0, 200);
 }
 async function writeRejectedHistory(list, now) {
-  const r = await rejectedFetch("PUT", JSON.stringify(list.slice(0, 200)));
-  if (!r.ok) throw new Error("HTTP " + r.status);
+  const w = await kvdbPut(REJECTED_URL, JSON.stringify(list.slice(0, 200)),
+    Math.floor(PUSH_HISTORY_MS / 1000));
+  if (!w.ok) throw new Error("kvdb-put-failed:" + w.attempts.join(","));
+  return w;
 }
 const TRIGGER_STATE_URL = PUSH_HISTORY_URL.replace("news-history-v1", "trigger-state-v1");
-async function triggerStateFetch(method, body) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4000);
-  try {
-    const url = TRIGGER_STATE_URL + (method === "PUT"
-      ? "?ttl=" + Math.floor(PUSH_HISTORY_MS / 1000)
-      : "?t=" + Date.now() + Math.random().toString(36).slice(2));
-    return await fetch(url, { method, body, signal: ctrl.signal, cache: "no-store",
-      headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" },
-      cf: { cacheTtl: 0, cacheEverything: false } });
-  } finally { clearTimeout(timer); }
-}
 async function readTriggerState() {
-  const r = await triggerStateFetch("GET");
+  const r = await kvdbGet(TRIGGER_STATE_URL);
   if (r.status === 404) return null;
   if (!r.ok) throw new Error("HTTP " + r.status);
   const obj = JSON.parse(await r.text());
   return obj && typeof obj === "object" ? obj : null;
 }
 async function writeTriggerState(state) {
-  const r = await triggerStateFetch("PUT", JSON.stringify(state));
-  if (!r.ok) throw new Error("HTTP " + r.status);
+  const w = await kvdbPut(TRIGGER_STATE_URL, JSON.stringify(state),
+    Math.floor(PUSH_HISTORY_MS / 1000));
+  if (!w.ok) throw new Error("kvdb-put-failed:" + w.attempts.join(","));
+  return w;
+}
+// 存储诊断（?diag=storage）：云端写一个60秒过期的测试键，证明PUT链路通不通
+async function storageDiag(now) {
+  const url = PUSH_HISTORY_URL.replace("news-history-v1", "diag-test-v1");
+  const w = await kvdbPut(url, JSON.stringify({ diag: now }), 60);
+  let readBack = null;
+  try { const r = await kvdbGet(url); readBack = r.status; } catch (e) { readBack = "fetch-error"; }
+  return { write: w, readBackStatus: readBack };
 }
 function json(obj) {
   return new Response(JSON.stringify(obj), {
