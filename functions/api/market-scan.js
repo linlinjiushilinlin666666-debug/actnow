@@ -19,6 +19,8 @@ const NEWS_FEEDS = [
   { name: "Decrypt", url: "https://decrypt.co/feed" },
   { name: "The Block", url: "https://www.theblock.co/rss.xml" },
   { name: "CryptoSlate", url: "https://cryptoslate.com/feed/" },
+  // PANews 中文加密媒体（2026-12-23 实测官方 RSS 可用，B级；币安新闻流同类源）
+  { name: "PANews", url: "https://rss.panewslab.com/zh/gtimg/rss", zh: true },
 ];
 const KEYWORDS = [
   ["ETF", "ETF 资金流直接改变现货买盘"], ["SEC", "监管动作影响合规预期"],
@@ -169,7 +171,7 @@ const NEWS_SECTORS = [
   { id: "miner", label: "矿工与供给", classRank: 1,
     re: /难度调整|difficulty adjustment|哈希率|hashrate|hashprice|矿企|矿工|挖矿|算力|\bminer\b|\bmining\b/i },
   { id: "people", label: "人物与公司", classRank: 2,
-    re: /财库|treasury company|增持|上市公司|microstrategy|blackrock|贝莱德|coinbase|binance|币安|交易所|机构|institution/i },
+    re: /财库|treasury company|增持|上市公司|microstrategy|blackrock|贝莱德|coinbase|binance|币安|交易所|机构|institution|anthropic|quantum|量子|密码学/i },
 ];
 function classifySector(text) {
   const t = String(text || "");
@@ -184,7 +186,7 @@ function classifySector(text) {
 // 来源分级：S一手公告/原始数据，A一手数据商，B专业媒体，C快讯聚合/转述线索
 const OFFICIAL_SOURCE_RE = /美联储|federal reserve|日本央行|欧洲央行|英国央行|\bSEC\b|\bCFTC\b|\bOCC\b|统计局|劳工统计|bureau of labor|财政部|treasury department|官方公告|监管公告/i;
 const DATA_VENDOR_RE = /farside|sosovalue|cryptoquant|glassnode|mempool\.space|hyperliquid|okx|finra|chartexchange/i;
-const B_MEDIA_RE = /cointelegraph|decrypt|the block|cryptoslate|coindesk|ainvest|路透|reuters|彭博|bloomberg/i;
+const B_MEDIA_RE = /cointelegraph|decrypt|the block|cryptoslate|coindesk|ainvest|panews|路透|reuters|彭博|bloomberg/i;
 function sourceGradeOf(prov, fallbackSource) {
   const name = String((prov && (prov.upstreamSource || prov.source)) || fallbackSource || "");
   const type = String((prov && prov.sourceType) || "");
@@ -221,8 +223,13 @@ function gradeSupport(t) {
   // B+C级快讯印证（2026-12-23 扩展）：金十或X权威博主任一同报即算印证；
   // 博主/金十转引的正是该B媒体时不算独立，防一条冒充双源
   const cFlash = entries.filter((e) => (e.isJin10 || e.isAuthority) && independent(e));
-  const bPlusJin10 = bMedia.length >= 1 && jin10.length >= 1;
-  const bPlusCFlash = bMedia.length >= 1 && cFlash.length >= 1;
+  // B级转引的正是该C级快讯（如PANews据金十报道）时不算独立印证
+  const bIndependent = bMedia.filter((b) => !cFlash.some((c) =>
+    b.upstream && (c.name.toLowerCase().includes(b.upstream.toLowerCase()) ||
+      b.upstream.toLowerCase().includes(c.name.toLowerCase()) ||
+      (/金十/.test(b.upstream) && c.isJin10))));
+  const bPlusJin10 = bIndependent.length >= 1 && jin10.length >= 1;
+  const bPlusCFlash = bIndependent.length >= 1 && cFlash.length >= 1;
   const supported = hasSA || bCount >= 2 || bPlusCFlash;
   const best = ["S","A","B","C"].find((g) => grades.includes(g)) || "C";
   // 仅靠B+C快讯过门时标注构成，让接口/落选原因看得出印证方式
@@ -541,19 +548,28 @@ export async function onRequestGet({ request, env }) {
         const pub = Date.parse(tag(block, "pubDate") || "");
         if (!title || !pub || now - pub > 48 * 3600e3) continue; // 时间硬门48h+须有明确时间戳
         const low = title.toLowerCase();
-        const kw = KEYWORDS.find(([k]) => low.includes(k.toLowerCase()));
+        // 中文源（PANews）用中文关键词门（含歧义共现），英文源用英文关键词表
+        const kw = feed.zh ? (jin10Match(title + " " + desc) ||
+            (celebMatch(title) ? ["加密相关", "中文加密媒体快讯，情绪与资金面先行"] : null))
+          : KEYWORDS.find(([k]) => low.includes(k.toLowerCase()));
         if (!kw) continue;
         if (assessNewsRelevance(title + " " + desc, title).weakMacro) continue; // 小国宏观不触发
-        const coin = coins.find((c) => (COIN_NAMES[c] || [c.toLowerCase()]).some((n) => low.includes(n))) || coins[0] || "BTC";
+        const coin = feed.zh
+          ? (/以太坊|ETH/i.test(title) && coins.includes("ETH") ? "ETH" : (coins[0] || "BTC"))
+          : coins.find((c) => (COIN_NAMES[c] || [c.toLowerCase()]).some((n) => low.includes(n))) || coins[0] || "BTC";
         const cls = classifyNews(title, desc);
-        const headlineZh = zhHeadline(title, kw[1]);
+        const headlineZh = feed.zh ? title : zhHeadline(title, kw[1]);
+        // 中文媒体转引标注上游（据X报道），印证独立性判定用
+        const upstreamZh = feed.zh
+          ? ((desc.match(/据([^，。；]{2,24}?)(?:报道|消息|数据)/) || [])[1] || null) : null;
         hit++;
         triggers.push({
           type: "news", coin, score: 65, link, source: feed.name, pub: pub || null,
           originalTitle: title, originalText: title + " " + desc, headlineZh,
           provenance: makeProvenance({ source: feed.name, sourceType: "established_media", tier: 60,
             url: link, publishedAt: pub || null, originalTitle: title, originalText: title + " " + desc,
-            author: clean(tag(block, "dc:creator")) || null, guid: clean(tag(block, "guid")) || null }),
+            author: clean(tag(block, "dc:creator")) || null, guid: clean(tag(block, "guid")) || null,
+            upstreamSource: upstreamZh }),
           title: "新闻触发：" + title,
           why: "命中「" + kw[0] + "」：" + kw[1] + (cls.kind === "report" ? "；这是报告/累计统计口径（" + cls.period + "），不是刚发生的新事件" : "") + "。新闻先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
           draft: newsDraft(coin, "news" + title.slice(0, 20), {
@@ -984,7 +1000,7 @@ export async function onRequestGet({ request, env }) {
     for (const mp of t.mergedProvenance || []) delete mp._origText; }
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
@@ -1382,6 +1398,7 @@ const DEDUP_ACTIONS = [
   ["dollar", /dollar index|美元指数/i],
   ["resume", /resum|恢复|重启/i], ["freeze", /freez|seiz|冻结|查封/i],
   ["denial", /deni|否认|辟谣/i], ["effective", /effective|生效|正式实施/i],
+  ["quantum_research", /quantum|量子|后量子|密码学|cryptography|research|研究/i],
 ];
 const DEDUP_MACRO = new Set(["rate_hike", "rate_cut", "cpi", "jobs"]);
 const DEDUP_CONFLICTS = [["inflow", "outflow"], ["rate_hike", "rate_cut"], ["listing", "delist"]];
@@ -1395,7 +1412,7 @@ function dedupStem(w) {
   return w;
 }
 function dedupFeatures(title) {
-  const raw = String(title || "").replace(/^(新闻触发|金十快讯|[^：:]{1,20}发声)[：:]\s*/, "");
+  const raw = String(title || "").replace(/^(新闻触发|金十快讯|[^：:]{1,20}(发声|快讯))[：:]\s*/, "");
   const tokens = new Set(), entities = [], specific = [], actions = [];
   for (const [name, re, isSpecific] of DEDUP_ENTITIES)
     if (re.test(raw)) { entities.push(name); if (isSpecific) specific.push(name); tokens.add("c:" + name); }
@@ -1444,7 +1461,7 @@ function isDupNews(a, b, ageMs) {
   if (!sharedActions.length) return false;
   const sharedSpecific = shared(a.specific, b.specific);
   const sharedNumbers = [...setA].filter((t) => t.startsWith("n:") && setB.has(t)).length;
-  const STRONG = ["sanction","hack","rate_hike","rate_cut","cpi","jobs","liquidation","unlock","ban","lawsuit","tariff","arrest","resign","inflow","outflow","delist"];
+  const STRONG = ["sanction","hack","rate_hike","rate_cut","cpi","jobs","liquidation","unlock","ban","lawsuit","tariff","arrest","resign","inflow","outflow","delist","quantum_research"];
   if ((ageMs == null || ageMs <= 7 * 24 * 3600e3) && sharedSpecific.length &&
       (sharedSpecific.length >= 2 || containment >= 0.28 || sharedNumbers >= 1 ||
        sharedActions.some((x) => STRONG.includes(x)))) return true;

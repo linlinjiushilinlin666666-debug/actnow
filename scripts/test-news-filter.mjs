@@ -357,6 +357,19 @@ check("关键词:Anthropic量子+BTC共现命中", celebMatch("Anthropic release
 check("关键词:纯量子科技无加密不命中", celebMatch("Quantum computer startup raises funding for research"), false);
 check("关键词:量子+比特币中文命中", celebMatch("Anthropic发布比特币密码学升级研究，含抗量子攻击方法"), true);
 check("名单:四权威博主在CELEBS", ["WatcherGuru", "WuBlockchain", "lookonchain", "whale_alert"].every((h) => src.includes('handle: "' + h + '"')), true);
+// PANews B级中文媒体（2026-12-23 接入官方RSS）
+check("分级:PANews为B", sourceGradeOf({ source: "PANews" }) === "B", true);
+check("印证:PANews+WatcherGuru放行", gradeSupport({ source: "PANews", provenance: { source: "PANews" },
+  mergedProvenance: [{ source: "Watcher Guru（X权威博主）" }] }).supported === true, true);
+check("印证:PANews转引金十不算独立", gradeSupport({ source: "PANews",
+  provenance: { source: "PANews", upstreamSource: "金十" },
+  mergedProvenance: [{ source: "金十快讯" }] }).bPlusCFlash === false, true);
+check("印证:PANews+金十独立报道放行", gradeSupport({ source: "PANews", provenance: { source: "PANews" },
+  mergedProvenance: [{ source: "金十快讯" }] }).bPlusJin10 === true, true);
+check("配对:PANews与WatcherGuru Anthropic同事件", isDupNews(
+  dedupFeatures("新闻触发：Anthropic 公开 Claude 密码学研究仓库，探讨比特币与 Zcash 后量子升级，ZEC 24 小时涨超 30%"),
+  dedupFeatures("Watcher Guru 快讯：JUST IN: Anthropic new AI research on Bitcoin cryptography upgrade against quantum attacks"), 0), true);
+check("板块:Anthropic量子归人物公司不误判纯价格", classifySector("Anthropic 公开 Claude 密码学研究仓库，探讨比特币后量子升级").id !== "other", true);
 // ④四项评分
 const scoreItem = (o) => scoreNewsCandidate({ type: "news", relevance: o.rel, pub: o.pub,
   originalTitle: o.title, originalText: o.title, source: o.source,
