@@ -38,16 +38,18 @@ async function kvdbPut(body) {
 }
 
 export async function readTasks() {
-  try {
-    const r = await kvdbGet();
-    if (r.status === 404) return {};
-    if (!r.ok) throw new Error("kvdb-http-" + r.status);
-    const d = JSON.parse(await r.text());
-    return (d && typeof d === "object" && !Array.isArray(d)) ? d : {};
-  } catch (e) {
-    if (String(e && e.message).startsWith("kvdb-http")) throw e;
-    return {};
+  // 读失败重试 3 次后抛错（不静默返回空表，避免覆盖已有任务）
+  let lastErr = null;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const r = await kvdbGet();
+      if (r.status === 404) return {};
+      if (!r.ok) throw new Error("kvdb-http-" + r.status);
+      const d = JSON.parse(await r.text());
+      return (d && typeof d === "object" && !Array.isArray(d)) ? d : {};
+    } catch (e) { lastErr = e; }
   }
+  throw new Error("kvdb-read-failed:" + String(lastErr && lastErr.message || lastErr));
 }
 export async function writeTasks(map) {
   // 封顶 500 条：优先保留未完成，其次最近更新
