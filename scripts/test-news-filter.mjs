@@ -8,9 +8,9 @@ const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDU
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
 const downgradeBlock = src.split("// __DOWNGRADE_START__")[1].split("// __DOWNGRADE_END__")[0];
-const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate } =
+const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock + downgradeBlock +
-    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, downgradeState, pickAiCandidate, nextTriggerState };")();
+    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, downgradeState, pickAiCandidate, nextTriggerState };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -134,7 +134,7 @@ const geminiPromptText = geminiPrompt({
 check("Gemini prompt:不含模板草稿", !geminiPromptText.includes("模板草稿哨兵句") && !geminiPromptText.includes("templateDraft"), true);
 check("Gemini prompt:含已核实事实清单", geminiPromptText.includes("verifiedFacts") && geminiPromptText.includes("1.25%上调到1.5%"), true);
 check("Gemini prompt:含六步骨架与标签封顶", geminiPromptText.includes("这很可能预示着") && geminiPromptText.includes("标签总数最多 4 个"), true);
-check("Gemini prompt:含蒸蚌IP人设", geminiPromptText.includes("蒸蚌") && geminiPromptText.includes("棒棒哒") && geminiPromptText.includes("绝不每篇硬塞") && geminiPromptText.includes("不能脱离清单"), true);
+check("Gemini prompt:含蒸蚌IP人设", geminiPromptText.includes("蒸蚌") && geminiPromptText.includes("棒棒哒") && geminiPromptText.includes("克制研究员风") && geminiPromptText.includes("不能脱离清单"), true);
 
 // 相关性门：国内宏观预测不得硬扯美国降息/BTC（2026-12-20 社科院GDP误推）
 check("相关性:社科院GDP预测弱相关", assessNewsRelevance(
@@ -166,7 +166,7 @@ check("Gemini prompt:含传导链相关性规则", geminiPromptText.includes("�
 
 // 币安新规：日期/预期/概率必须说明，日程预览不得写成刚放出
 const pceSource = "下周看点：11月PCE与三季度GDP终值将于12月23日公布，核心PCE预期环比0.2%，美联储1月加息概率85%。BTC现价46376，24小时-1.31%，费率年化2.94%。";
-const pceGood = "12月23日公布11月PCE和三季度GDP终值，核心PCE预期环比0.2%，1月加息概率已经到85%，圣诞周流动性薄，数据一偏，盘面容易放大波动。\n\n以往加息预期升温时，风险资产通常先被砸，美元和美债收益率先动，加密这种高贝塔资产往往跌得更急。\n\n本质就一条，美联储政策拧着美元流动性的水龙头，水一紧，最怕冷的是高波动资产。\n\n这很可能预示着，资金会先收手观望，等12月23日数据落地再定方向。\n\n看眼$BTC现价46376，24小时-1.31%，资金费率年化2.94%，多头不算拥挤但情绪发紧。\n\n我不追、等确认。个人观点，仓位自己管。$BTC #美联储 #宏观";
+const pceGood = "12月23日公布11月PCE和三季度GDP终值，核心PCE预期环比0.2%，1月加息概率已经到85%，圣诞周流动性薄，数据一偏，盘面容易放大波动。\n\n以往加息预期升温时，风险资产通常先被砸，美元和美债收益率先动，加密这种高贝塔资产往往跌得更急。\n\n本质就一条，美联储政策拧着美元流动性的水龙头，水一紧，最怕冷的是高波动资产。\n\n这很可能预示着，资金会先收手观望，等12月23日数据落地再定方向。\n\n看眼$BTC现价46376，24小时-1.31%，资金费率年化2.94%，多头不算拥挤但情绪发紧。\n\n我不追、等确认。数据若低于预期，这个判断就作废。个人观点，仓位自己管。$BTC #美联储 #宏观";
 check("币安新规:日期预期概率齐全通过", validateGeminiDraft(pceGood, { type: "news" }, pceSource).ok, true);
 check("币安新规:日程预览写成刚放出拦截", validateGeminiDraft(pceGood.replace("12月23日公布", "傍晚刚放出的消息，12月23日公布"), { type: "news" }, pceSource).ok, false);
 check("币安新规:缺公布日期拦截", validateGeminiDraft(pceGood.replaceAll("12月23日", "下周三"), { type: "news" }, pceSource).ok, false);
@@ -277,6 +277,7 @@ try {
     { GEMINI_API_KEY: "test-key" }, Date.now());
   check("Gemini重写:第二稿通过并采用", info.used && cand.draftSource === "gemini", true);
   check("Gemini重写:只调用两次", rewriteCall === 2, true);
+  check("免责行:服务端追加且只出现一次", cand.draft.endsWith(DISCLAIMER_LINE) && cand.draft.split(DISCLAIMER_LINE).length === 2 && !cand.draft.includes("个人观点，仓位自己管"), true);
   check("Gemini重写:第二稿提示词带拒绝细节", rewritePrompts[1].includes("长度不合格") && rewritePrompts[1].includes("上一稿全文"), true);
 } finally { globalThis.fetch = realFetch; }
 
@@ -334,6 +335,25 @@ check("校验:约数改精确拦截", validateGeminiDraft(
 check("留痕:落选存储与接口返回", src.includes("news-rejected-v1") &&
   src.includes("revivedFromRejected") && src.includes("selection: { rejected:"), true);
 check("机制:规则版本标记", src.includes("2026-12-22-news-mechanism"), true);
+
+// 第一批新规则（2026-12-22）：双轨语气+禁词+失效条件+免责行
+check("双轨:新闻走基本面轨", toneTrackOf({ type: "news" }) === "fundamental" && toneTrackOf({ type: "data_bias" }) === "fundamental" && toneTrackOf({ type: "miner_difficulty" }) === "fundamental", true);
+check("双轨:异动走盘面轨", toneTrackOf({ type: "price_move_1h" }) === "market" && toneTrackOf({ type: "onchain_whale" }) === "market" && toneTrackOf({ type: "funding_extreme" }) === "market", true);
+check("双轨:基本面轨棒棒哒拦截", validateGeminiDraft(geminiGood + "棒棒哒。", { type: "news" }, geminiSource).ok, false);
+check("双轨:数据帖棒棒哒拦截", validateGeminiDraft(onchainDraft.replace("空头气势挺凶", "杠杆不拥挤") + "棒棒哒。", { type: "data_crowding" }, onchainSource).ok, false);
+check("双轨:盘面轨棒棒哒一次放行", validateGeminiDraft(onchainDraft.replace("空头气势挺凶", "杠杆不拥挤") + "先按住手，棒棒哒。", { type: "onchain_whale" }, onchainSource).ok, true);
+check("双轨:盘面轨棒棒哒两次拦截", validateGeminiDraft(onchainDraft.replace("空头气势挺凶", "杠杆不拥挤") + "棒棒哒，棒棒哒。", { type: "onchain_whale" }, onchainSource).ok, false);
+check("禁词:暴涨拦截且点名", (validateGeminiDraft(geminiGood.replace("这不是小事", "要暴涨了"), { type: "news" }, geminiSource).detail || "").includes("暴涨"), true);
+check("禁词:综上所述拦截", validateGeminiDraft(geminiGood + "综上所述，先等。", { type: "news" }, geminiSource).ok, false);
+check("禁词:感叹号拦截", validateGeminiDraft(geminiGood.replace("这不是小事。", "这不是小事！"), { type: "news" }, geminiSource).ok, false);
+check("禁词:火箭表情拦截", validateGeminiDraft(geminiGood + "🚀", { type: "news" }, geminiSource).ok, false);
+check("失效:无失效条件拦截", validateGeminiDraft(geminiGood.replace("跌破区间下沿收不回就降预期，站稳再谈延续。", "先观察一阵再说。"), { type: "news" }, geminiSource).ok, false);
+check("失效:价位反向条件放行", validateGeminiDraft(geminiGood, { type: "news" }, geminiSource).ok, true);
+check("免责行:追加去重去旧尾巴", appendDisclaimer("正文。个人观点，仓位自己管。$BTC #合约\n\n" + DISCLAIMER_LINE) === "正文。$BTC #合约\n\n" + DISCLAIMER_LINE, true);
+check("prompt:基本面轨克制不用棒棒哒", geminiPromptText.includes("克制研究员风") && geminiPromptText.includes("不用口头禅「棒棒哒」"), true);
+check("prompt:含禁词表与失效条件与免责行说明", geminiPromptText.includes("禁用暴涨、起飞、稳了") && geminiPromptText.includes("判断失效条件且写具体") && geminiPromptText.includes("系统会在结尾统一追加固定免责行"), true);
+const marketPromptText = geminiPrompt({ type: "price_move_1h", coin: "BTC", title: "BTC 1小时异动", why: "盘面异动" }, { BTC: { px: 44923 } }, Date.UTC(2026, 11, 22, 7, 0));
+check("prompt:盘面轨口播风棒棒哒最多一次", marketPromptText.includes("口播风") && marketPromptText.includes("最多用一次"), true);
 
 // 触发降级规则（2026-12-22）：10小时滚动窗口
 const DNOW = Date.parse("2026-12-22T12:00:00+08:00");

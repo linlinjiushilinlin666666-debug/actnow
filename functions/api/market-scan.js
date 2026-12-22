@@ -331,7 +331,7 @@ export async function onRequestGet({ request, env }) {
         "本质是日本11月核心通胀2.6%，连续三个月高于2%目标，央行没法再装看不见，低息借日元买全球资产这条链在松动。",
         "这很可能预示着套息交易慢慢退潮，风险资产的便宜钱越来越少，波动会比前两年大。",
         "市场提前计入了约97%的加息概率，落地后日元只小幅反弹，$BTC暂时没被带崩，真正的考验在12月21日生效之后。",
-        "我的应对是12月21日前后不追高，观察日元会不会突然走强，$BTC站不稳就降仓位。个人观点，仓位自己管。$BTC #加密货币 #合约",
+        "我的应对是12月21日前后不追高，观察日元会不会突然走强，$BTC站不稳就降仓位。$BTC #加密货币 #合约\n\n合约杠杆会放大亏损，可能损失全部本金，本文不构成投资建议。",
       ].join("\n\n"),
     };
     // 预览可指定模型实测免费可用性（白名单，固定素材防滥用）；指定时只试该模型不回退，便于看真实状态
@@ -885,7 +885,7 @@ export async function onRequestGet({ request, env }) {
   for (const t of triggers) if (t.verifyBlock && t.draft && !t.draft.includes(t.txid)) t.draft += "\n\n" + t.verifyBlock;
   for (const t of [...triggers, ...dataPosts]) delete t._factText; // 内部事实文本不下发
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone", sources, aiWriting,
     downgrade: downgradeState(triggerState, now),
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
@@ -1463,9 +1463,7 @@ function crowd(m) {
 // 不讲废话、不叠甲、不用「为什么重要：」式 AI 腔；多套句式轮换防相似重复只计一篇。
 // 合规底线：不喊单、不承诺收益、不编造数字、不写未证实消息为事实。
 const RISK_TAILS = [
-  "个人观点，仓位自己管。",
-  "我的看法就这些，买卖自己决定。",
-  "观点归观点，止损自己带好。",
+  "合约杠杆会放大亏损，可能损失全部本金，本文不构成投资建议。",
 ];
 function pick(arr, seed) {
   const h = Math.floor(Date.now() / 3600e3); // 按小时轮换句式
@@ -1573,6 +1571,24 @@ function newsDraft(coin, seed, o, metrics) {
 const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
 // 实测(2026-12-20): Helium 免费可用且写文最好(~7s); Hydrogen 多次超时/503 不进链; Neon 付费 429
 const GEMINI_MODEL_CHAIN = ["gemini-helium", GEMINI_DEFAULT_MODEL];
+// 第一批新规则（2026-12-22 用户批准）：双轨语气+禁词+失效条件+免责行。
+const DISCLAIMER_LINE = "合约杠杆会放大亏损，可能损失全部本金，本文不构成投资建议。";
+const BAN_WORDS = ["暴涨", "起飞", "稳了", "干进去", "综上所述", "值得注意的是", "在当今", "总体来看", "不得不说"];
+// 双轨：基本面/数据类=克制研究员风；盘面异动类=口播风。未知类型按基本面轨（更克制）。
+function toneTrackOf(candidate) {
+  const type = (candidate && candidate.type) || "";
+  if (/^price_move_|^breakout_|^funding_extreme$|^premium$|^onchain_whale$|^onchain_fee$/.test(type)) return "market";
+  return "fundamental";
+}
+function appendDisclaimer(text) {
+  // 服务端统一追加保证不丢（同链上核实块做法）：先剥掉 Gemini 自写的免责行/旧合规尾巴防重复，
+  // 再把固定免责行加在全文结尾（标签之后）。字数校验在追加前做，免责行不占正文字数。
+  const body = String(text || "")
+    .split(DISCLAIMER_LINE).join("")
+    .replace(/个人观点，仓位自己管。|我的看法就这些，买卖自己决定。|观点归观点，止损自己带好。/g, "")
+    .replace(/\n{3,}/g, "\n\n").trim();
+  return body + "\n\n" + DISCLAIMER_LINE;
+}
 function geminiNumbers(text) {
   return [...String(text || "").replace(/,/g, "").matchAll(/\d+(?:\.\d+)?/g)]
     .map((m) => parseFloat(m[0])).filter(isFinite);
@@ -1584,6 +1600,18 @@ function validateGeminiDraft(text, candidate, sourceText, factText) {
   if (/https?:\/\/|www\.|据[^，。]{0,12}报道|消息人士|未经证实|传闻/.test(t)) return { ok: false, reason: "source-or-rumor", detail: "上一稿出现了链接、据XX报道、消息人士、未经证实或传闻类表述，请全部删掉，只写事实清单里已核实的内容" };
   if (/必涨|必跌|稳赚|保证收益|无风险|梭哈|满仓干|闭眼买|闭眼空/.test(t)) return { ok: false, reason: "compliance", detail: "上一稿出现了必涨/必跌/稳赚/保证收益/梭哈/满仓干等喊单承诺表述，请删掉，改成带观察位和失效条件的判断" };
   if (isNews && !t.includes("这很可能预示着")) return { ok: false, reason: "skeleton", detail: "上一稿缺少新闻六步骨架的固定句，必须有一句以「这很可能预示着」起句" };
+  for (const w of BAN_WORDS)
+    if (t.includes(w)) return { ok: false, reason: "ban-word:" + w, detail: "上一稿出现了禁词「" + w + "」，请删掉换成平实说法。禁词全表：暴涨、起飞、稳了、干进去、综上所述、值得注意的是、在当今、总体来看、不得不说" };
+  if (/[！!]/.test(t)) return { ok: false, reason: "exclamation", detail: "上一稿用了感叹号，请全部改成句号或逗号，两轨语气都不用感叹号" };
+  if (/🚀|🌕|🌙|🌚/.test(t)) return { ok: false, reason: "ban-emoji", detail: "上一稿用了火箭/月亮表情，请删掉" };
+  const bangCount = (t.match(/棒棒哒/g) || []).length;
+  if (toneTrackOf(candidate) === "fundamental" && bangCount > 0)
+    return { ok: false, reason: "tone-track-bang", detail: "这是基本面/数据类帖子，走克制研究员风，上一稿用了口头禅「棒棒哒」，请删掉，陈述为主、不喊单、不口号结尾" };
+  if (bangCount > 1)
+    return { ok: false, reason: "bang-too-many", detail: "上一稿「棒棒哒」用了" + bangCount + "次，盘面轨也最多一次，请只留一处或全删" };
+  // 失效条件宽松判定存在：出现反向条件表述即可，不误杀正常稿；具体程度靠 prompt 约束
+  if (!/失效|作废|不成立|推翻|跌破|收不回|站不稳|站稳|站回|收回|守不住|守得住|回落|转向|反转|若[^。]{0,24}(就|则)|如果[^。]{0,24}(就|则)|一旦[^。]{0,24}(就|则)/.test(t))
+    return { ok: false, reason: "missing-invalidation", detail: "上一稿没有判断失效条件，必须在末段写具体反向条件：哪个指标回落、哪条数据转向、或哪个价位收回/跌破时，上面判断作废" };
   // 币安新规(2026-12-20)：消息日期与具体数据必须说明，溯源核实符合后再写文推送。
   // 日程预览/未来公布类不得写成刚放出；源里有公布日期/预期值/概率，正文必须带上。
   const src = String(sourceText || "");
@@ -1635,7 +1663,6 @@ function validateGeminiDraft(text, candidate, sourceText, factText) {
     if (t.includes(val) && !new RegExp("(约|超过|近|逾|多|以上)[^。]{0,6}" + val.replace(".", "\\.")).test(t))
       return { ok: false, reason: "approx-as-exact:" + val, detail: "原文是「" + m[0] + "」的约数/下限，上一稿写成了精确值，请恢复「约/超过」口径，不得改精确" };
   }
-  if (!/个人观点|仓位自己管|买卖自己决定|止损自己带好/.test(t)) return { ok: false, reason: "risk-tail", detail: "上一稿缺少合规结尾，必须保留一句「个人观点，仓位自己管」" };
   const allowed = geminiNumbers(sourceText);
   for (const n of geminiNumbers(t)) {
     // 允许原文数字的四舍五入到整数；其余新数字一律视为编造并回退
@@ -1692,10 +1719,13 @@ function geminiPrompt(candidate, metrics, now) {
   const facts = geminiFacts(candidate, metrics, now);
   return [
     "你是币安广场中文交易员 IP 作者，IP 名叫「蒸蚌」。下面只有已核实事实清单和发文规则，没有现成草稿——请你原创表达，写成一篇可直接复制手动发布的帖子。只输出帖子正文，不要标题、解释、Markdown 或代码块。",
-    "IP 人设（蒸蚌）：以蒸蚌第一人称写，像一个活泼、接地气、盯盘很勤快的朋友在分享判断；可以自然自称一次（如“蒸蚌我先说结论”“这事蒸蚌我这么看”），不要每段喊名字、不要写成自我介绍。口头禅是「棒棒哒」：语境合适时最多用一次、放在观点或应对处轻轻带过（如“先按住手，棒棒哒”），不合适就不用，绝不每篇硬塞；利空、被盗、清算这类坏消息里不要拿棒棒哒幸灾乐祸或调侃受害者。活泼只活在表达上：语气词、短句、生活化比喻可以有，但核心判断必须紧扣事实清单，事实和数字一个字都不能脱离清单。",
+    "IP 人设（蒸蚌）：以蒸蚌第一人称写，可以自然自称一次（如“蒸蚌我先说结论”“这事蒸蚌我这么看”），不要每段喊名字、不要写成自我介绍。语气双轨（2026-12-22 定）：本帖是" + (toneTrackOf(candidate) === "market"
+      ? "盘面情绪与异动类，走口播风——强钩子开头一两句、观点前置、短句快节奏，可用反问把判断顶出来，但不煽动、不堆情绪词；口头禅「棒棒哒」语境合适时最多用一次轻轻带过，不合适就不用，绝不每篇硬塞，坏消息里不要拿它幸灾乐祸。"
+      : "基本面与数据类（政策监管/货币宏观/ETF资金/链上持仓/矿工供给/人物公司/数据帖），走克制研究员风——陈述为主，不堆形容词，不喊单，不写口号式结尾，不用口头禅「棒棒哒」。")
+      + "核心判断必须紧扣事实清单，事实和数字一个字都不能脱离清单。",
     "表达要求（把文写活，但不许编事实）：",
     "- 用你自己的话组织，不要复述事实清单原句，不要套“消息本身不重要”“换个角度想”这类模板腔；句式长短错落，像真人交易日记随手记的判断。",
-    "- 开头第一句就要有钩子：具体事件/具体数字+一句带情绪的判断或悬念，让人想往下看；不要平铺直叙报新闻。",
+    "- 开头第一句先给核心判断（我的判断是……/我倾向于……），带上具体事件或具体数字作钩子，让人想往下看；不要平铺直叙报新闻。事实与观点分开，不把推测写成事实。",
     "- 可以用生活化比喻解释机制（比喻只能解释清单里已有的传导关系，不能引入新事件、新人物、新数据）；观点要鲜明，敢下判断，但判断和事实分开，推测用“可能/大概率”标明。",
     "- 数据对比着写：把清单里的数字互相参照（现价对区间/均线、费率挤不挤、预期计入多少），不要孤零零报数。",
     "硬规则（违反任何一条整篇作废）：",
@@ -1704,11 +1734,12 @@ function geminiPrompt(candidate, metrics, now) {
     "2. 数据口径与时点必须分清：宏观数据必须写明国家、统计月份、同比还是环比，口径不得偷换（环比下降不等于同比下降）；清单 metrics 是扫描时点快照（scannedAtBeijing），与新闻发布时间不是同一时点，现价/费率/区间只能写成现在/扫描时点，不得说成新闻发布当时。消息日期与具体数据必须说明：清单里有公布日期、预期值、概率（如加息概率）就必须在正文写明具体日期与数值，资金费率必须标明年化口径；先溯源核实符合清单再写，不得省略关键数据。区分事件时间、报道/报告发布时间、统计期与未来公布日程；发布时间不等于事件刚发生，日程预览类（如\u201c下周看点\u201d、将于某日公布）绝对不得写成\u201c傍晚刚放出/刚刚公布\u201d，只能写清某月某日将公布什么、预期与概率多少。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有清单已明确时才用。费率量级不得夸大：资金费率年化绝对值小于10%只能写轻微偏多/偏空或接近中性，绝对不得写拥挤、太挤、气势凶、燃料很足；10%到50%写偏热；达到50%才可写拥挤。链上大额必须区分全部输出合计（含找零）与最大单笔输出，方向未确认不得判断进出交易所。",
     "3. 第一人称、观点先行、口语化，不讲废话、不叠甲、不用“为什么重要：”“据XX报道”式 AI 腔；文中不提溯源。名人发言中人名本身可提。",
     isNews
-      ? "4. 新闻帖按六步骨架推进（不要把步骤名写出来）：发生/发布时间与事件钩子 → 上次同类事件及后果（只能用清单已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带清单真实数据与数据对比）→ 我的应对（观察位/失效条件）。总长 280–420 字。"
-      : "4. 非新闻帖按：具体数字钩子 → 数据对比与本质 → 这很可能预示着什么 → 明确价位区间/观察位与失效条件 → 我的应对。总长 180–320 字。",
+      ? "4. 新闻帖按六步骨架推进（不要把步骤名写出来）：首句核心判断（带发生/发布时间与事件钩子）→ 上次同类事件及后果（只能用清单已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带清单真实数据与数据对比）→ 末段我的应对与判断失效条件。总长 280–420 字。"
+      : "4. 非新闻帖按三段推进：先一句话核心判断（带具体数字钩子）→ 支撑判断的可核查依据（数据对比与本质、这很可能预示着什么）→ 末段判断失效条件与我的应对。总长 180–320 字。",
     "5. 明确立场（偏多/偏空/不追/等确认），不喊单、不承诺收益、不写必涨必跌。每段 1–2 句、段间空一行。",
-    "6. 结尾保留一句合规底线（个人观点，仓位自己管）。标签总数最多 4 个、币对标签最多 3 个，只标清单真正涉及的币，重复 $BTC 只保留一次；正文主币用 $" + coin + "。",
+    "6. 不要写免责行或「个人观点，仓位自己管」式合规尾巴，系统会在结尾统一追加固定免责行且不占正文字数。标签总数最多 4 个、币对标签最多 3 个，只标清单真正涉及的币，重复 $BTC 只保留一次；正文主币用 $" + coin + "。",
     candidate.followUp ? "7. 这是同事件新进展，开头必须标明进展点，不得冒充全新事件。" : "7. 不要把旧闻、统计报告或日程预览写成刚刚发生/刚放出。",
+    "8b. 禁词与失效条件（2026-12-22 定）：禁用暴涨、起飞、稳了、干进去、综上所述、值得注意的是、在当今、总体来看、不得不说；不用感叹号，不用火箭和月亮表情。每帖末段必须写判断失效条件且写具体：哪个指标回落、哪条数据转向、哪个价位收回或跌破时判断作废，不许只写「注意风险」这类空话。",
     "8. 摘取规则（2026-12-22 机制）：新闻只摘三样——主体与动作（谁、做了什么、依据什么文件或决议）、数字（多少、什么口径、什么时间）、发布时间与出处；不摘媒体的评论、预测和立场句。新闻正文里的价格涨跌不摘，行情只用清单 metrics 扫描时点快照；研报目标价与评级不摘。一条新闻只取一个切面，不混写多切面。原文写「约/超过/近」的数字不得改成精确值；不同统计区间的数字不得拼在一起。口径冲突时优先S级原始披露；无原始披露则整条数字不写、只保留方向性判断；确需使用必须写明「据X口径，截至某UTC时间」。",
     "已核实事实清单 JSON：",
     JSON.stringify(facts),
@@ -1771,7 +1802,7 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
       const v = validateGeminiDraft(text, candidate, sourceText, factText);
       if (!v.ok) { lastReject = v.detail || v.reason; info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
       const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-      candidate.draft = capPostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC");
+      candidate.draft = appendDisclaimer(capPostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC"));
       candidate.draftSource = "gemini";
       info.used = true; info.fallback = null;
       info.attempts.push({ model, result: "ok" });
@@ -1844,7 +1875,7 @@ function capPostTags(text, primaryCoin) {
 
 function makeDraft(coin, seed, paras) {
   const tags = "$" + coin + (coin !== "BTC" ? " $BTC" : "") + " #加密货币 #合约";
-  return capPostTags(layoutParas(paras).join("\n\n") + "\n\n" + pick(RISK_TAILS, seed + "risk") + " " + tags, coin);
+  return capPostTags(layoutParas(paras).join("\n\n") + "\n\n" + tags, coin) + "\n\n" + pick(RISK_TAILS, seed + "risk");
 }
 function tag(block, name) {
   const m = block.match(new RegExp("<" + name + ">([\\s\\S]*?)</" + name + ">"));
