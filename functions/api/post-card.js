@@ -1,6 +1,6 @@
 // ActNow 推送配图：16:9 深石墨黑观点大图（2026-12-23 用户定版式）。
-// 主体视觉占中心右侧：大发光币面（BTC橙/ETH蓝紫/SOL渐变）+蜂窝护盾+轨道环，
-// 新闻主题叠加符号（量子原子环/盾牌/闪电）；左侧大字观点标题+关键数字
+// 主体视觉占中心右侧：预生成 AI 主体图库打底（十主题，关键词选图，左侧暗罩保可读），
+// 图库解码失败回退自绘矢量主体（大发光币面+蜂窝护盾+轨道环）；左侧大字观点标题+关键数字
 // （绿涨/红跌/橙中性），底部应对条右移；3D 猫 IP（三花猫蓝帽抱胡萝卜，六表情）
 // 只在左下角小尺寸点睛（约画面高1/4），不遮挡主体与文字。
 // 保存方案不变：Worker 把 PNG 上传图床拿直链，WxPusher 点「保存配图」打开直链长按保存。
@@ -34,13 +34,21 @@ function pickMood(o) {
   if (/异动|堵了|假突破|太挤|踩踏|轧空|先别追|大额转账|手续费飙升/.test(s)) return "nervous";
   return "alert";
 }
-// 主体主题符号：量子/安全/异动关键词匹配，匹配不到只用币面主体
+// 主体图库主题：关键词选预生成主体图，匹配不到用 quantum 通用图兜底；?theme= 可覆盖（站内预览）
 function pickTheme(o) {
+  if (["quantum", "vault", "etf", "macro", "longshort", "crash", "breakout", "whale", "miner", "regulation"].includes(o.theme)) return o.theme;
   const s = [o.headline, o.event, o.impact].join(" ");
   if (/量子|quantum|密码学|Anthropic|Claude/i.test(s)) return "quantum";
-  if (/被盗|黑客|安全|护盾|保险|防护|攻击/.test(s)) return "shield";
-  if (/急涨|急跌|异动|闪电|突破|新高|新低/.test(s)) return "bolt";
-  return "coin";
+  if (/被盗|黑客|安全事件|金库|盗取|攻击|漏洞/.test(s)) return "vault";
+  if (/ETF|资金流入|资金流出|净流入|净流出|申购|赎回/i.test(s)) return "etf";
+  if (/美联储|降息|加息|CPI|PCE|通胀|非农|利率|央行|宏观/i.test(s)) return "macro";
+  if (/巨鲸|大额转账|链上大额|whale/i.test(s)) return "whale";
+  if (/矿工|算力|挖矿|难度调整|哈希/.test(s)) return "miner";
+  if (/监管|法案|诉讼|起诉|法院|SEC|CFTC|制裁|禁令/i.test(s)) return "regulation";
+  if (/急跌|暴跌|瀑布|破新低|刷24h新低|崩盘/.test(s)) return "crash";
+  if (/急涨|突破|冲新高|刷24h新高|新高/.test(s)) return "breakout";
+  if (/多空|拥挤|乖离|费率|杠杆|对峙/.test(s)) return "longshort";
+  return "quantum";
 }
 export async function onRequest(context) {
   const { request } = context;
@@ -56,7 +64,7 @@ export async function onRequest(context) {
   const chg = Number(q.get("chg24"));
   const chgTxt = Number.isFinite(chg) ? (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%" : "--";
   const mood = pickMood({ mood: q.get("mood"), headline, event, impact, action, stance, chg: Number.isFinite(chg) ? chg : 0 });
-  const theme = pickTheme({ headline, event, impact });
+  const theme = pickTheme({ theme: q.get("theme"), headline, event, impact });
   const coinColor = coin === "ETH" ? "#7b8cff" : coin === "SOL" ? "#9945ff" : "#f7931a";
   const dir = stance === "up" ? { arrow: "▲", color: "#1fbf6b", label: "偏多" }
     : stance === "down" ? { arrow: "▼", color: "#ff4d4f", label: "偏空/防守" }
@@ -89,7 +97,7 @@ ${textLines(headLines, 56, 176, 66, 80, "#f5f7fa", "bold")}
   if (q.get("format") === "svg") return svgResp();
   try {
     const png = await renderPng({ coin, headLines, dir, chgTxt, chgColor, pxTxt, event, impact, action, mood,
-      fundingTxt: num(q.get("funding"), 1, "%"), theme });
+      fundingTxt: num(q.get("funding"), 1, "%"), theme, origin: u.origin });
     return new Response(png, { headers: { "Content-Type": "image/png", "Content-Disposition": "inline; filename=actnow-card.png", "Cache-Control": "public, max-age=86400", "X-Card-Mood": mood, "X-Card-Theme": theme } });
   } catch (e) {
     return svgResp("png-err-" + (e && e.message));
@@ -9263,6 +9271,27 @@ const CAT_B64 = {
     "dEtTVMd31Ne69ys4Y7B7/v7BrgmRqhwOEtY/yiJvejqY2benaM5F1X70ATgA1j4bfE4PV6f8vHhx+mLD3PVLdbk525ygNyHchnSMrUvwZo45TNnW3VbKxgHZ" +
     "hSs/dFzHAPvu83+1LT6B",
 };
+// 预生成主体图库（2026-12-23 用户批准）：AI 生成 16:9 主体背景（无文字、右侧主体、左侧留白）
+// 十主题各独立函数文件 card-bg-<theme>.js（540x304/128色量化），post-card 按主题 fetch 取图，
+// 避免单文件过大构建 OOM；匹配不到主题用 quantum 兜底，取图/解码失败回退旧矢量主体。
+const BG_W = 540, BG_H = 304, BG_COLORS = 128;
+const bgCache = {};
+async function loadBg(theme, origin) {
+  const key = ["quantum","vault","etf","macro","longshort","crash","breakout","whale","miner","regulation"].includes(theme) ? theme : "quantum";
+  if (bgCache[key]) return bgCache[key];
+  try {
+    const resp = await fetch(origin + "/api/card-bg-" + key);
+    if (!resp.ok) throw new Error("bg-" + resp.status);
+    const bin = atob((await resp.text()).trim());
+    const comp = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) comp[i] = bin.charCodeAt(i);
+    const stream = new Blob([comp]).stream().pipeThrough(new DecompressionStream("deflate"));
+    const raw = new Uint8Array(await new Response(stream).arrayBuffer());
+    if (raw.length < BG_COLORS * 3 + BG_W * BG_H) throw new Error("bg-short");
+    bgCache[key] = { pal: raw.slice(0, BG_COLORS * 3), idx: raw.slice(BG_COLORS * 3) };
+  } catch { bgCache[key] = null; }
+  return bgCache[key];
+}
 const catCache = {};
 async function loadCat(mood) {
   if (catCache[mood]) return catCache[mood];
@@ -9330,6 +9359,31 @@ async function renderPng(o) {
     fillRect(0, y, W, 1, rgb);
   }
   const dirRgb = hexRgb(o.dir.color);
+  // 预生成主体图打底（双线性放大）+ 左侧暗罩保标题可读；解码失败回退矢量主体
+  const bgImg = await loadBg(o.theme, o.origin);
+  if (bgImg) {
+    const sampleBg = (fx, fy) => {
+      const x0 = Math.max(0, Math.min(BG_W - 2, Math.floor(fx))), y0 = Math.max(0, Math.min(BG_H - 2, Math.floor(fy)));
+      const tx = Math.max(0, Math.min(1, fx - x0)), ty = Math.max(0, Math.min(1, fy - y0));
+      const out = [0, 0, 0];
+      for (const [ox, oy, w] of [[0, 0, (1 - tx) * (1 - ty)], [1, 0, tx * (1 - ty)], [0, 1, (1 - tx) * ty], [1, 1, tx * ty]]) {
+        const pi = bgImg.idx[(y0 + oy) * BG_W + x0 + ox] * 3;
+        out[0] += bgImg.pal[pi] * w; out[1] += bgImg.pal[pi + 1] * w; out[2] += bgImg.pal[pi + 2] * w;
+      }
+      return out;
+    };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const rgb = sampleBg(x / W * BG_W, y / H * BG_H);
+      const i = (y * W + x) * 4;
+      px[i] = rgb[0]; px[i+1] = rgb[1]; px[i+2] = rgb[2];
+    }
+    // 左侧半透明暗罩：x<760 渐隐，底部应对条区加深
+    for (let y = 0; y < H; y++) for (let x = 0; x < 760; x++) {
+      const a = 0.62 * Math.pow(1 - x / 760, 1.4);
+      if (a > 0.01) blend(x, y, [5, 7, 11], a);
+    }
+    fillRect(0, 496, W, H - 496, [5, 7, 11], 0.35);
+  } else {
   // 主体视觉（中心右侧）：蜂窝护盾球 + 轨道环 + 大发光币面 + 主题符号
   const CX = 824, CY = 292, SR = 202, CR = 148;
   const coinRgb = o.coin === "ETH" ? hexRgb("#627eea") : o.coin === "SOL" ? hexRgb("#9945ff") : hexRgb("#f7931a");
@@ -9390,7 +9444,7 @@ async function renderPng(o) {
   }
   // 主题符号（右上小徽标，不遮主体）
   const BX = CX + 168, BY = CY - 168;
-  if (o.theme !== "coin") for (let y = BY-40; y < BY+40; y++) for (let x = BX-40; x < BX+40; x++) {
+  if (o.theme !== "quantum") for (let y = BY-40; y < BY+40; y++) for (let x = BX-40; x < BX+40; x++) {
     const d = Math.hypot(x-BX, y-BY);
     if (d < 40) blend(x, y, hexRgb("#0d1420"), 0.88);
     if (d > 37 && d < 40) blend(x, y, shieldRgb, 0.9);
@@ -9404,7 +9458,7 @@ async function renderPng(o) {
       }
     }
     fillRect(BX-4, BY-4, 8, 8, [255,255,255], 0.95);
-  } else if (o.theme === "shield") {
+  } else if (o.theme === "vault") {
     for (let y = -24; y < 26; y++) for (let x = -20; x < 20; x++) {
       const w = y < 2 ? 20 : 20 * (1 - (y-2)/30);
       if (Math.abs(x) < w && Math.abs(Math.abs(x)-w) < 3.5 || (y > -24 && y < -20 && Math.abs(x) < 20))
@@ -9414,12 +9468,13 @@ async function renderPng(o) {
       fillRect(Math.round(BX-11+t*9)-2, Math.round(BY+1+t*9)-2, 5, 5, [255,255,255], 0.95);
       fillRect(Math.round(BX-2+t*14)-2, Math.round(BY+10-t*18)-2, 5, 5, [255,255,255], 0.95);
     }
-  } else if (o.theme === "bolt") {
+  } else if (o.theme === "breakout" || o.theme === "crash") {
     for (let y = -28; y < 28; y++) for (let x = -16; x < 16; x++) {
       const inBolt = (y < 2 && x > -4 - (y+28)*0.25 && x < 14 - (y+28)*0.1) ||
                      (y >= 2 && x > -14 + (y-2)*0.1 && x < 4 + (y-2)*0.25);
       if (inBolt) blend(BX+x, BY+y, hexRgb("#ffd60a"), 0.95);
     }
+  }
   }
   // 左下角 3D 猫点睛：152px（约画面高1/4），边缘羽化
   const cat = await loadCat(o.mood);

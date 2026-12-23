@@ -1,6 +1,6 @@
 // 新闻关键词过滤回归用例：直接抽取 market-scan.js 标记段的真实代码测试，不复制逻辑。
 // 运行：node scripts/test-news-filter.mjs
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 
 const src = readFileSync(new URL("../functions/api/market-scan.js", import.meta.url), "utf8");
 const block = src.split("// __NEWS_FILTER_START__")[1].split("// __NEWS_FILTER_END__")[0];
@@ -541,9 +541,17 @@ check("猫表情:显式mood覆盖", pickMood({ mood: "sad", headline: "降息利
 const themeBlock = cardSrc.split("function pickTheme")[1].split("export async function onRequest")[0];
 const { pickTheme } = new Function("function pickTheme" + themeBlock + "; return { pickTheme };")();
 check("主体主题:量子原子环", pickTheme({ headline: "Anthropic量子研究", event: "", impact: "" }) === "quantum", true);
-check("主体主题:被盗盾牌", pickTheme({ headline: "交易所被盗", event: "", impact: "" }) === "shield", true);
-check("主体主题:急涨闪电", pickTheme({ headline: "BTC急涨突破", event: "", impact: "" }) === "bolt", true);
-check("主体主题:默认币面", pickTheme({ headline: "多空没一边倒", event: "", impact: "" }) === "coin", true);
+check("主体主题:被盗金库", pickTheme({ headline: "交易所被盗", event: "", impact: "" }) === "vault", true);
+check("主体主题:急涨突破", pickTheme({ headline: "BTC急涨突破", event: "", impact: "" }) === "breakout", true);
+check("主体主题:多空对峙", pickTheme({ headline: "多空没一边倒", event: "", impact: "" }) === "longshort", true);
+check("主体主题:ETF流入", pickTheme({ headline: "BTC ETF净流入创新高", event: "", impact: "" }) === "etf", true);
+check("主体主题:宏观美联储", pickTheme({ headline: "美联储降息预期升温", event: "", impact: "" }) === "macro", true);
+check("主体主题:巨鲸转账", pickTheme({ headline: "巨鲸大额转账", event: "", impact: "" }) === "whale", true);
+check("主体主题:矿工算力", pickTheme({ headline: "矿工算力难度调整", event: "", impact: "" }) === "miner", true);
+check("主体主题:监管法庭", pickTheme({ headline: "SEC诉讼监管法案", event: "", impact: "" }) === "regulation", true);
+check("主体主题:暴跌瀑布", pickTheme({ headline: "BTC暴跌瀑布", event: "", impact: "" }) === "crash", true);
+check("主体主题:默认通用图", pickTheme({ headline: "市场消息", event: "", impact: "" }) === "quantum", true);
+check("主体图库:十主题独立文件", ["quantum","vault","etf","macro","longshort","crash","breakout","whale","miner","regulation"].every(t => existsSync(new URL(`../functions/api/card-bg-${t}.js`, import.meta.url))), true);
 check("版式:猫左下角小尺寸", cardSrc.includes("DS = 152") && cardSrc.includes("dy0 = H - DS - 8"), true);
 check("版式:主体币面居中右侧", cardSrc.includes("CX = 824") && cardSrc.includes("CR = 148"), true);
 check("猫素材:六表情内嵌", ["excited","angry","nervous","proud","sad","alert"].every(m => cardSrc.includes(m + ":")), true);
