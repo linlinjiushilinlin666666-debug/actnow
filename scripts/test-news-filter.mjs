@@ -538,6 +538,14 @@ check("猫表情:急涨异动紧张", moodOf("BTC急涨，先别追高", "短时
 check("猫表情:数据帖得意", moodOf("多空没一边倒，等方向", "多空比1.42", "neutral", 0.42) === "proud", true);
 check("猫表情:监管警觉", moodOf("监管消息，先动情绪", "监管动作", "neutral", -0.3) === "alert", true);
 check("猫表情:显式mood覆盖", pickMood({ mood: "sad", headline: "降息利好", event: "", impact: "", action: "", stance: "up", chg: 5 }) === "sad", true);
+const themeBlock = cardSrc.split("function pickTheme")[1].split("export async function onRequest")[0];
+const { pickTheme } = new Function("function pickTheme" + themeBlock + "; return { pickTheme };")();
+check("主体主题:量子原子环", pickTheme({ headline: "Anthropic量子研究", event: "", impact: "" }) === "quantum", true);
+check("主体主题:被盗盾牌", pickTheme({ headline: "交易所被盗", event: "", impact: "" }) === "shield", true);
+check("主体主题:急涨闪电", pickTheme({ headline: "BTC急涨突破", event: "", impact: "" }) === "bolt", true);
+check("主体主题:默认币面", pickTheme({ headline: "多空没一边倒", event: "", impact: "" }) === "coin", true);
+check("版式:猫左下角小尺寸", cardSrc.includes("DS = 152") && cardSrc.includes("dy0 = H - DS - 8"), true);
+check("版式:主体币面居中右侧", cardSrc.includes("CX = 824") && cardSrc.includes("CR = 148"), true);
 check("猫素材:六表情内嵌", ["excited","angry","nervous","proud","sad","alert"].every(m => cardSrc.includes(m + ":")), true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");

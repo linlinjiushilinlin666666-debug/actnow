@@ -1,6 +1,8 @@
-// ActNow 推送配图：16:9 深石墨黑观点大图 + 3D 猫 IP（2026-12-23 用户定，取代浅色报纸头条风）。
-// 左侧大字观点标题 + 关键数字（绿涨/红跌/橙中性），底部应对条，右侧按情绪选表情的
-// 三花猫（蓝帽抱胡萝卜，六格：兴奋/愤怒/紧张/得意/沮丧/警觉，素材 assets/cat-ip/）。
+// ActNow 推送配图：16:9 深石墨黑观点大图（2026-12-23 用户定版式）。
+// 主体视觉占中心右侧：大发光币面（BTC橙/ETH蓝紫/SOL渐变）+蜂窝护盾+轨道环，
+// 新闻主题叠加符号（量子原子环/盾牌/闪电）；左侧大字观点标题+关键数字
+// （绿涨/红跌/橙中性），底部应对条右移；3D 猫 IP（三花猫蓝帽抱胡萝卜，六表情）
+// 只在左下角小尺寸点睛（约画面高1/4），不遮挡主体与文字。
 // 保存方案不变：Worker 把 PNG 上传图床拿直链，WxPusher 点「保存配图」打开直链长按保存。
 // 已部署 Worker 参数白名单固定（coin/headline/event/impact/action/stance/px/chg24/funding/bias），
 // 故表情 mood 在服务端按 stance+标题关键词推导，不依赖新参数；?mood= 可显式覆盖（站内预览用）。
@@ -32,6 +34,14 @@ function pickMood(o) {
   if (/异动|堵了|假突破|太挤|踩踏|轧空|先别追|大额转账|手续费飙升/.test(s)) return "nervous";
   return "alert";
 }
+// 主体主题符号：量子/安全/异动关键词匹配，匹配不到只用币面主体
+function pickTheme(o) {
+  const s = [o.headline, o.event, o.impact].join(" ");
+  if (/量子|quantum|密码学|Anthropic|Claude/i.test(s)) return "quantum";
+  if (/被盗|黑客|安全|护盾|保险|防护|攻击/.test(s)) return "shield";
+  if (/急涨|急跌|异动|闪电|突破|新高|新低/.test(s)) return "bolt";
+  return "coin";
+}
 export async function onRequest(context) {
   const { request } = context;
   const u = new URL(request.url), q = u.searchParams;
@@ -46,6 +56,8 @@ export async function onRequest(context) {
   const chg = Number(q.get("chg24"));
   const chgTxt = Number.isFinite(chg) ? (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%" : "--";
   const mood = pickMood({ mood: q.get("mood"), headline, event, impact, action, stance, chg: Number.isFinite(chg) ? chg : 0 });
+  const theme = pickTheme({ headline, event, impact });
+  const coinColor = coin === "ETH" ? "#7b8cff" : coin === "SOL" ? "#9945ff" : "#f7931a";
   const dir = stance === "up" ? { arrow: "▲", color: "#1fbf6b", label: "偏多" }
     : stance === "down" ? { arrow: "▼", color: "#ff4d4f", label: "偏空/防守" }
     : { arrow: "◆", color: "#ff8c1a", label: "中性观察" };
@@ -54,7 +66,13 @@ export async function onRequest(context) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="608" viewBox="0 0 1080 608">
 <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0f14"/><stop offset="1" stop-color="#171a21"/></linearGradient></defs>
 <rect width="1080" height="608" fill="url(#bg)"/>
-<image href="/assets/cat-ip/${mood}.jpg" x="600" y="64" width="460" height="460"/>
+<circle cx="824" cy="292" r="238" fill="none" stroke="#22d3ee" stroke-opacity="0.35" stroke-width="2"/>
+<circle cx="824" cy="292" r="202" fill="#141a26" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="2"/>
+<ellipse cx="824" cy="292" rx="272" ry="92" fill="none" stroke="#22d3ee" stroke-opacity="0.4" stroke-width="2" transform="rotate(-18 824 292)"/>
+<circle cx="824" cy="292" r="148" fill="${coinColor}" fill-opacity="0.92"/>
+<circle cx="824" cy="292" r="126" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="4"/>
+<text x="824" y="352" font-family="sans-serif" font-size="150" font-weight="bold" fill="#ffffff" text-anchor="middle">${coin === "ETH" ? "Ξ" : coin === "SOL" ? "◎" : "₿"}</text>
+<image href="/assets/cat-ip/${mood}.jpg" x="18" y="448" width="152" height="152"/>
 <rect x="56" y="44" width="190" height="46" rx="23" fill="${dir.color}"/>
 <text x="151" y="76" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="28" font-weight="bold" fill="#101216" text-anchor="middle">${dir.arrow} ${dir.label}</text>
 <text x="266" y="76" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="28" fill="#9aa3b2">$${esc(coin)} · 蒸蚌看盘</text>
@@ -62,17 +80,17 @@ ${textLines(headLines, 56, 176, 66, 80, "#f5f7fa", "bold")}
 <text x="56" y="${176 + headLines.length * 80 + 30}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="76" font-weight="bold" fill="${chgColor}">${esc(chgTxt)}</text>
 <text x="380" y="${176 + headLines.length * 80 + 30}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="40" fill="#f5f7fa">现价 ${esc(pxTxt)}</text>
 <text x="56" y="${176 + headLines.length * 80 + 78}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="28" fill="#9aa3b2">${esc(event)} → ${esc(impact)} · 费率年化 ${esc(num(q.get("funding"), 1, "%"))}</text>
-<rect x="56" y="500" width="560" height="64" rx="12" fill="#1d212b"/>
-<rect x="56" y="500" width="8" height="64" fill="${dir.color}"/>
-<text x="84" y="542" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="34" font-weight="bold" fill="#f5f7fa">应对 · ${esc(action)}</text>
-<text x="56" y="594" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="22" fill="#6b7280">个人观点，仓位自己管</text>
+<rect x="186" y="508" width="500" height="60" rx="12" fill="#1d212b"/>
+<rect x="186" y="508" width="8" height="60" fill="${dir.color}"/>
+<text x="214" y="548" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="34" font-weight="bold" fill="#f5f7fa">应对 · ${esc(action)}</text>
+<text x="1024" y="594" text-anchor="end" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="22" fill="#6b7280">个人观点，仓位自己管</text>
 </svg>`;
   const svgResp = (why) => new Response(svg, { headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=300", "X-Card-Mood": mood, ...(why ? { "X-Card-Fallback": String(why).slice(0, 120) } : {}) } });
   if (q.get("format") === "svg") return svgResp();
   try {
     const png = await renderPng({ coin, headLines, dir, chgTxt, chgColor, pxTxt, event, impact, action, mood,
-      fundingTxt: num(q.get("funding"), 1, "%") });
-    return new Response(png, { headers: { "Content-Type": "image/png", "Content-Disposition": "inline; filename=actnow-card.png", "Cache-Control": "public, max-age=86400", "X-Card-Mood": mood } });
+      fundingTxt: num(q.get("funding"), 1, "%"), theme });
+    return new Response(png, { headers: { "Content-Type": "image/png", "Content-Disposition": "inline; filename=actnow-card.png", "Cache-Control": "public, max-age=86400", "X-Card-Mood": mood, "X-Card-Theme": theme } });
   } catch (e) {
     return svgResp("png-err-" + (e && e.message));
   }
@@ -3761,16 +3779,101 @@ async function renderPng(o) {
     fillRect(0, y, W, 1, rgb);
   }
   const dirRgb = hexRgb(o.dir.color);
-  const glowCx = 830, glowCy = 294, glowR = 300;
-  for (let y = glowCy - glowR; y < glowCy + glowR; y += 2)
-    for (let x = glowCx - glowR; x < glowCx + glowR; x += 2) {
-      const d = Math.hypot(x - glowCx, y - glowCy) / glowR;
-      if (d < 1) fillRect(x, y, 2, 2, dirRgb, 0.16 * (1 - d) * (1 - d));
+  // 主体视觉（中心右侧）：蜂窝护盾球 + 轨道环 + 大发光币面 + 主题符号
+  const CX = 824, CY = 292, SR = 202, CR = 148;
+  const coinRgb = o.coin === "ETH" ? hexRgb("#627eea") : o.coin === "SOL" ? hexRgb("#9945ff") : hexRgb("#f7931a");
+  const shieldRgb = hexRgb("#22d3ee");
+  const mix = (a, b, t) => [0,1,2].map(i => Math.round(a[i] + (b[i]-a[i]) * t));
+  // 光晕
+  for (let y = CY-300; y < CY+300; y += 2) for (let x = CX-300; x < CX+300; x += 2) {
+    const d = Math.hypot(x-CX, y-CY) / 300;
+    if (d < 1) fillRect(x, y, 2, 2, mix(shieldRgb, coinRgb, 0.45), 0.15 * (1-d) * (1-d));
+  }
+  // 轨道环（倾斜椭圆，两条）
+  function orbit(rx, ry, rot, rgb, a) {
+    const cos = Math.cos(rot), sin = Math.sin(rot);
+    for (let t = 0; t < Math.PI * 2; t += 0.004) {
+      const ex = Math.cos(t) * rx, ey = Math.sin(t) * ry;
+      const x = Math.round(CX + ex * cos - ey * sin), y = Math.round(CY + ex * sin + ey * cos);
+      fillRect(x-1, y-1, 3, 3, rgb, a);
     }
-  // 右侧 3D 猫：360px 量化源双线性放大到 460，边缘羽化融进底色
+  }
+  orbit(272, 92, -0.31, shieldRgb, 0.5);
+  orbit(252, 128, 0.42, shieldRgb, 0.28);
+  // 护盾球：半透明底 + 蜂窝点阵 + 外圈
+  for (let y = CY-SR; y < CY+SR; y++) for (let x = CX-SR; x < CX+SR; x++) {
+    const d = Math.hypot(x-CX, y-CY);
+    if (d >= SR) continue;
+    blend(x, y, hexRgb("#101826"), 0.55);
+    const hx = ((x + ((Math.floor(y/26) % 2) * 15)) % 30), hy = y % 26;
+    if (Math.hypot(hx-15, hy-13) < 2.2 && d > CR + 6) blend(x, y, shieldRgb, 0.5);
+    if (d > SR - 3) blend(x, y, shieldRgb, 0.85);
+    else if (d > SR - 34 && d < SR - 31) blend(x, y, shieldRgb, 0.35);
+  }
+  // 币面：径向渐变 + 内圈 + 高光
+  for (let y = CY-CR; y < CY+CR; y++) for (let x = CX-CR; x < CX+CR; x++) {
+    const d = Math.hypot(x-CX, y-CY) / CR;
+    if (d >= 1) continue;
+    let rgb = mix(mix(coinRgb, [255,214,140], 0.45), mix(coinRgb, [0,0,0], 0.28), Math.min(1, d * 1.1));
+    if (o.coin === "SOL") rgb = mix(hexRgb("#9945ff"), hexRgb("#14f195"), (x-(CX-CR)) / (2*CR));
+    blend(x, y, rgb, 0.96);
+    if (d > 0.86 && d < 0.9) blend(x, y, [255,255,255], 0.55);
+    if (d > 0.97) blend(x, y, mix(coinRgb, [0,0,0], 0.3), 0.9);
+  }
+  // 币种符号
+  if (o.coin === "ETH") {
+    for (let y = -86; y < 86; y++) for (let x = -52; x < 52; x++) {
+      const inTop = y < 6 && Math.abs(x) < 52 * (1 - Math.abs(y-6)/92);
+      const inBot = y > 16 && Math.abs(x) < 52 * (1 - (y-16)/70);
+      if (inTop || inBot) blend(CX+x, CY+y, [255,255,255], 0.92);
+    }
+  } else if (o.coin === "SOL") {
+    for (let r = 0; r < 3; r++) for (let y = 0; y < 30; y++) for (let x = -66; x < 66; x++) {
+      const skew = Math.round((30-y) * 0.5);
+      blend(CX+x+skew-8, CY-72+r*52+y, [255,255,255], 0.92);
+    }
+  } else {
+    drawText("B", CX, CY + 78, 210, "#ffffff", "middle");
+    fillRect(CX-34, CY-104, 13, 208, [255,255,255], 0.92);
+    fillRect(CX+2, CY-104, 13, 208, [255,255,255], 0.92);
+  }
+  // 主题符号（右上小徽标，不遮主体）
+  const BX = CX + 168, BY = CY - 168;
+  if (o.theme !== "coin") for (let y = BY-40; y < BY+40; y++) for (let x = BX-40; x < BX+40; x++) {
+    const d = Math.hypot(x-BX, y-BY);
+    if (d < 40) blend(x, y, hexRgb("#0d1420"), 0.88);
+    if (d > 37 && d < 40) blend(x, y, shieldRgb, 0.9);
+  }
+  if (o.theme === "quantum") {
+    for (const rot of [0, 1.05, 2.1]) {
+      const cos = Math.cos(rot), sin = Math.sin(rot);
+      for (let t = 0; t < Math.PI*2; t += 0.02) {
+        const ex = Math.cos(t)*27, ey = Math.sin(t)*11;
+        fillRect(Math.round(BX+ex*cos-ey*sin)-1, Math.round(BY+ex*sin+ey*cos)-1, 3, 3, shieldRgb, 0.95);
+      }
+    }
+    fillRect(BX-4, BY-4, 8, 8, [255,255,255], 0.95);
+  } else if (o.theme === "shield") {
+    for (let y = -24; y < 26; y++) for (let x = -20; x < 20; x++) {
+      const w = y < 2 ? 20 : 20 * (1 - (y-2)/30);
+      if (Math.abs(x) < w && Math.abs(Math.abs(x)-w) < 3.5 || (y > -24 && y < -20 && Math.abs(x) < 20))
+        blend(BX+x, BY+y, shieldRgb, 0.95);
+    }
+    for (let t = 0; t <= 1; t += 0.04) {
+      fillRect(Math.round(BX-11+t*9)-2, Math.round(BY+1+t*9)-2, 5, 5, [255,255,255], 0.95);
+      fillRect(Math.round(BX-2+t*14)-2, Math.round(BY+10-t*18)-2, 5, 5, [255,255,255], 0.95);
+    }
+  } else if (o.theme === "bolt") {
+    for (let y = -28; y < 28; y++) for (let x = -16; x < 16; x++) {
+      const inBolt = (y < 2 && x > -4 - (y+28)*0.25 && x < 14 - (y+28)*0.1) ||
+                     (y >= 2 && x > -14 + (y-2)*0.1 && x < 4 + (y-2)*0.25);
+      if (inBolt) blend(BX+x, BY+y, hexRgb("#ffd60a"), 0.95);
+    }
+  }
+  // 左下角 3D 猫点睛：152px（约画面高1/4），边缘羽化
   const cat = await loadCat(o.mood);
   if (cat) {
-    const CS = 360, DS = 460, dx0 = 600, dy0 = 64, feather = 72;
+    const CS = 360, DS = 152, dx0 = 18, dy0 = H - DS - 8, feather = 26;
     const sample = (fx, fy) => {
       const x0 = Math.max(0, Math.min(CS - 2, Math.floor(fx))), y0 = Math.max(0, Math.min(CS - 2, Math.floor(fy)));
       const tx = Math.max(0, Math.min(1, fx - x0)), ty = Math.max(0, Math.min(1, fy - y0));
@@ -3796,10 +3899,10 @@ async function renderPng(o) {
   drawText(o.chgTxt, 56, numY, 76, o.chgColor);
   drawText("现价 " + o.pxTxt, 380, numY, 40, "#f5f7fa");
   drawText(o.event + " → " + o.impact + " · 费率年化 " + o.fundingTxt, 56, numY + 48, 28, "#9aa3b2");
-  fillRect(56, 500, 560, 64, hexRgb("#1d212b"));
-  fillRect(56, 500, 8, 64, dirRgb);
-  drawText("应对 · " + o.action, 84, 542, 34, "#f5f7fa");
-  drawText("个人观点，仓位自己管", 56, 594, 22, "#6b7280");
+  fillRect(186, 508, 500, 60, hexRgb("#1d212b"));
+  fillRect(186, 508, 8, 60, dirRgb);
+  drawText("应对 · " + o.action, 214, 548, 34, "#f5f7fa");
+  drawText("个人观点，仓位自己管", 1024, 594, 22, "#6b7280", "end");
   // PNG 编码：RGB + 每行选最优滤波（平色报纸底压缩率极高，文件小便于内嵌/上传）
   const BPP = 3, stride = W * BPP;
   const rgb = new Uint8Array(H * stride);
