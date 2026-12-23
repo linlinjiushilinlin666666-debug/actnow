@@ -699,3 +699,10 @@ details.fold,details.panel{border-radius:14px}
 .deal-fold-body{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px}
 .deal-fold-body p{color:#8a94a0;font-size:13px;line-height:1.65;margin:0 0 6px;overflow-wrap:anywhere}
 .deal-meta,.deal-sub,.deal-title{overflow-wrap:anywhere;min-width:0}
+
+/* 搜索行（打狗信号/打新项目库）：390宽不溢出，输入框可收缩 */
+.radar-search{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.radar-search .radar-input{flex:1 1 auto;min-width:0;box-sizing:border-box}
+.radar-search button{flex:0 0 auto;background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:7px 14px;font-size:13px;cursor:pointer}
+.radar-lib-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.radar-lib-filters .radar-input{min-width:0;box-sizing:border-box}

@@ -1,7 +1,7 @@
 // ActNow PWA service worker：基础缓存让站点像 app 一样从主屏幕打开。
 // 注意：这不提供推送。国内安卓无 Google 服务，Web Push 不可靠；
 // 推送靠 ntfy app，PWA 只负责打开待发布队列复制。
-const CACHE = "actnow-shell-v1";
+const CACHE = "actnow-shell-v2";
 const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/manifest.json", "/icon-192.png", "/icon-512.png"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

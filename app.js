@@ -2029,6 +2029,10 @@ let radarDogsFilter = "all";
 let radarDogsChainFilter = "all"; // all|solana|bsc|base|ethereum，跨60秒局部刷新保留
 let radarDogsStageFilter = "all"; // all|new|near|dex 状态三档
 let radarDogsSort = "grade"; // grade|volume|change|age|mcap
+let radarDogsQuery = ""; // 打狗搜索词（symbol/name/address），跨60秒局部刷新保留，仅内存不落盘
+let radarLibQuery = ""; // 项目库搜索词，仅内存不落盘
+let radarLibStatusFilter = "all";
+let radarLibTypeFilter = "all";
 let radarTokenInfo = {}; // chain:address -> GT token info（毕业进度/开发者/社交）
 let radarSameName = {}; // chain:symbol -> 同名代币列表
 let radarXFeed = null; // 已接17个X账号进流条目缓存（背书检索，展开卡懒查）
@@ -3313,10 +3317,11 @@ function radarDogMiniHtml(s, pos) {
       bars.replace(/y="([0-9.]+)"/g, (m, y) => 'y="' + (Number(y) - 38).toFixed(1) + '"') + "</svg>" +
       '<span class="dog-mini-tag">15m 近' + cs.length + '根 · GT OHLCV</span></div>';
   }
-  if (k && !k.ok && !k.loading) return '<div class="dog-mini dog-mini-empty">K线待接入（GT 不可达，退避重试中）' +
+  if (k && !k.ok && !k.loading) return '<div class="dog-mini dog-mini-empty">K线待接入·退避重试' +
     (s.changeH1 != null ? '<br><small>区间涨跌·非K线 1h ' + fmtPct(s.changeH1, 1) + "</small>" : "") + "</div>";
-  if (pos != null && pos >= 6) return '<div class="dog-mini dog-mini-empty">展开卡看 K 线</div>';
-  return '<div class="dog-mini dog-mini-empty" data-radar-mini="' + escHtml(s.chain + ":" + s.pairAddress) + '">迷你图加载中…</div>';
+  // 未取到（含第7张以后/排队中/拉取中）统一占位，不长时间停在加载文案；
+  // 滚动进入视口后由 IntersectionObserver 补拉（见 radarObserveMinis）
+  return '<div class="dog-mini dog-mini-empty" data-radar-mini="' + escHtml(s.chain + ":" + s.pairAddress) + '">展开卡看 K 线</div>';
 }
 function radarDogCard(s, idx, pos) {
   const recorded = radarLedger().some((x) => x.address === s.address && x.chain === s.chain);
@@ -3361,6 +3366,52 @@ function radarDogCard(s, idx, pos) {
     '<button type="button" data-radar-record="' + idx + '"' + (recorded ? " disabled" : "") + ">" +
     (recorded ? "已记入账本" : "记入复盘账本（模拟）") + "</button></div>" + radarTradeLinks(s.chain, s.address, s.pairAddress, false) + "</div>";
 }
+const radarDogMatchQuery = (s, q) => !q ||
+  [s.symbol, s.name, s.address].some((v) => String(v || "").toLowerCase().includes(q));
+/* 迷你图可见补拉：IntersectionObserver 观察占位，滚动到可见才入队，
+   并发上限 2 且走 radarFetchKline 内的 GT 节流门错峰，不一次并发爆 GT */
+let radarMiniObserver = null;
+const radarMiniQueued = new Set();
+function radarMiniQueue(chain, pool) {
+  const qk = chain + ":" + pool;
+  const mk = radarKline[qk + ":15m"];
+  if (mk && (mk.loading || mk.ok || (mk.nextRetryAt && Date.now() < mk.nextRetryAt))) return;
+  if (radarMiniQueued.has(qk)) return;
+  radarMiniQueued.add(qk);
+  const run = () => {
+    if (radarMiniInflight >= 2) { setTimeout(run, 600); return; }
+    radarMiniInflight++;
+    Promise.resolve(radarFetchKline(chain, pool, false, "15m"))
+      .finally(() => { radarMiniInflight--; radarMiniQueued.delete(qk); });
+  };
+  run();
+}
+function radarObserveMinis() {
+  if (radarMiniObserver) radarMiniObserver.disconnect();
+  const els = document.querySelectorAll("[data-radar-mini]");
+  if (!els.length) return;
+  if (typeof IntersectionObserver !== "function") { // 兜底：无 IO 时只补前 6 张
+    els.forEach((el, i) => { if (i < 6) { const p = String(el.dataset.radarMini).split(":"); radarMiniQueue(p[0], p.slice(1).join(":")); } });
+    return;
+  }
+  radarMiniObserver = new IntersectionObserver((entries) => {
+    entries.forEach((en) => {
+      if (!en.isIntersecting) return;
+      radarMiniObserver.unobserve(en.target);
+      const p = String(en.target.dataset.radarMini || "").split(":");
+      if (p.length >= 2) radarMiniQueue(p[0], p.slice(1).join(":"));
+    });
+  }, { rootMargin: "240px 0px" });
+  els.forEach((el) => radarMiniObserver.observe(el));
+}
+/* 搜索输入重渲染后恢复焦点与光标，避免打字被整页重绘打断 */
+function radarRenderKeepFocus(id) {
+  const el = document.getElementById(id);
+  const pos = el && typeof el.selectionStart === "number" ? el.selectionStart : null;
+  radarRender();
+  const next = document.getElementById(id);
+  if (next) { next.focus(); if (pos != null) try { next.setSelectionRange(pos, pos); } catch (e) {} }
+}
 function radarRenderDogs() {
   const sigs = (radarDogs && radarDogs.ok && radarDogs.signals) || null;
   const chainCount = (c) => sigs ? " · " + (c === "all" ? sigs.length : sigs.filter((s) => s.chain === c).length) : "";
@@ -3370,7 +3421,10 @@ function radarRenderDogs() {
     : sigs.filter((x) => radarDogStage(x).stage === k).length) : "";
   const filters = [["all", "信号队列"], ["A", "A级"], ["B", "B级观察"], ["C", "C级记录"]];
   const sorts = [["grade", "按等级"], ["volume", "成交额"], ["change", "涨跌1h"], ["age", "池龄新"], ["mcap", "市值"]];
-  let html = '<div class="radar-filter">' + chains.map(([k, label]) =>
+  let html = '<div class="radar-search"><input class="radar-input" id="radarDogsSearch" type="search" autocomplete="off" ' +
+    'placeholder="搜币种 / 名称 / 合约地址（已加载信号内过滤）" value="' + escHtml(radarDogsQuery) + '">' +
+    (radarDogsQuery ? '<button type="button" data-radar-dogs-search-clear="1">清除</button>' : "") + "</div>";
+  html += '<div class="radar-filter">' + chains.map(([k, label]) =>
     '<button type="button" data-radar-dog-chain="' + k + '"' + (radarDogsChainFilter === k ? ' class="on"' : "") + ">" + label + chainCount(k) + "</button>").join("") + "</div>";
   html += '<div class="radar-filter">' + stages.map(([k, label]) =>
     '<button type="button" data-radar-dog-stage="' + k + '"' + (radarDogsStageFilter === k ? ' class="on"' : "") + ">" + label + stageCount(k) + "</button>").join("") + "</div>";
@@ -3387,6 +3441,8 @@ function radarRenderDogs() {
     if (radarDogsChainFilter !== "all") list = list.filter((s) => s.chain === radarDogsChainFilter);
     if (radarDogsStageFilter !== "all") list = list.filter((s) => radarDogStage(s).stage === radarDogsStageFilter);
     if (["A", "B", "C"].includes(radarDogsFilter)) list = list.filter((s) => s.grade === radarDogsFilter);
+    const dogQ = radarDogsQuery.trim().toLowerCase();
+    if (dogQ) list = list.filter((s) => radarDogMatchQuery(s, dogQ));
     const gradeOrder = { S: 0, A: 1, B: 2, C: 3 };
     list = list.slice().sort((a, b) =>
       radarDogsSort === "volume" ? (b.volumeH1 || 0) - (a.volumeH1 || 0)
@@ -3405,11 +3461,12 @@ function radarRenderDogs() {
     const chainLabel = radarDogsChainFilter === "all" ? "全部链" : radarChainLabel(radarDogsChainFilter);
     if (radarDogs.staleError)
       html += '<p class="source-line">本轮刷新失败（' + escHtml(radarDogs.staleError) + '），以下为上一轮信号，展开的 K 线保留。</p>';
-    if (radarOpenDog && !openNow && radarOpenDogSnapshot)
+    if (radarOpenDog && !openNow && radarOpenDogSnapshot && radarDogMatchQuery(radarOpenDogSnapshot, dogQ))
       html += '<p class="source-line">已展开信号本轮队列未再出现，保留上次快照与 K 线（手动收起即移除）：</p>' +
         radarDogCard(radarOpenDogSnapshot, -1);
     html += list.length ? list.map((s, pos) => radarDogCard(s, (radarDogs.signals || []).indexOf(s), pos)).join("")
-      : '<div class="radar-empty">当前筛选（' + chainLabel + (["A", "B", "C"].includes(radarDogsFilter) ? " · " + radarDogsFilter + "级" : "") + '）下暂无信号。</div>';
+      : '<div class="radar-empty">当前筛选（' + chainLabel + (["A", "B", "C"].includes(radarDogsFilter) ? " · " + radarDogsFilter + "级" : "") +
+        (dogQ ? ' · 搜索「' + escHtml(radarDogsQuery.trim()) + '」' : "") + '）下暂无信号。搜索只在已加载信号内按币种/名称/合约过滤，不新增请求。</div>';
     html += '<p class="source-line">来源：' + escHtml(radarDogs.source || "") + " · 拉取于北京时间 " +
       bjDateTime(Date.parse(radarDogs.fetchedAt || "")) + "。" + escHtml(radarDogs.note || "") +
       " 回购信号无免费标注源，待接入，不编。</p>";
@@ -3644,7 +3701,26 @@ function radarLaunchLibHtml() {
   const list = radarLaunchLib();
   let html = '<h2 class="radar-sec-title">项目库<small>已记录项目留痕 · 只存本浏览器</small></h2>';
   if (!list.length) html += '<div class="radar-empty">项目库为空。在下方项目卡点「存入项目库」，或手动添加；记录名/类型/时间/链接/状态/备注，事后可复盘。</div>';
-  else html += list.map((x, i) =>
+  else {
+    const libQ = radarLibQuery.trim().toLowerCase();
+    const libTypes = Array.from(new Set(list.map((x) => x.type || "打新")));
+    if (radarLibTypeFilter !== "all" && !libTypes.includes(radarLibTypeFilter)) radarLibTypeFilter = "all";
+    const shown = list.map((x, i) => ({ x, i })).filter(({ x }) =>
+      (radarLibStatusFilter === "all" || (x.status || "关注") === radarLibStatusFilter) &&
+      (radarLibTypeFilter === "all" || (x.type || "打新") === radarLibTypeFilter) &&
+      (!libQ || [x.name, x.type, x.note, x.account].some((v) => String(v || "").toLowerCase().includes(libQ))));
+    html += '<div class="radar-search"><input class="radar-input" id="radarLibSearch" type="search" autocomplete="off" ' +
+      'placeholder="搜项目名 / 备注 / 账号昵称" value="' + escHtml(radarLibQuery) + '">' +
+      (radarLibQuery ? '<button type="button" data-radar-lib-search-clear="1">清除</button>' : "") + "</div>" +
+      '<div class="radar-lib-filters"><select class="radar-input" id="radarLibStatusFilter" aria-label="按状态筛选">' +
+      '<option value="all"' + (radarLibStatusFilter === "all" ? " selected" : "") + '>全部状态</option>' +
+      RADAR_LAUNCH_STATUS.map((st) => '<option value="' + st + '"' + (st === radarLibStatusFilter ? " selected" : "") + ">" + st + "</option>").join("") +
+      '</select><select class="radar-input" id="radarLibTypeFilter" aria-label="按类型筛选">' +
+      '<option value="all"' + (radarLibTypeFilter === "all" ? " selected" : "") + '>全部类型</option>' +
+      libTypes.map((t) => '<option value="' + escHtml(t) + '"' + (t === radarLibTypeFilter ? " selected" : "") + ">" + escHtml(t) + "</option>").join("") +
+      "</select></div>";
+    if (!shown.length) html += '<div class="radar-empty">项目库共 ' + list.length + ' 条，当前搜索/状态/类型筛选下暂无匹配。清掉关键词或换筛选再看。</div>';
+    else html += shown.map(({ x, i }) =>
     '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">' + escHtml(x.type || "打新") + "</span>" +
     '<span class="sig-name">' + escHtml(x.name || "") + "</span>" +
     '<span class="sig-window">' + escHtml(x.status || "关注") + "</span></div>" +
@@ -3655,6 +3731,7 @@ function radarLaunchLibHtml() {
     '<div class="sig-actions"><select class="radar-input radar-lib-status" data-radar-lib-status="' + i + '">' +
     RADAR_LAUNCH_STATUS.map((st) => '<option value="' + st + '"' + (st === x.status ? " selected" : "") + ">" + st + "</option>").join("") +
     '</select><button type="button" data-radar-lib-del="' + i + '">删除</button></div></div>').join("");
+  }
   html += '<div class="panel"><div class="radar-form">' +
     '<input class="radar-input" id="radarLibName" placeholder="项目名（手动添加）">' +
     '<select class="radar-input" id="radarLibType"><option>Alpha 空投</option><option>钱包 TGE</option><option>铸造/Mint</option><option>Launchpool</option><option>Megadrop</option><option>HODLer</option><option>Alpha 代币</option><option>其他</option></select>' +
@@ -4266,18 +4343,10 @@ function radarRender() {
     if (sig) { radarFetchSec(sig.chain, sig.address); radarFetchTokenInfo(sig.chain, sig.address, true); radarFetchSameName(sig); radarFetchXFeed(); }
     if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf, true); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
   }
-  // 迷你图懒加载：仅前 6 张可见卡、限并发 2+GT节流门错峰；失败退避到期可重拉
-  if (radarTab === "dogs") {
-    document.querySelectorAll("[data-radar-mini]").forEach((el, i) => {
-      if (i >= 6 || radarMiniInflight >= 2) return;
-      const parts = String(el.dataset.radarMini).split(":");
-      const chain = parts[0], pool = parts.slice(1).join(":");
-      const mk = radarKline[chain + ":" + pool + ":15m"];
-      if (mk && (mk.loading || mk.ok || (mk.nextRetryAt && Date.now() < mk.nextRetryAt))) return;
-      radarMiniInflight++;
-      Promise.resolve(radarFetchKline(chain, pool, false, "15m")).finally(() => { radarMiniInflight--; });
-    });
-  }
+  // 迷你图懒加载：IntersectionObserver 滚动到可见再补拉（含第7张以后），
+  // 并发上限 2+GT节流门错峰；失败退避到期由 radarFetchKline 定时重拉
+  if (radarTab === "dogs") radarObserveMinis();
+  else if (radarMiniObserver) radarMiniObserver.disconnect();
   document.querySelectorAll("[data-radar-kline]").forEach((cv) => {
     const k = radarKline[cv.dataset.radarKline];
     const msig = ((radarDogs && radarDogs.signals) || []).find((x) => x.chain + ":" + x.address === radarOpenDog) || radarOpenDogSnapshot;
@@ -4303,6 +4372,32 @@ function radarRender() {
   }
 }
 function radarBind() {
+  const dogSearch = $("radarDogsSearch");
+  if (dogSearch) {
+    let dogSearchTimer = null;
+    dogSearch.addEventListener("input", () => {
+      radarDogsQuery = dogSearch.value;
+      clearTimeout(dogSearchTimer);
+      dogSearchTimer = setTimeout(() => radarRenderKeepFocus("radarDogsSearch"), 200);
+    });
+  }
+  document.querySelectorAll("[data-radar-dogs-search-clear]").forEach((b) =>
+    b.addEventListener("click", () => { radarDogsQuery = ""; radarRenderKeepFocus("radarDogsSearch"); }));
+  const libSearch = $("radarLibSearch");
+  if (libSearch) {
+    let libSearchTimer = null;
+    libSearch.addEventListener("input", () => {
+      radarLibQuery = libSearch.value;
+      clearTimeout(libSearchTimer);
+      libSearchTimer = setTimeout(() => radarRenderKeepFocus("radarLibSearch"), 200);
+    });
+  }
+  document.querySelectorAll("[data-radar-lib-search-clear]").forEach((b) =>
+    b.addEventListener("click", () => { radarLibQuery = ""; radarRenderKeepFocus("radarLibSearch"); }));
+  const libStatusFilter = $("radarLibStatusFilter");
+  if (libStatusFilter) libStatusFilter.addEventListener("change", () => { radarLibStatusFilter = libStatusFilter.value; radarRender(); });
+  const libTypeFilter = $("radarLibTypeFilter");
+  if (libTypeFilter) libTypeFilter.addEventListener("change", () => { radarLibTypeFilter = libTypeFilter.value; radarRender(); });
   document.querySelectorAll("[data-radar-dog-filter]").forEach((b) =>
     b.addEventListener("click", () => { radarDogsFilter = b.dataset.radarDogFilter; radarRender(); }));
   document.querySelectorAll("[data-radar-dog-chain]").forEach((b) =>
