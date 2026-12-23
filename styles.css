@@ -594,3 +594,48 @@ details.fold,details.panel{border-radius:14px}
 .dog-market a{color:var(--accent2);text-decoration:none}
 .grad-bar{height:5px;border-radius:3px;background:rgba(255,255,255,.09);margin-top:8px;overflow:hidden}
 .grad-bar span{display:block;height:100%;background:linear-gradient(90deg,#f0b90b,#b388ff);border-radius:3px}
+
+/* 390宽整改：可视化/横滑提示/卡片层级 */
+.spark{display:block;width:100%;height:44px}
+.dog-mini{position:relative;margin-top:8px;border:1px solid var(--line);border-radius:8px;padding:4px 6px 2px;background:rgba(0,0,0,.16);overflow:hidden}
+.dog-mini .spark{height:40px}
+.dog-mini-vol{height:14px!important;margin-top:1px}
+.dog-mini-tag{position:absolute;top:5px;right:8px;font-size:10px;color:var(--muted);background:rgba(14,17,19,.72);padding:1px 6px;border-radius:999px;pointer-events:none}
+.dog-mini-empty{color:var(--muted);font-size:12px;text-align:center;padding:14px 8px}
+.dog-avatar-wrap{position:relative;width:26px;height:26px;flex:0 0 auto;display:inline-block}
+.dog-avatar-wrap .dog-avatar{position:absolute;inset:0;width:26px;height:26px}
+.dog-avatar-fallback{color:#fff}
+.sig-ticker{color:var(--muted);font-size:11px;font-weight:600}
+.sig-head{min-width:0}
+.sig-head>*{flex:0 0 auto}
+.sig-head .sig-name{flex:1 1 auto;min-width:0}
+.sig-window{color:var(--muted);font-size:11px;white-space:nowrap}
+.dog-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 10px;margin-top:9px;font-variant-numeric:tabular-nums}
+.dog-grid span{display:block;color:var(--muted);font-size:10.5px}
+.dog-grid b{font-size:13px;font-weight:700;white-space:nowrap}
+.dog-foot{display:flex;gap:14px;flex-wrap:wrap;margin-top:7px;font-size:11.5px;color:var(--muted)}
+.dog-foot a{color:var(--accent2);text-decoration:none}
+.spread-bar{position:relative;height:18px;margin-top:10px;background:rgba(255,255,255,.04);border-radius:4px;overflow:hidden}
+.spread-zero{position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(255,255,255,.35)}
+.spread-fill{position:absolute;top:3px;bottom:3px;border-radius:2px}
+.spread-fill.pos{background:var(--up)}.spread-fill.neg{background:var(--down)}
+.spread-val{position:absolute;right:6px;top:1px;font-size:11px;font-variant-numeric:tabular-nums;color:var(--text)}
+.spread-na{position:absolute;left:8px;top:2px;font-size:11px;color:var(--muted)}
+.gamma-wrap{position:relative}
+.gamma-marker{position:absolute;left:56px;right:86px;height:0;border-top:1.5px dashed;pointer-events:none;z-index:2}
+.gamma-marker span{position:absolute;right:0;top:-9px;font-size:10px;padding:0 5px;border-radius:999px;background:rgba(14,17,19,.85);white-space:nowrap}
+.gm-zero{border-color:#f0b90b;color:#f0b90b}
+.gm-call{border-color:#0ecb81;color:#0ecb81}
+.gm-put{border-color:#f6465d;color:#f6465d}
+.radar-filter,.radar-ticker,.nav{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);padding-right:28px}
+.nav a{white-space:nowrap}
+@media(max-width:560px){
+  .gamma-row{grid-template-columns:48px 1fr 72px;gap:6px}
+  .gamma-marker{left:54px;right:78px}
+  .sig-head{gap:6px}
+  .sig-name{font-size:14.5px}
+  .sig-chip,.risk-chip,.sig-chain{font-size:10.5px;padding:2px 6px}
+  .dog-grid b{font-size:12px}
+  .nav a{padding:8px 7px;font-size:13px}
+  .sig-chg{white-space:normal}
+}

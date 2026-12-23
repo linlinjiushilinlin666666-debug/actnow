@@ -60,9 +60,27 @@ async function yahooIndex(key, label, symbol) {
   }
 }
 
+async function okxLongShort() {
+  // OKX rubik 多空账户比（公开免钥，实测可达）；口径为 OKX 合约账户比，≠币安账户比
+  const r = await fetch(
+    "https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=5m",
+    { headers: UA });
+  if (!r.ok) throw new Error("okx http " + r.status);
+  const d = await r.json();
+  const rows = (d && d.data) || [];
+  if (!rows.length) throw new Error("okx 无数据");
+  const series = rows.slice(0, 48).map((x) => [Number(x[0]), parseFloat(x[1])])
+    .filter((x) => isFinite(x[0]) && isFinite(x[1]) && x[1] > 0).reverse();
+  const ratio = series.length ? series[series.length - 1][1] : parseFloat(rows[0][1]);
+  if (!isFinite(ratio) || ratio <= 0) throw new Error("okx 比值异常");
+  return { ok: true, symbol: "BTC", period: "5m", longShortRatio: ratio,
+    longAccount: ratio / (1 + ratio), shortAccount: 1 / (1 + ratio),
+    timestamp: series.length ? series[series.length - 1][0] : Number(rows[0][0]),
+    series, source: "OKX rubik 多空账户比（公开接口，口径≠币安账户比）" };
+}
+
 async function longShort() {
-  // Binance 多空账户比：前端直连 fapi 跨域必挂，走服务端代理；
-  // 服务端若被地区限制（451）如实报 ok:false，前端保留待接入文案，不编数。
+  // Binance 多空账户比：fapi 出口常被 403/451，失败自动回退 OKX 并标明口径差异，不编数。
   try {
     const r = await fetch(
       "https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=5m&limit=1",
@@ -72,12 +90,53 @@ async function longShort() {
     const row = Array.isArray(data) ? data[data.length - 1] : null;
     if (!row || !isFinite(parseFloat(row.longAccount))) throw new Error("binance fapi 无数据");
     return { ok: true, symbol: "BTCUSDT", period: "5m",
-      longAccount: row.longAccount, shortAccount: row.shortAccount,
-      longShortRatio: row.longShortRatio, timestamp: row.timestamp,
+      longAccount: parseFloat(row.longAccount), shortAccount: parseFloat(row.shortAccount),
+      longShortRatio: parseFloat(row.longShortRatio), timestamp: row.timestamp,
       source: "Binance fapi globalLongShortAccountRatio（服务端代理）" };
-  } catch (e) {
-    return { ok: false, error: String(e && e.message || e), source: "Binance fapi（服务端代理）" };
+  } catch (eBn) {
+    try {
+      const okx = await okxLongShort();
+      okx.note = "币安 fapi 不可达（" + String(eBn && eBn.message || eBn) + "），已切 OKX 口径";
+      return okx;
+    } catch (eOkx) {
+      return { ok: false, error: "币安 " + String(eBn && eBn.message || eBn) + "；OKX " + String(eOkx && eOkx.message || eOkx),
+        source: "Binance fapi / OKX rubik（服务端代理）" };
+    }
   }
+}
+
+async function trend() {
+  // 多空页趋势：HL 资金费率历史 + OKX OI/成交额/多空比历史，单项失败标 error 不编历史
+  const out = { ok: true, fetchedAt: new Date().toISOString() };
+  try {
+    const start = Date.now() - 72 * 3600 * 1000;
+    const r = await fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "fundingHistory", coin: "BTC", startTime: start }) });
+    if (!r.ok) throw new Error("hyperliquid http " + r.status);
+    const rows = await r.json();
+    out.fundingSeries = (Array.isArray(rows) ? rows : [])
+      .map((x) => [x.time, parseFloat(x.fundingRate) * 100])
+      .filter((x) => isFinite(x[0]) && isFinite(x[1])).slice(-72);
+    out.fundingSource = "Hyperliquid fundingHistory（每小时费率%）";
+  } catch (e) { out.fundingSeries = []; out.fundingError = String(e && e.message || e); }
+  try {
+    const r = await fetch("https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-volume?ccy=BTC&period=1H",
+      { headers: UA });
+    if (!r.ok) throw new Error("okx http " + r.status);
+    const rows = ((await r.json()).data) || [];
+    const pts = rows.slice(0, 72).map((x) => [Number(x[0]), parseFloat(x[1]), parseFloat(x[2])])
+      .filter((x) => isFinite(x[0])).reverse();
+    out.oiSeries = pts.map((x) => [x[0], x[1]]).filter((x) => isFinite(x[1]));
+    out.volSeries = pts.map((x) => [x[0], x[2]]).filter((x) => isFinite(x[1]));
+    out.oiSource = "OKX rubik 合约未平仓量/成交额（USD，1H，口径为 OKX）";
+  } catch (e) { out.oiSeries = []; out.volSeries = []; out.oiError = String(e && e.message || e); }
+  try {
+    const ls = await okxLongShort();
+    out.ratioSeries = ls.series || [];
+    out.ratioSource = ls.source;
+  } catch (e) { out.ratioSeries = []; out.ratioError = String(e && e.message || e); }
+  return out;
 }
 
 export async function onRequest(context) {
@@ -85,6 +144,7 @@ export async function onRequest(context) {
   if (url.searchParams.get("ls") === "1") {
     return json({ ok: true, fetchedAt: new Date().toISOString(), longShort: await longShort() });
   }
+  if (url.searchParams.get("trend") === "1") return json(await trend());
   const items = [];
   try { items.push.apply(items, await kraken()); }
   catch (e) {

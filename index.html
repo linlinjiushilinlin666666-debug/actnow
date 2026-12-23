@@ -22,7 +22,7 @@
     <a href="#home" data-route="home">总览</a>
     <a href="#radar" data-route="radar">机会雷达</a>
     <a href="#predict" data-route="predict">平台预测</a>
-    <a href="#deals" data-route="deals">今日羊毛</a>
+    <a href="#deals" data-route="deals">羊毛</a>
     <a href="#automation" data-route="automation">内容工厂</a>
     <a href="#tutorials" data-route="tutorials">搞懂再押</a>
   </nav>
@@ -218,6 +218,14 @@
         <div class="stat"><span class="label">24h 成交额 (USD)</span><strong id="lsVolume">—</strong></div>
       </div>
       <p class="source-line" id="lsSource">指标连接中…</p>
+      <p class="source-line">多空账户比：<span id="lsRatio2">待接入</span></p>
+    </div>
+    <div class="panel">
+      <h3 style="margin:0 0 8px">趋势（真实历史序列）</h3>
+      <p class="kline-note">资金费率（Hyperliquid 每小时）</p><div id="lsTrendFunding"><p class="kline-note">趋势加载中…</p></div>
+      <p class="kline-note">未平仓量（OKX，USD）</p><div id="lsTrendOi"><p class="kline-note">趋势加载中…</p></div>
+      <p class="kline-note">成交额（OKX，USD）</p><div id="lsTrendVol"><p class="kline-note">趋势加载中…</p></div>
+      <p class="kline-note">多空账户比（OKX 口径，≠币安）</p><div id="lsTrendRatio"><p class="kline-note">趋势加载中…</p></div>
     </div>
     <details class="panel fold">
       <summary>怎么读（点开看）</summary>

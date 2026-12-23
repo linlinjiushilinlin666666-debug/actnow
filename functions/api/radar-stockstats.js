@@ -86,6 +86,7 @@ async function fetchStats(meta0) {
     amountChg: amount5 != null && amountPrev20
       ? round2((amount5 / amountPrev20 - 1) * 100) : null,
     bars: bars.length,
+    closes60: closes.slice(-60).map((c) => Math.round(c * 10000) / 10000),
   };
 }
 
