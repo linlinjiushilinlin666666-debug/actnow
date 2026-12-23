@@ -2031,6 +2031,7 @@ let radarDogsStageFilter = "all"; // all|new|near|dex 状态三档
 let radarDogsSort = "grade"; // grade|volume|change|age|mcap
 let radarTokenInfo = {}; // chain:address -> GT token info（毕业进度/开发者/社交）
 let radarSameName = {}; // chain:symbol -> 同名代币列表
+let radarXFeed = null; // 已接17个X账号进流条目缓存（背书检索，展开卡懒查）
 const RADAR_CHAINS = [["solana", "Solana"], ["bsc", "BSC"], ["base", "Base"], ["ethereum", "ETH"]];
 const radarGtNetwork = (chain) => chain === "ethereum" ? "eth" : chain;
 const radarChainLabel = (chain) => ({ solana: "Solana", bsc: "BSC", base: "Base", ethereum: "ETH" }[chain] || chain);
@@ -3083,37 +3084,72 @@ function radarIntervalChangeHtml(s) {
   return '<p class="kline-note">区间涨跌·非K线：5m ' + chg(s.changeM5) + " · 1h " + chg(s.changeH1) +
     " · 24h " + chg(s.changeH24) + "（DexScreener/GT 窗口数据）</p>";
 }
-/* 一键提取汇总三段（展开顶部）：背书/实例/风险，复用已拉数据零新增请求；
-   背书只有社交链接，KOL提及/官方背书无免费源标待接入，不拿 Boost 充背书。 */
-function radarDogSummaryHtml(s) {
-  const socials = radarSocialLinks(s);
+/* P1-5 实例/背书（收进「参数与依据」折叠，不新增按钮、不与顶部汇总重复；
+   风险沿用风险结构折叠。背书只在已接17个X账号进流条目内按拉丁词/平台匹配，
+   按合约检索无免费源标待接入，不拿 Boost 推广位充背书。 */
+async function radarFetchXFeed() {
+  if (radarXFeed && (radarXFeed.loading || Date.now() - (radarXFeed.fetchedAtMs || 0) < 300000)) return;
+  const pick = (deals) => (deals || []).filter((x) => /^https:\/\/x\.com\//.test(x.url || ""));
+  if (typeof dealsData !== "undefined" && dealsData && dealsData.deals) {
+    radarXFeed = { ok: true, items: pick(dealsData.deals), fetchedAtMs: Date.now() };
+    return;
+  }
+  radarXFeed = { loading: true };
+  try {
+    const r = await fetchTimeout("/api/deals", null, 12000);
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
+    radarXFeed = { ok: true, items: pick(d.deals), fetchedAtMs: Date.now() };
+  } catch (e) {
+    radarXFeed = { ok: false, error: String(e && e.message || e), items: [], fetchedAtMs: Date.now() };
+  }
+  if (radarTab === "dogs") radarRender();
+}
+function radarDogEndorseHtml(s) {
   const boost = (s.sources || []).some((x) => /Boost/.test(x));
-  const endorse = (socials.length
-      ? "社交：" + socials.map(([label, url]) => '<a href="' + escHtml(url) + '" target="_blank" rel="noopener">' + escHtml(label) + "</a>").join(" · ")
-      : "社交链接 待接入") +
-    " · 平台 " + escHtml(radarPlatformLabel(s)) +
-    " · KOL 提及待接入（无按合约检索免费源）· 官方背书待接入" +
-    (boost ? " · Boost 为付费曝光，非背书" : "");
-  const key = s.chain + ":" + String(s.symbol || "").toLowerCase();
-  const same = radarSameName[key];
-  const others = same && same.ok ? (same.items || []).filter((x) => radarSecKey(s.chain, x.address) !== radarSecKey(s.chain, s.address)) : null;
-  const ledgerHits = radarLedger().filter((x) => x.chain === s.chain &&
-    (x.address === s.address || String(x.symbol || "").toLowerCase() === String(s.symbol || "").toLowerCase()));
-  const instance = (others == null ? "同名核查中/待接入" : others.length ? "同链同名另有 " + others.length + " 个（详见下方提醒）" : "同链未发现同名代币") +
-    " · 本地账本历史 " + ledgerHits.length + " 条" +
-    (ledgerHits.length ? "（最近 " + escHtml(ledgerHits[0].grade || "") + " 级 · 北京时间 " + bjDateTime(ledgerHits[0].recordedAt) + "）" : "");
-  const sec = radarSec[radarSecKey(s.chain, s.address)];
-  const secText = !sec ? "安全未查" : sec.loading ? "安全检查中"
-    : sec.status === "hard" ? "安全硬伤：" + sec.hard.join("；")
-    : sec.status === "watch" ? "安全观察项：" + sec.watch.join("；")
-    : sec.status === "unknown" ? "安全检查待接入（未查≠通过）" : "安全检查通过";
-  const risk = secText + " · 流动性 " + fmtMoney(s.liquidityUsd) + " · 池龄 " + fmtAge(s.pairCreatedAt) +
-    " · 买卖盘 " + (s.buysH1 != null && s.sellsH1 != null ? "1h " + s.buysH1 + "买/" + s.sellsH1 + "卖" : "待接入") +
-    " · 风险标签 " + s.risk;
-  return '<div class="sig-detail dog-summary">' +
-    "<div><span>背书</span><div>" + endorse + "</div></div>" +
-    "<div><span>实例</span><div>" + escHtml(instance) + "</div></div>" +
-    "<div><span>风险</span><div>" + escHtml(risk) + "</div></div></div>";
+  const tail = "按合约检索 KOL 待接入（无免费源）" + (boost ? "；Boost 为付费曝光，非背书" : "") + "。";
+  if (!radarXFeed || radarXFeed.loading)
+    return "已接 17 个 X 账号内检索中…（展开时懒查，覆盖边界：仅已接账号）" + tail;
+  if (!radarXFeed.ok)
+    return "背书检索待接入（X 条目源暂不可达：" + escHtml(radarXFeed.error || "") + "）。" + tail;
+  const stop = new Set(["token", "coin", "solana", "meme", "pump", "four", "the", "official"]);
+  const toks = new Set();
+  const sym = String(s.symbol || "").toLowerCase();
+  if (/^[a-z][a-z0-9]{2,}$/.test(sym) && !stop.has(sym)) toks.add(sym);
+  (String(s.name || "").toLowerCase().match(/[a-z][a-z0-9]{3,}/g) || [])
+    .forEach((w) => { if (!stop.has(w)) toks.add(w); });
+  const platform = radarPlatformLabel(s);
+  const hits = [];
+  for (const x of radarXFeed.items || []) {
+    const title = String(x.title || "");
+    const words = new Set(title.toLowerCase().match(/[a-z][a-z0-9]{2,}/g) || []);
+    const matched = [...toks].filter((w) => words.has(w));
+    const platHit = platform && x.platform === platform;
+    if (matched.length || platHit) hits.push({ x, matched });
+    if (hits.length >= 3) break;
+  }
+  if (!hits.length)
+    return "已接账号内未检索到相关提及（覆盖边界：仅已接账号，官方背书核实待接入）。" + tail;
+  return "已接 17 个 X 账号内检索命中（博主线索·以官方为准，不背书）：" +
+    hits.map(({ x, matched }) => escHtml(x.source || "X 账号") +
+      (matched.length ? " 提及 " + escHtml(matched.join("/")) : " 平台匹配") +
+      " · 北京时间 " + bjDateTime(x.publishedAt) +
+      (x.url ? ' <a href="' + escHtml(x.url) + '" target="_blank" rel="noopener">原文 →</a>' : "")).join("；") +
+    "。" + tail;
+}
+function radarDogInstanceHtml(s) {
+  const sym = String(s.symbol || "").toLowerCase();
+  const hits = radarLedger().filter((x) => x.chain === s.chain && sym &&
+    String(x.symbol || "").toLowerCase() === sym);
+  if (!hits.length)
+    return "本地账本暂无同类记录（全站历史实例库待接入）。口径：同链同 symbol 的本机落账记录。";
+  const sameAddr = hits.filter((x) => x.address === s.address).length;
+  const latest = hits[0];
+  return "本地账本同类记录 " + hits.length + " 条（口径：同链同 symbol" +
+    (sameAddr ? "，其中同合约 " + sameAddr + " 条" : "") + "；仅本机记录）" +
+    "，最近 " + escHtml(latest.grade || "—") + " 级 · 风险 " + escHtml(latest.risk || "—") +
+    " · 北京时间 " + bjDateTime(latest.recordedAt) +
+    (latest.priceUsd != null ? " · 落账价 " + fmtPrice(latest.priceUsd) : "") + "。";
 }
 function radarDogDetail(s) {
   const tf = radarKlineTf;
@@ -3154,9 +3190,9 @@ function radarDogDetail(s) {
   const model = s.grade === "C" ? "规则版结论：风险检查未过，只记录不推送，不进执行队列。"
     : s.grade === "A" ? "规则版结论：单源异动达标，重点盯；S 需聪明钱/博主独立来源共振，模型研判待接入。"
     : "规则版结论：观察池，等量能或共振确认；模型研判待接入。";
-  return '<div class="kline-wrap">' + radarDogSummaryHtml(s) + klineHtml +
+  return '<div class="kline-wrap">' + klineHtml +
     '<div class="sig-detail">' + radarSecHtml(s) + "</div>" + radarRiskStructHtml(s) + radarSameNameHtml(s) +
-    '<details class="radar-subfold"><summary>参数与依据（流动性/市值/来源/触发/失效）</summary><div class="sig-detail">' +
+    '<details class="radar-subfold"><summary>参数与依据（流动性/市值/实例/背书/来源/触发/失效）</summary><div class="sig-detail">' +
     rangeHtml +
     "<div><span>流动性 / 市值</span><div>" + fmtMoney(s.liquidityUsd) + " / " + fmtMoney(s.marketCap) + "</div></div>" +
     "<div><span>买卖盘比</span><div>" + escHtml(dir) + "</div></div>" +
@@ -3164,6 +3200,8 @@ function radarDogDetail(s) {
     (s.buysH1 != null && s.sellsH1 != null ? "1h " + (s.buysH1 + s.sellsH1) + (s.buysH24 != null && s.sellsH24 != null ? " · 24h " + (s.buysH24 + s.sellsH24) : "") : "待接入") + "</div></div>" +
     "<div><span>平台 / 社交</span><div>" + escHtml(radarPlatformLabel(s)) + " · " +
     (radarSocialLinks(s).length ? radarSocialLinks(s).map(([label, url]) => '<a href="' + escHtml(url) + '" target="_blank" rel="noopener">' + escHtml(label) + "</a>").join(" · ") : "社交 待接入") + "</div></div>" +
+    "<div><span>实例</span><div>" + radarDogInstanceHtml(s) + "</div></div>" +
+    "<div><span>背书</span><div>" + radarDogEndorseHtml(s) + "</div></div>" +
     "<div><span>分级依据</span><div>" + escHtml(radarGradeBasis(s)) + "</div></div>" +
     "<div><span>触发依据</span><div>" + escHtml((s.reasons || []).join("；")) + "（共振来源数 " + (s.sources || []).length + "）</div></div>" +
     "<div><span>定级时间</span><div>北京时间 " + bjDateTime(Date.parse((radarDogs && radarDogs.fetchedAt) || "")) + " 拉取定级</div></div>" +
@@ -4225,7 +4263,7 @@ function radarRender() {
   // 展开的打狗卡：拉 K 线并绘制
   if (radarTab === "dogs" && radarOpenDog) {
     const sig = ((radarDogs && radarDogs.signals) || []).find((x) => x.chain + ":" + x.address === radarOpenDog) || radarOpenDogSnapshot;
-    if (sig) { radarFetchSec(sig.chain, sig.address); radarFetchTokenInfo(sig.chain, sig.address, true); radarFetchSameName(sig); }
+    if (sig) { radarFetchSec(sig.chain, sig.address); radarFetchTokenInfo(sig.chain, sig.address, true); radarFetchSameName(sig); radarFetchXFeed(); }
     if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf, true); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
   }
   // 迷你图懒加载：仅前 6 张可见卡、限并发 2+GT节流门错峰；失败退避到期可重拉
