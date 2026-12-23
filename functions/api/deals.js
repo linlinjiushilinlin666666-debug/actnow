@@ -744,6 +744,16 @@ const SOURCES = [
 { key: "panews-wool", name: "PANews(活动过滤)", run: srcPanewsWool},
 ];
 
+// 账号交易/收购类不进流(2026-12-24 用户拍板):账号买卖灰区,既不是活动也不是可薅任务。
+// 精确口径防误伤:强信号词组直接命中;收/购/出/卖等动词必须与账号类名词共现,
+// 单独「收」不算(收藏/收入/收货等正常标题不受影响),「新号」不入名词表(开新号活动不误伤)
+const ACCOUNT_TRADE_STRONG = /账号交易|代注册|内测号|收号|出号|卖号|买号|租号|号商|转让账号|出售账号|收购账号|回收账号|账号转让|账号出售|账号收购|账号回收/;
+const ACCOUNT_TRADE_CO = /(收购|出售|回收|求购|转让|出租|收|购|卖|出|租)(一个|个|入)?[^，。；、\s]{0,8}(内测号|账号|小号|老号)|(内测号|账号|小号|老号)[^，。；、\s]{0,6}(转让|出售|收购|回收|出租)/;
+export function isAccountTradeTitle(title) {
+const t = String(title || "");
+return ACCOUNT_TRADE_STRONG.test(t) || ACCOUNT_TRADE_CO.test(t);
+}
+
 export async function collectDeals(now = Date.now()) {
 const results = await Promise.allSettled(SOURCES.map((s) => s.run(now)));
 const sources = [];
@@ -758,10 +768,14 @@ sources.push({ key: s.key, name: s.name, status: "已过滤", state: "filtered",
 count: 0, error: "", note: "游戏源·已过滤不进流(本轮抓到 " + r.value.length + " 条,不展示不计数)"});
 return;
 }
+// 账号交易/收购类条目服务端过滤不进流,过滤数写进源状态 note 如实展示
+const kept = r.value.filter((raw) => !isAccountTradeTitle(raw.title));
+const tradeFiltered = r.value.length - kept.length;
 // 三态区分:ok=正常出条,empty=源通但0条命中(无新鲜活动),failed=抓取失败;不混标
 sources.push({ key: s.key, name: s.name, status: "正常",
-state: r.value.length ? "ok" : "empty", count: r.value.length, error: "", note: r.value._note || ""});
-deals.push(...r.value.map((raw) => normalize(raw, now)));
+state: kept.length ? "ok" : "empty", count: kept.length, error: "",
+note: (r.value._note || "") + (tradeFiltered ? (r.value._note ? "；" : "") + "账号交易类已过滤 " + tradeFiltered + " 条" : "")});
+deals.push(...kept.map((raw) => normalize(raw, now)));
 } else {
 const rawErr = String(r.reason && r.reason.message || r.reason || "抓取失败");
 const reason = /429/.test(rawErr) ? "429 限流(云端出口被限,稍后重试)"
