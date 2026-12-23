@@ -6,9 +6,9 @@ const UA =
 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 const TIMEOUT_MS = 7000;
 
-async function fetchText(url, encoding) {
+async function fetchText(url, encoding, timeoutMs) {
 const ctrl = new AbortController();
-const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+const timer = setTimeout(() => ctrl.abort(), timeoutMs || TIMEOUT_MS);
 try {
 const res = await fetch(url, {
 headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/json,*/*", "Accept-Language": "zh-CN,zh;q=0.9" },
@@ -168,6 +168,7 @@ else if (ageH > 72) s -= 8;
 if (d.hot) s += Math.min(12, Math.log10(d.hot + 1) * 6);
 if (/88VIP|PLUS|会员专享/.test(d.threshold || "")) s -= 4;
 if (d.sourceCount > 1) s += Math.min(8, (d.sourceCount - 1) * 4);
+s += d.scoreBoost || 0;
 return Math.max(1, Math.min(99, Math.round(s)));
 }
 // 地区判定:只认强信号(Epic/Steam/GamerPower 等海外平台源或平台),其余一律国内,宁可归国内不乱归海外
@@ -197,6 +198,13 @@ threshold: detectThreshold(text),
 summary: (raw.summary || "").slice(0, 200),
 image: raw.image || "",
 hot: raw.hot || 0,
+// 海外活动统一字段:参与方式/进行状态/线索标注/链与合约,源里没有就不编
+joinWay: raw.joinWay || "",
+statusText: raw.statusText || "",
+note: raw.note || "",
+chain: raw.chain || "",
+contract: raw.contract || "",
+scoreBoost: raw.scoreBoost || 0,
 };
 d.free = isFree(d);
 if (d.free &&!d.priceText) d.priceText = "免费";
@@ -231,7 +239,10 @@ for (const [k, prev] of map) {
 if (sameLatinName(d.title, prev.title)) { key = k; break;}
 }
 }
-const prev = map.get(key);
+let prev = map.get(key);
+if (!prev && d.contract) {
+for (const [k, v] of map) if (v.contract && v.contract === d.contract) { key = k; prev = v; break; }
+}
 if (!prev) { map.set(key, d); continue;}
 const keep = (d.score || 0) > (prev.score || 0)? d: prev;
 const other = keep === d? prev: d;
@@ -240,6 +251,9 @@ keep.sourceCount = keep.sources.length;
 keep.hot = Math.max(keep.hot || 0, other.hot || 0);
 if (!keep.expiresAt && other.expiresAt) keep.expiresAt = other.expiresAt;
 if (!keep.image && other.image) keep.image = other.image;
+if (!keep.joinWay && other.joinWay) keep.joinWay = other.joinWay;
+if (!keep.note && other.note) keep.note = other.note;
+if (!keep.contract && other.contract) keep.contract = other.contract;
 map.set(key, keep);
 }
 return [...map.values()];
@@ -391,6 +405,246 @@ image: g.thumbnail || "", hot: g.users || 0,
 }));
 }
 
+
+/* ---------- 海外羊毛源(币圈活动/新项目扫描,2026-12-24 实测) ----------
+   红线:只接公开真实活动,不编活动名/收益/门槛;博主帖是线索不是官方确认;
+   新池只做进流提醒+高风险标注,不喊单不承诺收益;单源失败如实标失败。 */
+const OS_EXCLUDE = /will remove|delist|has completed|distribution.*concluded|program has now concluded|maintenance|migration/i;
+function fmtUsd(v) {
+const n = Number(v);
+if (!Number.isFinite(n) || n <= 0) return "";
+if (n >= 1e6) return "$" + (n / 1e6).toFixed(2) + "M";
+if (n >= 1e3) return "$" + (n / 1e3).toFixed(1) + "K";
+return "$" + n.toFixed(0);
+}
+function poolAge(ts, now) {
+if (!ts) return "";
+const h = (now - ts) / 3600000;
+if (h < 1) return "池龄约 " + Math.max(1, Math.round(h * 60)) + " 分钟";
+if (h < 48) return "池龄约 " + h.toFixed(1) + " 小时";
+return "池龄约 " + Math.floor(h / 24) + " 天";
+}
+// ① 币安官方公告:复用 radar-launch/radar-binance 的公开目录扫法
+// catalog 49 Latest News / 93 Latest Activities / 128 Crypto Airdrop
+async function srcBinanceAnn(now) {
+const data = await fetchJson("https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&pageNo=1&pageSize=50");
+const KW = /launchpool|megadrop|hodler|airdrop|空投|\balpha\b|\btge\b|trading competition|tournament|奖池|prize pool|share (?:up to )?[\d$]/i;
+const seen = new Set(), items = [];
+for (const cat of (data.data && data.data.catalogs) || []) {
+if (![49, 93, 128].includes(cat.catalogId)) continue;
+for (const a of cat.articles || []) {
+if (!a || !a.title || seen.has(a.code) || OS_EXCLUDE.test(a.title) || !KW.test(a.title)) continue;
+if (!a.releaseDate || now - a.releaseDate > 14 * 86400000) continue;
+if (!/^[a-z0-9]+$/i.test(String(a.code || ""))) continue;
+const url = "https://www.binance.com/en/support/announcement/detail/" + a.code;
+if (new URL(url).hostname !== "www.binance.com") continue;
+seen.add(a.code);
+const kind = /launchpool/i.test(a.title) ? "Launchpool" : /megadrop/i.test(a.title) ? "Megadrop"
+: /hodler/i.test(a.title) ? "HODLer 空投" : /alpha/i.test(a.title) ? "Alpha 活动"
+: /airdrop|空投/i.test(a.title) ? "空投" : "交易所活动";
+items.push({ title: "币安" + kind + "：" + a.title, url, source: "币安官方公告", platform: "币安",
+region: "海外", category: /空投|launchpool|megadrop|hodler/i.test(kind) ? "空投任务" : "交易所活动",
+categoryStrong: true, publishedAt: a.releaseDate,
+joinWay: "官方公告确认后在币安 App 参与", statusText: "进行中·以官方为准",
+note: "门槛/积分/扣分以公告原文与 App 为准", scoreBoost: 14 });
+}
+}
+items.sort((a, b) => b.publishedAt - a.publishedAt);
+return items.slice(0, 20);
+}
+// ② OKX 官方公告公开 API(2026-12-24 实测通;Bybit 公告 API 被 CloudFront 按国家拦 403、
+// Gate 公告接口 403,均未硬接,见调研报告)
+async function srcOkxAnn(now) {
+const KW = /airdrop|空投|reward|奖励|活动|jumpstart|launchpad|earn|new listing|now available|will launch|to list|上线|上新/i;
+const seen = new Set(), items = [];
+for (const t of ["", "announcements-new-listings"]) {
+const data = await fetchJson("https://www.okx.com/api/v5/support/announcements" + (t ? "?annType=" + t : ""));
+for (const d of (data.data && data.data[0] && data.data[0].details) || []) {
+if (!d.title || seen.has(d.url) || OS_EXCLUDE.test(d.title) || !KW.test(d.title)) continue;
+const ts = Number(d.pTime) || null;
+if (ts && now - ts > 14 * 86400000) continue;
+let host = ""; try { host = new URL(d.url).hostname; } catch (e) { continue; }
+if (!/(^|\.)okx\.com$/.test(host)) continue;
+seen.add(d.url);
+items.push({ title: "OKX：" + d.title, url: d.url, source: "OKX官方公告", platform: "OKX",
+region: "海外", category: /airdrop|空投/i.test(d.title) ? "空投任务" : "交易所活动",
+categoryStrong: true, publishedAt: ts,
+joinWay: "官方公告确认后在 OKX App 参与", statusText: "进行中·以官方为准",
+note: "门槛与奖励以公告原文为准", scoreBoost: 12 });
+}
+}
+items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+return items.slice(0, 15);
+}
+// ③ X 发毛/活动账号:现有清单(WatcherGuru/WuBlockchain/lookonchain/whale_alert)
+// + 官方活动账号与空投类账号,全部经 xcopy.uk 镜像 2026-12-24 实测真抓到条目才入列。
+// 未入列(实测):Galxe/layer3xyz/OKXWallet/MEXC_Official 镜像 429,spotonchain/monad_xyz
+// 镜像 0 条,AirdropAlert 镜像停在 2018 年,gate_io 仅 1 条无活动帖。
+const X_WOOL_ACCOUNTS = [
+{ handle: "BinanceWallet", official: true }, { handle: "binance", official: true },
+{ handle: "binancezh", official: true }, { handle: "okx", official: true },
+{ handle: "Bybit_Official", official: true }, { handle: "BitgetWallet", official: true },
+{ handle: "WatcherGuru" }, { handle: "WuBlockchain" }, { handle: "lookonchain" },
+{ handle: "whale_alert" }, { handle: "DefiLlama" }, { handle: "ai_9684xtpa" },
+];
+const X_WOOL_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|trading competition|tournament|奖池/i;
+async function srcXWool(now) {
+const results = await Promise.allSettled(X_WOOL_ACCOUNTS.map(async (acc) => {
+const xml = await fetchText("https://xcopy.uk/" + acc.handle + "/rss");
+const blocks = xml.match(/<item>[\s\S]*?<\/item>/g) || [];
+if (!blocks.length) throw new Error(acc.handle + " 镜像无条目");
+return { acc, blocks };
+}));
+const ok = results.filter((r) => r.status === "fulfilled");
+if (!ok.length) throw new Error("X 镜像全部抓取失败");
+const failed = results.filter((r) => r.status === "rejected")
+.map((r, i) => X_WOOL_ACCOUNTS[results.indexOf(r)]?.handle).filter(Boolean);
+const items = [];
+for (const r of ok) {
+const { acc, blocks } = r.value;
+let taken = 0;
+for (const b of blocks) {
+if (taken >= 2) break;
+const title = stripTags(tag(b, "title")).replace(/^RT by @\w+:\s*/, "");
+if (!title || !X_WOOL_KW.test(title)) continue;
+const ts = Date.parse(tag(b, "pubDate") || "");
+if (!Number.isFinite(ts) || now - ts > 72 * 3600000 || ts - now > 3600000) continue;
+const rawLink = stripTags(tag(b, "link")) || stripTags(tag(b, "guid"));
+const sid = (rawLink.match(/status\/(\d+)/) || [])[1];
+if (!sid) continue;
+taken++;
+items.push({ title: "@" + acc.handle + "：" + title.slice(0, 140),
+url: "https://x.com/" + acc.handle + "/status/" + sid,
+source: "X @" + acc.handle + (acc.official ? "(官方账号)" : "(博主)"),
+platform: acc.official ? "交易所官方X" : "X博主", region: "海外",
+category: acc.official ? "交易所活动" : "空投任务", categoryStrong: true,
+publishedAt: ts, summary: title.slice(0, 200),
+joinWay: "看原帖后去官方活动页确认参与",
+statusText: "进行中·以官方为准",
+note: acc.official ? "官方账号帖,细则以公告/App 为准" : "博主线索·以官方为准",
+scoreBoost: acc.official ? 8 : 3 });
+}
+}
+items.sort((a, b) => b.publishedAt - a.publishedAt);
+const out = items.slice(0, 15);
+out._note = failed.length ? "镜像未抓到:" + failed.join("/") : "";
+return out;
+}
+// ④ DexScreener 最新 profile/boost 新项目扫描(服务端出口曾 429,失败如实标;
+// 前端在该源失败时浏览器直连补流,见 app.js)
+async function srcDexNew(now) {
+const [profiles, boosts] = await Promise.all([
+fetchJson("https://api.dexscreener.com/token-profiles/latest/v1"),
+fetchJson("https://api.dexscreener.com/token-boosts/latest/v1").catch(() => []),
+]);
+const CHAINS = ["solana", "bsc", "base", "ethereum"];
+const byChain = new Map();
+const add = (x, kind) => {
+if (!x || !CHAINS.includes(x.chainId) || !x.tokenAddress) return;
+if (!byChain.has(x.chainId)) byChain.set(x.chainId, new Map());
+const m = byChain.get(x.chainId);
+if (!m.has(x.tokenAddress)) m.set(x.tokenAddress, { kind, icon: x.icon || "" });
+};
+(Array.isArray(profiles) ? profiles : []).forEach((x) => add(x, "最新代币资料"));
+(Array.isArray(boosts) ? boosts : []).forEach((x) => add(x, "Boost 推广位(付费曝光)"));
+const items = [];
+for (const [chain, m] of byChain) {
+const addrs = [...m.keys()].slice(0, 10);
+if (!addrs.length) continue;
+let pairs = [];
+try { pairs = await fetchJson("https://api.dexscreener.com/tokens/v1/" + chain + "/" + addrs.join(",")); }
+catch (e) { continue; }
+const best = new Map();
+for (const p of Array.isArray(pairs) ? pairs : []) {
+if (!p.baseToken || !p.baseToken.address) continue;
+const cur = best.get(p.baseToken.address);
+if (!cur || ((p.liquidity && p.liquidity.usd) || 0) > ((cur.liquidity && cur.liquidity.usd) || 0)) best.set(p.baseToken.address, p);
+}
+for (const [addr, p] of best) {
+const liq = p.liquidity && typeof p.liquidity.usd === "number" ? p.liquidity.usd : null;
+items.push({ title: "新项目扫描：" + (p.baseToken.symbol || "?") + "（" + chain + "）",
+url: p.url || "https://dexscreener.com/" + chain + "/" + addr,
+source: "DexScreener " + m.get(addr).kind, platform: "DexScreener", region: "海外",
+category: "新项目扫描", categoryStrong: true,
+publishedAt: p.pairCreatedAt || null,
+summary: [poolAge(p.pairCreatedAt, now), liq != null ? "流动性 " + fmtUsd(liq) : "流动性未知",
+"合约 " + addr.slice(0, 6) + "…" + addr.slice(-4)].filter(Boolean).join(" · "),
+image: (p.info && p.info.imageUrl) || m.get(addr).icon || "",
+joinWay: "观察/去交易(高风险)", statusText: "新池进流·高风险",
+note: "新池波动与跑路风险高,不构成投资建议;详情看机会雷达打狗",
+chain, contract: addr, scoreBoost: liq != null && liq >= 50000 ? 4 : -6 });
+}
+}
+if (!items.length) throw new Error("DexScreener 未解析到新项目(可能被限流)");
+items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+return items.slice(0, 12);
+}
+// ⑤ GeckoTerminal 新池/趋势(公开 API 免钥,CORS 开放;服务端失败前端直连补流)
+async function srcGeckoNew(now) {
+const [newPools, trending] = await Promise.allSettled([
+fetchJson("https://api.geckoterminal.com/api/v2/networks/new_pools?page=1"),
+fetchJson("https://api.geckoterminal.com/api/v2/networks/trending_pools?page=1"),
+]);
+if (newPools.status === "rejected" && trending.status === "rejected")
+throw new Error("GeckoTerminal 抓取失败");
+const items = [];
+const push = (list, kind, minLiq, cap) => {
+let n = 0;
+for (const p of list || []) {
+if (n >= cap) break;
+const a = p.attributes || {};
+const liq = Number(a.reserve_in_usd);
+if (!a.name || !Number.isFinite(liq) || liq < minLiq) continue;
+const net = String(p.id || "").split("_")[0] || "";
+const addr = a.address || "";
+n++;
+items.push({ title: "新项目扫描：" + a.name + "（" + net + "·" + kind + "）",
+url: "https://www.geckoterminal.com/" + net + "/pools/" + addr,
+source: "GeckoTerminal " + kind, platform: "GeckoTerminal", region: "海外",
+category: "新项目扫描", categoryStrong: true,
+publishedAt: a.pool_created_at ? Date.parse(a.pool_created_at) : null,
+summary: [poolAge(a.pool_created_at ? Date.parse(a.pool_created_at) : null, now),
+"流动性 " + fmtUsd(liq), addr ? "池 " + addr.slice(0, 6) + "…" + addr.slice(-4) : ""]
+.filter(Boolean).join(" · "),
+joinWay: "观察/去交易(高风险)", statusText: "新池进流·高风险",
+note: "新池波动与跑路风险高,不构成投资建议",
+chain: net, contract: addr, scoreBoost: -2 });
+}
+};
+if (newPools.status === "fulfilled") push(newPools.value.data, "新池", 10000, 8);
+if (trending.status === "fulfilled") push(trending.value.data, "趋势池", 50000, 5);
+if (!items.length) throw new Error("GeckoTerminal 无达流动性门槛的新池");
+return items;
+}
+// ⑥ CoinGecko 趋势(上新接口 /coins/list/new 需 PRO key 实测 401,只接免费趋势)
+async function srcCgTrending() {
+const data = await fetchJson("https://api.coingecko.com/api/v3/search/trending");
+const coins = (data.coins || []).slice(0, 8);
+if (!coins.length) throw new Error("CoinGecko 趋势返回空");
+return coins.map((c) => {
+const it = c.item || {};
+return { title: "CoinGecko 趋势：" + (it.name || "?") + " (" + String(it.symbol || "").toUpperCase() + ")",
+url: "https://www.coingecko.com/en/coins/" + it.id,
+source: "CoinGecko 趋势", platform: "CoinGecko", region: "海外",
+category: "新项目扫描", categoryStrong: true, publishedAt: null,
+summary: "趋势榜第 " + ((it.score ?? 0) + 1) + " 位,趋势不等于有活动,先核官方公告",
+image: it.thumb || "", joinWay: "观察(先核官方活动)", statusText: "趋势中·以官方为准",
+note: "无活动信息不硬凑,谨防仿冒空投", scoreBoost: -4 };
+});
+}
+// ⑦ PANews 新闻按空投/Alpha/Launchpool 关键词过滤(Alpha 空投不进币安公告目录,靠新闻+X 补)
+async function srcPanewsWool(now) {
+const xml = await fetchText("https://rss.panewslab.com/zh/gtimg/rss", "utf-8", 15000); // PANews RSS 体积大,给更长超时
+const KW = /空投|launchpool|megadrop|hodler|白名单|打新|(?<![A-Za-z])Alpha(?![A-Za-z])|币安.{0,8}(活动|空投|积分)/i;
+return parseRss(xml)
+.filter((i) => KW.test(i.title) && i.publishedAt && now - i.publishedAt < 7 * 86400000)
+.slice(0, 10)
+.map((i) => ({ ...i, source: "PANews(活动过滤)", platform: "加密媒体", region: "海外",
+category: "空投任务", categoryStrong: true,
+joinWay: "看原文后去官方活动页确认", statusText: "进行中·以官方为准",
+note: "媒体转述,门槛/扣分待核实,以官方为准", scoreBoost: 6 }));
+}
+
 const SOURCES = [
 { key: "manmanbuy", name: "慢慢买好价", run: srcManmanbuy},
 { key: "smzdm-post", name: "什么值得买·原创", run: rssSource("什么值得买·原创", "https://post.smzdm.com/feed/", "utf-8", true)},
@@ -402,6 +656,13 @@ const SOURCES = [
 { key: "steam", name: "Steam中国区特惠", run: srcSteam},
 { key: "gamerpower", name: "GamerPower", run: srcGamerPower},
 { key: "nodeseek", name: "NodeSeek(福利过滤)", run: rssSource("NodeSeek", "https://www.nodeseek.com/rss.xml", "utf-8", true)},
+{ key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn},
+{ key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn},
+{ key: "x-wool", name: "X活动博主(镜像)", run: srcXWool},
+{ key: "dex-new", name: "DexScreener新项目", run: srcDexNew},
+{ key: "gecko-new", name: "GeckoTerminal新池", run: srcGeckoNew},
+{ key: "cg-trending", name: "CoinGecko趋势", run: srcCgTrending},
+{ key: "panews-wool", name: "PANews(活动过滤)", run: srcPanewsWool},
 ];
 
 export async function collectDeals(now = Date.now()) {
@@ -411,7 +672,7 @@ let deals = [];
 results.forEach((r, i) => {
 const s = SOURCES[i];
 if (r.status === "fulfilled") {
-sources.push({ key: s.key, name: s.name, status: "正常", count: r.value.length, error: ""});
+sources.push({ key: s.key, name: s.name, status: "正常", count: r.value.length, error: "", note: r.value._note || ""});
 deals.push(...r.value.map((raw) => normalize(raw, now)));
 } else {
 sources.push({
