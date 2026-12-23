@@ -11,7 +11,7 @@ const ctrl = new AbortController();
 const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
 try {
 const res = await fetch(url, {
-headers: { "User-Agent": UA, Accept: "*/*"},
+headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/json,*/*", "Accept-Language": "zh-CN,zh;q=0.9" },
 signal: ctrl.signal,
 cf: { cacheTtl: 600, cacheEverything: true},
 });
@@ -139,8 +139,11 @@ return Date.UTC(y, mo - 1, day, 23 - 8, 59);
 return null;
 }
 function isFree(d) {
-return /免费|0元|零元|白嫖/.test(d.title + " " + (d.summary || "")) ||
-(d.priceValue!= null && d.priceValue === 0);
+// 有明确售价(>0)的不是免费,哪怕标题/摘要里提到"免费领券"等字样;
+// 免费只认:价格为0,或标题明确写免费领/限免/0元(摘要提及不算,防资讯文误标)
+if (d.priceValue!= null && d.priceValue > 0) return false;
+if (d.priceValue === 0) return true;
+return /免费领|免费领取|限免|0元|零元|白嫖|免费送|喜加一/.test(d.title);
 }
 function scoreDeal(d, now) {
 let s = 40;
@@ -167,6 +170,12 @@ if (/88VIP|PLUS|会员专享/.test(d.threshold || "")) s -= 4;
 if (d.sourceCount > 1) s += Math.min(8, (d.sourceCount - 1) * 4);
 return Math.max(1, Math.min(99, Math.round(s)));
 }
+// 地区判定:只认强信号(Epic/Steam/GamerPower 等海外平台源或平台),其余一律国内,宁可归国内不乱归海外
+function detectRegion(raw, platform) {
+if (/Epic|Steam|GamerPower/i.test(raw.source || "")) return "海外";
+if (/^(Epic|Steam)$/i.test(platform || "")) return "海外";
+return "国内";
+}
 function normalize(raw, now) {
 const text = raw.title + " " + (raw.summary || "") + " " + (raw.priceText || "");
 const price = raw.priceText? { priceText: raw.priceText, priceValue: raw.priceValue?? null}: extractPrice(text);
@@ -180,6 +189,7 @@ publishedAt: raw.publishedAt || null,
 expiresAt: raw.expiresAt || extractExpiry(text, now),
 category: raw.categoryStrong ? raw.category : detectCategory(text, raw.category),
 platform: detectPlatform(text, raw.platform),
+region: raw.region || detectRegion(raw, detectPlatform(text, raw.platform)),
 priceText: price.priceText,
 priceValue: price.priceValue,
 discountText: raw.discountText || extractDiscount(text),
@@ -190,6 +200,7 @@ hot: raw.hot || 0,
 };
 d.free = isFree(d);
 if (d.free &&!d.priceText) d.priceText = "免费";
+if (!d.free && d.category === "免费领") d.category = "电商好价";
 return d;
 }
 function dedupeKey(title) {
@@ -199,10 +210,27 @@ return title.toLowerCase()
 .replace(/\d+(?:\.\d+)?元/g, "")
 .slice(0, 26);
 }
+// 跨源同活动常一中一英(如 Epic 游戏:GamerPower 英文名 / IT之家中文名+英文名),
+// 标题里的拉丁词组是同一活动的强信号:共享>=2个实词(或1个长词)即视为同一条
+const LATIN_STOP = new Set(["epic","games","game","steam","free","the","and","for","with","giveaway","itchio","store","edition"]);
+function latinTokens(title) {
+return new Set((title.toLowerCase().match(/[a-z][a-z0-9]{2,}/g) || []).filter((w) => !LATIN_STOP.has(w)));
+}
+function sameLatinName(a, b) {
+const ta = latinTokens(a), tb = latinTokens(b);
+let shared = 0, longest = 0;
+for (const w of ta) if (tb.has(w)) { shared++; longest = Math.max(longest, w.length);}
+return shared >= 2 || (shared === 1 && longest >= 8);
+}
 function dedupe(deals) {
 const map = new Map();
 for (const d of deals) {
-const key = dedupeKey(d.title);
+let key = dedupeKey(d.title);
+if (!map.has(key)) {
+for (const [k, prev] of map) {
+if (sameLatinName(d.title, prev.title)) { key = k; break;}
+}
+}
 const prev = map.get(key);
 if (!prev) { map.set(key, d); continue;}
 const keep = (d.score || 0) > (prev.score || 0)? d: prev;
@@ -255,15 +283,40 @@ priceText, priceValue: pv? parseFloat(pv[1]): null,
 image: imgM? imgM[1]: "", category: "电商好价",
 });
 }
-if (!items.length) throw new Error("未解析到条目");
+if (!items.length) {
+ // 备用入口:www 主站同一批 discuxiao 条目,通用锚点解析(cu 子域在云端出口被拦时兜底)
+ try {
+  const www = await fetchText("https://www.manmanbuy.com/", "gbk");
+  const seen = new Set();
+  const re = /<a[^>]+href="[^"]*discuxiao_(\d+)\.aspx"[^>]*>([\s\S]*?)<\/a>/g;
+  let m;
+  while ((m = re.exec(www))) {
+   if (seen.has(m[1])) continue;
+   const tagM = m[0].match(/title="([^"]*)"/);
+   const title = stripTags(tagM ? tagM[1] : m[2]);
+   if (title.length < 8) continue;
+   seen.add(m[1]);
+   const pv2 = title.match(/(\d+(?:\.\d+)?)\s*元/);
+   items.push({ title, url: "https://cu.manmanbuy.com/discuxiao_" + m[1] + ".aspx", source: "慢慢买",
+    publishedAt: null, platform: "", priceText: pv2 ? pv2[1] + "元" : "",
+    priceValue: pv2 ? parseFloat(pv2[1]) : null, image: "", category: "电商好价" });
+   if (items.length >= 40) break;
+  }
+ } catch (e) { /* 备用入口也失败则走下面如实报错 */ }
+}
+if (!items.length) throw new Error("未解析到条目(源站可能拦截云端出口)");
 return items;
 }
 function rssSource(name, url, encoding, filter, category) {
 return async () => {
 const xml = await fetchText(url, encoding);
 let items = parseRss(xml);
-if (filter) items = items.filter((i) => DEAL_KEYWORDS.test(i.title + " " + i.summary));
-return items.slice(0, 30).map((i) => ({...i, source: name, category}));
+// 只认标题里的羊毛信号:摘要里顺带提一句"降价/免费"就放行,会把资讯文(电摩/仿赛行情)误收进来
+if (filter) items = items.filter((i) => DEAL_KEYWORDS.test(i.title));
+return items.slice(0, 30).map((i) => {
+const tp = extractPrice(i.title);
+return {...i, source: name, category, priceText: tp.priceText, priceValue: tp.priceValue};
+});
 };
 }
 async function srcV2ex() {

@@ -240,13 +240,13 @@
       <p>快人一步的信息差：公开数据源实时抓取 · 去重评分 · 标注来源与截止</p>
     </div>
     <div class="wool-tabs" id="woolTabs">
-      <button type="button" class="wool-tab wool-tab-soon" data-wool-soon="国内羊毛">国内羊毛 · 生活与证券 <span class="wool-soon-tag">待接入</span></button>
-      <button type="button" class="wool-tab wool-tab-soon" data-wool-soon="海外羊毛">海外羊毛 · 币圈为主 <span class="wool-soon-tag">待接入</span></button>
-      <button type="button" class="wool-tab active" data-wool-view="feed">全部情报</button>
+      <button type="button" class="wool-tab active" data-wool-view="feed" data-wool-region="全部">全部情报 <span id="dealCountAll"></span></button>
+      <button type="button" class="wool-tab" data-wool-view="feed" data-wool-region="国内">国内羊毛 · 生活好价 <span id="dealCountCn"></span></button>
+      <button type="button" class="wool-tab" data-wool-view="feed" data-wool-region="海外">海外羊毛 · 游戏限免等 <span id="dealCountOs"></span></button>
       <button type="button" class="wool-tab" data-wool-view="ledger">我的羊毛账本</button>
       <button type="button" class="wool-tab" data-wool-view="accounts">账号档案</button>
     </div>
-    <p class="wool-note" id="woolSoonNote" hidden></p>
+    <p class="wool-note">国内羊毛为电商好价、外卖银行等国内公开源；海外羊毛目前以 Epic/Steam/GamerPower 等游戏限免真实源为主，币圈活动源尚未接入，不编造活动。</p>
 
     <section id="woolLedger" hidden>
       <div class="wool-head">
@@ -380,7 +380,7 @@
         <div class="expiring-list" id="expiringList"></div>
       </div>
 
-      <h2 class="deals-h2">全部情报</h2>
+      <h2 class="deals-h2" id="dealListTitle">全部情报</h2>
       <div class="deal-filters">
         <input type="search" id="dealSearch" placeholder="搜索：红包 / 京东 / 免费 / 银行…" aria-label="搜索情报">
         <div class="chip-row" id="dealCats"></div>

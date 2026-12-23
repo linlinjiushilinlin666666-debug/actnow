@@ -753,6 +753,12 @@ function renderTutorials() {
 /* ---------- 撸毛情报 ---------- */
 let dealsData = null;
 let dealCat = "全部";
+let dealRegion = "全部"; // 全部 / 国内 / 海外
+function dealRegionOf(d) {
+  if (d.region === "国内" || d.region === "海外") return d.region;
+  // 旧缓存无 region 时保守推导:只认海外平台强信号,其余国内
+  return /Epic|Steam|GamerPower/i.test(d.source || "") || /^(Epic|Steam)$/i.test(d.platform || "") ? "海外" : "国内";
+}
 let dealShown = 30;
 const esc = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function timeAgo(ts) {
@@ -806,12 +812,20 @@ function topPicks(deals, n) {
 }
 function renderDeals() {
   if (!dealsData) return;
-  const deals = dealsData.deals;
+  const allDeals = dealsData.deals;
+  const deals = dealRegion === "全部" ? allDeals : allDeals.filter((d) => dealRegionOf(d) === dealRegion);
+  const cn = allDeals.filter((d) => dealRegionOf(d) === "国内").length;
+  if ($("dealCountAll")) $("dealCountAll").textContent = "(" + allDeals.length + ")";
+  if ($("dealCountCn")) $("dealCountCn").textContent = "(" + cn + ")";
+  if ($("dealCountOs")) $("dealCountOs").textContent = "(" + (allDeals.length - cn) + ")";
+  if ($("dealListTitle")) $("dealListTitle").textContent = dealRegion === "全部" ? "全部情报" : dealRegion + "羊毛";
+  document.querySelectorAll("#woolTabs [data-wool-region]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.woolRegion === dealRegion && !$("dealsFeed").hidden));
   const upd = new Date(dealsData.updatedAt + 8 * 3600 * 1000);
   const p = (x) => String(x).padStart(2, "0");
   const okCount = dealsData.sources.filter((s) => s.status === "正常").length;
   $("dealsStatus").textContent =
-    "共 " + deals.length + " 条情报 · " + okCount + "/" + dealsData.sources.length +
+    "共 " + allDeals.length + " 条情报" + (dealRegion === "全部" ? "" : " · " + dealRegion + "羊毛 " + deals.length + " 条") + " · " + okCount + "/" + dealsData.sources.length +
     " 个数据源正常 · 更新于北京时间 " + p(upd.getUTCHours()) + ":" + p(upd.getUTCMinutes());
   $("dealsStatus").classList.remove("err");
   $("dealsMain").hidden = false;
@@ -821,7 +835,7 @@ function renderDeals() {
     '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
     '<div class="deal-meta">' + dealBadges(d) + "</div>" +
     '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
-  ).join("");
+  ).join("") || '<p class="deals-status">' + (dealRegion === "全部" ? "暂无情报。" : dealRegion + "羊毛今日暂无条目，换全部情报看看。") + "</p>";
 
   const expiring = deals.filter((d) => d.expiresAt && d.expiresAt > Date.now())
     .sort((a, b) => a.expiresAt - b.expiresAt).slice(0, 6);
@@ -852,7 +866,7 @@ function renderDeals() {
   renderDealList();
 
   // 首页今日必薅
-  const home = topPicks(deals, 3);
+  const home = topPicks(allDeals, 3);
   if (home.length) {
     $("homeDeals").hidden = false;
     $("homeDealsList").innerHTML = home.map((d) =>
@@ -866,6 +880,7 @@ function renderDeals() {
 function filteredDeals() {
   const q = $("dealSearch").value.trim().toLowerCase();
   let list = dealsData.deals.filter((d) => {
+    if (dealRegion !== "全部" && dealRegionOf(d) !== dealRegion) return false;
     if (dealCat !== "全部" && d.category !== dealCat) return false;
     if ($("dealFreeOnly").checked && !d.free) return false;
     if ($("dealTodayOnly").checked && !isTodayDeadline(d.expiresAt)) return false;
@@ -3440,23 +3455,23 @@ function wlAccountLabel(acc) {
 }
 function wlFmtAmt(n, unit) { return n == null ? "—" : (unit === "元" ? "¥" + n : n + " " + (unit || "")); }
 
-/* --- 顶部入口切换：国内/海外占坑，全部情报 / 我的账本 / 账号档案 --- */
+/* --- 顶部入口切换：全部/国内/海外真实分类筛选，我的账本 / 账号档案 --- */
 function woolShowView(view) {
   $("dealsFeed").hidden = view !== "feed";
   $("woolLedger").hidden = view !== "ledger";
   $("woolAccounts").hidden = view !== "accounts";
   document.querySelectorAll("#woolTabs [data-wool-view]").forEach((b) =>
-    b.classList.toggle("active", b.dataset.woolView === view));
+    b.classList.toggle("active", b.dataset.woolRegion
+      ? view === "feed" && b.dataset.woolRegion === dealRegion
+      : b.dataset.woolView === view));
   if (view === "ledger") woolRenderLedger();
   if (view === "accounts") woolRenderAccounts();
 }
 document.querySelectorAll("#woolTabs [data-wool-view]").forEach((b) =>
-  b.addEventListener("click", () => woolShowView(b.dataset.woolView)));
-document.querySelectorAll("#woolTabs [data-wool-soon]").forEach((b) =>
   b.addEventListener("click", () => {
-    const note = $("woolSoonNote");
-    note.hidden = false;
-    note.textContent = "「" + b.dataset.woolSoon + "」子集页面后置，数据源待接入；现在先看全部情报，或用我的羊毛账本记录做过的羊毛。";
+    if (b.dataset.woolRegion) { dealRegion = b.dataset.woolRegion; dealCat = "全部"; dealShown = 30; }
+    woolShowView(b.dataset.woolView);
+    if (b.dataset.woolRegion && dealsData) renderDeals();
   }));
 
 /* --- 情报卡「我做了」按钮（卡片链接内按钮不触发跳转，靠委托时 preventDefault） --- */
@@ -3471,7 +3486,7 @@ document.addEventListener("click", (e) => {
   const d = dealsData && dealsData.deals[Number(btn.dataset.woolDid)];
   if (!d) return;
   const catMap = { "外卖": "外卖红包", "出行": "出行酒店", "免费领": "海外免费领" };
-  const overseas = d.category === "游戏限免" || /Epic|Steam/i.test(d.platform || "") || /Epic|Steam/i.test(d.title || "");
+  const overseas = dealRegionOf(d) === "海外";
   woolOpenForm({
     title: d.title || "", platform: d.platform && d.platform !== "其他" ? d.platform : "",
     region: overseas ? "海外" : "国内",
