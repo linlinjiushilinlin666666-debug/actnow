@@ -8,9 +8,9 @@ const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDU
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
 const downgradeBlock = src.split("// __DOWNGRADE_START__")[1].split("// __DOWNGRADE_END__")[0];
-const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict } =
+const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock + downgradeBlock +
-    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict, downgradeState, pickAiCandidate, nextTriggerState };")();
+    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict, downgradeState, pickAiCandidate, nextTriggerState };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -305,7 +305,7 @@ check("分级:Farside为A", sourceGradeOf({ source: "Farside" }) === "A", true);
 check("分级:Cointelegraph为B", sourceGradeOf({ source: "Cointelegraph" }) === "B", true);
 check("分级:金十快讯为C", sourceGradeOf({ source: "金十快讯" }) === "C", true);
 check("分级:X名人转述为C", sourceGradeOf({ source: "马斯克本人账号", sourceType: "primary_actor" }) === "C", true);
-check("支撑:只有C级不支持", gradeSupport({ source: "金十快讯", provenance: { source: "金十快讯" } }).supported === false, true);
+check("单源:金十无链接不可溯源仍拦", gradeSupport({ source: "金十快讯", provenance: { source: "金十快讯" } }).supported === false, true);
 check("支撑:两家B印证", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
   mergedProvenance: [{ source: "Decrypt" }] }).supported === true, true);
 check("支撑:A级单源可", gradeSupport({ source: "Farside", provenance: { source: "Farside" } }).supported === true, true);
@@ -314,11 +314,11 @@ check("印证:B+金十同事件放行", gradeSupport({ source: "Cointelegraph", 
   mergedProvenance: [{ source: "金十快讯" }] }).supported === true, true);
 check("印证:B+金十标注构成", gradeSupport({ source: "金十快讯", provenance: { source: "金十快讯" },
   mergedProvenance: [{ source: "The Block" }] }).label === "B+金十印证", true);
-check("印证:单B仍拦", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" } }).supported === false, true);
-check("印证:金十单独仍拦", gradeSupport({ source: "金十快讯", provenance: { source: "金十快讯" },
+check("单源:单B无链接仍拦", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" } }).supported === false, true);
+check("单源:金十单独无ID仍拦", gradeSupport({ source: "金十快讯", provenance: { source: "金十快讯" },
   mergedProvenance: [{ source: "金十快讯" }] }).supported === false, true);
-check("印证:金十转引B媒体单条不冒充双源", gradeSupport({ source: "金十快讯",
-  provenance: { source: "金十快讯转引Cointelegraph", upstreamSource: "Cointelegraph" } }).supported === false, true);
+check("单源:金十转引B媒体不冒充双源", gradeSupport({ source: "金十快讯",
+  provenance: { source: "金十快讯转引Cointelegraph", upstreamSource: "Cointelegraph" } }).corroborated === false, true);
 check("印证:金十转引同一B媒体不算独立", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
   mergedProvenance: [{ source: "金十快讯转引Cointelegraph", upstreamSource: "Cointelegraph" }] }).bPlusJin10 === false, true);
 check("印证:不同事件不误配(合并判定)", isDupNews(
@@ -345,14 +345,14 @@ check("印证:B+WatcherGuru同事件放行", gradeSupport({ source: "Cointelegra
   mergedProvenance: [{ source: "Watcher Guru（X权威博主）" }] }).supported === true, true);
 check("印证:B+博主标注构成", gradeSupport({ source: "Watcher Guru（X权威博主）", provenance: { source: "Watcher Guru（X权威博主）" },
   mergedProvenance: [{ source: "The Block" }] }).label === "B+C级快讯印证", true);
-check("印证:博主单独仍拦", gradeSupport({ source: "Watcher Guru（X权威博主）",
+check("单源:博主单独无帖子ID仍拦", gradeSupport({ source: "Watcher Guru（X权威博主）",
   provenance: { source: "Watcher Guru（X权威博主）" } }).supported === false, true);
 check("印证:博主转引同一B媒体不算独立", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
   mergedProvenance: [{ source: "Watcher Guru（X权威博主）", upstreamSource: "Cointelegraph" }] }).bPlusCFlash === false, true);
 check("印证:WuBlockchain同事件放行", gradeSupport({ source: "Decrypt", provenance: { source: "Decrypt" },
   mergedProvenance: [{ source: "WuBlockchain（X权威博主）" }] }).supported === true, true);
 check("印证:名人本人不算C快讯印证", gradeSupport({ source: "Cointelegraph", provenance: { source: "Cointelegraph" },
-  mergedProvenance: [{ source: "马斯克本人账号" }] }).supported === false, true);
+  mergedProvenance: [{ source: "马斯克本人账号" }] }).bPlusCFlash === false, true);
 check("关键词:Anthropic量子+BTC共现命中", celebMatch("Anthropic releases AI research on Bitcoin cryptography upgrade against quantum attacks"), true);
 check("关键词:纯量子科技无加密不命中", celebMatch("Quantum computer startup raises funding for research"), false);
 check("关键词:量子+比特币中文命中", celebMatch("Anthropic发布比特币密码学升级研究，含抗量子攻击方法"), true);
@@ -488,6 +488,43 @@ check("标签校验:BTC/USDT拦截", validateGeminiDraft(geminiGood.replace("$BT
 check("标签校验:错cashtag拦截", validateGeminiDraft(geminiGood.replace("$BTC #加密货币", "$ETH #加密货币"), { type: "news", coin: "BTC" }, geminiSource).ok, false);
 check("标签校验:缺标签不误杀(服务端补齐)", validateGeminiDraft(geminiGood.replace("$BTC #加密货币 #合约", ""), { type: "news", coin: "BTC" }, geminiSource).ok, true);
 check("标签prompt:含区分说明", geminiPromptText.includes("#蒸蚌看盘 是话题标签") && geminiPromptText.includes("不许写 $BTCUSDT"), true);
+
+// 单源放宽+未核实标注（2026-12-23 用户定「消息属实能溯源就不要拦截」）
+check("单源:单B有链接放行且标注", (() => { const g = gradeSupport({ source: "CryptoSlate",
+  provenance: { source: "CryptoSlate", url: "https://cryptoslate.com/1" } });
+  return g.supported && g.singleSource && g.label === "单B级·已溯源"; })(), true);
+check("单源:单C金十有快讯ID放行且标注", (() => { const g = gradeSupport({ source: "金十快讯",
+  provenance: { source: "金十快讯", flashId: "123" } });
+  return g.supported && g.singleSource && g.label === "单C级·已溯源"; })(), true);
+check("单源:权威博主有帖子ID放行", gradeSupport({ source: "Whale Alert（X权威博主）",
+  provenance: { source: "Whale Alert（X权威博主）", statusId: "9", url: "https://x.com/whale_alert/status/9" } }).supported === true, true);
+check("单源:名人本人有原帖链接放行", gradeSupport({ source: "马斯克本人账号",
+  provenance: { source: "马斯克本人账号", statusId: "7", url: "https://x.com/elonmusk/status/7" } }).supported === true, true);
+check("单源:无源传闻仍拦(soft)", verifyNewsItem(newsItem({
+  title: "Bitcoin ETF reportedly approved, sources say", headline: "比特币ETF传闻获批" }), NOW).soft.length > 0, true);
+check("单源:溯源不全缺时间仍拦", verifyNewsItem(newsItem({
+  title: "Stripe stablecoin bank", headline: "Stripe稳定币业务转银行", pub: null }), NOW).hard.length > 0, true);
+check("排序:印证加分单源不加", corroborationBonus({ source: "Cointelegraph",
+  provenance: { source: "Cointelegraph", url: "https://cointelegraph.com/1" },
+  mergedProvenance: [{ source: "Decrypt", url: "https://decrypt.co/1" }] }) === 2 &&
+  corroborationBonus({ source: "CryptoSlate",
+  provenance: { source: "CryptoSlate", url: "https://cryptoslate.com/1" } }) === 0, true);
+check("标注:新闻稿顺序正文→标注→标签→免责", (() => {
+  const out = assembleNewsDraft(tagBody + " #加密货币", "BTC");
+  return out.indexOf(NEWS_SOURCE_NOTE) > out.indexOf("作废") &&
+    out.indexOf(NEWS_SOURCE_NOTE) < out.indexOf("$BTC #蒸蚌看盘") &&
+    out.endsWith(DISCLAIMER_LINE) && (out.match(/消息源于新闻/g) || []).length === 1; })(), true);
+check("标注:Gemini自写标注去重(感叹号版也剥)", (() => {
+  const out = assembleNewsDraft(tagBody + "\n\n消息源于新闻，未核实溯源，仅供参考！", "BTC");
+  return (out.match(/消息源于新闻/g) || []).length === 1 && !out.includes("！"); })(), true);
+check("标注:模板稿插入标签行前且去重", (() => {
+  const tpl = tagBody + "\n\n$BTC #蒸蚌看盘 #加密货币 #合约\n\n" + DISCLAIMER_LINE;
+  const out = insertNewsSourceNote(insertNewsSourceNote(tpl));
+  return (out.match(/消息源于新闻/g) || []).length === 1 &&
+    out.indexOf(NEWS_SOURCE_NOTE) < out.indexOf("$BTC #蒸蚌看盘"); })(), true);
+check("标注:数据帖组装不加标注", !appendDisclaimer(normalizePostTags(tagBody, "BTC")).includes(NEWS_SOURCE_NOTE), true);
+check("标注:剥标注不伤正文", stripNewsSourceNote("正文。\n\n" + NEWS_SOURCE_NOTE) === "正文。", true);
+check("标注prompt:含标注行说明", geminiPromptText.includes("消息源于新闻，未核实溯源，仅供参考。"), true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);

@@ -203,6 +203,8 @@ function gradeSupport(t) {
     entries.push({ prov: mp, grade: sourceGradeOf(mp, mp && mp.source) });
   for (const e of entries) {
     e.name = String((e.prov && e.prov.source) || "");
+    e.traceable = !!((e.prov && e.prov.url && /^https:\/\//.test(e.prov.url)) ||
+      (e.prov && (e.prov.flashId || e.prov.statusId)));
     e.isJin10 = /^金十/.test(e.name);
     // C级快讯印证方：金十快讯 + X加密权威博主（Watcher Guru/WuBlockchain/
     // lookonchain/Whale Alert，2026-12-23 用户定时刻关注）；名人本人账号不算
@@ -230,16 +232,29 @@ function gradeSupport(t) {
       (/金十/.test(b.upstream) && c.isJin10))));
   const bPlusJin10 = bIndependent.length >= 1 && jin10.length >= 1;
   const bPlusCFlash = bIndependent.length >= 1 && cFlash.length >= 1;
-  const supported = hasSA || bCount >= 2 || bPlusCFlash;
+  // 单源放宽（2026-12-23 用户定「消息属实能溯源就不要拦截」）：能溯源的
+  // 单B级媒体/单C级快讯（金十/X权威博主）/名人本人发声（本人账号即源）
+  // 不再因单源拦截；无链接/ID不可溯源仍不支持（verifyNewsItem 硬门另拦）。
+  const traceableSingle = entries.some((e) => e.traceable);
+  const corroborated = hasSA || bCount >= 2 || bPlusCFlash || names.size >= 2;
+  const supported = corroborated || traceableSingle;
   const best = ["S","A","B","C"].find((g) => grades.includes(g)) || "C";
-  // 仅靠B+C快讯过门时标注构成，让接口/落选原因看得出印证方式
+  const singleSource = supported && !corroborated;
+  // 标注构成：B+C印证 / 单源已溯源，让接口看得出过门方式
   const label = supported && !hasSA && bCount < 2 && bPlusCFlash
-    ? (bPlusJin10 ? "B+金十印证" : "B+C级快讯印证") : best;
-  return { grades, best, label, supported, bCount, bPlusJin10, bPlusCFlash,
+    ? (bPlusJin10 ? "B+金十印证" : "B+C级快讯印证")
+    : singleSource ? "单" + best + "级·已溯源" : best;
+  return { grades, best, label, supported, corroborated, singleSource, traceableSingle,
+    bCount, bPlusJin10, bPlusCFlash,
     bMediaNames: bMedia.map((e) => e.name), jin10Count: jin10.length,
     cFlashNames: cFlash.map((e) => e.name),
     composition: entries.map((e) => e.name + "(" + e.grade + ")").join("+"),
     sourceCount: names.size };
+}
+// 排序区分（2026-12-23）：双源印证排单源前面——印证加2分（小于评分一档10分、
+// 板块差100分，只在同板块同分附近起作用，单源不挤掉已印证的）
+function corroborationBonus(t) {
+  return gradeSupport(t).corroborated ? 2 : 0;
 }
 // 淘汰清单（命中任一即弃）：目标价/评级核心、敏感人物负面/地缘军事、纯价格波动无结构
 const TARGET_PRICE_RE = /目标价|price target|上调评级|下调评级|维持评级|评级上调|评级下调|analyst rating|upgrade[sd]? to|downgrade[sd]? to/i;
@@ -1000,11 +1015,11 @@ export async function onRequestGet({ request, env }) {
     for (const mp of t.mergedProvenance || []) delete mp._origText; }
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
-      grading: "S一手/A数据商/B专业媒体/C快讯线索；需S/A支撑、两家独立B印证，或B级+金十同事件印证（数字以B级原文为准）",
+      grading: "S一手/A数据商/B专业媒体/C快讯线索；能溯源的单B/单C快讯/名人本人发声可进队（双源印证排序优先），无源传闻/溯源不全仍拦；新闻帖尾带「消息源于新闻，未核实溯源，仅供参考。」",
       scoring: "相关度/可核查性/信息增量/时效性各0-3，总分<6不发" },
     dedup: { newsBefore: dedupStats.before, newsAfter: dedupStats.after, merged: dedupStats.merged,
       heldUnverified: verifyStats.held, historyWindowDays: 7, server: serverDedup } });
@@ -1312,7 +1327,7 @@ function verifyNewsTriggers(list, now) {
     if (elim) v.hard.push(elim);
     const support = typeof gradeSupport === "function" ? gradeSupport(t) : { supported: true, best: "B", grades: [] };
     if (!support.supported)
-      v.hard.push("淘汰:来源支撑不足（无S/A级支撑、不足两家独立B级印证、也无B级+C级快讯（金十/X权威博主）同事件印证，单B/单C尚待确认不推）");
+      v.hard.push("淘汰:不可溯源（无原始链接/快讯ID/帖子ID，单源本身不再拦截，能溯源即可进队）");
     if (typeof scoreNewsCandidate === "function") {
       t.selection = scoreNewsCandidate(t, now); // 合并后重算（可核查性含双源印证）
       if (!t.selection.pass)
@@ -1326,10 +1341,13 @@ function verifyNewsTriggers(list, now) {
         conflicts.map((c) => c.currency + " " + c.values.join(" vs ")).join("；") + "）");
     else if (conflicts.length) t.caliberNote = "口径冲突以S级原始披露为准";
     t.sourceGrade = support.label || support.best;
+    // 传闻/二手无源仍拦（不能溯源）；低层级但有链接可溯源的单源放行（2026-12-23）
+    const rumorSoft = v.soft.some((x) => x.startsWith("传闻"));
     t.verification = {
-      status: v.hard.length ? "held" : v.soft.length && !corroborated ? "held" : "verified",
+      status: v.hard.length ? "held" : rumorSoft && !corroborated ? "held" : "verified",
       checks: v.checks, hard: v.hard, soft: v.soft,
       corroboration: { sources: [...sources], count: sources.size, composition: support.composition || null,
+        corroborated: !!support.corroborated, singleSource: !!support.singleSource,
         bPlusJin10: !!support.bPlusJin10, bPlusCFlash: !!support.bPlusCFlash },
       canonicalSource: t.provenance ? t.provenance.source : t.source,
       canonicalTier: t.provenance ? t.provenance.tier : null,
@@ -1338,13 +1356,18 @@ function verifyNewsTriggers(list, now) {
       held.push({ title: t.title, source: t.source, sector: t.sector || null,
         sourceGrade: t.sourceGrade || null, selection: t.selection || null,
         dedup: t.dedup || null, pub: t.pub || null,
-        reasons: [...v.hard, ...(corroborated ? [] : v.soft)] });
+        reasons: [...v.hard, ...(corroborated ? [] : v.soft.filter((x) => x.startsWith("传闻")))] });
       continue;
     }
+    t.corroborated = !!support.corroborated;
+    if (!t._corroborationBonusApplied) { t.score = (t.score || 0) + corroborationBonus(t); t._corroborationBonusApplied = true; }
     t.why += "（溯源核验通过：来源" + t.verification.canonicalSource +
       (support.bPlusCFlash && /印证/.test(support.label || "")
         ? "，B级媒体与C级快讯同事件印证，数字以B级原文为准"
-        : corroborated ? "，另有 " + (sources.size - 1) + " 个独立来源同事件交叉" : "") + "。）";
+        : corroborated ? "，另有 " + (sources.size - 1) + " 个独立来源同事件交叉"
+        : "，单源已溯源（" + (support.label || "") + "），帖尾带未核实标注") + "。）";
+    // 新闻帖尾未核实标注（2026-12-23 用户定）：模板稿先组装，Gemini稿在组装时同样加
+    if (t.draft) t.draft = insertNewsSourceNote(t.draft);
     t._factText = t.originalText || t.originalTitle || ""; // 内部事实文本供 Gemini/校验，返回前剥离
     // B+C快讯印证且准绳是C级快讯时，事实文本换B级原文：快讯只作印证不作数字来源
     if (support.bPlusCFlash && /^(金十|Watcher|WuBlockchain|lookonchain|Whale)/.test(String(t.provenance && t.provenance.source || ""))) {
@@ -1710,6 +1733,29 @@ const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const GEMINI_MODEL_CHAIN = ["gemini-helium", GEMINI_DEFAULT_MODEL];
 // 第一批新规则（2026-12-22 用户批准）：双轨语气+禁词+失效条件+免责行。
 const DISCLAIMER_LINE = "合约杠杆会放大亏损，可能损失全部本金，本文不构成投资建议。";
+// 新闻帖未核实标注（2026-12-23 用户定，原话带感叹号；校验禁感叹号故用句号版）：
+// 仅新闻帖加，顺序 正文→标注行→标签行→固定免责行，服务端统一组装防丢防重复，
+// 长度校验在组装前做、标注行不占正文字数。数据帖/异动帖不加。
+const NEWS_SOURCE_NOTE = "消息源于新闻，未核实溯源，仅供参考。";
+function stripNewsSourceNote(text) {
+  return String(text || "")
+    .replace(/消息源于新闻[，,、]?\s*未核实溯源[，,、]?\s*仅供参考[。！!]?/g, "")
+    .replace(/\n{3,}/g, "\n\n").trim();
+}
+// 模板稿（已含标签行+免责行）插入标注：剥旧标注后插到标签行之前
+function insertNewsSourceNote(text) {
+  const body = stripNewsSourceNote(text);
+  const lines = body.split("\n\n");
+  const tagIdx = lines.findIndex((l) => /^\$[A-Z0-9]+\s+#蒸蚌看盘/.test(l.trim()));
+  if (tagIdx < 0) return body + "\n\n" + NEWS_SOURCE_NOTE;
+  lines.splice(tagIdx, 0, NEWS_SOURCE_NOTE);
+  return lines.join("\n\n");
+}
+// Gemini新闻稿组装：正文（剥自写标注/免责）→标注行→标签行→固定免责行
+function assembleNewsDraft(text, coin) {
+  const body = stripNewsSourceNote(String(text || "").split(DISCLAIMER_LINE).join(""));
+  return appendDisclaimer(normalizePostTags(body + "\n\n" + NEWS_SOURCE_NOTE, coin));
+}
 const BAN_WORDS = ["暴涨", "起飞", "稳了", "干进去", "综上所述", "值得注意的是", "在当今", "总体来看", "不得不说"];
 // 双轨：基本面/数据类=克制研究员风；盘面异动类=口播风。未知类型按基本面轨（更克制）。
 function toneTrackOf(candidate) {
@@ -1913,7 +1959,7 @@ function geminiPrompt(candidate, metrics, now) {
       ? "4. 新闻帖按六步骨架推进（不要把步骤名写出来）：首句核心判断（带发生/发布时间与事件钩子）→ 上次同类事件及后果（只能用清单已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带清单真实数据与数据对比）→ 末段我的应对与判断失效条件。总长 280–420 字。"
       : "4. 非新闻帖按三段推进：先一句话核心判断（带具体数字钩子）→ 支撑判断的可核查依据（数据对比与本质、这很可能预示着什么）→ 末段判断失效条件与我的应对。总长 180–320 字。",
     "5. 明确立场（偏多/偏空/不追/等确认），不喊单、不承诺收益、不写必涨必跌。每段 1–2 句、段间空一行。",
-    "6. 不要写免责行或「个人观点，仓位自己管」式合规尾巴，系统会在结尾统一追加固定免责行且不占正文字数。标签区分（2026-12-22 定）：#蒸蚌看盘 是话题标签，$" + coin + " 是币种 cashtag，两者不要混写——不许写 $蒸蚌看盘、不许写 #BTC 这类话题式币种标签、不许写 $BTCUSDT 或 BTC/USDT 交易对文本、不挂永续交易对卡片。标签区由系统在正文末尾统一组装（$" + coin + " + #蒸蚌看盘 + 最多2个话题标签，标签总数最多 4 个），你只需在正文末尾可带最多2个话题标签（#开头），正文币名写普通名称（如 BTC、ETH）不要带 $，更不要自写 cashtag。",
+    "6. 不要写免责行或「个人观点，仓位自己管」式合规尾巴，系统会在结尾统一追加固定免责行且不占正文字数；新闻帖系统另在标签行前统一加「消息源于新闻，未核实溯源，仅供参考。」标注行，你不要自写这行。标签区分（2026-12-22 定）：#蒸蚌看盘 是话题标签，$" + coin + " 是币种 cashtag，两者不要混写——不许写 $蒸蚌看盘、不许写 #BTC 这类话题式币种标签、不许写 $BTCUSDT 或 BTC/USDT 交易对文本、不挂永续交易对卡片。标签区由系统在正文末尾统一组装（$" + coin + " + #蒸蚌看盘 + 最多2个话题标签，标签总数最多 4 个），你只需在正文末尾可带最多2个话题标签（#开头），正文币名写普通名称（如 BTC、ETH）不要带 $，更不要自写 cashtag。",
     candidate.followUp ? "7. 这是同事件新进展，开头必须标明进展点，不得冒充全新事件。" : "7. 不要把旧闻、统计报告或日程预览写成刚刚发生/刚放出。",
     "8b. 禁词与失效条件（2026-12-22 定）：禁用暴涨、起飞、稳了、干进去、综上所述、值得注意的是、在当今、总体来看、不得不说；不用感叹号，不用火箭和月亮表情。每帖末段必须写判断失效条件且写具体：哪个指标回落、哪条数据转向、哪个价位收回或跌破时判断作废，不许只写「注意风险」这类空话。",
     "8. 摘取规则（2026-12-22 机制）：新闻只摘三样——主体与动作（谁、做了什么、依据什么文件或决议）、数字（多少、什么口径、什么时间）、发布时间与出处；不摘媒体的评论、预测和立场句。新闻正文里的价格涨跌不摘，行情只用清单 metrics 扫描时点快照；研报目标价与评级不摘。一条新闻只取一个切面，不混写多切面。原文写「约/超过/近」的数字不得改成精确值；不同统计区间的数字不得拼在一起。口径冲突时优先S级原始披露；无原始披露则整条数字不写、只保留方向性判断；确需使用必须写明「据X口径，截至某UTC时间」。",
@@ -1975,10 +2021,13 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
       if (candidate.followUp && !text.startsWith("这条是同事件的新进展"))
         text = "这条是同事件的新进展，不是旧闻重推。进展点：" +
           candidate.followUp.progress.join("；") + "。\n\n" + text;
+      text = stripNewsSourceNote(text); // 自写标注先剥，防长度/未核实词误杀，组装时统一加回
       const v = validateGeminiDraft(text, candidate, sourceText, factText);
       if (!v.ok) { lastReject = v.detail || v.reason; info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
       const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-      candidate.draft = appendDisclaimer(normalizePostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC"));
+      candidate.draft = (candidate.type === "news" || candidate.type === "celeb")
+        ? assembleNewsDraft(layoutParas(paras).join("\n\n"), candidate.coin || "BTC")
+        : appendDisclaimer(normalizePostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC"));
       candidate.draftSource = "gemini";
       info.used = true; info.fallback = null;
       info.attempts.push({ model, result: "ok" });
