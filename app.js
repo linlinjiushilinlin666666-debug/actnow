@@ -1861,21 +1861,157 @@ function radarDrawCandles(canvas, candles, upColor, downColor) {
 const RADAR_UP = "#0ecb81", RADAR_DOWN = "#f6465d";
 
 /* ----- 打狗 ----- */
+// Cloudflare 出口 IP 被 DexScreener/GeckoTerminal 429 限流，改浏览器直连
+// （两 API 均返回 access-control-allow-origin: *）；直连失败回退站内接口。
+// 分级/风险/字段口径与 functions/api/radar-dogs.js 完全一致。
+function radarGradeDog(p) {
+  const liq = p.liquidity && typeof p.liquidity.usd === "number" ? p.liquidity.usd : null;
+  const volH1 = p.volume && typeof p.volume.h1 === "number" ? p.volume.h1 : 0;
+  const txH1 = (p.txns && p.txns.h1) || { buys: 0, sells: 0 };
+  const ageMs = p.pairCreatedAt ? Date.now() - p.pairCreatedAt : null;
+  const reasons = [];
+  let grade;
+  if (liq == null || liq < 10000) {
+    grade = "C";
+    reasons.push("流动性过低或缺失，风险检查未过，只记录不推送");
+  } else if (liq >= 50000 && volH1 >= 20000 && txH1.buys > txH1.sells) {
+    grade = "A";
+    reasons.push("单源异动：流动性与 1h 量能达标、买单占优（S 需多源共振，本源最高 A）");
+  } else {
+    grade = "B";
+    reasons.push("通过流动性检查，量能或买卖比未达 A 档，进观察池");
+  }
+  let risk = "低";
+  if (liq == null || liq < 100000 || (ageMs != null && ageMs < 3600000)) risk = "高危";
+  else if (liq < 300000) risk = "中";
+  return { grade, risk, reasons, liq, volH1, ageMs };
+}
+async function radarDexJson(url) {
+  const r = await fetch(url, { headers: { accept: "application/json" } });
+  if (!r.ok) throw new Error("DexScreener http " + r.status);
+  return r.json();
+}
+async function radarFetchDogsDirect() {
+  const CHAINS = ["solana", "bsc"];
+  const [profiles, boosts] = await Promise.all([
+    radarDexJson("https://api.dexscreener.com/token-profiles/latest/v1"),
+    radarDexJson("https://api.dexscreener.com/token-boosts/latest/v1").catch(() => []),
+  ]);
+  const byChain = { solana: new Map(), bsc: new Map() };
+  const add = (item, source) => {
+    if (!item || !CHAINS.includes(item.chainId) || !item.tokenAddress) return;
+    const m = byChain[item.chainId];
+    if (!m.has(item.tokenAddress)) m.set(item.tokenAddress, { sources: new Set(), icon: item.icon || null });
+    m.get(item.tokenAddress).sources.add(source);
+  };
+  (Array.isArray(profiles) ? profiles : []).forEach((x) => add(x, "DexScreener 最新代币资料"));
+  (Array.isArray(boosts) ? boosts : []).forEach((x) => add(x, "DexScreener Boost 推广位（付费曝光，非信号背书）"));
+  const signals = [];
+  let anyPairs = false;
+  for (const chain of CHAINS) {
+    const addrs = Array.from(byChain[chain].keys()).slice(0, 30);
+    if (!addrs.length) continue;
+    let pairs = [];
+    try {
+      pairs = await radarDexJson("https://api.dexscreener.com/tokens/v1/" + chain + "/" + addrs.join(","));
+      anyPairs = true;
+    } catch (e) { pairs = []; }
+    const best = new Map();
+    (Array.isArray(pairs) ? pairs : []).forEach((p) => {
+      if (!p.baseToken || !p.baseToken.address) return;
+      const cur = best.get(p.baseToken.address);
+      const liq = (p.liquidity && p.liquidity.usd) || 0;
+      if (!cur || liq > ((cur.liquidity && cur.liquidity.usd) || 0)) best.set(p.baseToken.address, p);
+    });
+    best.forEach((p, addr) => {
+      const meta = byChain[chain].get(addr) || { sources: new Set(), icon: null };
+      const g = radarGradeDog(p);
+      signals.push({
+        chain, address: addr,
+        symbol: p.baseToken.symbol || "?", name: p.baseToken.name || "",
+        icon: (p.info && p.info.imageUrl) || meta.icon || null,
+        priceUsd: p.priceUsd != null ? Number(p.priceUsd) : null,
+        liquidityUsd: g.liq,
+        marketCap: p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null),
+        volumeH1: g.volH1,
+        volumeH24: p.volume && typeof p.volume.h24 === "number" ? p.volume.h24 : null,
+        changeH1: p.priceChange && typeof p.priceChange.h1 === "number" ? p.priceChange.h1 : null,
+        changeM5: p.priceChange && typeof p.priceChange.m5 === "number" ? p.priceChange.m5 : null,
+        buysH1: p.txns && p.txns.h1 ? p.txns.h1.buys : null,
+        sellsH1: p.txns && p.txns.h1 ? p.txns.h1.sells : null,
+        pairCreatedAt: p.pairCreatedAt || null,
+        dexId: p.dexId || null, pairAddress: p.pairAddress || null, url: p.url || null,
+        sources: Array.from(meta.sources), grade: g.grade, risk: g.risk, reasons: g.reasons,
+      });
+    });
+  }
+  if (!anyPairs) throw new Error("DexScreener 直连无返回");
+  const order = { S: 0, A: 1, B: 2, C: 3 };
+  signals.sort((a, b) => order[a.grade] - order[b.grade] || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
+  return { ok: true, source: "DexScreener 公开 API（Solana + BSC，浏览器直连）",
+    fetchedAt: new Date().toISOString(),
+    note: "单源异动最高 A；S 需聪明钱/博主等独立来源共振（人工录入待接入）。C 级只记录不推送。",
+    signals: signals.slice(0, 40) };
+}
+let radarDogsLoading = false;
 async function radarFetchDogs() {
+  if (radarDogsLoading) return;
+  radarDogsLoading = true;
   try {
-    const r = await fetch("/api/radar-dogs");
-    radarDogs = await r.json();
-  } catch (e) { radarDogs = { ok: false, error: String(e && e.message || e), signals: [] }; }
+    radarDogs = await radarFetchDogsDirect();
+  } catch (e1) {
+    try {
+      const r = await fetch("/api/radar-dogs");
+      const d = await r.json();
+      if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
+      radarDogs = d;
+    } catch (e2) {
+      radarDogs = { ok: false, signals: [],
+        error: "直连 " + String(e1 && e1.message || e1) + "；站内接口 " + String(e2 && e2.message || e2) };
+    }
+  } finally { radarDogsLoading = false; }
   if (radarTab === "dogs") radarRender();
 }
-async function radarFetchKline(chain, pool) {
+async function radarFetchKlineDirect(chain, pool) {
+  const api = "https://api.geckoterminal.com/api/v2/networks/" + chain +
+    "/pools/" + pool + "/ohlcv/minute?aggregate=15&limit=96";
+  const r = await fetch(api, { headers: { accept: "application/json;version=20230302" } });
+  if (!r.ok) throw new Error("GeckoTerminal http " + r.status);
+  const data = await r.json();
+  const list = data && data.data && data.data.attributes && data.data.attributes.ohlcv_list;
+  if (!Array.isArray(list) || !list.length)
+    throw new Error("GeckoTerminal 无该池 K 线（新池可能尚未收录）");
+  const candles = list
+    .filter((c) => Array.isArray(c) && c.length >= 6 && c.every((x) => isFinite(x)))
+    .map((c) => ({ t: c[0], o: c[1], h: c[2], l: c[3], c: c[4], v: c[5] }))
+    .sort((a, b) => a.t - b.t);
+  if (!candles.length) throw new Error("GeckoTerminal K 线数据为空");
+  return { ok: true, chain, pool, interval: "15m", source: "GeckoTerminal 免费 OHLCV（浏览器直连）",
+    fetchedAt: new Date().toISOString(), candles };
+}
+async function radarFetchKline(chain, pool, force) {
   const key = chain + ":" + pool;
-  if (radarKline[key]) return;
+  const cur = radarKline[key];
+  if (cur && cur.loading) return;
+  // 已展开的 K 线 5 分钟内不重拉；失败态不自动重试，点重试按钮才 force
+  if (!force && cur && (!cur.ok || Date.now() - (cur.fetchedAtMs || 0) < 300000)) return;
   radarKline[key] = { loading: true };
   try {
-    const r = await fetch("/api/radar-kline?chain=" + encodeURIComponent(chain) + "&pool=" + encodeURIComponent(pool));
-    radarKline[key] = await r.json();
-  } catch (e) { radarKline[key] = { ok: false, error: String(e && e.message || e), candles: [] }; }
+    const d = await radarFetchKlineDirect(chain, pool);
+    d.fetchedAtMs = Date.now();
+    radarKline[key] = d;
+  } catch (e1) {
+    try {
+      const r = await fetch("/api/radar-kline?chain=" + encodeURIComponent(chain) + "&pool=" + encodeURIComponent(pool));
+      const d = await r.json();
+      if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
+      d.fetchedAtMs = Date.now();
+      radarKline[key] = d;
+    } catch (e2) {
+      radarKline[key] = { ok: false, candles: [],
+        error: "直连 " + String(e1 && e1.message || e1) + "；站内接口 " + String(e2 && e2.message || e2) };
+    }
+  }
   if (radarTab === "dogs") radarRender();
 }
 function radarDogDetail(s) {
@@ -1884,7 +2020,8 @@ function radarDogDetail(s) {
   let klineHtml;
   if (!s.pairAddress) klineHtml = '<div class="radar-empty">无交易池地址，K线待接入。</div>';
   else if (!k || k.loading) klineHtml = '<div class="radar-empty">正在拉取 GeckoTerminal 15m K线…</div>';
-  else if (!k.ok) klineHtml = '<div class="radar-empty">K线源暂不可用（' + escHtml(k.error || "") + '），不画假图。</div>';
+  else if (!k.ok) klineHtml = '<div class="radar-empty">K线源暂不可用（' + escHtml(k.error || "") + '），不画假图。' +
+    '<br><button type="button" data-radar-kline-retry="' + escHtml(s.chain) + ":" + escHtml(s.pairAddress) + '">重试 K线</button></div>';
   else klineHtml = '<canvas class="kline-canvas" data-radar-kline="' + escHtml(key) + '"></canvas>' +
     '<p class="kline-note">K线 · 15m · GeckoTerminal 真实 OHLCV（' + k.candles.length + ' 根）· 绿涨红跌 · 大户入场编号标记待聪明钱跟踪接入，现不标注。</p>';
   const dir = s.buysH1 != null && s.sellsH1 != null
@@ -1940,7 +2077,8 @@ function radarRenderDogs() {
     '<button type="button" data-radar-dog-filter="' + k + '"' + (radarDogsFilter === k ? ' class="on"' : "") + ">" + label + "</button>").join("") + "</div>";
   html += '<h2 class="radar-sec-title">信号队列<small>DexScreener 真实数据 · 每60秒局部刷新</small></h2>';
   if (!radarDogs) html += '<div class="radar-empty">正在拉取 DexScreener 信号…</div>';
-  else if (!radarDogs.ok) html += '<div class="radar-empty">DexScreener 接口暂不可达（' + escHtml(radarDogs.error || "") + '），如实标待接入，不编信号。</div>';
+  else if (!radarDogs.ok) html += '<div class="radar-empty">DexScreener 接口暂不可达（' + escHtml(radarDogs.error || "") + '），如实标待接入，不编信号。' +
+    '<br><button type="button" data-radar-dogs-retry="1">重试拉取信号</button></div>';
   else {
     let list = radarDogs.signals || [];
     if (radarDogsFilter === "solana" || radarDogsFilter === "bsc") list = list.filter((s) => s.chain === radarDogsFilter);
@@ -2104,7 +2242,7 @@ function radarRenderLaunch() {
   if (!radarLaunch) html += '<div class="radar-empty">正在扫描币安官方公告…</div>';
   else if (!radarLaunch.ok) html += '<div class="radar-empty">币安公告接口暂不可达（' + escHtml(radarLaunch.error || "") + '），标待接入，不编项目名。</div>';
   else if (!(radarLaunch.items || []).length)
-    html += '<div class="radar-empty">近 120 天官方公告中暂无 Launchpool / Megadrop / HODLer / Alpha 空投 / TGE 类打新项目（更早的同类公告已过期，不冒充在售窗口）。雷达持续扫描，出现即进队列。</div>';
+    html += '<div class="radar-empty">近 120 天币安公告目录中暂无 Launchpool / Megadrop / HODLer 类公告（更早的同类公告已过期，不冒充在售窗口）。注意：Alpha 空投与钱包 TGE 多由 Binance Wallet 在 X / 币安广场发布，不进公告目录，本页暂未覆盖这两条线，不能据此判断没有 Alpha 项目，领取以币安 App 的 Alpha 活动页为准。</div>';
   else html += radarLaunch.items.map((it) =>
     '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">' + escHtml(it.lineLabel) + "</span>" +
     '<span class="sig-sub">' + escHtml(it.catalog) + " · 北京时间 " + bjDateTime(it.releaseDate) + "</span></div>" +
@@ -2224,6 +2362,13 @@ function radarBind() {
       radarStockSymbol[radarStockMarket] = b.dataset.radarStockSym;
       radarRender();
       radarFetchStock(b.dataset.radarStockSym);
+    }));
+  document.querySelectorAll("[data-radar-dogs-retry]").forEach((b) =>
+    b.addEventListener("click", () => { radarDogs = null; radarRender(); radarFetchDogs(); }));
+  document.querySelectorAll("[data-radar-kline-retry]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const parts = String(b.dataset.radarKlineRetry || "").split(":");
+      if (parts.length >= 2) radarFetchKline(parts[0], parts.slice(1).join(":"), true);
     }));
   document.querySelectorAll("[data-radar-open]").forEach((b) =>
     b.addEventListener("click", () => {

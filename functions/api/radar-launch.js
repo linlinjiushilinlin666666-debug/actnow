@@ -73,7 +73,7 @@ export async function onRequest() {
       ok: true,
       source: "币安官方公告公开接口（binance.com）",
       fetchedAt: new Date().toISOString(),
-      note: "只聚合公告与官方链接，不自动申购；Alpha 积分确认须在币安 App 本人点，Agentic Wallet 交易 Alpha 代币不计 Alpha 积分。",
+      note: "只聚合币安公告目录与官方链接，不自动申购；Alpha 空投/钱包 TGE 多由 Binance Wallet 在 X/币安广场发布、不进公告目录，本接口暂未覆盖，不能据此判断无 Alpha 项目。Alpha 积分确认须在币安 App 本人点，Agentic Wallet 交易 Alpha 代币不计 Alpha 积分。",
       items: fresh.slice(0, 30),
       staleCount,
     });
