@@ -480,14 +480,23 @@ return items.slice(0, 15);
 // + 官方活动账号与空投类账号,全部经 xcopy.uk 镜像 2026-12-24 实测真抓到条目才入列。
 // 未入列(实测):Galxe/layer3xyz/OKXWallet/MEXC_Official 镜像 429,spotonchain/monad_xyz
 // 镜像 0 条,AirdropAlert 镜像停在 2018 年,gate_io 仅 1 条无活动帖。
+// 华语 KOL 首批 5 个(2026-12-24 调研核对表用户拍板):鱼泡泡/丰密/链上达人/追风Lab/小C,
+// 近7天均有活动帖且镜像可达;观察与不入列的未接。KOL 帖是线索不是官方确认,不背书。
 const X_WOOL_ACCOUNTS = [
 { handle: "BinanceWallet", official: true }, { handle: "binance", official: true },
 { handle: "binancezh", official: true }, { handle: "okx", official: true },
 { handle: "Bybit_Official", official: true }, { handle: "BitgetWallet", official: true },
 { handle: "WatcherGuru" }, { handle: "WuBlockchain" }, { handle: "lookonchain" },
 { handle: "whale_alert" }, { handle: "DefiLlama" }, { handle: "ai_9684xtpa" },
+{ handle: "yupaopao0", name: "鱼泡泡", kol: true }, { handle: "KuiGas", name: "丰密", kol: true },
+{ handle: "wenxue600", name: "链上达人", kol: true }, { handle: "ZF_lab", name: "追风Lab", kol: true },
+{ handle: "0xXIAOc", name: "小C", kol: true },
 ];
-const X_WOOL_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|trading competition|tournament|奖池/i;
+// 关键词门:只收活动/空投/白名单/打新/上线/领取类;「活动」单独出现不算(防线下活动误报),
+// claim 收紧防新闻误报,「撸毛」评论帖噪声大不入门
+const X_WOOL_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|打新|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|trading competition|tournament|奖池|抽奖|交易赛|积分活动/i;
+// 疑似付费推广:只认强信号(「合作」单独出现多为评论帖,不算)
+const X_PROMO_KW = /#ad\b|#sponsored|推广合作|商务合作|推广链接|返佣|邀请码|注册链接/i;
 async function srcXWool(now) {
 const results = await Promise.allSettled(X_WOOL_ACCOUNTS.map(async (acc) => {
 const xml = await fetchText("https://xcopy.uk/" + acc.handle + "/rss");
@@ -500,6 +509,7 @@ if (!ok.length) throw new Error("X 镜像全部抓取失败");
 const failed = results.filter((r) => r.status === "rejected")
 .map((r, i) => X_WOOL_ACCOUNTS[results.indexOf(r)]?.handle).filter(Boolean);
 const items = [];
+const hits = []; // 各账号命中数,进源状态如实展示
 for (const r of ok) {
 const { acc, blocks } = r.value;
 let taken = 0;
@@ -513,21 +523,29 @@ const rawLink = stripTags(tag(b, "link")) || stripTags(tag(b, "guid"));
 const sid = (rawLink.match(/status\/(\d+)/) || [])[1];
 if (!sid) continue;
 taken++;
-items.push({ title: "@" + acc.handle + "：" + title.slice(0, 140),
+const promo = !acc.official && X_PROMO_KW.test(title);
+const label = acc.name ? acc.name + " @" + acc.handle : "@" + acc.handle;
+items.push({ title: label + "：" + title.slice(0, 140),
 url: "https://x.com/" + acc.handle + "/status/" + sid,
-source: "X @" + acc.handle + (acc.official ? "(官方账号)" : "(博主)"),
-platform: acc.official ? "交易所官方X" : "X博主", region: "海外",
-category: acc.official ? "交易所活动" : "空投任务", categoryStrong: true,
+source: "X " + label + (acc.official ? "(官方账号)" : acc.kol ? "(KOL线索)" : "(博主)"),
+platform: acc.official ? "交易所官方X" : acc.kol ? "X KOL线索" : "X博主", region: "海外",
+category: /空投|airdrop|白名单|whitelist/i.test(title) ? "空投任务"
+: /交易赛|tournament|competition|launchpool|megadrop|奖池|抽奖/i.test(title) ? "交易所活动"
+: acc.official ? "交易所活动" : "空投任务", categoryStrong: true,
 publishedAt: ts, summary: title.slice(0, 200),
 joinWay: "看原帖后去官方活动页确认参与",
 statusText: "进行中·以官方为准",
-note: acc.official ? "官方账号帖,细则以公告/App 为准" : "博主线索·以官方为准",
-scoreBoost: acc.official ? 8 : 3 });
+note: acc.official ? "官方账号帖,细则以公告/App 为准"
+: (promo ? "疑似推广·" : "") + "博主线索·以官方为准",
+scoreBoost: acc.official ? 8 : promo ? -8 : 3 });
 }
+if (taken) hits.push((acc.name || acc.handle) + taken);
 }
 items.sort((a, b) => b.publishedAt - a.publishedAt);
-const out = items.slice(0, 15);
-out._note = failed.length ? "镜像未抓到:" + failed.join("/") : "";
+const out = items.slice(0, 20);
+out._note = "账号" + ok.length + "/" + X_WOOL_ACCOUNTS.length + "可达"
++ (hits.length ? ";命中 " + hits.join("/") : ";本轮无活动帖命中")
++ (failed.length ? ";镜像未抓到:" + failed.join("/") : "");
 return out;
 }
 // ④ DexScreener 最新 profile/boost 新项目扫描(服务端出口曾 429,失败如实标;
@@ -658,7 +676,7 @@ const SOURCES = [
 { key: "nodeseek", name: "NodeSeek(福利过滤)", run: rssSource("NodeSeek", "https://www.nodeseek.com/rss.xml", "utf-8", true)},
 { key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn},
 { key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn},
-{ key: "x-wool", name: "X活动博主(镜像)", run: srcXWool},
+{ key: "x-wool", name: "X官方/KOL活动线索(镜像)", run: srcXWool},
 { key: "dex-new", name: "DexScreener新项目", run: srcDexNew},
 { key: "gecko-new", name: "GeckoTerminal新池", run: srcGeckoNew},
 { key: "cg-trending", name: "CoinGecko趋势", run: srcCgTrending},
