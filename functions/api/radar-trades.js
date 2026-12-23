@@ -3,7 +3,7 @@
 // >$200 成交、方向按 to_token_address 对目标代币判断（买入=目标在 to 侧）、按金额降序前 12。
 // 成功边缘缓存 60s；失败负缓存 90s（期内直接 502 不打上游）；429/503 只重试 1 次快速失败。
 
-const NETWORKS = { solana: "solana", bsc: "bsc", eth: "eth", base: "base" };
+const NETWORKS = { solana: "solana", bsc: "bsc", eth: "eth", ethereum: "eth", base: "base" };
 
 function json(body, status) {
   return new Response(JSON.stringify(body), {
@@ -18,7 +18,7 @@ export async function onRequest(context) {
   const pool = url.searchParams.get("pool") || "";
   const tokenAddress = url.searchParams.get("tokenAddress") || "";
   if (!NETWORKS[chain]) return json({ ok: false, error: "不支持的链：" + chain, items: [] }, 400);
-  if (!/^[A-Za-z0-9]{32,64}$/.test(pool)) return json({ ok: false, error: "pool 地址不合法", items: [] }, 400);
+  if (!/^[A-Za-z0-9]{32,80}$/.test(pool)) return json({ ok: false, error: "pool 地址不合法", items: [] }, 400);
 
   const cache = caches.default;
   const cacheKey = new Request("https://actnow-cache.local/radar-trades/" + chain + "/" + pool + "/" + tokenAddress.toLowerCase());
@@ -61,7 +61,7 @@ export async function onRequest(context) {
         buy: String(a.to_token_address || "").toLowerCase() === String(tokenAddress || "").toLowerCase(),
         wallet: a.tx_from_address || "",
       };
-    }).filter((x) => isFinite(x.t) && isFinite(x.usd)).sort((a, b) => b.usd - a.usd).slice(0, 12);
+    }).filter((x) => isFinite(x.t) && isFinite(x.usd)).sort((a, b) => b.usd - a.usd).slice(0, 30);
     const body = {
       ok: true, chain, pool,
       source: "GeckoTerminal trades（站内代理）",

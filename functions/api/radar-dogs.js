@@ -9,7 +9,7 @@
 // 风险标签独立于等级：流动性 < $100k 或链上年龄 < 1h → 高危；< $300k → 中；其余低。
 // 绝不输出任何合并分数（无「机会分」）。
 
-const CHAINS = ["solana", "bsc"];
+const CHAINS = ["solana", "bsc", "base", "ethereum"];
 const UA = { "user-agent": "ActNow-Radar/1.0", accept: "application/json" };
 
 function json(body, status) {
@@ -64,11 +64,11 @@ export async function onRequest(context) {
       getJson("https://api.dexscreener.com/token-profiles/latest/v1"),
       getJson("https://api.dexscreener.com/token-boosts/latest/v1").catch(() => []),
     ]);
-    const byChain = { solana: new Map(), bsc: new Map() };
+    const byChain = {}; CHAINS.forEach((c) => byChain[c] = new Map());
     const add = (item, source) => {
       if (!item || !CHAINS.includes(item.chainId) || !item.tokenAddress) return;
       const m = byChain[item.chainId];
-      if (!m.has(item.tokenAddress)) m.set(item.tokenAddress, { sources: new Set(), icon: item.icon || null });
+      if (!m.has(item.tokenAddress)) m.set(item.tokenAddress, { sources: new Set(), icon: item.icon || null, links: item.links || [] });
       m.get(item.tokenAddress).sources.add(source);
     };
     (Array.isArray(profiles) ? profiles : []).forEach((x) => add(x, "DexScreener 最新代币资料"));
@@ -90,7 +90,7 @@ export async function onRequest(context) {
         if (!cur || liq > ((cur.liquidity && cur.liquidity.usd) || 0)) best.set(p.baseToken.address, p);
       });
       best.forEach((p, addr) => {
-        const meta = byChain[chain].get(addr) || { sources: new Set(), icon: null };
+        const meta = byChain[chain].get(addr) || { sources: new Set(), icon: null, links: [] };
         const g = gradeSignal(p);
         signals.push({
           chain,
@@ -98,6 +98,10 @@ export async function onRequest(context) {
           symbol: p.baseToken.symbol || "?",
           name: p.baseToken.name || "",
           icon: (p.info && p.info.imageUrl) || meta.icon || null,
+        socials: [].concat(
+          ((p.info && p.info.websites) || []).map((w) => ["官网", w.url || w]),
+          ((p.info && p.info.socials) || []).map((x) => [x.type === "twitter" ? "X" : x.type === "telegram" ? "Telegram" : x.type, x.url]),
+          (meta.links || []).map((l) => [l.type === "twitter" ? "X" : l.type === "telegram" ? "Telegram" : l.type === "website" ? "官网" : l.type, l.url])),
           priceUsd: p.priceUsd != null ? Number(p.priceUsd) : null,
           liquidityUsd: g.liq,
           marketCap: p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null),
@@ -105,6 +109,9 @@ export async function onRequest(context) {
           volumeH24: p.volume && typeof p.volume.h24 === "number" ? p.volume.h24 : null,
           changeH1: p.priceChange && typeof p.priceChange.h1 === "number" ? p.priceChange.h1 : null,
           changeM5: p.priceChange && typeof p.priceChange.m5 === "number" ? p.priceChange.m5 : null,
+          changeH24: p.priceChange && typeof p.priceChange.h24 === "number" ? p.priceChange.h24 : null,
+          buysH24: p.txns && p.txns.h24 ? p.txns.h24.buys : null,
+          sellsH24: p.txns && p.txns.h24 ? p.txns.h24.sells : null,
           buysH1: p.txns && p.txns.h1 ? p.txns.h1.buys : null,
           sellsH1: p.txns && p.txns.h1 ? p.txns.h1.sells : null,
           pairCreatedAt: p.pairCreatedAt || null,
@@ -121,10 +128,10 @@ export async function onRequest(context) {
     const order = { S: 0, A: 1, B: 2, C: 3 };
     signals.sort((a, b) => order[a.grade] - order[b.grade] || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
     const body = { ok: true,
-      source: "DexScreener 公开 API（Solana + BSC）",
+      source: "DexScreener 公开 API（SOL/BSC/Base/ETH，站内代理兜底；新池流为浏览器直连 GT）",
       fetchedAt: new Date().toISOString(),
       note: "单源异动最高 A；S 需聪明钱/博主等独立来源共振（人工录入待接入）。C 级只记录不推送。",
-      signals: signals.slice(0, 40),
+      signals: signals.slice(0, 80),
     };
     const resp = json(body);
     const toCache = new Response(JSON.stringify(body), { headers: { "content-type": "application/json; charset=utf-8", "x-cached-at": String(Date.now()) } });

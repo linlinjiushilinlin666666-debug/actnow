@@ -3,7 +3,7 @@
 // 失败如实返回 ok:false，前端显示「K线源暂不可用」，绝不画假图。
 // 大户入场编号标记需聪明钱跟踪，未接入，不编标记。
 
-const NETWORKS = { solana: "solana", bsc: "bsc" };
+const NETWORKS = { solana: "solana", bsc: "bsc", base: "base", eth: "eth", ethereum: "eth" };
 const TIMEFRAMES = { "1m": ["minute", 1], "5m": ["minute", 5], "15m": ["minute", 15], "1h": ["hour", 1], "4h": ["hour", 4] };
 
 function json(body, status) {
@@ -18,7 +18,7 @@ export async function onRequest(context) {
   const chain = url.searchParams.get("chain") || "";
   const pool = url.searchParams.get("pool") || "";
   if (!NETWORKS[chain]) return json({ ok: false, error: "不支持的链：" + chain, candles: [] }, 400);
-  if (!/^[A-Za-z0-9]{32,64}$/.test(pool)) return json({ ok: false, error: "pool 地址不合法", candles: [] }, 400);
+  if (!/^[A-Za-z0-9]{32,80}$/.test(pool)) return json({ ok: false, error: "pool 地址不合法", candles: [] }, 400);
   const tf = url.searchParams.get("tf") || url.searchParams.get("timeframe") || "15m";
   if (!TIMEFRAMES[tf]) return json({ ok: false, error: "不支持的周期：" + tf + "（该周期待接入）", candles: [] }, 400);
   const cache = caches.default;
@@ -58,7 +58,7 @@ export async function onRequest(context) {
       ok: true, chain, pool, interval: tf,
       source: "GeckoTerminal 免费 OHLCV",
       fetchedAt: new Date().toISOString(),
-      note: "大户入场编号标记待聪明钱跟踪接入，现不标注。",
+      note: "蜡烛标记由前端按 GT trades 钱包比对（大户/开发者/本地监控），有数据才标。",
       candles,
     };
     const toCache = new Response(JSON.stringify(body), { headers: { "content-type": "application/json; charset=utf-8", "x-cached-at": String(Date.now()) } });

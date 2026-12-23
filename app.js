@@ -1825,7 +1825,14 @@ const RADAR_LEDGER_KEY = "actnow-radar-ledger-v1";
 let radarTab = "dogs";
 let radarDogs = null;      // {ok, signals, fetchedAt, note, error}
 let radarDogsFilter = "all";
-let radarDogsChainFilter = "all"; // all|solana|bsc，跨60秒局部刷新保留
+let radarDogsChainFilter = "all"; // all|solana|bsc|base|ethereum，跨60秒局部刷新保留
+let radarDogsStageFilter = "all"; // all|new|near|dex 状态三档
+let radarDogsSort = "grade"; // grade|volume|change|age|mcap
+let radarTokenInfo = {}; // chain:address -> GT token info（毕业进度/开发者/社交）
+let radarSameName = {}; // chain:symbol -> 同名代币列表
+const RADAR_CHAINS = [["solana", "Solana"], ["bsc", "BSC"], ["base", "Base"], ["ethereum", "ETH"]];
+const radarGtNetwork = (chain) => chain === "ethereum" ? "eth" : chain;
+const radarChainLabel = (chain) => ({ solana: "Solana", bsc: "BSC", base: "Base", ethereum: "ETH" }[chain] || chain);
 let radarLaunch = null;
 let radarGamma = {};       // symbol -> payload
 let radarGammaSymbol = "SPY";
@@ -2043,6 +2050,20 @@ function radarMountChart(canvas, opt) {
       ctx.fillStyle = "#0b0e11"; ctx.textAlign = "center";
       ctx.fillText(radarAxisPrice(last.c), plotW + axisW / 2, ly);
     }
+    // 成交标记（大户/开发者/监控地址）：有链上 trades 数据才标，颜色图例见卡片注
+    (opt.markers || []).forEach((mk) => {
+      let mi = candles.findIndex((c) => c.t >= mk.t);
+      if (mi < 0) mi = len - 1;
+      if (mi < i0 || mi > i1) return;
+      const c = candles[mi], xx = x(mi);
+      const col = mk.kind === "dev" ? "#f0b90b" : mk.kind === "watch" ? "#b388ff" : "#ffffff";
+      ctx.fillStyle = col;
+      const yy = mk.buy ? y(c.l) + 10 : y(c.h) - 10;
+      ctx.beginPath();
+      if (mk.buy) { ctx.moveTo(xx, yy - 5); ctx.lineTo(xx - 4, yy + 3); ctx.lineTo(xx + 4, yy + 3); }
+      else { ctx.moveTo(xx, yy + 5); ctx.lineTo(xx - 4, yy - 3); ctx.lineTo(xx + 4, yy - 3); }
+      ctx.closePath(); ctx.fill();
+    });
     // 十字光标 + OHLC 信息条
     const ci = view.cross == null ? len - 1 : view.cross;
     const cc = candles[ci];
@@ -2193,12 +2214,12 @@ const RADAR_SEC = {
 };
 let radarSec = {}; // chain:address -> {loading}|{status,hard,watch,items,source,checkedAt,...}
 const radarSecKey = (chain, addr) => chain + ":" + String(addr || "").toLowerCase();
-function radarSecVerdict(items, source) {
+function radarSecVerdict(items, source, extra) {
   const hard = items.filter((x) => x.level === "hard").map((x) => x.label + "：" + x.value);
   const watch = items.filter((x) => x.level === "watch").map((x) => x.label + "：" + x.value);
   const unknown = items.filter((x) => x.level === "unknown").map((x) => x.label);
   return { status: hard.length ? "hard" : watch.length ? "watch" : unknown.length === items.length ? "unknown" : "ok",
-    hard, watch, unknown, items, source, checkedAt: Date.now() };
+    hard, watch, unknown, items, source, checkedAt: Date.now(), extra: extra || {} };
 }
 async function radarSecEvm(chainId, address) {
   const r = await fetch("https://api.gopluslabs.io/api/v1/token_security/" + chainId +
@@ -2241,7 +2262,21 @@ async function radarSecEvm(chainId, address) {
   const hc = parseInt(t.holder_count, 10);
   items.push({ label: "持有人数", value: isFinite(hc) && hc > 0 ? String(hc) : "待接入",
     level: !isFinite(hc) || hc <= 0 ? "unknown" : hc < RADAR_SEC.holdersWatch ? "watch" : "ok" });
-  return radarSecVerdict(items, "GoPlus token_security（浏览器直连）");
+  const pct = (v) => { const n = parseFloat(v); return isFinite(n) ? n * 100 : null; };
+  const lpLockedPct = lpH.length ? lpH.filter((h) => String(h.is_locked) === "1")
+    .reduce((a, h) => a + (parseFloat(h.percent) || 0) * 100, 0) : null;
+  const top10Pct = holders.length ? holders.filter((h) => !/^0x0{40}$/i.test(h.address || ""))
+    .slice(0, 10).reduce((a, h) => a + (parseFloat(h.percent) || 0) * 100, 0) : null;
+  return radarSecVerdict(items, "GoPlus token_security（浏览器直连）", {
+    holderCount: isFinite(hc) && hc > 0 ? hc : null, holderSource: "GoPlus",
+    top10Pct, lpLockedPct,
+    creatorAddress: t.creator_address || null, creatorPct: pct(t.creator_percent), ownerPct: pct(t.owner_percent),
+    openSource: t.is_open_source === "1" ? true : t.is_open_source === "0" ? false : null,
+    taxModifiable: t.slippage_modifiable === "1" || t.personal_slippage_modifiable === "1" ? true
+      : t.slippage_modifiable === "0" ? false : null,
+    blacklisted: t.is_blacklisted === "1" ? true : t.is_blacklisted === "0" ? false : null,
+    insiders: null, // EVM 狙击手/内部人无免费源，待接入
+  });
 }
 /* RugCheck 权限字段：null=已放弃；字符串=权限公钥；对象=权限账户的 account info
    （lamports/owner/data，data 是该账户自身数据、不是 mint 布局，解不出权限公钥本身，
@@ -2309,7 +2344,25 @@ async function radarSecSolana(address) {
   const hc = d.totalHolders;
   items.push({ label: "持有人数", value: isFinite(hc) ? String(hc) : "待接入",
     level: !isFinite(hc) ? "unknown" : hc < RADAR_SEC.holdersWatch ? "watch" : "ok" });
-  return radarSecVerdict(items, source);
+  const lpLockedPct = mk.length ? (mk.reduce((a, m) => a + (m.lp.lpLockedUSD || 0) + (m.lp.lpUnlocked || 0), 0) > 0
+    ? mk.reduce((a, m) => a + m.lp.lpLockedPct * ((m.lp.lpLockedUSD || 0) + (m.lp.lpUnlocked || 0)), 0) /
+      mk.reduce((a, m) => a + (m.lp.lpLockedUSD || 0) + (m.lp.lpUnlocked || 0), 0)
+    : Math.max.apply(null, mk.map((m) => m.lp.lpLockedPct))) : null;
+  const nets = Array.isArray(d.insiderNetworks) ? d.insiderNetworks : null;
+  return radarSecVerdict(items, source, {
+    holderCount: isFinite(hc) ? hc : null, holderSource: "RugCheck",
+    top10Pct: th.length ? th.slice(0, 10).reduce((a, h) => a + (h.pct || 0), 0) : null,
+    lpLockedPct,
+    creatorAddress: d.creator || null,
+    creatorBalance: isFinite(d.creatorBalance) ? d.creatorBalance : null,
+    insiders: isFinite(d.graphInsidersDetected) ? d.graphInsidersDetected : null,
+    insiderNetworks: nets ? nets.length : null,
+    insiderHolding: nets ? nets.reduce((a, n) => a + (n.currentHolding || 0), 0) : null,
+    launchpad: d.launchpad && d.launchpad.name ? d.launchpad.name : null,
+    rugged: !!d.rugged,
+    openSource: null, // Solana 无开源验证口径，用权限状态替代
+    taxModifiable: null, blacklisted: d.rugged ? true : null,
+  });
 }
 async function radarFetchSec(chain, address) {
   const key = radarSecKey(chain, address);
@@ -2436,17 +2489,114 @@ async function radarDexJson(url) {
   if (!r.ok) throw new Error("DexScreener http " + r.status);
   return r.json();
 }
+/* 发行平台/状态分档（Gate 打金狗口径）：内盘进度 GT launchpad graduation_percentage
+   <50% 新池 / 50–99% 临近上线 / 100% 或 completed 已上线 DEX；无进度时新池流按
+   池龄≤30分钟=新池、流动性≥$20k=临近上线（我们定的口径，页面标注），
+   DexScreener 已建档对默认已上线 DEX。 */
+function radarPlatformLabel(s) {
+  const info = radarTokenInfo[radarSecKey(s.chain, s.address)];
+  const sec = radarSec[radarSecKey(s.chain, s.address)];
+  if (sec && sec.extra && sec.extra.launchpad) return sec.extra.launchpad;
+  const d = String(s.dexId || "").toLowerCase();
+  if (d.includes("pump-fun") || d === "pumpfun") return "pump.fun";
+  if (d.includes("four-meme") || d === "fourmeme") return "four.meme";
+  if (d.includes("pumpswap")) return "PumpSwap";
+  if (d.includes("pancakeswap")) return "PancakeSwap";
+  if (d.includes("raydium")) return "Raydium";
+  if (d.includes("uniswap")) return "Uniswap";
+  if (info && info.categories && info.categories.length) return info.categories[0];
+  return s.dexId || "待接入";
+}
+function radarDogStage(s) {
+  const info = radarTokenInfo[radarSecKey(s.chain, s.address)];
+  const g = info && info.graduation;
+  if (info && (info.completed || (g != null && g >= 100))) return { stage: "dex", label: "已上线 DEX", grad: 100 };
+  if (g != null) return g >= 50 ? { stage: "near", label: "临近上线", grad: g } : { stage: "new", label: "新池", grad: g };
+  const d = String(s.dexId || "").toLowerCase();
+  if (d.includes("pump-fun") || d.includes("four-meme") || d === "pumpfun")
+    return { stage: (s.liquidityUsd || 0) >= 20000 ? "near" : "new",
+      label: (s.liquidityUsd || 0) >= 20000 ? "临近上线" : "新池", grad: null, approx: true };
+  if (s.fromNewPools) {
+    const ageMin = s.pairCreatedAt ? (Date.now() - s.pairCreatedAt) / 60000 : null;
+    if ((s.liquidityUsd || 0) >= 20000 && ageMin != null && ageMin > 30)
+      return { stage: "near", label: "临近上线", grad: null, approx: true };
+    return { stage: "new", label: "新池", grad: null, approx: true };
+  }
+  return { stage: "dex", label: "已上线 DEX", grad: null };
+}
+function radarSocialLinks(s) {
+  const out = [];
+  const seen = new Set();
+  const add = (label, url) => {
+    if (!url || seen.has(url)) return;
+    try { const u = new URL(url); if (u.protocol !== "https:") return; } catch (e) { return; }
+    seen.add(url); out.push([label, url]);
+  };
+  (s.socials || []).forEach(([label, url]) => add(label, url));
+  const info = radarTokenInfo[radarSecKey(s.chain, s.address)];
+  if (info) {
+    (info.websites || []).forEach((u) => add("官网", u));
+    if (info.twitter) add("X", "https://x.com/" + info.twitter);
+    if (info.telegram) add("Telegram", "https://t.me/" + info.telegram);
+  }
+  return out.slice(0, 4);
+}
+async function radarFetchTokenInfo(chain, address) {
+  const key = radarSecKey(chain, address);
+  const cur = radarTokenInfo[key];
+  if (cur && (cur.loading || Date.now() - (cur.fetchedAtMs || 0) < 300000)) return cur;
+  radarTokenInfo[key] = Object.assign({}, cur || {}, { loading: true });
+  try {
+    const r = await fetch("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
+      "/tokens/" + encodeURIComponent(address) + "/info",
+      { headers: { accept: "application/json;version=20230302" } });
+    if (!r.ok) throw new Error("GeckoTerminal info http " + r.status);
+    const d = await r.json();
+    const a = (d && d.data && d.data.attributes) || {};
+    const lp = a.launchpad_details || {};
+    radarTokenInfo[key] = {
+      loading: false, fetchedAtMs: Date.now(),
+      graduation: lp.graduation_percentage != null && isFinite(Number(lp.graduation_percentage))
+        ? Number(lp.graduation_percentage) : null,
+      completed: !!lp.completed,
+      developerAddress: a.developer_address || null,
+      developerPct: a.developer_holding_percentage != null && isFinite(Number(a.developer_holding_percentage))
+        ? Number(a.developer_holding_percentage) : null,
+      image: a.image_url || null,
+      websites: Array.isArray(a.websites) ? a.websites : [],
+      twitter: a.twitter_handle || null, telegram: a.telegram_handle || null,
+      categories: Array.isArray(a.categories) ? a.categories : [],
+      source: "GeckoTerminal token info",
+    };
+  } catch (e) {
+    radarTokenInfo[key] = Object.assign({}, cur || {}, { loading: false, error: String(e && e.message || e),
+      fetchedAtMs: Date.now() });
+  }
+  if (radarTab === "dogs") radarRender();
+  return radarTokenInfo[key];
+}
+/* 队列前排 + 内盘平台信号批量补 GT info（毕业进度/开发者/社交），限流分批 */
+async function radarInfoScanQueue() {
+  if (!radarDogs || !radarDogs.signals) return;
+  const targets = radarDogs.signals.filter((s) => {
+    const d = String(s.dexId || "").toLowerCase();
+    return s.fromNewPools || d.includes("pump") || d.includes("four-meme") || s.grade === "A";
+  }).slice(0, 16);
+  for (let i = 0; i < targets.length; i += 4)
+    await Promise.all(targets.slice(i, i + 4).map((s) => radarFetchTokenInfo(s.chain, s.address).catch(() => null)));
+}
 async function radarFetchDogsDirect() {
-  const CHAINS = ["solana", "bsc"];
+  const CHAINS = RADAR_CHAINS.map(([k]) => k);
   const [profiles, boosts] = await Promise.all([
     radarDexJson("https://api.dexscreener.com/token-profiles/latest/v1"),
     radarDexJson("https://api.dexscreener.com/token-boosts/latest/v1").catch(() => []),
   ]);
-  const byChain = { solana: new Map(), bsc: new Map() };
+  const byChain = {};
+  CHAINS.forEach((c) => byChain[c] = new Map());
   const add = (item, source) => {
     if (!item || !CHAINS.includes(item.chainId) || !item.tokenAddress) return;
     const m = byChain[item.chainId];
-    if (!m.has(item.tokenAddress)) m.set(item.tokenAddress, { sources: new Set(), icon: item.icon || null });
+    if (!m.has(item.tokenAddress)) m.set(item.tokenAddress, { sources: new Set(), icon: item.icon || null, links: item.links || [] });
     m.get(item.tokenAddress).sources.add(source);
   };
   (Array.isArray(profiles) ? profiles : []).forEach((x) => add(x, "DexScreener 最新代币资料"));
@@ -2469,34 +2619,88 @@ async function radarFetchDogsDirect() {
       if (!cur || liq > ((cur.liquidity && cur.liquidity.usd) || 0)) best.set(p.baseToken.address, p);
     });
     best.forEach((p, addr) => {
-      const meta = byChain[chain].get(addr) || { sources: new Set(), icon: null };
+      const meta = byChain[chain].get(addr) || { sources: new Set(), icon: null, links: [] };
       const g = radarGradeDog(p);
+      const socials = [];
+      ((p.info && p.info.websites) || []).forEach((w) => socials.push(["官网", w.url || w]));
+      ((p.info && p.info.socials) || []).forEach((x) => socials.push(
+        [x.type === "twitter" ? "X" : x.type === "telegram" ? "Telegram" : x.type, x.url]));
+      (meta.links || []).forEach((l) => socials.push(
+        [l.type === "twitter" ? "X" : l.type === "telegram" ? "Telegram" : l.type === "website" ? "官网" : l.type, l.url]));
       signals.push({
         chain, address: addr,
         symbol: p.baseToken.symbol || "?", name: p.baseToken.name || "",
-        icon: (p.info && p.info.imageUrl) || meta.icon || null,
+        icon: (p.info && p.info.imageUrl) || meta.icon || null, socials,
         priceUsd: p.priceUsd != null ? Number(p.priceUsd) : null,
         liquidityUsd: g.liq,
         marketCap: p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null),
         volumeH1: g.volH1,
         volumeH24: p.volume && typeof p.volume.h24 === "number" ? p.volume.h24 : null,
         changeH1: p.priceChange && typeof p.priceChange.h1 === "number" ? p.priceChange.h1 : null,
+        changeH24: p.priceChange && typeof p.priceChange.h24 === "number" ? p.priceChange.h24 : null,
         changeM5: p.priceChange && typeof p.priceChange.m5 === "number" ? p.priceChange.m5 : null,
         buysH1: p.txns && p.txns.h1 ? p.txns.h1.buys : null,
         sellsH1: p.txns && p.txns.h1 ? p.txns.h1.sells : null,
+        buysH24: p.txns && p.txns.h24 ? p.txns.h24.buys : null,
+        sellsH24: p.txns && p.txns.h24 ? p.txns.h24.sells : null,
         pairCreatedAt: p.pairCreatedAt || null,
         dexId: p.dexId || null, pairAddress: p.pairAddress || null, url: p.url || null,
         sources: Array.from(meta.sources), grade: g.grade, risk: g.risk, reasons: g.reasons,
       });
     });
   }
-  if (!anyPairs) throw new Error("DexScreener 直连无返回");
+  // GT new_pools 新池流（四链浏览器直连，失败不拖垮队列）
+  const seenKey = new Set(signals.map((s) => radarSecKey(s.chain, s.address)));
+  await Promise.all(CHAINS.map(async (chain) => {
+    try {
+      const r = await fetch("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
+        "/new_pools?include=base_token&page=1", { headers: { accept: "application/json;version=20230302" } });
+      if (!r.ok) return;
+      const d = await r.json();
+      const inc = {};
+      (d.included || []).forEach((x) => inc[x.id] = x.attributes || {});
+      (d.data || []).slice(0, 20).forEach((pool) => {
+        const a = pool.attributes || {}, rel = pool.relationships || {};
+        const btId = rel.base_token && rel.base_token.data && rel.base_token.data.id;
+        const bt = inc[btId] || {};
+        const addr = bt.address || (btId ? btId.split("_").slice(1).join("_") : null);
+        if (!addr || seenKey.has(radarSecKey(chain, addr))) return;
+        seenKey.add(radarSecKey(chain, addr));
+        const num = (v) => v != null && isFinite(Number(v)) ? Number(v) : null;
+        const tx = (a.transactions && a.transactions.h1) || {};
+        const fakePair = {
+          liquidity: { usd: num(a.reserve_in_usd) }, volume: { h1: num(a.volume_usd && a.volume_usd.h1) || 0 },
+          txns: { h1: { buys: tx.buys || 0, sells: tx.sells || 0 } },
+          pairCreatedAt: a.pool_created_at ? Date.parse(a.pool_created_at) : null,
+        };
+        const g = radarGradeDog(fakePair);
+        signals.push({
+          chain, address: addr, symbol: bt.symbol || (a.name || "?").split(" / ")[0],
+          name: bt.name || "", icon: bt.image_url || null, socials: [],
+          priceUsd: num(a.base_token_price_usd), liquidityUsd: g.liq,
+          marketCap: num(a.market_cap_usd) != null ? num(a.market_cap_usd) : num(a.fdv_usd),
+          volumeH1: g.volH1, volumeH24: num(a.volume_usd && a.volume_usd.h24),
+          changeH1: num(a.price_change_percentage && a.price_change_percentage.h1),
+          changeH24: num(a.price_change_percentage && a.price_change_percentage.h24),
+          changeM5: num(a.price_change_percentage && a.price_change_percentage.m5),
+          buysH1: tx.buys != null ? tx.buys : null, sellsH1: tx.sells != null ? tx.sells : null,
+          buysH24: a.transactions && a.transactions.h24 ? a.transactions.h24.buys : null,
+          sellsH24: a.transactions && a.transactions.h24 ? a.transactions.h24.sells : null,
+          pairCreatedAt: fakePair.pairCreatedAt,
+          dexId: rel.dex && rel.dex.data ? rel.dex.data.id : null,
+          pairAddress: a.address || null, url: null, fromNewPools: true,
+          sources: ["GeckoTerminal new_pools 新池流"], grade: g.grade, risk: g.risk, reasons: g.reasons,
+        });
+      });
+    } catch (e) { /* 新池流单链失败如实缺席，不编 */ }
+  }));
+  if (!anyPairs && !signals.length) throw new Error("DexScreener 直连无返回");
   const order = { S: 0, A: 1, B: 2, C: 3 };
   signals.sort((a, b) => order[a.grade] - order[b.grade] || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
-  return { ok: true, source: "DexScreener 公开 API（Solana + BSC，浏览器直连）",
+  return { ok: true, source: "DexScreener 公开 API + GeckoTerminal new_pools（SOL/BSC/Base/ETH，浏览器直连）",
     fetchedAt: new Date().toISOString(),
-    note: "单源异动最高 A；S 需聪明钱/博主等独立来源共振（博主动态与钱包跟踪已接入）。C 级只记录不推送。",
-    signals: signals.slice(0, 40) };
+    note: "单源异动最高 A；S 需聪明钱/博主等独立来源共振。C 级只记录不推送。状态分档：内盘进度<50% 新池 / 50–99% 临近上线 / 100% 已上线 DEX（GT graduation_percentage）；无进度按池龄/流动性近似并标注。",
+    signals: signals.slice(0, 80) };
 }
 let radarDogsLoading = false;
 async function radarFetchDogs() {
@@ -2520,11 +2724,11 @@ async function radarFetchDogs() {
     }
   } finally { radarDogsLoading = false; }
   if (radarTab === "dogs") radarRender();
-  radarSecScanQueue();
+  radarSecScanQueue(); radarInfoScanQueue();
 }
 async function radarFetchKlineDirect(chain, pool, tf) {
   const spec = RADAR_TF_SPEC[tf] || RADAR_TF_SPEC["15m"];
-  const api = "https://api.geckoterminal.com/api/v2/networks/" + chain +
+  const api = "https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
     "/pools/" + pool + "/ohlcv/" + spec[0] + "?aggregate=" + spec[1] + "&limit=500";
   const r = await fetch(api, { headers: { accept: "application/json;version=20230302" } });
   if (!r.ok) throw new Error("GeckoTerminal http " + r.status);
@@ -2618,7 +2822,8 @@ function radarDogDetail(s) {
   else if (hasK) klineHtml += radarChartBoxHtml('data-radar-kline="' + escHtml(key) + '"') +
     '<p class="kline-note">K线 · ' + tf + ' · GeckoTerminal 真实 OHLCV（' + k.candles.length + ' 根）· 绿涨红跌' +
     (k.loading ? " · 更新中，保留上一版图" : "") +
-    (k.staleError ? " · 本轮刷新失败（" + escHtml(k.staleError) + "），显示上一版" : "") + "。</p>";
+    (k.staleError ? " · 本轮刷新失败（" + escHtml(k.staleError) + "），显示上一版" : "") +
+    "。蜡烛标记：▲买/▼卖，白=大户(&gt;$200)、黄=开发者、紫=本地监控地址（GT trades 钱包比对，有数据才标）。</p>";
   else if (!k || k.loading) klineHtml += '<div class="radar-empty">正在拉取 GeckoTerminal ' + tf + ' K线…</div>';
   else klineHtml += '<div class="radar-empty">' + tf + ' K线源暂不可用（' + escHtml(k.error || "") + '），该周期待接入，不画假图。' +
     '<br><button type="button" data-radar-kline-retry="' + escHtml(s.chain) + ":" + escHtml(s.pairAddress) + ":" + tf + '">重试 K线</button></div>';
@@ -2638,7 +2843,7 @@ function radarDogDetail(s) {
     : s.grade === "A" ? "规则版结论：单源异动达标，重点盯；S 需聪明钱/博主独立来源共振，模型研判待接入。"
     : "规则版结论：观察池，等量能或共振确认；模型研判待接入。";
   return '<div class="kline-wrap">' + klineHtml +
-    '<div class="sig-detail">' + radarSecHtml(s) + "</div>" +
+    '<div class="sig-detail">' + radarSecHtml(s) + "</div>" + radarRiskStructHtml(s) + radarSameNameHtml(s) +
     '<details class="radar-subfold"><summary>参数与依据（流动性/市值/来源/触发/失效）</summary><div class="sig-detail">' +
     rangeHtml +
     "<div><span>流动性 / 市值</span><div>" + fmtMoney(s.liquidityUsd) + " / " + fmtMoney(s.marketCap) + "</div></div>" +
@@ -2652,6 +2857,88 @@ function radarDogDetail(s) {
     (s.url ? '<br><a href="' + escHtml(s.url) + '" target="_blank" rel="noopener">DexScreener 查验 →</a>' : "") + "</div></div>" +
     "</div></details>" + radarTradesHtml(s) + "</div>";
 }
+/* 风险结构（Gate 字段层）：字段来自安全检查响应 + GT info，零新增请求优先；
+   缺源标待接入不占假数。 */
+function radarRiskStructHtml(s) {
+  const sec = radarSec[radarSecKey(s.chain, s.address)];
+  const ex = (sec && sec.extra) || {};
+  const info = radarTokenInfo[radarSecKey(s.chain, s.address)];
+  const na = "待接入";
+  const pctV = (v) => v == null ? na : v.toFixed(1) + "%";
+  const devPct = info && info.developerPct != null ? info.developerPct : ex.creatorPct;
+  const rows = [
+    ["持有人数", ex.holderCount != null ? ex.holderCount.toLocaleString("en-US") + "（" + (ex.holderSource || "") + "）" : na],
+    ["Top10 持仓占比", pctV(ex.top10Pct)],
+    ["开发者持仓", devPct != null ? devPct.toFixed(2) + "%" + (info && info.developerPct != null ? "（GT info）" : "（GoPlus creator）")
+      : ex.creatorBalance != null ? "余额 " + ex.creatorBalance + "（RugCheck creatorBalance，占比待接入）" : na],
+    ["狙击手/内部人", ex.insiders != null ? "内部人网络检出 " + ex.insiders + "（RugCheck graphInsiders，狙击手原字段待接入）" : na + "（EVM 无免费源）"],
+    ["LP 锁定/烧毁", ex.lpLockedPct != null ? "锁定 " + ex.lpLockedPct.toFixed(1) + "%" : na],
+    ["合约开源验证", s.chain === "solana" ? "待接入（Solana 无开源口径，看铸币/冻结权限）"
+      : ex.openSource == null ? na : ex.openSource ? "已开源验证（GoPlus）" : "未开源（GoPlus）"],
+    ["交易税可调", s.chain === "solana" ? na + "（看转账费项）"
+      : ex.taxModifiable == null ? na : ex.taxModifiable ? "可调（GoPlus slippage_modifiable）" : "不可调（GoPlus）"],
+    ["黑名单标记", ex.blacklisted == null ? na : ex.blacklisted ? "已标记（" + (s.chain === "solana" ? "RugCheck rugged" : "GoPlus is_blacklisted") + "）" : "未标记（GoPlus）"],
+  ];
+  return '<details class="radar-subfold"><summary>风险结构（持有人/Top10/开发者/内部人/LP/开源/税/黑名单）</summary>' +
+    '<div class="sig-detail">' + rows.map(([k, v]) =>
+      "<div><span>" + k + "</span><div>" + escHtml(v) + "</div></div>").join("") +
+    "<div><span>口径</span><div>数字标来源；两源持有人数口径不同以标注源为准；缺源待接入不显示假数。</div></div>" +
+    "</div></details>";
+}
+async function radarFetchSameName(s) {
+  const key = s.chain + ":" + String(s.symbol || "").toLowerCase();
+  const cur = radarSameName[key];
+  if (cur && (cur.loading || Date.now() - (cur.fetchedAtMs || 0) < 300000)) return;
+  radarSameName[key] = { loading: true };
+  try {
+    const d = await radarDexJson("https://api.dexscreener.com/latest/dex/search?q=" + encodeURIComponent(s.symbol));
+    const byAddr = new Map();
+    (d.pairs || []).filter((p) => p.chainId === s.chain && p.baseToken &&
+      String(p.baseToken.symbol || "").toLowerCase() === String(s.symbol).toLowerCase())
+      .forEach((p) => {
+        const cur2 = byAddr.get(p.baseToken.address);
+        if (!cur2 || (p.marketCap || 0) > (cur2.marketCap || 0)) byAddr.set(p.baseToken.address, p);
+      });
+    const items = Array.from(byAddr.values())
+      .sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0))
+      .map((p) => ({ address: p.baseToken.address, name: p.baseToken.name || "",
+        marketCap: p.marketCap != null ? p.marketCap : p.fdv, pairCreatedAt: p.pairCreatedAt || null,
+        dexId: p.dexId || null, url: p.url || null }));
+    radarSameName[key] = { ok: true, items, fetchedAtMs: Date.now() };
+  } catch (e) {
+    radarSameName[key] = { ok: false, error: String(e && e.message || e), items: [], fetchedAtMs: Date.now() };
+  }
+  if (radarTab === "dogs") radarRender();
+}
+function radarSameNameHtml(s) {
+  const key = s.chain + ":" + String(s.symbol || "").toLowerCase();
+  const d = radarSameName[key];
+  if (!d || d.loading) return '<p class="kline-note">同名代币核查中（DexScreener search）…</p>';
+  if (!d.ok) return '<p class="kline-note">同名核查源暂不可达（' + escHtml(d.error || "") + '），待接入。</p>';
+  const others = (d.items || []).filter((x) => radarSecKey(s.chain, x.address) !== radarSecKey(s.chain, s.address));
+  if (!others.length) return '<p class="kline-note">同名核查：' + escHtml(radarChainLabel(s.chain)) + ' 上未发现其他同 symbol 代币（DexScreener search，北京时间 ' + bjDateTime(d.fetchedAtMs) + '）。</p>';
+  return '<p class="kline-note">⚠ 同名假币提醒：' + escHtml(radarChainLabel(s.chain)) + ' 上另有 ' + others.length +
+    ' 个同 symbol「' + escHtml(s.symbol) + '」代币（按市值排序，核对合约再动手）：' +
+    others.slice(0, 5).map((x) => escHtml(x.name || x.symbol || "") + " 市值 " + fmtMoney(x.marketCap) +
+      " · 池龄 " + fmtAge(x.pairCreatedAt) + " · " + escHtml(String(x.address).slice(0, 6)) + "…" +
+      (x.url ? ' <a href="' + escHtml(x.url) + '" target="_blank" rel="noopener">查验</a>' : "")).join("；") +
+    '。来源 DexScreener search，北京时间 ' + bjDateTime(d.fetchedAtMs) + "。</p>";
+}
+function radarDogMarkers(s) {
+  const tr = s.pairAddress ? radarTrades[s.chain + ":" + s.pairAddress] : null;
+  if (!tr || !tr.items || !tr.items.length) return [];
+  const sec = radarSec[radarSecKey(s.chain, s.address)];
+  const info = radarTokenInfo[radarSecKey(s.chain, s.address)];
+  const dev = [sec && sec.extra && sec.extra.creatorAddress, info && info.developerAddress]
+    .filter(Boolean).map((x) => String(x).toLowerCase());
+  const watch = (typeof radarLS === "function" ? radarLS(RADAR_WALLETS_KEY) : [])
+    .filter((w) => w.chain === s.chain).map((w) => String(w.address).toLowerCase());
+  return tr.items.map((x) => {
+    const w = String(x.wallet || "").toLowerCase();
+    return { t: x.t, buy: x.buy, usd: x.usd,
+      kind: dev.includes(w) ? "dev" : watch.includes(w) ? "watch" : "whale" };
+  });
+}
 function radarDogCard(s, idx) {
   const recorded = radarLedger().some((x) => x.address === s.address && x.chain === s.chain);
   const chg = (v) => v == null ? "--" : '<span class="' + (v >= 0 ? "pos" : "neg") + '">' + fmtPct(v, 1) + "</span>";
@@ -2659,18 +2946,43 @@ function radarDogCard(s, idx) {
   const open = radarOpenDog === key;
   const brief = radarDogBrief(s);
   const riskCls = s.risk === "中" ? " mid" : s.risk === "低" ? " low" : "";
+  const st = radarDogStage(s);
+  const info = radarTokenInfo[radarSecKey(s.chain, s.address)];
+  const icon = s.icon || (info && info.image);
+  const socials = radarSocialLinks(s);
+  const txH1 = s.buysH1 != null && s.sellsH1 != null ? s.buysH1 + s.sellsH1 : null;
+  const txH24 = s.buysH24 != null && s.sellsH24 != null ? s.buysH24 + s.sellsH24 : null;
   return '<div class="sig-card sig-card-dog"><div class="sig-head">' +
     '<span class="grade grade-' + s.grade + '">' + s.grade + "</span>" +
+    (icon ? '<img class="dog-avatar" src="' + escHtml(icon) + '" alt="" loading="lazy" onerror="this.remove()">'
+      : '<span class="dog-avatar dog-avatar-fallback">' + escHtml(String(s.symbol || "?").slice(0, 1)) + "</span>") +
     '<span class="sig-name">' + escHtml(s.symbol) + "</span>" +
-    '<span class="sig-chain">' + (s.chain === "solana" ? "Solana" : "BSC") + "</span>" +
+    '<span class="sig-chain">' + escHtml(radarChainLabel(s.chain)) + "</span>" +
     '<span class="risk-chip' + riskCls + '">' + s.risk + "</span>" +
+    '<span class="sig-chip stage-' + st.stage + '">' + st.label +
+      (st.grad != null ? " " + st.grad.toFixed(0) + "%" : st.approx ? "（近似）" : "") + "</span>" +
     '<span class="sig-window">' + fmtAge(s.pairCreatedAt) + "</span></div>" +
     '<div class="sig-price-row"><strong class="sig-price">' + fmtPrice(s.priceUsd) + "</strong>" +
-    '<span class="sig-chg">5m ' + chg(s.changeM5) + ' · 1h ' + chg(s.changeH1) + "</span></div>" +
+    '<span class="sig-chg">5m ' + chg(s.changeM5) + ' · 1h ' + chg(s.changeH1) + ' · 24h ' + chg(s.changeH24) + "</span></div>" +
     '<div class="sig-brief">' +
     '<p><b class="brief-see">看点</b>' + escHtml(brief.see) + "</p>" +
     '<p><b class="brief-risk">风险</b>' + escHtml(brief.risk) + "</p>" +
     '<p><b class="brief-next">下一步</b>' + escHtml(brief.next) + "</p></div>" +
+    '<div class="dog-market">' +
+    "<span>市值 <b>" + fmtMoney(s.marketCap) + "</b></span>" +
+    "<span>流动性 <b>" + fmtMoney(s.liquidityUsd) + "</b></span>" +
+    "<span>1h量 <b>" + fmtMoney(s.volumeH1) + "</b></span>" +
+    "<span>24h量 <b>" + fmtMoney(s.volumeH24) + "</b></span>" +
+    "<span>成交笔数 <b>" + (txH1 == null ? "待接入" : "1h " + txH1 + (txH24 != null ? " / 24h " + txH24 : "")) + "</b></span>" +
+    "<span>池龄 <b>" + fmtAge(s.pairCreatedAt) + "</b></span>" +
+    "<span>平台 <b>" + escHtml(radarPlatformLabel(s)) + "</b></span>" +
+    (socials.length ? "<span>" + socials.map(([label, url]) =>
+      '<a href="' + escHtml(url) + '" target="_blank" rel="noopener">' + escHtml(label) + "</a>").join(" · ") + "</span>"
+      : "<span>社交 待接入</span>") +
+    "</div>" +
+    (st.grad != null && st.stage !== "dex"
+      ? '<div class="grad-bar"><span style="width:' + Math.max(1, Math.min(100, st.grad)) + '%"></span></div>' +
+        '<p class="kline-note">内盘毕业进度 ' + st.grad.toFixed(1) + '%（GeckoTerminal launchpad_details）</p>' : "") +
     (open ? radarDogDetail(s) : "") +
     '<div class="sig-actions"><button type="button" data-radar-open="' + idx + '">' + (open ? "收起 K线" : "展开 K线") + "</button>" +
     '<button type="button" data-radar-record="' + idx + '"' + (recorded ? " disabled" : "") + ">" +
@@ -2679,12 +2991,20 @@ function radarDogCard(s, idx) {
 function radarRenderDogs() {
   const sigs = (radarDogs && radarDogs.ok && radarDogs.signals) || null;
   const chainCount = (c) => sigs ? " · " + (c === "all" ? sigs.length : sigs.filter((s) => s.chain === c).length) : "";
-  const chains = [["all", "全部"], ["solana", "Solana"], ["bsc", "BSC"]];
+  const chains = [["all", "全部"]].concat(RADAR_CHAINS);
+  const stages = [["all", "全部状态"], ["new", "新池"], ["near", "临近上线"], ["dex", "已上线 DEX"]];
+  const stageCount = (k) => sigs ? " · " + (k === "all" ? sigs.length
+    : sigs.filter((x) => radarDogStage(x).stage === k).length) : "";
   const filters = [["all", "信号队列"], ["A", "A级"], ["B", "B级观察"], ["C", "C级记录"]];
+  const sorts = [["grade", "按等级"], ["volume", "成交额"], ["change", "涨跌1h"], ["age", "池龄新"], ["mcap", "市值"]];
   let html = '<div class="radar-filter">' + chains.map(([k, label]) =>
     '<button type="button" data-radar-dog-chain="' + k + '"' + (radarDogsChainFilter === k ? ' class="on"' : "") + ">" + label + chainCount(k) + "</button>").join("") + "</div>";
+  html += '<div class="radar-filter">' + stages.map(([k, label]) =>
+    '<button type="button" data-radar-dog-stage="' + k + '"' + (radarDogsStageFilter === k ? ' class="on"' : "") + ">" + label + stageCount(k) + "</button>").join("") + "</div>";
   html += '<div class="radar-filter">' + filters.map(([k, label]) =>
-    '<button type="button" data-radar-dog-filter="' + k + '"' + (radarDogsFilter === k ? ' class="on"' : "") + ">" + label + "</button>").join("") + "</div>";
+    '<button type="button" data-radar-dog-filter="' + k + '"' + (radarDogsFilter === k ? ' class="on"' : "") + ">" + label + "</button>").join("") +
+    '<span class="sig-sub" style="align-self:center">排序</span>' + sorts.map(([k, label]) =>
+    '<button type="button" data-radar-dog-sort="' + k + '"' + (radarDogsSort === k ? ' class="on"' : "") + ">" + label + "</button>").join("") + "</div>";
   html += '<h2 class="radar-sec-title">信号队列<small>DexScreener 真实数据 · 每60秒局部刷新</small></h2>';
   if (!radarDogs) html += '<div class="radar-empty">正在拉取 DexScreener 信号…</div>';
   else if (!radarDogs.ok) html += '<div class="radar-empty">DexScreener 接口暂不可达（' + escHtml(radarDogs.error || "") + '），如实标待接入，不编信号。' +
@@ -2692,7 +3012,15 @@ function radarRenderDogs() {
   else {
     let list = radarDogs.signals || [];
     if (radarDogsChainFilter !== "all") list = list.filter((s) => s.chain === radarDogsChainFilter);
+    if (radarDogsStageFilter !== "all") list = list.filter((s) => radarDogStage(s).stage === radarDogsStageFilter);
     if (["A", "B", "C"].includes(radarDogsFilter)) list = list.filter((s) => s.grade === radarDogsFilter);
+    const gradeOrder = { S: 0, A: 1, B: 2, C: 3 };
+    list = list.slice().sort((a, b) =>
+      radarDogsSort === "volume" ? (b.volumeH1 || 0) - (a.volumeH1 || 0)
+      : radarDogsSort === "change" ? (b.changeH1 == null ? -1e9 : b.changeH1) - (a.changeH1 == null ? -1e9 : a.changeH1)
+      : radarDogsSort === "age" ? (b.pairCreatedAt || 0) - (a.pairCreatedAt || 0)
+      : radarDogsSort === "mcap" ? (b.marketCap || 0) - (a.marketCap || 0)
+      : gradeOrder[a.grade] - gradeOrder[b.grade] || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
     // 展开状态跨刷新保留：仅首次(undefined)自动展开第一张；用户收起(null)不重开；
     // 已展开信号本轮未再出现时用快照置顶保留，K 线/周期/视图都不消失
     if (radarOpenDog === undefined) {
@@ -2701,7 +3029,7 @@ function radarRenderDogs() {
     }
     const openNow = radarOpenDog ? (radarDogs.signals || []).find((x) => x.chain + ":" + x.address === radarOpenDog) : null;
     if (openNow) radarOpenDogSnapshot = openNow;
-    const chainLabel = radarDogsChainFilter === "solana" ? "Solana" : radarDogsChainFilter === "bsc" ? "BSC" : "全部链";
+    const chainLabel = radarDogsChainFilter === "all" ? "全部链" : radarChainLabel(radarDogsChainFilter);
     if (radarDogs.staleError)
       html += '<p class="source-line">本轮刷新失败（' + escHtml(radarDogs.staleError) + '），以下为上一轮信号，展开的 K 线保留。</p>';
     if (radarOpenDog && !openNow && radarOpenDogSnapshot)
@@ -3402,7 +3730,7 @@ async function radarFetchTrades(chain, pool, tokenAddress) {
   try {
     let rows = null;
     try {
-      const r = await fetch("https://api.geckoterminal.com/api/v2/networks/" + chain + "/pools/" + pool +
+      const r = await fetch("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) + "/pools/" + pool +
         "/trades?trade_volume_in_usd_greater_than=200",
         { headers: { accept: "application/json;version=20230302" } });
       if (!r.ok) throw new Error("GeckoTerminal http " + r.status);
@@ -3426,7 +3754,7 @@ async function radarFetchTrades(chain, pool, tokenAddress) {
         buy: String(a.to_token_address || "").toLowerCase() === String(tokenAddress || "").toLowerCase(),
         wallet: a.tx_from_address || "",
       };
-    }).filter((x) => isFinite(x.t) && isFinite(x.usd)).sort((a, b) => b.usd - a.usd).slice(0, 12);
+    }).filter((x) => isFinite(x.t) && isFinite(x.usd)).sort((a, b) => b.usd - a.usd).slice(0, 30);
     radarTrades[key] = { ok: true, items, fetchedAtMs: Date.now() };
   } catch (e) {
     const prev = radarTrades[key];
@@ -3490,12 +3818,14 @@ function radarRender() {
   // 展开的打狗卡：拉 K 线并绘制
   if (radarTab === "dogs" && radarOpenDog) {
     const sig = ((radarDogs && radarDogs.signals) || []).find((x) => x.chain + ":" + x.address === radarOpenDog) || radarOpenDogSnapshot;
-    if (sig) radarFetchSec(sig.chain, sig.address);
+    if (sig) { radarFetchSec(sig.chain, sig.address); radarFetchTokenInfo(sig.chain, sig.address); radarFetchSameName(sig); }
     if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
   }
   document.querySelectorAll("[data-radar-kline]").forEach((cv) => {
     const k = radarKline[cv.dataset.radarKline];
+    const msig = ((radarDogs && radarDogs.signals) || []).find((x) => x.chain + ":" + x.address === radarOpenDog) || radarOpenDogSnapshot;
     if (k && k.ok) radarMountChart(cv, { key: "dog:" + cv.dataset.radarKline, candles: k.candles,
+      markers: msig ? radarDogMarkers(msig) : [],
       up: RADAR_UP, down: RADAR_DOWN, tf: radarKlineTf, defCount: 90,
       fmtPrice: (n) => fmtPrice(n), fmtVol: (v) => fmtMoney(v) });
   });
@@ -3520,6 +3850,10 @@ function radarBind() {
     b.addEventListener("click", () => { radarDogsFilter = b.dataset.radarDogFilter; radarRender(); }));
   document.querySelectorAll("[data-radar-dog-chain]").forEach((b) =>
     b.addEventListener("click", () => { radarDogsChainFilter = b.dataset.radarDogChain; radarRender(); }));
+  document.querySelectorAll("[data-radar-dog-stage]").forEach((b) =>
+    b.addEventListener("click", () => { radarDogsStageFilter = b.dataset.radarDogStage; radarRender(); }));
+  document.querySelectorAll("[data-radar-dog-sort]").forEach((b) =>
+    b.addEventListener("click", () => { radarDogsSort = b.dataset.radarDogSort; radarRender(); }));
   document.querySelectorAll("[data-radar-record]").forEach((b) =>
     b.addEventListener("click", () => {
       const s = Number(b.dataset.radarRecord) >= 0
