@@ -533,8 +533,10 @@ const { pickMood } = new Function("const CAT_MOODS" + moodBlock + "; return { pi
 const moodOf = (headline, event, stance, chg) => pickMood({ headline, event, impact: "", action: "", stance, chg });
 check("猫表情:利好兴奋", moodOf("美国降息预期升温，流动性转松", "降息信号", "up", 6.8) === "excited", true);
 check("猫表情:被盗愤怒", moodOf("安全事件，先防抛压", "被盗/攻击", "down", -2.25) === "angry", true);
-check("猫表情:急跌沮丧", moodOf("BTC急跌，先别抄底", "短时急跌", "down", -4.6) === "sad", true);
-check("猫表情:急涨异动紧张", moodOf("BTC急涨，先别追高", "短时急涨", "neutral", 8.1) === "nervous", true);
+check("猫表情:急跌震惊", moodOf("BTC急跌，先别抄底", "短时急跌", "down", -4.6) === "nervous", true);
+check("猫表情:急涨震惊", moodOf("BTC急涨，先别追高", "短时急涨", "neutral", 8.1) === "nervous", true);
+check("猫表情:剧烈震动震惊", moodOf("市场剧烈震动，多空双爆", "剧烈震动", "neutral", 0.2) === "nervous", true);
+check("猫表情:阴跌破位融化", moodOf("BTC阴跌跌破均线", "阴跌", "down", -1.8) === "sad", true);
 check("猫表情:数据帖得意", moodOf("多空没一边倒，等方向", "多空比1.42", "neutral", 0.42) === "proud", true);
 check("猫表情:监管警觉", moodOf("监管消息，先动情绪", "监管动作", "neutral", -0.3) === "alert", true);
 check("猫表情:显式mood覆盖", pickMood({ mood: "sad", headline: "降息利好", event: "", impact: "", action: "", stance: "up", chg: 5 }) === "sad", true);
@@ -552,7 +554,7 @@ check("主体主题:监管法庭", pickTheme({ headline: "SEC诉讼监管法案"
 check("主体主题:暴跌瀑布", pickTheme({ headline: "BTC暴跌瀑布", event: "", impact: "" }) === "crash", true);
 check("主体主题:默认通用图", pickTheme({ headline: "市场消息", event: "", impact: "" }) === "quantum", true);
 check("主体图库:十主题独立文件", ["quantum","vault","etf","macro","longshort","crash","breakout","whale","miner","regulation"].every(t => existsSync(new URL(`../functions/api/card-bg-${t}.js`, import.meta.url))), true);
-check("版式:猫左下角小尺寸", cardSrc.includes("DS = 152") && cardSrc.includes("dy0 = H - DS - 8"), true);
+check("版式:蒸蚌猫左下角点睛", cardSrc.includes("CAT_DIM") && cardSrc.includes("dy0 = H - DS_H - 6"), true);
 check("版式:主体币面居中右侧", cardSrc.includes("CX = 824") && cardSrc.includes("CR = 148"), true);
 check("猫素材:六表情内嵌", ["excited","angry","nervous","proud","sad","alert"].every(m => cardSrc.includes(m + ":")), true);
 
