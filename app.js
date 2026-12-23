@@ -2230,6 +2230,8 @@ function radarRenderLaunch() {
   html += '<div class="radar-filter">' + lines.map(([k, label]) =>
     '<button type="button" data-radar-launch-line="' + k + '">' + label + "</button>").join("") + "</div>";
   html += '<h2 class="radar-sec-title">Alpha 空投 / 钱包 TGE<small>新闻扫描 · 原文链接</small></h2>' + radarAlphaCardsHtml();
+  html += '<h2 class="radar-sec-title">Alpha 代币雷达<small>币安公开接口 · 最新上线 / 积分倍数</small></h2>' + radarBinanceAlphaHtml();
+  html += '<h2 class="radar-sec-title">交易大赛 / 活动<small>币安公告目录 · 近 30 天</small></h2>' + radarBinanceActivitiesHtml();
   html += '<h2 class="radar-sec-title">项目卡队列<small>币安官方公告聚合 · 只读</small></h2>';
   if (!radarLaunch) html += '<div class="radar-empty">正在扫描币安官方公告…</div>';
   else if (!radarLaunch.ok) html += '<div class="radar-empty">币安公告接口暂不可达（' + escHtml(radarLaunch.error || "") + '），标待接入，不编项目名。</div>';
@@ -2284,7 +2286,7 @@ function radarRenderLedger() {
 
 
 /* ----- 待接入补齐：Alpha扫描/博主/EDGAR/股票统计/价差/钱包/持仓/账本回填 ----- */
-let radarAlpha = null, radarBloggers = null, radarEdgar = null, radarStats = null, radarSpread = null;
+let radarAlpha = null, radarBinance = null, radarBloggers = null, radarEdgar = null, radarStats = null, radarSpread = null;
 let radarWalletTx = {};       // chain:address -> {ok, items, error}
 let radarLedgerPrices = {};   // chain:address -> priceUsd
 const RADAR_HOLDINGS_KEY = "actnow-radar-holdings-v1";
@@ -2298,6 +2300,7 @@ async function radarFetchExtra(url, set, tabs) {
   if (tabs.includes(radarTab)) radarRender();
 }
 const radarFetchAlpha = () => radarFetchExtra("/api/radar-alpha", (v) => radarAlpha = v, ["launch"]);
+const radarFetchBinance = () => radarFetchExtra("/api/radar-binance", (v) => radarBinance = v, ["launch"]);
 const radarFetchBloggers = () => radarFetchExtra("/api/radar-bloggers", (v) => radarBloggers = v, ["dogs"]);
 const radarFetchEdgar = () => radarFetchExtra("/api/radar-edgar", (v) => radarEdgar = v, ["arbitrage", "dip"]);
 const radarFetchStats = () => radarFetchExtra("/api/radar-stockstats", (v) => radarStats = v, ["arbitrage", "dip"]);
@@ -2322,6 +2325,63 @@ function radarAlphaCardsHtml() {
       '<p class="sig-meta">字段从新闻原文提取，提取不到标待核实；新闻转述口径，领取与扣分以币安 App Alpha 活动页为准，不自动申购。' +
       (it.link ? '<br><a href="' + escHtml(it.link) + '" target="_blank" rel="noopener">新闻原文 →</a>' : "") + "</p></div>";
   }).join("");
+}
+
+/* Alpha 代币雷达（币安公开接口全表：最新上线 + 积分倍数币） */
+function radarAlphaTokenCard(t, tag) {
+  const chg = t.percentChange24h;
+  const chgHtml = chg == null ? "--" :
+    '<span style="color:' + (chg >= 0 ? "#2ecc71" : "#e74c3c") + '">' + (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%</span>";
+  return '<div class="sig-card"><div class="sig-head">' +
+    (tag ? '<span class="risk-chip mid">' + escHtml(tag) + "</span>" : "") +
+    '<span class="sig-name">' + escHtml(t.symbol) + "</span>" +
+    '<span class="sig-sub">' + escHtml(t.chainName || "") + " · 上线 " + bjDateTime(t.listingTime) +
+    (t.onlineTge ? " · TGE 进行中标记" : "") + (t.onlineAirdrop ? " · 空投标记" : "") + "</span></div>" +
+    '<div class="sig-nums">' +
+    "<div><span>价格</span><strong>" + fmtPrice(t.price) + "</strong></div>" +
+    "<div><span>24h 涨跌</span><strong>" + chgHtml + "</strong></div>" +
+    "<div><span>24h 成交量</span><strong>" + fmtMoney(t.volume24h) + "</strong></div>" +
+    "<div><span>流动性</span><strong>" + fmtMoney(t.liquidity) + "</strong></div>" +
+    "<div><span>市值</span><strong>" + fmtMoney(t.marketCap) + "</strong></div>" +
+    "<div><span>积分倍数</span><strong>" + (t.mulPoint == null ? "--" : "×" + t.mulPoint) + "</strong></div></div>" +
+    (t.contractAddress ? '<p class="sig-meta" style="word-break:break-all">合约 ' + escHtml(t.contractAddress) + "</p>" : "") +
+    "</div>";
+}
+function radarBinanceAlphaHtml() {
+  if (!radarBinance) return '<div class="radar-empty">正在拉取币安 Alpha 代币全表（公开接口）…</div>';
+  if (!radarBinance.ok || !radarBinance.alpha)
+    return '<div class="radar-empty">币安 Alpha 公开接口暂不可达（' + escHtml(radarBinance.alphaError || radarBinance.error || "") + '），如实标注，不编代币。</div>';
+  const a = radarBinance.alpha;
+  let html = '<p class="source-line" style="margin-top:0">数据来自币安公开接口（免钥），共 ' + a.total +
+    " 个 Alpha 代币；onlineTge 标记 " + a.onlineTgeCount + " 个、onlineAirdrop 标记 " + a.onlineAirdropCount +
+    " 个。空投门槛积分/确认扣分/奖池状态公开接口里没有，靠上方新闻扫描与币安 App Alpha 活动页，不要据此判断能否领取。</p>";
+  if ((a.mulPointTokens || []).length) {
+    html += '<h3 class="radar-sec-title" style="font-size:15px">积分倍数币<small>mulPoint&gt;1 · 刷分重点</small></h3>' +
+      a.mulPointTokens.map((t) => radarAlphaTokenCard(t, "×" + t.mulPoint + " 积分")).join("");
+  }
+  html += '<h3 class="radar-sec-title" style="font-size:15px">最新上线<small>listingTime 倒序前 20</small></h3>' +
+    (a.latest || []).map((t) => radarAlphaTokenCard(t, (t.mulPoint || 1) > 1 ? "×" + t.mulPoint + " 积分" : "")).join("");
+  return html;
+}
+
+/* 交易大赛 / 活动（公告目录关键词过滤；排行榜需登录无公开接口） */
+function radarBinanceActivitiesHtml() {
+  if (!radarBinance) return '<div class="radar-empty">正在扫描币安活动公告…</div>';
+  if (!radarBinance.ok)
+    return '<div class="radar-empty">币安公告接口暂不可达（' + escHtml(radarBinance.error || "") + '），如实标注，不编活动。</div>';
+  const items = radarBinance.activities || [];
+  let html = '<p class="source-line" style="margin-top:0">来源：币安 Latest Activities 公告目录近 30 天关键词过滤，奖池/交易对从标题提取、提取不到不显示。' +
+    "活动是否进行中以公告原文为准；交易大赛排行榜/个人排名需登录、无公开接口，本页不提供。</p>";
+  if (!items.length) return html + '<div class="radar-empty">近 30 天公告目录未扫到交易大赛/活动条目，不等于没有活动，以币安 App 为准。</div>';
+  html += items.map((it) =>
+    '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">' + escHtml(it.kind) + "</span>" +
+    '<span class="sig-sub">北京时间 ' + bjDateTime(it.releaseDate) + " · " + escHtml(it.status) + "</span></div>" +
+    '<p style="margin-top:8px;line-height:1.7">' + escHtml(it.title) + "</p>" +
+    ((it.prize || it.pair) ? '<div class="sig-nums">' +
+      (it.prize ? "<div><span>奖池（标题提取）</span><strong>" + escHtml(it.prize) + "</strong></div>" : "") +
+      (it.pair ? "<div><span>标的（标题提取）</span><strong>" + escHtml(it.pair) + "</strong></div>" : "") + "</div>" : "") +
+    '<p class="sig-meta"><a href="' + escHtml(it.announcementUrl) + '" target="_blank" rel="noopener">币安官方公告原文（binance.com）→</a></p></div>').join("");
+  return html;
 }
 
 /* 博主动态（C 级线索） */
@@ -2756,6 +2816,7 @@ document.querySelectorAll("#radarTabs button").forEach((b) =>
     if (radarTab === "dogs") radarLS(RADAR_WALLETS_KEY).forEach((w) => { if (!radarWalletTx[w.chain + ":" + w.address]) radarFetchWalletTx(w.chain, w.address); });
     if (radarTab === "launch" && !radarLaunch) radarFetchLaunch();
     if (radarTab === "launch" && !radarAlpha) radarFetchAlpha();
+    if (radarTab === "launch" && !radarBinance) radarFetchBinance();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarEdgar) radarFetchEdgar();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarStats) radarFetchStats();
     if (radarTab === "arbitrage" && !radarSpread) radarFetchSpread();
