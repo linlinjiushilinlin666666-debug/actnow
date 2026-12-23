@@ -548,5 +548,11 @@ check("版式:猫左下角小尺寸", cardSrc.includes("DS = 152") && cardSrc.in
 check("版式:主体币面居中右侧", cardSrc.includes("CX = 824") && cardSrc.includes("CR = 148"), true);
 check("猫素材:六表情内嵌", ["excited","angry","nervous","proud","sad","alert"].every(m => cardSrc.includes(m + ":")), true);
 
+// 字形图集覆盖（GB2312一级常用字全覆盖，缺字画空心框）
+const atlasChars = cardSrc.match(/const ATLAS_CHARS = "((?:[^"\\]|\\.)*)";/)[1].replace(/\\(.)/g, "$1");
+check("图集:暖叙撑量子护盾齐全", [..."暖叙撑量子护盾"].every(c => atlasChars.includes(c)), true);
+check("图集:字符数≥3800", atlasChars.length >= 3800, true);
+check("图集:无重复字符", new Set(atlasChars).size === atlasChars.length, true);
+
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
