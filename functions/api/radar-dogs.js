@@ -99,6 +99,7 @@ export async function onRequest() {
           sellsH1: p.txns && p.txns.h1 ? p.txns.h1.sells : null,
           pairCreatedAt: p.pairCreatedAt || null,
           dexId: p.dexId || null,
+          pairAddress: p.pairAddress || null,
           url: p.url || null,
           sources: Array.from(meta.sources),
           grade: g.grade,
