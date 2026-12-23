@@ -17,31 +17,6 @@ window.addEventListener("hashchange", applyRoute);
 
 /* ---------- 工具 ---------- */
 const $ = (id) => document.getElementById(id);
-/* 带超时 fetch：源慢/挂起 12s 内降级，禁止 spinner 一直挂着 */
-async function fetchTimeout(url, opts, ms) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), ms || 12000);
-  try { return await fetch(url, Object.assign({}, opts || {}, { signal: ctl.signal })); }
-  catch (e) { throw new Error(e && e.name === "AbortError" ? "请求超时（" + Math.round((ms || 12000) / 1000) + "s）" : String(e && e.message || e)); }
-  finally { clearTimeout(timer); }
-}
-/* 迷你趋势 SVG（真实序列才画，<2 点返回空） */
-function sparkSvg(values, opt) {
-  const vs = (values || []).filter((v) => v != null && isFinite(v));
-  if (vs.length < 2) return "";
-  const w = (opt && opt.w) || 320, h = (opt && opt.h) || 44, pad = 3;
-  let lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
-  if (!(hi > lo)) { hi = lo + Math.abs(lo) * 0.01 + 1e-9; }
-  const X = (i) => pad + i / (vs.length - 1) * (w - pad * 2);
-  const Y = (v) => pad + (hi - v) / (hi - lo) * (h - pad * 2);
-  const pts = vs.map((v, i) => X(i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ");
-  const up = vs[vs.length - 1] >= vs[0];
-  const col = (opt && opt.color) || (up ? "#0ecb81" : "#f6465d");
-  const zero = lo < 0 && hi > 0 ? '<line x1="0" x2="' + w + '" y1="' + Y(0).toFixed(1) + '" y2="' + Y(0).toFixed(1) + '" stroke="rgba(255,255,255,.25)" stroke-dasharray="3 3"/>' : "";
-  return '<svg class="spark" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="none" aria-hidden="true">' + zero +
-    '<polygon points="' + pad + "," + h + " " + pts + " " + (w - pad) + "," + h + '" fill="' + col + '" opacity="0.14"/>' +
-    '<polyline points="' + pts + '" fill="none" stroke="' + col + '" stroke-width="1.6"/></svg>';
-}
 const fmtUSD = (n) =>
   n == null || !isFinite(n)
     ? "—"
@@ -155,7 +130,7 @@ async function fetchLivePrice() {
 async function fetchOpenPrice(roundStart) {
   // TopNod开盘价 = 本局起始分钟1分钟K线收盘价（开盘后1分钟的价格），开盘1分钟后才定格
   try {
-    const res = await fetchTimeout("https://api.hyperliquid.xyz/info", {
+    const res = await fetch("https://api.hyperliquid.xyz/info", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -735,43 +710,18 @@ async function fetchLongShort() {
   }
   // 多空账户比（Binance 公开接口，拿不到就标注待接入）
   try {
-    const res = await fetchTimeout("/api/radar-ticker?ls=1");
+    const res = await fetch("/api/radar-ticker?ls=1");
     if (!res.ok) throw new Error("bn " + res.status);
     const data = await res.json();
     const row = data && data.longShort;
     if (!row || !row.ok) throw new Error((row && row.error) || "多空比代理无数据");
     const longPct = parseFloat(row.longAccount) * 100;
     const shortPct = parseFloat(row.shortAccount) * 100;
-    const ratioText =
+    $("lsRatio").textContent =
       "多头账户 " + longPct.toFixed(1) + "% / 空头账户 " + shortPct.toFixed(1) +
-      "（比 " + Number(row.longShortRatio).toFixed(2) + " · " + (row.source || "") +
-      (row.note ? "；" + row.note : "") + "）";
-    $("lsRatio").textContent = ratioText;
-    const r2 = $("lsRatio2"); if (r2) r2.textContent = ratioText;
+      "%（Binance BTCUSDT，5分钟）";
   } catch (e) {
-    const t = "待接入（币安/OKX 公开接口暂不可达：" + String(e && e.message || e) + "）";
-    $("lsRatio").textContent = t;
-    const r2 = $("lsRatio2"); if (r2) r2.textContent = t;
-  }
-  // 趋势迷你图：有真实历史序列才画，失败标趋势待接入+原因
-  try {
-    const r = await fetchTimeout("/api/radar-ticker?trend=1");
-    const d = await r.json();
-    const draw = (id, series, err, src) => {
-      const el = $(id); if (!el) return;
-      const vals = (series || []).map((x) => x[1]);
-      el.innerHTML = vals.length >= 2 ? sparkSvg(vals, { h: 40 }) +
-        '<p class="kline-note">' + escHtml(src || "") + " · " + vals.length + " 个真实数据点</p>"
-        : '<p class="kline-note">趋势待接入' + (err ? "（" + escHtml(err) + "）" : "") + "，不编历史。</p>";
-    };
-    draw("lsTrendFunding", d.fundingSeries, d.fundingError, d.fundingSource);
-    draw("lsTrendOi", d.oiSeries, d.oiError, d.oiSource);
-    draw("lsTrendVol", d.volSeries, d.oiError, d.oiSource);
-    draw("lsTrendRatio", d.ratioSeries, d.ratioError, d.ratioSource);
-  } catch (e) {
-    ["lsTrendFunding", "lsTrendOi", "lsTrendVol", "lsTrendRatio"].forEach((id) => {
-      const el = $(id); if (el) el.innerHTML = '<p class="kline-note">趋势待接入（' + escHtml(String(e && e.message || e)) + "），不编历史。</p>";
-    });
+    $("lsRatio").textContent = "待接入（公开接口暂不可达）";
   }
 }
 
@@ -834,9 +784,38 @@ function isTodayDeadline(ts) {
   if (!ts) return false;
   return bjDateStr(ts) === bjDateStr(Date.now()) && ts > Date.now();
 }
+function dealTier(d) {
+  if (["official", "kol", "aggregator"].includes(d.sourceTier)) return d.sourceTier;
+  // 旧缓存无 sourceTier 时保守推导
+  if (/官方公告|\(官方账号\)/.test(d.source || "") || d.platform === "交易所官方X") return "official";
+  if (/KOL线索|博主/.test(d.source || "") || /KOL|博主/.test(d.platform || "")) return "kol";
+  return "aggregator";
+}
+function dealTierLabel(d) {
+  const t = dealTier(d);
+  if (t === "official") return "官方";
+  if (t === "kol") return /KOL/.test(d.platform || "") || /KOL线索/.test(d.source || "") ? "KOL线索" : "博主线索";
+  return "资讯聚合";
+}
+function dealRiskHigh(d) { return d.risk === "high" || d.category === "新项目扫描"; }
+function dealCardClass(base, d) {
+  return base + " tier-" + dealTier(d) + (dealRiskHigh(d) ? " risk-high" : "") + (d.promo ? " is-promo" : "");
+}
+function dealCountdown(d) {
+  if (!d.expiresAt || d.expiresAt <= Date.now()) return "";
+  const left = d.expiresAt - Date.now();
+  const pct = Math.max(4, Math.min(100, Math.round(left / (7 * 86400000) * 100)));
+  const cls = left < 6 * 3600000 ? "cd-hot" : left < 86400000 ? "cd-warm" : left < 3 * 86400000 ? "cd-mid" : "cd-ok";
+  return '<div class="deal-cd ' + cls + '"><span class="deal-cd-label">⏳ ' + esc(expiryText(d.expiresAt)) +
+    '</span><span class="deal-cd-bar"><i style="width:' + pct + '%"></i></span></div>';
+}
 function dealBadges(d) {
   const b = [];
-  if (d.priceText) b.push('<span class="badge price">' + esc(d.priceText) + "</span>");
+  b.push('<span class="badge tier-badge tier-' + dealTier(d) + '">' + dealTierLabel(d) + "</span>");
+  if (d.free) b.push('<span class="badge free-badge">免费 / 0元</span>');
+  else if (d.priceText) b.push('<span class="badge price">' + esc(d.priceText) + "</span>");
+  if (dealRiskHigh(d)) b.push('<span class="badge risk-badge">高风险 · 新池未审计</span>');
+  if (d.promo) b.push('<span class="badge promo-badge">疑似推广</span>');
   if (d.discountText) b.push('<span class="badge price">' + esc(d.discountText) + "</span>");
   b.push('<span class="badge">' + esc(d.category) + "</span>");
   if (d.platform && d.platform !== "其他") b.push('<span class="badge grey">' + esc(d.platform) + "</span>");
@@ -881,27 +860,35 @@ function renderDeals() {
     b.classList.toggle("active", b.dataset.woolRegion === dealRegion && !$("dealsFeed").hidden));
   const upd = new Date(dealsData.updatedAt + 8 * 3600 * 1000);
   const p = (x) => String(x).padStart(2, "0");
-  const okCount = dealsData.sources.filter((s) => s.status === "正常").length;
+  const srcState = (s) => s.state || (s.status === "正常" ? (s.count ? "ok" : "empty") : "failed");
+  const okCount = dealsData.sources.filter((s) => srcState(s) === "ok").length;
+  const emptyCount = dealsData.sources.filter((s) => srcState(s) === "empty").length;
+  const failSrc = dealsData.sources.filter((s) => srcState(s) === "failed");
   $("dealsStatus").textContent =
-    "共 " + allDeals.length + " 条情报" + (dealRegion === "全部" ? "" : " · " + dealRegion + "羊毛 " + deals.length + " 条") + " · " + okCount + "/" + dealsData.sources.length +
-    " 个数据源正常 · 更新于北京时间 " + p(upd.getUTCHours()) + ":" + p(upd.getUTCMinutes());
+    "共 " + allDeals.length + " 条情报" + (dealRegion === "全部" ? "" : " · " + dealRegion + "羊毛 " + deals.length + " 条") + " · 数据源 " + okCount + " 正常" +
+    (emptyCount ? " / " + emptyCount + " 零命中" : "") +
+    (failSrc.length ? " / " + failSrc.length + " 失败（" + failSrc.map((s) => s.name).join("、") + "，见下方数据源状态可重试）" : "") +
+    " · 更新于北京时间 " + p(upd.getUTCHours()) + ":" + p(upd.getUTCMinutes());
   $("dealsStatus").classList.remove("err");
   $("dealsMain").hidden = false;
 
   $("topDeals").innerHTML = topPicks(deals, 6).map((d) =>
-    '<article class="top-deal">' +
+    '<article class="' + dealCardClass("top-deal", d) + '">' +
     '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
-    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealSummary(d) +
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealSummary(d) +
     '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
-  ).join("") || '<p class="deals-status">' + (dealRegion === "全部" ? "暂无情报。" : dealRegion + "羊毛今日暂无条目，换全部情报看看。") + "</p>";
+  ).join("") || '<div class="deals-empty">' + (dealRegion === "海外"
+    ? "海外当前无新鲜空投/活动条目，官方公告与 X 线索源正常扫描中；有新活动会第一时间进流。"
+    : dealRegion === "国内" ? "国内当前无新鲜好价条目，公开源正常扫描中，稍后再来看看。"
+    : "暂无情报，数据源扫描中，稍后刷新。") + "</div>";
 
   const expiring = deals.filter((d) => d.expiresAt && d.expiresAt > Date.now())
     .sort((a, b) => a.expiresAt - b.expiresAt).slice(0, 6);
   $("expiringWrap").hidden = !expiring.length;
   $("expiringList").innerHTML = expiring.map((d) =>
-    '<article class="expiring-item">' +
+    '<article class="' + dealCardClass("expiring-item", d) + '">' +
     '<span class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></span>" +
-    '<span class="exp-count">' + esc(expiryText(d.expiresAt)) + "</span>" + woolDidBtn(d) + "</article>"
+    '<span class="exp-count">' + esc(expiryText(d.expiresAt)) + "</span>" + woolDidBtn(d) + dealCountdown(d) + "</article>"
   ).join("");
 
   const cats = ["全部", ...new Set(deals.map((d) => d.category))];
@@ -912,14 +899,28 @@ function renderDeals() {
     el.addEventListener("click", () => { dealCat = el.dataset.cat; dealShown = 30; renderDeals(); })
   );
 
-  $("dealSources").innerHTML = dealsData.sources.map((s) =>
-    '<div class="source-row"><span>' + esc(s.name) + "</span>" +
-    (s.status === "正常"
-      ? '<span class="source-ok">正常 · ' + s.count + " 条" + (s.note ? "（" + esc(s.note) + "）" : "") + "</span>"
-      : '<span class="source-bad">抓取失败' + (s.error ? "（" + esc(s.error) + "）" : "") + "</span>") +
-    "</div>"
-  ).join("") +
+  const srcState2 = (s) => s.state || (s.status === "正常" ? (s.count ? "ok" : "empty") : "failed");
+  if ($("dealSourcesSummary")) $("dealSourcesSummary").textContent =
+    "数据源状态：" + okCount + " 正常" + (emptyCount ? " · " + emptyCount + " 零命中" : "") +
+    (failSrc.length ? " · " + failSrc.length + " 失败（点开看原因/重试）" : "（点开看）");
+  const srcFold = document.querySelector(".deals-sources");
+  if (srcFold && failSrc.length) srcFold.open = true;
+  $("dealSources").innerHTML =
+    '<p class="source-legend"><span class="source-ok">● 正常出条</span> <span class="source-empty">○ 零命中（源通，无新鲜活动）</span> <span class="source-bad">✕ 失败（限流/被拦/超时）</span></p>' +
+    dealsData.sources.map((s) => {
+      const st = srcState2(s);
+      const right = st === "ok"
+        ? '<span class="source-ok">● 正常 · ' + s.count + " 条" + (s.note ? "（" + esc(s.note) + "）" : "") + "</span>"
+        : st === "empty"
+        ? '<span class="source-empty">○ 零命中 · 源通但无新鲜活动' + (s.note ? "（" + esc(s.note) + "）" : "") + "</span>"
+        : '<span class="source-bad">✕ 失败' + (s.error ? "：" + esc(s.error) : "") + '</span>' +
+          '<button type="button" class="source-retry" data-retry-source="' + esc(s.key || "") + '">重试</button>';
+      return '<div class="source-row src-' + st + '"><span class="source-name">' + esc(s.name) + "</span>" +
+        '<span class="source-state">' + right + "</span></div>";
+    }).join("") +
     '<p style="margin-top:12px">银行、外卖等定向券多在 APP 内发放，公开渠道抓不到；淘宝/京东/拼多多/美团联盟 API 需站长申请密钥后接入。</p>';
+  document.querySelectorAll("[data-retry-source]").forEach((btn) =>
+    btn.addEventListener("click", () => { btn.disabled = true; btn.textContent = "重试中…"; fetchDeals(true); }));
 
   renderDealList();
 
@@ -928,9 +929,9 @@ function renderDeals() {
   if (home.length) {
     $("homeDeals").hidden = false;
     $("homeDealsList").innerHTML = home.map((d) =>
-      '<article class="top-deal">' +
+      '<article class="' + dealCardClass("top-deal", d) + '">' +
       '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
-      '<div class="deal-meta">' + dealBadges(d) + "</div>" +
+      '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) +
       '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
     ).join("");
   }
@@ -954,31 +955,48 @@ function filteredDeals() {
 function renderDealList() {
   const list = filteredDeals();
   $("dealsCount").textContent = "筛选后 " + list.length + " 条";
+  const q = $("dealSearch").value.trim();
+  const emptyMsg = q ? "没有搜到「" + esc(q) + "」相关情报，换个关键词或清除筛选试试。"
+    : dealCat !== "全部" ? (dealRegion === "全部" ? "" : dealRegion + "羊毛") + "「" + esc(dealCat) + "」当前无新鲜条目，源正常扫描中，有新活动会进流。"
+    : dealRegion === "海外" ? "海外当前无新鲜空投/活动条目，官方公告与 X 线索源正常扫描中。"
+    : dealRegion === "国内" ? "国内当前无新鲜好价条目，公开源正常扫描中，稍后再来。"
+    : "当前无符合条件的情报，清除筛选或稍后刷新看看。";
   $("dealList").innerHTML = list.slice(0, dealShown).map((d) =>
-    '<article class="deal">' +
+    '<article class="' + dealCardClass("deal", d) + '">' +
     (d.image ? '<img class="deal-thumb" src="' + esc(d.image) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") +
     '<div class="deal-body"><div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
     esc(d.title) + "</a></div>" +
-    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealSummary(d) +
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealSummary(d) +
     '<div class="deal-sub">' + dealSub(d) + "</div></div>" +
     woolDidBtn(d) +
     '<a class="deal-go" href="' + esc(d.url) + '" target="_blank" rel="noopener">去看看 →</a></article>'
-  ).join("") || '<p class="deals-status">没有符合条件的情报，换个筛选试试。</p>';
+  ).join("") || '<div class="deals-empty">' + emptyMsg +
+    ' <button type="button" class="source-retry" id="dealClearFilters">清除筛选</button></div>';
+  const clr = $("dealClearFilters");
+  if (clr) clr.addEventListener("click", () => {
+    $("dealSearch").value = ""; $("dealFreeOnly").checked = false; $("dealTodayOnly").checked = false;
+    dealCat = "全部"; dealShown = 30; renderDeals();
+  });
   $("dealsMore").hidden = list.length <= dealShown;
 }
-async function fetchDeals() {
+async function fetchDeals(fresh) {
+  if (!dealsData) { $("dealsStatus").textContent = "情报加载中…正在扫描公开数据源"; $("dealsStatus").classList.remove("err"); }
   try {
-    const res = await fetch("/api/deals");
+    const res = await fetch("/api/deals" + (fresh ? "?fresh=1" : ""));
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     if (!data.ok || !data.deals || !data.deals.length) throw new Error("empty");
     dealsData = data;
+    if (fresh) woolScanFallbackDone = false;
     renderDeals();
     woolBrowserScanFallback();
   } catch (e) {
     if (!dealsData) {
-      $("dealsStatus").textContent = "情报接口暂时连不上，正在自动重试；不会用假数据填充。";
+      $("dealsStatus").innerHTML = "情报接口暂时连不上，不会用假数据填充。" +
+        ' <button type="button" class="source-retry" id="dealsRetryBtn">重新加载</button>';
       $("dealsStatus").classList.add("err");
+      const rb = $("dealsRetryBtn");
+      if (rb) rb.addEventListener("click", () => fetchDeals(true));
     }
   }
 }
@@ -989,7 +1007,7 @@ async function fetchDeals() {
 let woolScanFallbackDone = false;
 async function woolBrowserScanFallback() {
   if (woolScanFallbackDone || !dealsData) return;
-  const bad = (key) => { const s = dealsData.sources.find((x) => x.key === key); return s && s.status !== "正常"; };
+  const bad = (key) => { const s = dealsData.sources.find((x) => x.key === key); return s && (s.state ? s.state === "failed" : s.status !== "正常"); };
   if (!bad("dex-new") && !bad("gecko-new")) return;
   woolScanFallbackDone = true;
   const added = [];
@@ -998,7 +1016,8 @@ async function woolBrowserScanFallback() {
   const base = { region: "海外", category: "新项目扫描", platform: "", priceText: "", priceValue: null,
     discountText: "", threshold: "", expiresAt: null, free: false, hot: 0, sourceCount: 1,
     joinWay: "观察/去交易(高风险)", statusText: "新池进流·高风险",
-    note: "浏览器直连补流 · 新池风险高,不构成投资建议", score: 40 };
+    note: "浏览器直连补流 · 新池风险高,不构成投资建议", score: 40,
+    sourceTier: "aggregator", risk: "high", promo: false };
   if (bad("dex-new")) {
     try {
       const profiles = await (await fetch("https://api.dexscreener.com/token-profiles/latest/v1")).json();
@@ -1026,7 +1045,7 @@ async function woolBrowserScanFallback() {
           image: (pp.info && pp.info.imageUrl) || "" }));
       }
       const src = dealsData.sources.find((x) => x.key === "dex-new");
-      if (src && added.length) { src.status = "正常"; src.count = added.length; src.note = "服务端被限流,浏览器直连"; }
+      if (src && added.length) { src.status = "正常"; src.state = "ok"; src.count = added.length; src.error = ""; src.note = "服务端被限流,浏览器直连补流"; }
     } catch (e) { /* 直连也失败则保持失败状态如实展示 */ }
   }
   if (bad("gecko-new")) {
@@ -1046,7 +1065,7 @@ async function woolBrowserScanFallback() {
           summary: "流动性 " + fmtUsd(liq), image: "" });
       });
       const src = dealsData.sources.find((x) => x.key === "gecko-new");
-      if (src && n) { src.status = "正常"; src.count = n; src.note = "服务端被限流,浏览器直连"; }
+      if (src && n) { src.status = "正常"; src.state = "ok"; src.count = n; src.error = ""; src.note = "服务端被限流,浏览器直连补流"; }
     } catch (e) { /* 同上 */ }
   }
   if (added.length) {
@@ -1891,9 +1910,7 @@ let radarTicker = null;
 let radarKline = {};        // chain:pool -> payload
 let radarOpenDog = undefined; // undefined=未初始化(首次自动展开第一张) / null=用户已收起 / string=展开的信号 key，刷新不重置
 let radarOpenDogSnapshot = null; // 已展开信号的最近快照：本轮队列未再出现时保留展示，不让展开的 K 线消失
-let radarLaunchScanAt = null;
-let radarLaunchScanning = false;
-let radarLaunchScanResult = ""; // 打新雷达上次扫描时间(ms)，localStorage 持久化见 radarLaunchLastScan()
+let radarLaunchScanAt = null; // 打新雷达上次扫描时间(ms)，localStorage 持久化见 radarLaunchLastScan()
 let radarStock = {};        // symbol -> payload
 let radarStockSymbol = { cn: "000001.SS", hk: "^HSI" }; // 美股与伽马共用 radarGammaSymbol
 const RADAR_STOCK_SYMBOLS = {
@@ -1965,7 +1982,7 @@ const RADAR_GRADE_RULES =
 /* ----- 顶部行情条 ----- */
 async function radarFetchTicker() {
   try {
-    const r = await fetchTimeout("/api/radar-ticker", null, 12000);
+    const r = await fetch("/api/radar-ticker");
     radarTicker = await r.json();
   } catch (e) { radarTicker = { ok: false, items: [] }; }
   radarRenderTicker();
@@ -2599,9 +2616,9 @@ async function radarFetchTokenInfo(chain, address) {
   if (cur && (cur.loading || Date.now() - (cur.fetchedAtMs || 0) < 300000)) return cur;
   radarTokenInfo[key] = Object.assign({}, cur || {}, { loading: true });
   try {
-    const r = await fetchTimeout("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
+    const r = await fetch("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
       "/tokens/" + encodeURIComponent(address) + "/info",
-      { headers: { accept: "application/json;version=20230302" } }, 10000);
+      { headers: { accept: "application/json;version=20230302" } });
     if (!r.ok) throw new Error("GeckoTerminal info http " + r.status);
     const d = await r.json();
     const a = (d && d.data && d.data.attributes) || {};
@@ -2705,8 +2722,8 @@ async function radarFetchDogsDirect() {
   const seenKey = new Set(signals.map((s) => radarSecKey(s.chain, s.address)));
   await Promise.all(CHAINS.map(async (chain) => {
     try {
-      const r = await fetchTimeout("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
-        "/new_pools?include=base_token&page=1", { headers: { accept: "application/json;version=20230302" } }, 10000);
+      const r = await fetch("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
+        "/new_pools?include=base_token&page=1", { headers: { accept: "application/json;version=20230302" } });
       if (!r.ok) return;
       const d = await r.json();
       const inc = {};
@@ -2763,7 +2780,7 @@ async function radarFetchDogs() {
     radarApplySecDowngrade();
   } catch (e1) {
     try {
-      const r = await fetchTimeout("/api/radar-dogs", null, 12000);
+      const r = await fetch("/api/radar-dogs");
       const d = await r.json();
       if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
       radarDogs = d;
@@ -2812,7 +2829,7 @@ async function radarFetchKline(chain, pool, force, tf) {
     radarKline[key] = d;
   } catch (e1) {
     try {
-      const r = await fetchTimeout("/api/radar-kline?chain=" + encodeURIComponent(chain) + "&pool=" + encodeURIComponent(pool) + "&tf=" + encodeURIComponent(tf));
+      const r = await fetch("/api/radar-kline?chain=" + encodeURIComponent(chain) + "&pool=" + encodeURIComponent(pool) + "&tf=" + encodeURIComponent(tf));
       const d = await r.json();
       if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
       d.fetchedAtMs = Date.now();
@@ -2991,30 +3008,7 @@ function radarDogMarkers(s) {
       kind: dev.includes(w) ? "dev" : watch.includes(w) ? "watch" : "whale" };
   });
 }
-/* 打狗卡迷你分时：复用 K 线缓存近30根，前排卡懒加载（限并发），取不到留暂无图 */
-let radarMiniInflight = 0;
-function radarDogMiniHtml(s, pos) {
-  if (!s.pairAddress) return '<div class="dog-mini dog-mini-empty">暂无图（无交易池地址）</div>';
-  const k = radarKline[s.chain + ":" + s.pairAddress + ":15m"];
-  if (k && k.ok && (k.candles || []).length >= 2) {
-    const cs = k.candles.slice(-30);
-    const vmax = Math.max.apply(null, cs.map((c) => c.v || 0).concat([1e-12]));
-    const bars = cs.map((c, i) => {
-      const bh = Math.max(1, (c.v || 0) / vmax * 12);
-      return '<rect x="' + (i / cs.length * 320).toFixed(1) + '" y="' + (52 - bh).toFixed(1) +
-        '" width="' + Math.max(1, 320 / cs.length - 1).toFixed(1) + '" height="' + bh.toFixed(1) +
-        '" fill="' + (c.c >= c.o ? "#0ecb81" : "#f6465d") + '" opacity="0.55"/>';
-    }).join("");
-    return '<div class="dog-mini">' + sparkSvg(cs.map((c) => c.c), { h: 40 }) +
-      '<svg class="spark dog-mini-vol" viewBox="0 0 320 14" preserveAspectRatio="none" aria-hidden="true">' +
-      bars.replace(/y="([0-9.]+)"/g, (m, y) => 'y="' + (Number(y) - 38).toFixed(1) + '"') + "</svg>" +
-      '<span class="dog-mini-tag">15m 近' + cs.length + '根 · GT OHLCV</span></div>';
-  }
-  if (k && !k.ok && !k.loading) return '<div class="dog-mini dog-mini-empty">暂无图（K线源未收录/暂不可达）</div>';
-  if (pos != null && pos >= 8) return '<div class="dog-mini dog-mini-empty">暂无图（展开卡看 K 线）</div>';
-  return '<div class="dog-mini dog-mini-empty" data-radar-mini="' + escHtml(s.chain + ":" + s.pairAddress) + '">迷你图加载中…</div>';
-}
-function radarDogCard(s, idx, pos) {
+function radarDogCard(s, idx) {
   const recorded = radarLedger().some((x) => x.address === s.address && x.chain === s.chain);
   const chg = (v) => v == null ? "--" : '<span class="' + (v >= 0 ? "pos" : "neg") + '">' + fmtPct(v, 1) + "</span>";
   const key = s.chain + ":" + s.address;
@@ -3029,35 +3023,32 @@ function radarDogCard(s, idx, pos) {
   const txH24 = s.buysH24 != null && s.sellsH24 != null ? s.buysH24 + s.sellsH24 : null;
   return '<div class="sig-card sig-card-dog"><div class="sig-head">' +
     '<span class="grade grade-' + s.grade + '">' + s.grade + "</span>" +
-    '<span class="dog-avatar-wrap"><span class="dog-avatar dog-avatar-fallback" style="background:hsl(' +
-      (Array.from(String(s.symbol || "?")).reduce((a, c) => a + c.charCodeAt(0), 0) % 360) + ',45%,32%)">' +
-      escHtml(String(s.symbol || "?").slice(0, 1).toUpperCase()) + "</span>" +
-      (icon ? '<img class="dog-avatar dog-avatar-img" src="' + escHtml(icon) + '" alt="" loading="lazy" onerror="this.remove()">' : "") + "</span>" +
-    '<span class="sig-name" title="' + escHtml((s.name || s.symbol || "") + " (" + (s.symbol || "") + ")") + '">' +
-      escHtml(s.name || s.symbol || "?") + (s.name && s.symbol ? ' <small class="sig-ticker">' + escHtml(s.symbol) + "</small>" : "") + "</span>" +
+    (icon ? '<img class="dog-avatar" src="' + escHtml(icon) + '" alt="" loading="lazy" onerror="this.remove()">'
+      : '<span class="dog-avatar dog-avatar-fallback">' + escHtml(String(s.symbol || "?").slice(0, 1)) + "</span>") +
+    '<span class="sig-name">' + escHtml(s.symbol) + "</span>" +
     '<span class="sig-chain">' + escHtml(radarChainLabel(s.chain)) + "</span>" +
     '<span class="risk-chip' + riskCls + '">' + s.risk + "</span>" +
     '<span class="sig-chip stage-' + st.stage + '">' + st.label +
       (st.grad != null ? " " + st.grad.toFixed(0) + "%" : st.approx ? "（近似）" : "") + "</span>" +
-    '<span class="sig-window">池龄 ' + fmtAge(s.pairCreatedAt) + "</span></div>" +
+    '<span class="sig-window">' + fmtAge(s.pairCreatedAt) + "</span></div>" +
     '<div class="sig-price-row"><strong class="sig-price">' + fmtPrice(s.priceUsd) + "</strong>" +
     '<span class="sig-chg">5m ' + chg(s.changeM5) + ' · 1h ' + chg(s.changeH1) + ' · 24h ' + chg(s.changeH24) + "</span></div>" +
-    radarDogMiniHtml(s, pos) +
     '<div class="sig-brief">' +
     '<p><b class="brief-see">看点</b>' + escHtml(brief.see) + "</p>" +
     '<p><b class="brief-risk">风险</b>' + escHtml(brief.risk) + "</p>" +
     '<p><b class="brief-next">下一步</b>' + escHtml(brief.next) + "</p></div>" +
-    '<div class="dog-grid">' +
-    "<div><span>市值</span><b>" + fmtMoney(s.marketCap) + "</b></div>" +
-    "<div><span>流动性</span><b>" + fmtMoney(s.liquidityUsd) + "</b></div>" +
-    "<div><span>1h量</span><b>" + fmtMoney(s.volumeH1) + "</b></div>" +
-    "<div><span>24h量</span><b>" + fmtMoney(s.volumeH24) + "</b></div>" +
-    "<div><span>成交笔数</span><b>" + (txH1 == null ? "待接入" : "1h " + txH1 + (txH24 != null ? " / 24h " + txH24 : "")) + "</b></div>" +
-    "<div><span>池龄</span><b>" + fmtAge(s.pairCreatedAt) + "</b></div></div>" +
-    '<div class="dog-foot"><span>平台 ' + escHtml(radarPlatformLabel(s)) + "</span>" +
+    '<div class="dog-market">' +
+    "<span>市值 <b>" + fmtMoney(s.marketCap) + "</b></span>" +
+    "<span>流动性 <b>" + fmtMoney(s.liquidityUsd) + "</b></span>" +
+    "<span>1h量 <b>" + fmtMoney(s.volumeH1) + "</b></span>" +
+    "<span>24h量 <b>" + fmtMoney(s.volumeH24) + "</b></span>" +
+    "<span>成交笔数 <b>" + (txH1 == null ? "待接入" : "1h " + txH1 + (txH24 != null ? " / 24h " + txH24 : "")) + "</b></span>" +
+    "<span>池龄 <b>" + fmtAge(s.pairCreatedAt) + "</b></span>" +
+    "<span>平台 <b>" + escHtml(radarPlatformLabel(s)) + "</b></span>" +
     (socials.length ? "<span>" + socials.map(([label, url]) =>
       '<a href="' + escHtml(url) + '" target="_blank" rel="noopener">' + escHtml(label) + "</a>").join(" · ") + "</span>"
-      : "<span>社交 待接入</span>") + "</div>" +
+      : "<span>社交 待接入</span>") +
+    "</div>" +
     (st.grad != null && st.stage !== "dex"
       ? '<div class="grad-bar"><span style="width:' + Math.max(1, Math.min(100, st.grad)) + '%"></span></div>' +
         '<p class="kline-note">内盘毕业进度 ' + st.grad.toFixed(1) + '%（GeckoTerminal launchpad_details）</p>' : "") +
@@ -3113,7 +3104,7 @@ function radarRenderDogs() {
     if (radarOpenDog && !openNow && radarOpenDogSnapshot)
       html += '<p class="source-line">已展开信号本轮队列未再出现，保留上次快照与 K 线（手动收起即移除）：</p>' +
         radarDogCard(radarOpenDogSnapshot, -1);
-    html += list.length ? list.map((s, pos) => radarDogCard(s, (radarDogs.signals || []).indexOf(s), pos)).join("")
+    html += list.length ? list.map((s) => radarDogCard(s, (radarDogs.signals || []).indexOf(s))).join("")
       : '<div class="radar-empty">当前筛选（' + chainLabel + (["A", "B", "C"].includes(radarDogsFilter) ? " · " + radarDogsFilter + "级" : "") + '）下暂无信号。</div>';
     html += '<p class="source-line">来源：' + escHtml(radarDogs.source || "") + " · 拉取于北京时间 " +
       bjDateTime(Date.parse(radarDogs.fetchedAt || "")) + "。" + escHtml(radarDogs.note || "") + "</p>";
@@ -3136,7 +3127,7 @@ function radarRenderDogs() {
 /* ----- 股票域共用组件（套利 + 抄底） ----- */
 async function radarFetchGamma(symbol) {
   try {
-    const r = await fetchTimeout("/api/radar-gamma?symbol=" + encodeURIComponent(symbol), null, 12000);
+    const r = await fetch("/api/radar-gamma?symbol=" + encodeURIComponent(symbol));
     radarGamma[symbol] = await r.json();
   } catch (e) { radarGamma[symbol] = { ok: false, error: String(e && e.message || e) }; }
   if (radarTab === "arbitrage" || radarTab === "dip") radarRender();
@@ -3159,22 +3150,14 @@ function radarGammaHtml() {
     "<div><span>IV30</span><strong>" + (g.iv30 != null ? g.iv30.toFixed(1) + "%" : "--") + "</strong></div></div></details>";
   const bars = (g.bars || []).filter((b) => Math.abs(b.strike / g.spot - 1) <= 0.15);
   const maxAbs = Math.max.apply(null, bars.map((b) => Math.abs(b.gex)).concat([1]));
-  const marker = (price, label, cls) => {
-    if (!price || !bars.length) return "";
-    let bi = 0; bars.forEach((b, i) => { if (Math.abs(b.strike - price) < Math.abs(bars[bi].strike - price)) bi = i; });
-    const top = (bi + 0.5) / bars.length * 100;
-    return '<div class="gamma-marker ' + cls + '" style="top:' + top.toFixed(1) + '%"><span>' + label + " $" + price + "</span></div>";
-  };
-  html += '<div class="gamma-wrap"><div class="gamma-bars">' + bars.map((b) => {
+  html += '<div class="gamma-bars">' + bars.map((b) => {
     const w = Math.max(1, Math.abs(b.gex) / maxAbs * 50);
     const left = b.gex >= 0 ? 50 : 50 - w;
     return '<div class="gamma-row"><span class="k">$' + b.strike + '</span>' +
       '<span class="gamma-track"><span class="gamma-fill ' + (b.gex >= 0 ? "pos" : "neg") + '" style="left:' + left + "%;width:" + w + '%"></span></span>' +
       '<span class="v ' + (b.gex >= 0 ? "pos" : "neg") + '">' + fmtMoney(b.gex) + "</span></div>";
-  }).join("") + "</div>" +
-    marker(g.zeroGamma, "零伽马", "gm-zero") + marker(g.callWall, "Call Wall", "gm-call") +
-    marker(g.putWall, "Put Wall", "gm-put") + "</div>";
-  html += '<p class="sig-meta">正伽马（右/绿）压波动，负伽马（左/红）放大波动；横线为零伽马/Call Wall/Put Wall 所在行价位。来源：' + escHtml(g.source || "") +
+  }).join("") + "</div>";
+  html += '<p class="sig-meta">正伽马（右/绿）压波动，负伽马（左/红）放大波动。来源：' + escHtml(g.source || "") +
     " · 链时间戳 " + escHtml(g.chainTimestamp || "--") + " · 参与计算合约 " + g.contractsUsed + " 张。<br>" + escHtml(g.note || "") + "</p></div>";
   return html;
 }
@@ -3186,7 +3169,7 @@ async function radarFetchStock(symbol, force) {
   radarStock[key] = cur && cur.candles && cur.candles.length
     ? Object.assign({}, cur, { loading: true }) : { loading: true };
   try {
-    const r = await fetchTimeout("/api/radar-stock?symbol=" + encodeURIComponent(symbol) + "&tf=" + encodeURIComponent(radarStockTf));
+    const r = await fetch("/api/radar-stock?symbol=" + encodeURIComponent(symbol) + "&tf=" + encodeURIComponent(radarStockTf));
     const d = await r.json();
     d.fetchedAtMs = Date.now();
     radarStock[key] = d;
@@ -3278,7 +3261,7 @@ function radarRenderDip() {
 /* ----- 币安打新 ----- */
 async function radarFetchLaunch() {
   try {
-    const r = await fetchTimeout("/api/radar-launch", null, 12000);
+    const r = await fetch("/api/radar-launch");
     radarLaunch = await r.json();
   } catch (e) { radarLaunch = { ok: false, error: String(e && e.message || e), items: [] }; }
   if (radarTab === "launch") radarRender();
@@ -3326,9 +3309,7 @@ function radarLaunchScanBarHtml() {
   return '<div class="panel radar-scanbar"><div><strong>打新雷达扫描</strong>' +
     '<span class="sig-sub"> Alpha 新闻 / 公告目录 / Alpha 代币全表</span></div>' +
     '<span class="sig-sub">上次扫描：' + (at ? "北京时间 " + bjDateTime(at) : "待接入（尚未扫描）") + "</span>" +
-    (radarLaunchScanResult ? '<span class="sig-sub">' + escHtml(radarLaunchScanResult) + "</span>" : "") +
-    '<button type="button" class="btn btn-ghost" data-radar-launch-scan="1"' + (radarLaunchScanning ? " disabled" : "") + ">" +
-    (radarLaunchScanning ? "刷新中…" : "立即扫描") + "</button></div>";
+    '<button type="button" class="btn btn-ghost" data-radar-launch-scan="1">立即扫描</button></div>';
 }
 function radarLaunchAccountHtml() {
   const accs = radarLaunchAccounts(), cur = radarLaunchCurrentAccount();
@@ -3448,11 +3429,8 @@ const radarLS = (k) => { try { const v = JSON.parse(localStorage.getItem(k) || "
 const radarLSSave = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v.slice(0, 200))); } catch (e) {} };
 
 async function radarFetchExtra(url, set, tabs) {
-  try {
-    const r = await fetchTimeout(url, null, 12000);
-    const d = await r.json().catch(() => null);
-    set(d && typeof d === "object" ? d : { ok: false, error: "接口返回非 JSON（http " + r.status + "）", items: [] });
-  } catch (e) { set({ ok: false, error: String(e && e.message || e), items: [] }); }
+  try { const r = await fetch(url); set(await r.json()); }
+  catch (e) { set({ ok: false, error: String(e && e.message || e), items: [] }); }
   if (tabs.includes(radarTab)) radarRender();
 }
 const radarFetchAlpha = () => radarFetchExtra("/api/radar-alpha", (v) => radarAlpha = v, ["launch"]);
@@ -3527,8 +3505,7 @@ function radarBinanceAlphaHtml() {
       a.mulPointTokens.map((t) => radarAlphaTokenCard(t, "×" + t.mulPoint + " 积分")).join("");
   }
   html += '<h3 class="radar-sec-title" style="font-size:15px">最新上线<small>listingTime 倒序前 20</small></h3>' +
-    ((a.latest || []).length ? (a.latest || []).map((t) => radarAlphaTokenCard(t, (t.mulPoint || 1) > 1 ? "×" + t.mulPoint + " 积分" : "")).join("")
-      : '<div class="radar-empty">Alpha 全表返回 0 个最新上线条目（接口 ok 但列表为空），不编代币。</div>');
+    (a.latest || []).map((t) => radarAlphaTokenCard(t, (t.mulPoint || 1) > 1 ? "×" + t.mulPoint + " 积分" : "")).join("");
   return html;
 }
 
@@ -3588,7 +3565,7 @@ async function radarFetchWalletTx(chain, address) {
   if (radarWalletTx[key] && radarWalletTx[key].loading) return;
   radarWalletTx[key] = { loading: true };
   try {
-    const r = await fetchTimeout("/api/radar-wallet?chain=" + chain + "&address=" + encodeURIComponent(address));
+    const r = await fetch("/api/radar-wallet?chain=" + chain + "&address=" + encodeURIComponent(address));
     radarWalletTx[key] = await r.json();
   } catch (e) { radarWalletTx[key] = { ok: false, error: String(e && e.message || e), items: [] }; }
   if (radarTab === "dogs") radarRender();
@@ -3707,22 +3684,14 @@ function radarSpreadHtml() {
   const items = radarSpread.pairs || radarSpread.items || [];
   if (!radarSpread.ok || !items.length)
     return '<div class="radar-empty">价差源暂不可达' + (radarSpread.error ? "（" + escHtml(radarSpread.error) + "）" : "") + '，如实标注，不编价差。</div>';
-  const scale = Math.max.apply(null, items.map((x) => Math.abs(x.spreadPct || 0)).concat([2]));
-  return items.map((it) => {
-    const v = it.spreadPct, w = v == null ? 0 : Math.min(50, Math.abs(v) / scale * 50);
-    const bar = '<div class="spread-bar"><span class="spread-zero"></span>' +
-      (v == null ? '<span class="spread-na">偏离待核实</span>'
-        : '<span class="spread-fill ' + (v >= 0 ? "pos" : "neg") + '" style="left:' + (v >= 0 ? 50 : 50 - w) + "%;width:" + w + '%"></span>' +
-          '<span class="spread-val">' + fmtPct(v, 2) + "</span>") + "</div>";
-    return '<div class="sig-card"><div class="sig-head"><span class="sig-name">' + escHtml(it.label || it.pair || "") + '</span>' +
+  return items.map((it) =>
+    '<div class="sig-card"><div class="sig-head"><span class="sig-name">' + escHtml(it.label || it.pair || "") + '</span>' +
     '<span class="sig-sub">' + escHtml(it.convertedLabel || it.note || "") + "</span></div>" +
     '<div class="sig-nums">' +
     (it.legs || []).map((l) => "<div><span>" + escHtml(l.symbol) + "</span><strong>" +
       (l.price == null ? "--" : l.price.toFixed(2) + " " + escHtml(l.currency || "")) + "</strong></div>").join("") +
     "<div><span>价差</span><strong>" + (it.spreadPct == null ? "待核实" : fmtPct(it.spreadPct, 2)) + "</strong></div></div>" +
-    bar +
-    '<p class="sig-meta">' + escHtml(it.method || radarSpread.note || "Yahoo 延迟行情换算，汇率时点以源为准；价差含延迟与汇率误差，不等于可套利。") + "</p></div>";
-  }).join("") + '<p class="source-line">色条刻度：队列内最大偏离 ±' + scale.toFixed(1) + '% 为满格，中心为零偏离。</p>';
+    '<p class="sig-meta">' + escHtml(it.method || radarSpread.note || "Yahoo 延迟行情换算，汇率时点以源为准；价差含延迟与汇率误差，不等于可套利。") + "</p></div>").join("");
 }
 
 /* 本地持仓（localStorage，明确标注仅存本机） */
@@ -3838,7 +3807,7 @@ async function radarFetchTrades(chain, pool, tokenAddress) {
       rows = (d && d.data) || [];
     } catch (eDirect) {
       // 直连跨域/限流失败走站内代理（同构：>$200、方向按 to_token_address、前12）
-      const rp = await fetchTimeout("/api/radar-trades?chain=" + encodeURIComponent(chain) + "&pool=" +
+      const rp = await fetch("/api/radar-trades?chain=" + encodeURIComponent(chain) + "&pool=" +
         encodeURIComponent(pool) + "&tokenAddress=" + encodeURIComponent(tokenAddress || ""));
       const dp = await rp.json().catch(() => null);
       if (!rp.ok || !dp || !dp.ok) throw new Error((dp && dp.error) || ("trades 代理 http " + rp.status));
@@ -3876,24 +3845,6 @@ function radarTradesHtml(s) {
 }
 
 
-function radarWatchSparkHtml(x, cn) {
-  const vs = (x.closes60 || []).filter((v) => v != null && isFinite(v) && v > 0);
-  if (vs.length < 2) return '<div class="dog-mini dog-mini-empty">60日走势待接入（无历史序列）</div>';
-  const w = 320, h = 48, pad = 3;
-  const lo = Math.min.apply(null, vs), hi = Math.max.apply(null, vs);
-  const peak = vs.indexOf(hi);
-  const X = (i) => pad + i / (vs.length - 1) * (w - pad * 2);
-  const Y = (v) => pad + (hi - v) / Math.max(1e-9, hi - lo) * (h - pad * 2);
-  const pts = vs.map((v, i) => X(i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ");
-  const ddPts = vs.slice(peak).map((v, i) => X(peak + i).toFixed(1) + "," + Y(v).toFixed(1)).join(" ");
-  const col = cn ? "#f6465d" : "#0ecb81";
-  return '<div class="dog-mini"><svg class="spark" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="none" aria-hidden="true">' +
-    '<polygon points="' + pad + "," + h + " " + pts + " " + (w - pad) + "," + h + '" fill="' + col + '" opacity="0.12"/>' +
-    (peak < vs.length - 1 ? '<polygon points="' + X(peak).toFixed(1) + "," + Y(hi).toFixed(1) + " " + ddPts + " " + (w - pad) + "," + Y(hi).toFixed(1) + '" fill="#f6465d" opacity="0.22"/>' : "") +
-    '<line x1="0" x2="' + w + '" y1="' + Y(hi).toFixed(1) + '" y2="' + Y(hi).toFixed(1) + '" stroke="rgba(255,255,255,.3)" stroke-dasharray="3 3"/>' +
-    '<polyline points="' + pts + '" fill="none" stroke="' + col + '" stroke-width="1.6"/></svg>' +
-    '<span class="dog-mini-tag">60日收盘 · 虚线=60日高点 · 红区=回撤区间（Yahoo 日线）</span></div>';
-}
 function radarWatchlistHtml() {
   const items = radarStatsForMarket();
   if (!radarStats) return '<div class="radar-empty">正在拉取观察名单统计…</div>';
@@ -3906,7 +3857,6 @@ function radarWatchlistHtml() {
     '<span class="sig-window">距60日高点 ' + fmtPct(x.drawdown60,1) + "</span></div>" +
     '<div class="sig-price-row"><strong class="sig-price">' + x.price.toFixed(2) + "</strong>" +
     '<span class="sig-chg">日 <b class="' + ((x.changePct||0)>=0?upCls:downCls) + '">' + fmtPct(x.changePct,2) + "</b></span></div>" +
-    radarWatchSparkHtml(x, cn) +
     '<details class="radar-subfold"><summary>波动/动量（次级）</summary><div class="sig-nums sig-nums-sub">' +
     "<div><span>20日波动率</span><strong>" + x.vol20.toFixed(0) + "%</strong></div>" +
     "<div><span>5日动量</span><strong>" + fmtPct(x.momentum5,1) + "</strong></div></div></details></div>";
@@ -3939,17 +3889,6 @@ function radarRender() {
     const sig = ((radarDogs && radarDogs.signals) || []).find((x) => x.chain + ":" + x.address === radarOpenDog) || radarOpenDogSnapshot;
     if (sig) { radarFetchSec(sig.chain, sig.address); radarFetchTokenInfo(sig.chain, sig.address); radarFetchSameName(sig); }
     if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
-  }
-  // 迷你图懒加载：仅前 8 张可见卡、限并发 3，缓存命中不重拉
-  if (radarTab === "dogs") {
-    document.querySelectorAll("[data-radar-mini]").forEach((el, i) => {
-      if (i >= 8 || radarMiniInflight >= 3) return;
-      const parts = String(el.dataset.radarMini).split(":");
-      const chain = parts[0], pool = parts.slice(1).join(":");
-      if (radarKline[chain + ":" + pool + ":15m"]) return;
-      radarMiniInflight++;
-      Promise.resolve(radarFetchKline(chain, pool, false, "15m")).finally(() => { radarMiniInflight--; });
-    });
   }
   document.querySelectorAll("[data-radar-kline]").forEach((cv) => {
     const k = radarKline[cv.dataset.radarKline];
@@ -4118,21 +4057,10 @@ function radarBind() {
     d.addEventListener("toggle", () => { if (d.open) d.querySelectorAll("[data-radar-bubble]").forEach((cv) => radarDrawBubble(cv)); }));
   document.querySelectorAll("[data-radar-launch-scan]").forEach((b) =>
     b.addEventListener("click", async () => {
-      if (radarLaunchScanning) return;
-      radarLaunchScanning = true; radarLaunchScanResult = "刷新中（Alpha 新闻/公告目录/Alpha 全表）…";
-      radarRender();
+      b.disabled = true; b.textContent = "扫描中…";
       await Promise.allSettled([radarFetchLaunch(), radarFetchAlpha(), radarFetchBinance()]);
-      radarLaunchScanning = false;
       radarLaunchScanAt = Date.now();
       try { localStorage.setItem(RADAR_LAUNCH_SCAN_KEY, String(radarLaunchScanAt)); } catch (e) {}
-      const cnt = (d, k) => d && d.ok ? ((d[k] || []).length) : null;
-      const aN = cnt(radarAlpha, "items"), lN = cnt(radarLaunch, "items");
-      const bN = radarBinance && radarBinance.ok && radarBinance.alpha ? radarBinance.alpha.total : null;
-      const actN = cnt(radarBinance, "activities");
-      radarLaunchScanResult = "扫描完成：Alpha 新闻 " + (aN == null ? "失败（" + ((radarAlpha && radarAlpha.error) || "未知") + "）" : aN + " 条") +
-        " · 公告项目 " + (lN == null ? "失败（" + ((radarLaunch && radarLaunch.error) || "未知") + "）" : lN + " 条") +
-        " · Alpha 全表 " + (bN == null ? "失败" : bN + " 个") +
-        " · 活动公告 " + (actN == null ? "失败" : actN + " 条");
       radarRender();
     }));
   document.querySelectorAll("[data-radar-lib-save]").forEach((b) =>

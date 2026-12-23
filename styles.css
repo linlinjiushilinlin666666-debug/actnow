@@ -639,3 +639,44 @@ details.fold,details.panel{border-radius:14px}
   .nav a{padding:8px 7px;font-size:13px}
   .sig-chg{white-space:normal}
 }
+
+/* 羊毛整改(2026-12-24):来源分级/倒计时/高风险/源三态/空态,390宽不溢出 */
+.deal,.top-deal,.expiring-item{border-left:4px solid var(--line);min-width:0}
+.deal.tier-official,.top-deal.tier-official,.expiring-item.tier-official{border-left-color:#0ecb81}
+.deal.tier-kol,.top-deal.tier-kol,.expiring-item.tier-kol{border-left-color:#f0b90b}
+.deal.tier-aggregator,.top-deal.tier-aggregator,.expiring-item.tier-aggregator{border-left-color:#5b8def}
+.deal.risk-high,.top-deal.risk-high,.expiring-item.risk-high{border-color:rgba(246,70,93,.65);border-left-color:#f6465d}
+.deal.is-promo,.top-deal.is-promo{opacity:.82}
+.badge{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.badge.tier-badge{font-weight:800}
+.badge.tier-official{background:rgba(14,203,129,.22);color:#2ee6a8}
+.badge.tier-kol{background:rgba(240,185,11,.2);color:#f0b90b}
+.badge.tier-aggregator{background:rgba(91,141,239,.2);color:#8fb3ff}
+.badge.free-badge{background:#0ecb81;color:#04150d;font-weight:900;font-size:13px}
+.badge.risk-badge{background:rgba(246,70,93,.2);color:#ff7a90;font-weight:800}
+.badge.promo-badge{background:rgba(246,70,93,.14);color:#ff7a90}
+.deal-title{overflow-wrap:anywhere}
+.deal-cd{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.deal-cd-label{font-size:13px;font-weight:800;white-space:nowrap}
+.deal-cd-bar{flex:1;min-width:90px;height:7px;border-radius:99px;background:rgba(255,255,255,.09);overflow:hidden}
+.deal-cd-bar i{display:block;height:100%;border-radius:99px}
+.deal-cd.cd-hot .deal-cd-label{color:#ff7a90}.deal-cd.cd-hot .deal-cd-bar i{background:#f6465d}
+.deal-cd.cd-warm .deal-cd-label{color:#ffb37a}.deal-cd.cd-warm .deal-cd-bar i{background:#f08c3c}
+.deal-cd.cd-mid .deal-cd-label{color:#f0b90b}.deal-cd.cd-mid .deal-cd-bar i{background:#f0b90b}
+.deal-cd.cd-ok .deal-cd-label{color:#2ee6a8}.deal-cd.cd-ok .deal-cd-bar i{background:#0ecb81}
+.expiring-item{flex-wrap:wrap}
+.expiring-item .deal-cd{flex-basis:100%}
+.deals-empty{border:1px dashed var(--line);border-radius:var(--radius);padding:22px 16px;color:var(--muted);font-size:14px;line-height:1.7;text-align:center}
+.source-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-bottom:8px}
+.source-row{flex-wrap:wrap;align-items:center}
+.source-name{flex:1;min-width:130px;overflow-wrap:anywhere}
+.source-state{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;text-align:right}
+.source-empty{color:#8a94a0}
+.source-row.src-failed{background:rgba(246,70,93,.07);border-radius:8px;padding-left:8px;padding-right:8px}
+.source-retry{border:1px solid rgba(246,70,93,.6);background:rgba(246,70,93,.12);color:#ff7a90;border-radius:999px;padding:5px 14px;font-size:13px;font-weight:700;cursor:pointer;min-height:32px}
+.source-retry:disabled{opacity:.55}
+.top-deals,.home-deals-list{grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+@media (max-width:560px){
+  .source-state{justify-content:flex-start;text-align:left}
+  .deal{gap:10px}
+}

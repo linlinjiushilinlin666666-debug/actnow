@@ -205,6 +205,10 @@ note: raw.note || "",
 chain: raw.chain || "",
 contract: raw.contract || "",
 scoreBoost: raw.scoreBoost || 0,
+// 来源分级:official=官方公告/官方X,kol=KOL/博主线索,aggregator=资讯聚合;前端按字段渲染不靠标题猜
+sourceTier: ["official","kol","aggregator"].includes(raw.sourceTier) ? raw.sourceTier : "aggregator",
+risk: raw.risk || "",
+promo: !!raw.promo,
 };
 d.free = isFree(d);
 if (d.free &&!d.priceText) d.priceText = "免费";
@@ -254,6 +258,11 @@ if (!keep.image && other.image) keep.image = other.image;
 if (!keep.joinWay && other.joinWay) keep.joinWay = other.joinWay;
 if (!keep.note && other.note) keep.note = other.note;
 if (!keep.contract && other.contract) keep.contract = other.contract;
+const tierRank = { official: 3, kol: 2, aggregator: 1 };
+if ((tierRank[other.sourceTier] || 1) > (tierRank[keep.sourceTier] || 1)) {
+keep.sourceTier = other.sourceTier; keep.note = other.note || keep.note; keep.promo = false;
+}
+if (other.risk === "high") keep.risk = "high";
 map.set(key, keep);
 }
 return [...map.values()];
@@ -446,7 +455,7 @@ items.push({ title: "币安" + kind + "：" + a.title, url, source: "币安官�
 region: "海外", category: /空投|launchpool|megadrop|hodler/i.test(kind) ? "空投任务" : "交易所活动",
 categoryStrong: true, publishedAt: a.releaseDate,
 joinWay: "官方公告确认后在币安 App 参与", statusText: "进行中·以官方为准",
-note: "门槛/积分/扣分以公告原文与 App 为准", scoreBoost: 14 });
+note: "门槛/积分/扣分以公告原文与 App 为准", scoreBoost: 14, sourceTier: "official" });
 }
 }
 items.sort((a, b) => b.publishedAt - a.publishedAt);
@@ -470,7 +479,7 @@ items.push({ title: "OKX：" + d.title, url: d.url, source: "OKX官方公告", p
 region: "海外", category: /airdrop|空投/i.test(d.title) ? "空投任务" : "交易所活动",
 categoryStrong: true, publishedAt: ts,
 joinWay: "官方公告确认后在 OKX App 参与", statusText: "进行中·以官方为准",
-note: "门槛与奖励以公告原文为准", scoreBoost: 12 });
+note: "门槛与奖励以公告原文为准", scoreBoost: 12, sourceTier: "official" });
 }
 }
 items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
@@ -537,7 +546,8 @@ joinWay: "看原帖后去官方活动页确认参与",
 statusText: "进行中·以官方为准",
 note: acc.official ? "官方账号帖,细则以公告/App 为准"
 : (promo ? "疑似推广·" : "") + "博主线索·以官方为准",
-scoreBoost: acc.official ? 8 : promo ? -8 : 3 });
+scoreBoost: acc.official ? 8 : promo ? -8 : 3,
+sourceTier: acc.official ? "official" : "kol", promo });
 }
 if (taken) hits.push((acc.name || acc.handle) + taken);
 }
@@ -590,7 +600,7 @@ summary: [poolAge(p.pairCreatedAt, now), liq != null ? "流动性 " + fmtUsd(liq
 image: (p.info && p.info.imageUrl) || m.get(addr).icon || "",
 joinWay: "观察/去交易(高风险)", statusText: "新池进流·高风险",
 note: "新池波动与跑路风险高,不构成投资建议;详情看机会雷达打狗",
-chain, contract: addr, scoreBoost: liq != null && liq >= 50000 ? 4 : -6 });
+chain, contract: addr, risk: "high", scoreBoost: liq != null && liq >= 50000 ? 4 : -6 });
 }
 }
 if (!items.length) throw new Error("DexScreener 未解析到新项目(可能被限流)");
@@ -604,7 +614,7 @@ fetchJson("https://api.geckoterminal.com/api/v2/networks/new_pools?page=1"),
 fetchJson("https://api.geckoterminal.com/api/v2/networks/trending_pools?page=1"),
 ]);
 if (newPools.status === "rejected" && trending.status === "rejected")
-throw new Error("GeckoTerminal 抓取失败");
+throw new Error("GeckoTerminal " + String(newPools.reason && newPools.reason.message || "抓取失败"));
 const items = [];
 const push = (list, kind, minLiq, cap) => {
 let n = 0;
@@ -626,7 +636,7 @@ summary: [poolAge(a.pool_created_at ? Date.parse(a.pool_created_at) : null, now)
 .filter(Boolean).join(" · "),
 joinWay: "观察/去交易(高风险)", statusText: "新池进流·高风险",
 note: "新池波动与跑路风险高,不构成投资建议",
-chain: net, contract: addr, scoreBoost: -2 });
+chain: net, contract: addr, risk: "high", scoreBoost: -2 });
 }
 };
 if (newPools.status === "fulfilled") push(newPools.value.data, "新池", 10000, 8);
@@ -690,13 +700,17 @@ let deals = [];
 results.forEach((r, i) => {
 const s = SOURCES[i];
 if (r.status === "fulfilled") {
-sources.push({ key: s.key, name: s.name, status: "正常", count: r.value.length, error: "", note: r.value._note || ""});
+// 三态区分:ok=正常出条,empty=源通但0条命中(无新鲜活动),failed=抓取失败;不混标
+sources.push({ key: s.key, name: s.name, status: "正常",
+state: r.value.length ? "ok" : "empty", count: r.value.length, error: "", note: r.value._note || ""});
 deals.push(...r.value.map((raw) => normalize(raw, now)));
 } else {
-sources.push({
-key: s.key, name: s.name, status: "失败", count: 0,
-error: String(r.reason && r.reason.message || r.reason || "抓取失败").slice(0, 80),
-});
+const rawErr = String(r.reason && r.reason.message || r.reason || "抓取失败");
+const reason = /429/.test(rawErr) ? "429 限流(云端出口被限,稍后重试)"
+: /403/.test(rawErr) ? "403 被拦(源站拒绝云端出口)"
+: /abort|timeout/i.test(rawErr) ? "抓取超时"
+: rawErr.slice(0, 80);
+sources.push({ key: s.key, name: s.name, status: "失败", state: "failed", count: 0, error: reason });
 }
 });
 // 过滤已过期与过旧条目
