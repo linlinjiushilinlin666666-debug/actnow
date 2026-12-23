@@ -20,9 +20,12 @@ function json(body, status) {
 }
 
 async function getJson(url) {
-  const r = await fetch(url, { headers: UA });
-  if (!r.ok) throw new Error(url + " http " + r.status);
-  return r.json();
+  for (let i = 0; i < 3; i++) {
+    const r = await fetch(url, { headers: UA });
+    if (r.ok) return r.json();
+    if (r.status !== 429 || i === 2) throw new Error(url + " http " + r.status);
+    await new Promise((res) => setTimeout(res, 800 * (i + 1)));
+  }
 }
 
 function gradeSignal(p) {
@@ -48,7 +51,14 @@ function gradeSignal(p) {
   return { grade, risk, reasons, liq, volH1, ageMs };
 }
 
-export async function onRequest() {
+export async function onRequest(context) {
+  const cache = caches.default;
+  const cacheKey = new Request("https://actnow-cache.local/radar-dogs");
+  const hit = await cache.match(cacheKey);
+  if (hit) {
+    const age = Date.now() - Number(hit.headers.get("x-cached-at") || 0);
+    if (age < 90000) return hit;
+  }
   try {
     const [profiles, boosts] = await Promise.all([
       getJson("https://api.dexscreener.com/token-profiles/latest/v1"),
@@ -110,14 +120,21 @@ export async function onRequest() {
     }
     const order = { S: 0, A: 1, B: 2, C: 3 };
     signals.sort((a, b) => order[a.grade] - order[b.grade] || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
-    return json({
-      ok: true,
+    const body = {
       source: "DexScreener 公开 API（Solana + BSC）",
       fetchedAt: new Date().toISOString(),
       note: "单源异动最高 A；S 需聪明钱/博主等独立来源共振（人工录入待接入）。C 级只记录不推送。",
       signals: signals.slice(0, 40),
-    });
+    };
+    const resp = json(body);
+    const toCache = new Response(JSON.stringify(body), { headers: { "content-type": "application/json; charset=utf-8", "x-cached-at": String(Date.now()) } });
+    context.waitUntil(cache.put(cacheKey, toCache));
+    return resp;
   } catch (e) {
+    if (hit) {
+      const stale = await hit.clone().json().catch(() => null);
+      if (stale) { stale.stale = true; stale.note = (stale.note || "") + "（源站限流，显示缓存信号）"; return json(stale); }
+    }
     return json({ ok: false, error: String(e && e.message || e), signals: [] }, 502);
   }
 }
