@@ -239,6 +239,136 @@
       <h1>今日羊毛</h1>
       <p>快人一步的信息差：公开数据源实时抓取 · 去重评分 · 标注来源与截止</p>
     </div>
+    <div class="wool-tabs" id="woolTabs">
+      <button type="button" class="wool-tab wool-tab-soon" data-wool-soon="国内羊毛">国内羊毛 · 生活与证券 <span class="wool-soon-tag">待接入</span></button>
+      <button type="button" class="wool-tab wool-tab-soon" data-wool-soon="海外羊毛">海外羊毛 · 币圈为主 <span class="wool-soon-tag">待接入</span></button>
+      <button type="button" class="wool-tab active" data-wool-view="feed">全部情报</button>
+      <button type="button" class="wool-tab" data-wool-view="ledger">我的羊毛账本</button>
+      <button type="button" class="wool-tab" data-wool-view="accounts">账号档案</button>
+    </div>
+    <p class="wool-note" id="woolSoonNote" hidden></p>
+
+    <section id="woolLedger" hidden>
+      <div class="wool-head">
+        <h2 class="deals-h2 wool-title">我的羊毛账本</h2>
+        <div class="wool-actions">
+          <button type="button" class="btn wool-btn-main" id="woolAddBtn">+ 手动新增记录</button>
+          <button type="button" class="btn btn-ghost wool-btn" id="woolExportJson">导出 JSON</button>
+          <button type="button" class="btn btn-ghost wool-btn" id="woolExportCsv">导出 CSV</button>
+          <label class="btn btn-ghost wool-btn wool-import-label">导入备份<input type="file" id="woolImportFile" accept=".json,application/json" hidden></label>
+        </div>
+      </div>
+      <p class="wool-note">一期账本只存在这台设备的浏览器本地（localStorage），不登录、不上云，换设备不同步；二期再做账号登录加云端同步。重要记录请定期导出 JSON 备份。账本只记录你做过的痕迹与到账情况，不承诺任何收益。</p>
+      <div class="wool-stats" id="woolStats"></div>
+      <div class="chip-row wool-view-tabs" id="woolViewTabs">
+        <button type="button" class="chip active" data-wool-list="today">今日待办</button>
+        <button type="button" class="chip" data-wool-list="pending">待到账</button>
+        <button type="button" class="chip" data-wool-list="stats">已到账统计</button>
+        <button type="button" class="chip" data-wool-list="all">全部痕迹</button>
+      </div>
+      <div class="wool-filters" id="woolFilters" hidden>
+        <select id="woolFilterRegion" aria-label="按国内海外筛选"><option value="">国内+海外</option><option>国内</option><option>海外</option></select>
+        <select id="woolFilterPlatform" aria-label="按平台筛选"><option value="">全部平台</option></select>
+        <select id="woolFilterAccount" aria-label="按账号筛选"><option value="">全部账号</option></select>
+        <select id="woolFilterStatus" aria-label="按状态筛选">
+          <option value="">全部状态</option><option value="todo">待做</option><option value="doing">进行中</option>
+          <option value="pending">已完成·待发放</option><option value="overdue">逾期未到账</option>
+          <option value="arrived">已到账</option><option value="withdrawn">已提现</option>
+          <option value="failed">失败</option><option value="abandoned">已放弃</option>
+        </select>
+      </div>
+      <div id="woolStatsDetail"></div>
+      <div class="wool-list" id="woolList"></div>
+    </section>
+
+    <section id="woolAccounts" hidden>
+      <h2 class="deals-h2 wool-title">账号档案</h2>
+      <p class="wool-note">只存别名、平台和脱敏标识：手机号会自动脱敏成 138****1234 再保存，钱包地址只存前后几位。<strong>绝不要填密码、验证码、助记词、私钥</strong>，这里也不需要。同一个项目换账号另记时请注意：多账号参与同一活动可能违反平台规则，系统只记录、不鼓励。</p>
+      <form id="woolAccountForm" class="wool-form wool-account-form">
+        <input type="hidden" id="waId">
+        <label>别名<input id="waAlias" required placeholder="如：主号 / 家人号"></label>
+        <label>平台<input id="waPlatform" placeholder="如：京东 / 币安 / 某券商"></label>
+        <label>标识类型<select id="waIdentType"><option>手机号</option><option>钱包地址</option><option>其他账号</option></select></label>
+        <label>账号标识（保存时自动脱敏）<input id="waIdent" placeholder="手机号或钱包地址，保存后只留脱敏版" autocomplete="off"></label>
+        <label>备注<input id="waNote" placeholder="可选"></label>
+        <div class="wool-form-btns"><button type="submit" class="btn wool-btn-main">保存账号档案</button>
+        <button type="button" class="btn btn-ghost wool-btn" id="waReset">清空</button></div>
+      </form>
+      <div class="wool-list" id="woolAccountList"></div>
+    </section>
+
+    <div class="wool-modal" id="woolModal" hidden>
+      <div class="wool-modal-card" role="dialog" aria-modal="true" aria-label="羊毛记录表单">
+        <div class="wool-modal-head"><h3 id="woolFormTitle">记一笔羊毛</h3>
+        <button type="button" class="wool-close" id="woolFormClose" aria-label="关闭">✕</button></div>
+        <form id="woolRecordForm" class="wool-form">
+          <input type="hidden" id="wrId">
+          <label class="wool-wide">项目名<input id="wrTitle" required placeholder="如：某券商新户活动 / 某 App 看广告提现"></label>
+          <label>平台<input id="wrPlatform" placeholder="如：京东 / 币安"></label>
+          <label>国内 / 海外<select id="wrRegion"><option>国内</option><option>海外</option></select></label>
+          <label>分类<input id="wrCategory" list="woolCatList" placeholder="选或填">
+            <datalist id="woolCatList">
+              <option value="电商好价"></option><option value="外卖红包"></option><option value="银行支付"></option>
+              <option value="证券打新"></option><option value="任务赚钱"></option><option value="话费会员"></option>
+              <option value="国补补贴"></option><option value="游戏限免"></option><option value="软件限免"></option>
+              <option value="出行酒店"></option><option value="空投任务"></option><option value="交易所活动"></option>
+              <option value="质押理财"></option><option value="预测积分"></option><option value="测试网交互"></option>
+              <option value="海外免费领"></option><option value="其他"></option>
+            </datalist></label>
+          <label>状态<select id="wrStatus">
+            <option value="todo">待做</option><option value="doing">进行中</option>
+            <option value="pending" selected>已完成·待发放</option><option value="arrived">已到账</option>
+            <option value="withdrawn">已提现</option><option value="failed">失败</option><option value="abandoned">已放弃</option>
+          </select></label>
+          <label class="wool-wide">当时链接<input id="wrUrl" placeholder="活动链接（可选）" inputmode="url"></label>
+          <label>做的时间<input type="datetime-local" id="wrDoneAt"></label>
+          <label>用的账号档案<select id="wrAccount"><option value="">未选账号</option></select></label>
+          <label>预计奖励金额<input type="number" step="any" min="0" id="wrExpectedAmount" placeholder="如 20"></label>
+          <label>预计奖励单位<select id="wrExpectedUnit"><option>元</option><option>积分</option><option>代币</option><option>券</option></select></label>
+          <label>预计发放<select id="wrPayoutRule">
+            <option value="immediate">即时</option><option value="t7" selected>T+7</option>
+            <option value="next15">次月15日</option><option value="end30">活动结束30天内</option>
+            <option value="custom">自定义日期</option>
+          </select></label>
+          <label>预计发放日期（自动换算，可改）<input type="date" id="wrExpectedDate"></label>
+          <label>实际到账金额<input type="number" step="any" min="0" id="wrActualAmount" placeholder="到账后再填"></label>
+          <label>实际到账时间<input type="date" id="wrActualAt"></label>
+          <label>提现状态<select id="wrWithdraw"><option>未提现</option><option>已提现</option><option>已卖出</option></select></label>
+          <label class="wool-check"><input type="checkbox" id="wrNewUserUsed"> 新用户资格已用</label>
+          <details class="panel fold wool-wide"><summary>完成步骤与成本（点开填）</summary>
+            <div class="fold-body wool-form">
+              <div class="wool-wide wool-steps" id="wrSteps">
+                <label class="wool-check"><input type="checkbox" value="注册"> 注册</label>
+                <label class="wool-check"><input type="checkbox" value="实名"> 实名</label>
+                <label class="wool-check"><input type="checkbox" value="首单"> 首单</label>
+                <label class="wool-check"><input type="checkbox" value="入金"> 入金</label>
+                <label class="wool-check"><input type="checkbox" value="交互"> 交互</label>
+                <label class="wool-check"><input type="checkbox" value="其他"> 其他</label>
+              </div>
+              <label>消费（元）<input type="number" step="any" min="0" id="wrCostSpend"></label>
+              <label>入金<input type="number" step="any" min="0" id="wrCostDeposit"></label>
+              <label>Gas<input type="number" step="any" min="0" id="wrCostGas"></label>
+              <label>耗时（分钟）<input type="number" step="any" min="0" id="wrCostMinutes"></label>
+            </div>
+          </details>
+          <details class="panel fold wool-wide"><summary>活动规则快照（点开填）</summary>
+            <div class="fold-body wool-form">
+              <label>门槛<input id="wrThreshold" placeholder="如：新用户 / 需实名"></label>
+              <label>奖励规则<input id="wrRewardRule" placeholder="如：满20减10 / 返20元"></label>
+              <label>活动截止<input type="date" id="wrDeadline"></label>
+              <label class="wool-wide">备注<input id="wrNote" placeholder="可选"></label>
+            </div>
+          </details>
+          <p class="wool-note wool-wide">同一项目换账号可另记一条；多账号参与同一活动可能违反平台规则，系统只记录、不鼓励。预计奖励只是你的预估，不代表一定发放。</p>
+          <div class="wool-form-btns wool-wide">
+            <button type="submit" class="btn wool-btn-main">保存记录</button>
+            <button type="button" class="btn btn-ghost wool-btn" id="woolFormCancel">取消</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div id="dealsFeed">
     <p class="deals-status" id="dealsStatus">情报加载中…</p>
 
     <div id="dealsMain" hidden>
@@ -273,6 +403,7 @@
         <div class="fold-body" id="dealSources"></div>
       </details>
       <p class="fineprint">情报来自公开数据源自动抓取，价格与活动可能随时变化或售罄，下单前请以平台实际页面为准。银行/外卖等定向券多在 APP 内发放，公开渠道抓不到的部分不会编造。</p>
+    </div>
     </div>
   </section>
 

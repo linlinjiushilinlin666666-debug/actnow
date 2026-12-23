@@ -462,3 +462,57 @@ details.fold,details.panel{border-radius:14px}
 .news-compare div+div{border-left:1px solid var(--line)}
 .news-compare b{color:var(--text);display:block;font-size:12px;letter-spacing:.06em;margin-bottom:6px}
 @media(max-width:560px){.kline-canvas{height:190px}.news-compare{grid-template-columns:1fr}.news-compare div+div{border-left:0;border-top:1px solid var(--line)}}
+
+/* ---------- 今日羊毛 · 我的羊毛账本 ---------- */
+.wool-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.wool-tab{padding:9px 15px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--muted);font-size:14px;cursor:pointer}
+.wool-tab.active{background:rgba(240,140,60,.18);border-color:#f08c3c;color:#ffb37a;font-weight:700}
+.wool-tab-soon{opacity:.55}
+.wool-soon-tag{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:1px 7px;margin-left:4px}
+.wool-note{color:#5f6b72;font-size:13px;line-height:1.7;margin-bottom:14px}
+.wool-note strong{color:var(--warn)}
+.wool-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.wool-title{margin-top:6px}
+.wool-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.wool-btn{padding:9px 16px;font-size:14px;cursor:pointer}
+.wool-btn-main{padding:9px 18px;font-size:14px;cursor:pointer;border:none;background:linear-gradient(135deg,#f08c3c,#d96f1e);color:#171006}
+.wool-import-label{display:inline-block}
+.wool-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.wool-stats .stat strong{font-size:clamp(16px,4vw,20px)}
+.wool-overdue-text{color:var(--down)}
+.wool-view-tabs{margin-bottom:14px}
+.wool-filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.wool-filters select{padding:9px 12px;border-radius:11px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:14px}
+.wool-list{display:flex;flex-direction:column;gap:12px}
+.wool-card{background:linear-gradient(160deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+.wool-card-overdue{border-color:rgba(251,113,133,.65)}
+.wool-badge-overdue{background:rgba(251,113,133,.16);color:var(--down);font-weight:800}
+.wool-card-lines{display:flex;flex-direction:column;gap:3px;color:var(--muted);font-size:13px;line-height:1.65;margin-top:10px}
+.wool-card-fold{margin-top:12px;padding:12px 14px}
+.wool-card-btns{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.wool-mini-btn{padding:7px 14px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--text);font-size:13px;cursor:pointer}
+.wool-mini-main{border-color:#f08c3c;color:#ffb37a;font-weight:700}
+.wool-did-btn{margin-top:10px;padding:6px 14px;border-radius:999px;border:1px solid rgba(240,140,60,.6);background:rgba(240,140,60,.12);color:#ffb37a;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+.deal .wool-did-btn{margin-top:0;align-self:center}
+.expiring-item .wool-did-btn{margin-top:0}
+.wool-form{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.wool-form label{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:13px}
+.wool-form input,.wool-form select{padding:10px 12px;border-radius:11px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--text);font-size:15px;outline:none;width:100%}
+.wool-form input:focus,.wool-form select:focus{border-color:#f08c3c}
+.wool-wide{grid-column:1/-1}
+.wool-check{flex-direction:row !important;align-items:center;gap:7px;cursor:pointer}
+.wool-check input{width:18px;height:18px;accent-color:#f08c3c}
+.wool-steps{display:flex;gap:16px;flex-wrap:wrap}
+.wool-form-btns{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.wool-account-form{margin-bottom:18px}
+.wool-modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.62);overflow-y:auto;padding:18px 12px}
+.wool-modal[hidden]{display:none}
+.wool-modal-card{max-width:680px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
+.wool-modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.wool-modal-head h3{font-size:19px}
+.wool-close{border:none;background:transparent;color:var(--muted);font-size:18px;cursor:pointer;padding:6px}
+@media (max-width:560px){
+  .wool-form{grid-template-columns:1fr}
+  .wool-tab{padding:8px 11px;font-size:13px}
+  .deal .wool-did-btn{align-self:flex-start}
+}

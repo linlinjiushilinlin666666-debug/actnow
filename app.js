@@ -818,19 +818,19 @@ function renderDeals() {
   $("dealsMain").hidden = false;
 
   $("topDeals").innerHTML = topPicks(deals, 6).map((d) =>
-    '<a class="top-deal" href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
-    '<div class="deal-title">' + esc(d.title) + "</div>" +
+    '<article class="top-deal">' +
+    '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
     '<div class="deal-meta">' + dealBadges(d) + "</div>" +
-    '<div class="deal-sub">' + dealSub(d) + "</div></a>"
+    '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
   ).join("");
 
   const expiring = deals.filter((d) => d.expiresAt && d.expiresAt > Date.now())
     .sort((a, b) => a.expiresAt - b.expiresAt).slice(0, 6);
   $("expiringWrap").hidden = !expiring.length;
   $("expiringList").innerHTML = expiring.map((d) =>
-    '<a class="expiring-item" href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
-    '<span class="deal-title">' + esc(d.title) + "</span>" +
-    '<span class="exp-count">' + esc(expiryText(d.expiresAt)) + "</span></a>"
+    '<article class="expiring-item">' +
+    '<span class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></span>" +
+    '<span class="exp-count">' + esc(expiryText(d.expiresAt)) + "</span>" + woolDidBtn(d) + "</article>"
   ).join("");
 
   const cats = ["全部", ...new Set(deals.map((d) => d.category))];
@@ -857,10 +857,10 @@ function renderDeals() {
   if (home.length) {
     $("homeDeals").hidden = false;
     $("homeDealsList").innerHTML = home.map((d) =>
-      '<a class="top-deal" href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
-      '<div class="deal-title">' + esc(d.title) + "</div>" +
+      '<article class="top-deal">' +
+      '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
       '<div class="deal-meta">' + dealBadges(d) + "</div>" +
-      '<div class="deal-sub">' + dealSub(d) + "</div></a>"
+      '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
     ).join("");
   }
 }
@@ -889,6 +889,7 @@ function renderDealList() {
     esc(d.title) + "</a></div>" +
     '<div class="deal-meta">' + dealBadges(d) + "</div>" +
     '<div class="deal-sub">' + dealSub(d) + "</div></div>" +
+    woolDidBtn(d) +
     '<a class="deal-go" href="' + esc(d.url) + '" target="_blank" rel="noopener">去看看 →</a></article>'
   ).join("") || '<p class="deals-status">没有符合条件的情报，换个筛选试试。</p>';
   $("dealsMore").hidden = list.length <= dealShown;
@@ -2836,3 +2837,466 @@ setInterval(() => {
   const page = $("page-radar");
   if (page && !page.hidden && radarTab === "dogs") radarFetchDogs();
 }, 60000);
+
+/* ---------- 今日羊毛 · 我的羊毛账本（一期：纯 localStorage，不登录不上云） ----------
+   与雷达复盘账本数据不混：独立键命名空间。国内/海外子集页面后置，顶部仅占坑入口。
+   一期不显示任何跨用户聚合数字，不占位假数据。 */
+const WOOL_REC_KEY = "actnow-wool-ledger-v1";
+const WOOL_ACC_KEY = "actnow-wool-accounts-v1";
+const WOOL_LAST_ACC_KEY = "actnow-wool-last-account-v1";
+const WOOL_STATUS = { todo: "待做", doing: "进行中", pending: "已完成·待发放", arrived: "已到账", withdrawn: "已提现", failed: "失败", abandoned: "已放弃" };
+let woolListView = "today";
+
+function wlLoad(key) {
+  try { const v = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(v) ? v : []; }
+  catch (e) { return []; }
+}
+function wlSave(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {} }
+function wlRecords() { return wlLoad(WOOL_REC_KEY); }
+function wlAccounts() { return wlLoad(WOOL_ACC_KEY); }
+function wlId() { return "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function wlNum(v) { const n = parseFloat(v); return isFinite(n) ? n : null; }
+function wlTodayStr() { return bjDateStr(Date.now()); }
+function wlDateAdd(dateStr, days) {
+  const p = String(dateStr || "").split("-").map(Number);
+  if (p.length !== 3 || p.some((x) => !isFinite(x))) return "";
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + days));
+  const q = (x) => String(x).padStart(2, "0");
+  return d.getUTCFullYear() + "-" + q(d.getUTCMonth() + 1) + "-" + q(d.getUTCDate());
+}
+/* 预计发放规则换算成具体日期：即时=做当天，T+7，次月15日，活动结束30天内=截止+30（无截止按做当天+30），自定义=所填日期 */
+function wlComputeExpectedDate(rule, doneDateStr, deadlineStr, customStr) {
+  const base = doneDateStr || wlTodayStr();
+  if (rule === "immediate") return base;
+  if (rule === "t7") return wlDateAdd(base, 7);
+  if (rule === "next15") {
+    const p = base.split("-").map(Number);
+    const y = p[1] === 12 ? p[0] + 1 : p[0], m = p[1] === 12 ? 1 : p[1] + 1;
+    return y + "-" + String(m).padStart(2, "0") + "-15";
+  }
+  if (rule === "end30") return wlDateAdd(deadlineStr || base, 30);
+  if (rule === "custom") return customStr || "";
+  return "";
+}
+/* 脱敏：手机号 138****1234；钱包只存前后几位；其他账号只留首尾。完整标识绝不入库 */
+function wlMaskIdent(type, val) {
+  const s = String(val || "").trim();
+  if (!s) return "";
+  if (s.includes("*") || s.includes("…")) return s; // 已是脱敏版
+  const digits = s.replace(/\D/g, "");
+  if (type === "手机号" || /^1\d{10}$/.test(digits)) {
+    if (digits.length >= 11) return digits.slice(0, 3) + "****" + digits.slice(-4);
+    return digits.length > 4 ? digits.slice(0, 2) + "****" + digits.slice(-2) : "****";
+  }
+  if (type === "钱包地址" || /^0x[0-9a-fA-F]{20,}$/.test(s)) {
+    return s.length > 12 ? s.slice(0, 6) + "…" + s.slice(-4) : s.slice(0, 4) + "…";
+  }
+  return s.length > 4 ? s.slice(0, 2) + "***" + s.slice(-2) : "***";
+}
+function wlIsOverdue(rec, todayStr) {
+  return rec.status === "pending" && !!rec.expectedDate && rec.expectedDate < (todayStr || wlTodayStr());
+}
+function wlDiff(rec) {
+  if (rec.expectedAmount == null || rec.actualAmount == null) return null;
+  return Math.round((rec.actualAmount - rec.expectedAmount) * 100) / 100;
+}
+function wlAccountLabel(acc) {
+  if (!acc) return "未选账号";
+  return acc.alias + (acc.platform ? " · " + acc.platform : "") + (acc.identMasked ? " · " + acc.identMasked : "");
+}
+function wlFmtAmt(n, unit) { return n == null ? "—" : (unit === "元" ? "¥" + n : n + " " + (unit || "")); }
+
+/* --- 顶部入口切换：国内/海外占坑，全部情报 / 我的账本 / 账号档案 --- */
+function woolShowView(view) {
+  $("dealsFeed").hidden = view !== "feed";
+  $("woolLedger").hidden = view !== "ledger";
+  $("woolAccounts").hidden = view !== "accounts";
+  document.querySelectorAll("#woolTabs [data-wool-view]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.woolView === view));
+  if (view === "ledger") woolRenderLedger();
+  if (view === "accounts") woolRenderAccounts();
+}
+document.querySelectorAll("#woolTabs [data-wool-view]").forEach((b) =>
+  b.addEventListener("click", () => woolShowView(b.dataset.woolView)));
+document.querySelectorAll("#woolTabs [data-wool-soon]").forEach((b) =>
+  b.addEventListener("click", () => {
+    const note = $("woolSoonNote");
+    note.hidden = false;
+    note.textContent = "「" + b.dataset.woolSoon + "」子集页面后置，数据源待接入；现在先看全部情报，或用我的羊毛账本记录做过的羊毛。";
+  }));
+
+/* --- 情报卡「我做了」按钮（卡片链接内按钮不触发跳转，靠委托时 preventDefault） --- */
+function woolDidBtn(d) {
+  const idx = dealsData ? dealsData.deals.indexOf(d) : -1;
+  return '<button type="button" class="wool-did-btn" data-wool-did="' + idx + '">我做了</button>';
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest ? e.target.closest("[data-wool-did]") : null;
+  if (!btn) return;
+  e.preventDefault(); e.stopPropagation();
+  const d = dealsData && dealsData.deals[Number(btn.dataset.woolDid)];
+  if (!d) return;
+  const catMap = { "外卖": "外卖红包", "出行": "出行酒店", "免费领": "海外免费领" };
+  const overseas = d.category === "游戏限免" || /Epic|Steam/i.test(d.platform || "") || /Epic|Steam/i.test(d.title || "");
+  woolOpenForm({
+    title: d.title || "", platform: d.platform && d.platform !== "其他" ? d.platform : "",
+    region: overseas ? "海外" : "国内",
+    category: catMap[d.category] || d.category || "",
+    url: d.url || "", threshold: d.threshold || "",
+    rewardRule: [d.discountText, d.priceText].filter(Boolean).join(" · "),
+    deadline: d.expiresAt ? bjDateStr(d.expiresAt) : "",
+    status: "pending",
+  });
+});
+
+/* --- 记录表单 --- */
+function woolFillAccountOptions(selectedId) {
+  const sel = $("wrAccount");
+  const accs = wlAccounts();
+  sel.innerHTML = '<option value="">未选账号</option>' + accs.map((a) =>
+    '<option value="' + esc(a.id) + '">' + esc(wlAccountLabel(a)) + "</option>").join("");
+  const last = selectedId || localStorage.getItem(WOOL_LAST_ACC_KEY) || "";
+  if (accs.some((a) => a.id === last)) sel.value = last;
+}
+function woolSyncExpectedDate() {
+  const done = ($("wrDoneAt").value || "").slice(0, 10) || wlTodayStr();
+  const rule = $("wrPayoutRule").value;
+  if (rule !== "custom") $("wrExpectedDate").value = wlComputeExpectedDate(rule, done, $("wrDeadline").value, "");
+}
+function woolOpenForm(prefill) {
+  const r = prefill || {};
+  $("woolFormTitle").textContent = r.id ? "编辑羊毛记录" : "记一笔羊毛";
+  $("wrId").value = r.id || "";
+  $("wrTitle").value = r.title || "";
+  $("wrPlatform").value = r.platform || "";
+  $("wrRegion").value = r.region || "国内";
+  $("wrCategory").value = r.category || "";
+  $("wrStatus").value = r.status || "pending";
+  $("wrUrl").value = r.url || "";
+  const now = new Date(Date.now() + 8 * 3600 * 1000);
+  const p = (x) => String(x).padStart(2, "0");
+  const nowLocal = now.getUTCFullYear() + "-" + p(now.getUTCMonth() + 1) + "-" + p(now.getUTCDate()) + "T" + p(now.getUTCHours()) + ":" + p(now.getUTCMinutes());
+  $("wrDoneAt").value = r.doneAt || nowLocal;
+  woolFillAccountOptions(r.accountId || "");
+  $("wrExpectedAmount").value = r.expectedAmount != null ? r.expectedAmount : "";
+  $("wrExpectedUnit").value = r.expectedUnit || (r.region === "海外" ? "积分" : "元");
+  $("wrPayoutRule").value = r.payoutRule || "t7";
+  $("wrDeadline").value = r.deadline || "";
+  $("wrExpectedDate").value = r.expectedDate || "";
+  if (!r.expectedDate) woolSyncExpectedDate();
+  $("wrActualAmount").value = r.actualAmount != null ? r.actualAmount : "";
+  $("wrActualAt").value = r.actualAt || "";
+  $("wrWithdraw").value = r.withdrawStatus || "未提现";
+  $("wrNewUserUsed").checked = !!r.newUserUsed;
+  document.querySelectorAll("#wrSteps input").forEach((c) => { c.checked = (r.steps || []).includes(c.value); });
+  $("wrCostSpend").value = r.costSpend != null ? r.costSpend : "";
+  $("wrCostDeposit").value = r.costDeposit != null ? r.costDeposit : "";
+  $("wrCostGas").value = r.costGas != null ? r.costGas : "";
+  $("wrCostMinutes").value = r.costMinutes != null ? r.costMinutes : "";
+  $("wrThreshold").value = r.threshold || "";
+  $("wrRewardRule").value = r.rewardRule || "";
+  $("wrNote").value = r.note || "";
+  $("woolModal").hidden = false;
+}
+function woolCloseForm() { $("woolModal").hidden = true; }
+$("woolFormClose").addEventListener("click", woolCloseForm);
+$("woolFormCancel").addEventListener("click", woolCloseForm);
+$("woolModal").addEventListener("click", (e) => { if (e.target === $("woolModal")) woolCloseForm(); });
+["wrPayoutRule", "wrDoneAt", "wrDeadline"].forEach((id) => $(id).addEventListener("change", woolSyncExpectedDate));
+$("woolAddBtn").addEventListener("click", () => woolOpenForm({ status: "pending" }));
+
+$("woolRecordForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const accs = wlAccounts();
+  const acc = accs.find((a) => a.id === $("wrAccount").value) || null;
+  const rec = {
+    id: $("wrId").value || wlId(),
+    title: $("wrTitle").value.trim(),
+    platform: $("wrPlatform").value.trim(),
+    region: $("wrRegion").value,
+    category: $("wrCategory").value.trim(),
+    status: $("wrStatus").value,
+    url: $("wrUrl").value.trim(),
+    doneAt: $("wrDoneAt").value,
+    accountId: acc ? acc.id : "",
+    accountLabel: acc ? wlAccountLabel(acc) : "未选账号",
+    expectedAmount: wlNum($("wrExpectedAmount").value),
+    expectedUnit: $("wrExpectedUnit").value,
+    payoutRule: $("wrPayoutRule").value,
+    expectedDate: $("wrExpectedDate").value,
+    actualAmount: wlNum($("wrActualAmount").value),
+    actualAt: $("wrActualAt").value,
+    withdrawStatus: $("wrWithdraw").value,
+    newUserUsed: $("wrNewUserUsed").checked,
+    steps: [...document.querySelectorAll("#wrSteps input:checked")].map((c) => c.value),
+    costSpend: wlNum($("wrCostSpend").value),
+    costDeposit: wlNum($("wrCostDeposit").value),
+    costGas: wlNum($("wrCostGas").value),
+    costMinutes: wlNum($("wrCostMinutes").value),
+    threshold: $("wrThreshold").value.trim(),
+    rewardRule: $("wrRewardRule").value.trim(),
+    deadline: $("wrDeadline").value,
+    note: $("wrNote").value.trim(),
+    updatedAt: Date.now(),
+  };
+  if (!rec.title) return;
+  if (rec.status === "withdrawn") rec.withdrawStatus = rec.withdrawStatus === "未提现" ? "已提现" : rec.withdrawStatus;
+  const list = wlRecords();
+  /* 同项目+同账号拦截：项目以链接优先、否则项目名判定 */
+  if (rec.accountId) {
+    const dup = list.find((x) => x.id !== rec.id && x.accountId === rec.accountId &&
+      ((rec.url && x.url && x.url === rec.url) || x.title === rec.title));
+    if (dup) { alert("这个号做过了：同一项目已用该账号记录过，已拦截保存。换账号可另记一条。"); return; }
+  }
+  const i = list.findIndex((x) => x.id === rec.id);
+  if (i >= 0) { rec.createdAt = list[i].createdAt; list[i] = rec; }
+  else { rec.createdAt = Date.now(); list.unshift(rec); }
+  wlSave(WOOL_REC_KEY, list);
+  if (rec.accountId) { try { localStorage.setItem(WOOL_LAST_ACC_KEY, rec.accountId); } catch (err) {} }
+  woolCloseForm();
+  woolShowView("ledger");
+});
+
+/* --- 账本视图 --- */
+document.querySelectorAll("#woolViewTabs [data-wool-list]").forEach((b) =>
+  b.addEventListener("click", () => {
+    woolListView = b.dataset.woolList;
+    document.querySelectorAll("#woolViewTabs [data-wool-list]").forEach((x) =>
+      x.classList.toggle("active", x === b));
+    woolRenderLedger();
+  }));
+["woolFilterRegion", "woolFilterPlatform", "woolFilterAccount", "woolFilterStatus"].forEach((id) =>
+  $(id).addEventListener("change", woolRenderLedger));
+
+function wlSum(list, region, unit, field) {
+  return Math.round(list.filter((r) => r.region === region && r.expectedUnit === unit && r[field] != null)
+    .reduce((s, r) => s + r[field], 0) * 100) / 100;
+}
+function woolRenderStats(list) {
+  const today = wlTodayStr(), month = today.slice(0, 7);
+  const arrived = list.filter((r) => (r.status === "arrived" || r.status === "withdrawn") && r.actualAmount != null);
+  const arrivedMonth = arrived.filter((r) => (r.actualAt || "").slice(0, 7) === month);
+  const pending = list.filter((r) => r.status === "pending");
+  const overdue = pending.filter((r) => wlIsOverdue(r, today));
+  const overseasArrived = ["积分", "代币", "券", "元"].map((u) => wlSum(arrivedMonth, "海外", u, "actualAmount") ? wlFmtAmt(wlSum(arrivedMonth, "海外", u, "actualAmount"), u) : "").filter(Boolean).join(" · ") || "—";
+  const overseasPending = ["积分", "代币", "券", "元"].map((u) => wlSum(pending, "海外", u, "expectedAmount") ? wlFmtAmt(wlSum(pending, "海外", u, "expectedAmount"), u) : "").filter(Boolean).join(" · ") || "—";
+  $("woolStats").innerHTML =
+    '<div class="stat"><span class="label">本月已到账（国内）</span><strong>' + wlFmtAmt(wlSum(arrivedMonth, "国内", "元", "actualAmount"), "元") + "</strong></div>" +
+    '<div class="stat"><span class="label">本月已到账（海外）</span><strong>' + esc(overseasArrived) + "</strong></div>" +
+    '<div class="stat"><span class="label">待到账（国内预计）</span><strong>' + wlFmtAmt(wlSum(pending, "国内", "元", "expectedAmount"), "元") + "</strong></div>" +
+    '<div class="stat"><span class="label">待到账（海外预计）</span><strong>' + esc(overseasPending) + "</strong></div>" +
+    '<div class="stat"><span class="label">逾期未到账</span><strong class="' + (overdue.length ? "wool-overdue-text" : "") + '">' + overdue.length + " 笔</strong></div>";
+  return { arrived, pending, overdue };
+}
+function woolRecordCard(r, today) {
+  const overdue = wlIsOverdue(r, today);
+  const diff = wlDiff(r);
+  const costs = [];
+  if (r.costSpend != null) costs.push("消费 ¥" + r.costSpend);
+  if (r.costDeposit != null) costs.push("入金 " + r.costDeposit);
+  if (r.costGas != null) costs.push("Gas " + r.costGas);
+  if (r.costMinutes != null) costs.push("耗时 " + r.costMinutes + " 分钟");
+  const titleHtml = r.url
+    ? '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.title) + "</a>"
+    : esc(r.title);
+  return '<article class="wool-card' + (overdue ? " wool-card-overdue" : "") + '">' +
+    '<div class="deal-title">' + titleHtml + "</div>" +
+    '<div class="deal-meta">' +
+    '<span class="badge">' + esc(r.region || "国内") + "</span>" +
+    (r.category ? '<span class="badge">' + esc(r.category) + "</span>" : "") +
+    (r.platform ? '<span class="badge grey">' + esc(r.platform) + "</span>" : "") +
+    '<span class="badge ' + (overdue ? "wool-badge-overdue" : "warn") + '">' + (overdue ? "逾期未到账" : esc(WOOL_STATUS[r.status] || r.status)) + "</span>" +
+    (r.newUserUsed ? '<span class="badge grey">新用户资格已用</span>' : "") +
+    "</div>" +
+    '<div class="wool-card-lines">' +
+    "<span>做于 " + esc((r.doneAt || "").replace("T", " ") || "—") + "</span>" +
+    "<span>账号 " + esc(r.accountLabel || "未选账号") + "</span>" +
+    "<span>预计 " + wlFmtAmt(r.expectedAmount, r.expectedUnit) + (r.expectedDate ? " · 预计 " + esc(r.expectedDate) + " 发放" : "") + "</span>" +
+    (r.actualAmount != null ? "<span>实际到账 " + wlFmtAmt(r.actualAmount, r.expectedUnit) + (r.actualAt ? " · " + esc(r.actualAt) : "") +
+      (diff != null && diff !== 0 ? " · 差额 " + (diff > 0 ? "+" : "") + diff : "") + " · " + esc(r.withdrawStatus || "未提现") + "</span>" : "") +
+    (costs.length ? "<span>成本 " + esc(costs.join(" · ")) + "</span>" : "") +
+    ((r.steps || []).length ? "<span>步骤 " + esc(r.steps.join(" / ")) + "</span>" : "") +
+    "</div>" +
+    ((r.threshold || r.rewardRule || r.deadline || r.note)
+      ? '<details class="panel fold wool-card-fold"><summary>规则快照与备注</summary><div class="fold-body">' +
+        (r.threshold ? "<p>门槛：" + esc(r.threshold) + "</p>" : "") +
+        (r.rewardRule ? "<p>奖励规则：" + esc(r.rewardRule) + "</p>" : "") +
+        (r.deadline ? "<p>活动截止：" + esc(r.deadline) + "</p>" : "") +
+        (r.note ? "<p>备注：" + esc(r.note) + "</p>" : "") + "</div></details>" : "") +
+    '<div class="wool-card-btns">' +
+    (["todo", "doing", "pending"].includes(r.status)
+      ? '<button type="button" class="wool-mini-btn wool-mini-main" data-wool-arrived="' + esc(r.id) + '">到账了</button>' : "") +
+    '<button type="button" class="wool-mini-btn" data-wool-edit="' + esc(r.id) + '">编辑</button>' +
+    '<button type="button" class="wool-mini-btn" data-wool-del="' + esc(r.id) + '">删除</button>' +
+    "</div></article>";
+}
+function woolRenderLedger() {
+  const list = wlRecords();
+  const today = wlTodayStr();
+  const { arrived, pending } = woolRenderStats(list);
+  $("woolFilters").hidden = woolListView !== "all";
+  $("woolStatsDetail").innerHTML = "";
+  let view = [];
+  let emptyText = "还没有记录。在情报卡点「我做了」，或点上方手动新增记录。";
+  if (woolListView === "today") {
+    view = list.filter((r) => r.status === "todo" || r.status === "doing" ||
+      (r.status === "pending" && r.expectedDate && r.expectedDate <= today));
+    view.sort((a, b) => (wlIsOverdue(b, today) - wlIsOverdue(a, today)) || String(a.expectedDate || "").localeCompare(String(b.expectedDate || "")));
+    emptyText = "今日没有待办：没有待做项目，也没有今天预计到账或逾期的记录。";
+  } else if (woolListView === "pending") {
+    view = [...pending].sort((a, b) => String(a.expectedDate || "9999").localeCompare(String(b.expectedDate || "9999")));
+    emptyText = "没有待到账记录。";
+  } else if (woolListView === "stats") {
+    view = [...arrived].sort((a, b) => String(b.actualAt || "").localeCompare(String(a.actualAt || "")));
+    emptyText = "还没有已到账记录，统计为空。";
+    const dom = wlSum(arrived, "国内", "元", "actualAmount");
+    const over = ["积分", "代币", "券", "元"].map((u) => wlSum(arrived, "海外", u, "actualAmount") ? wlFmtAmt(wlSum(arrived, "海外", u, "actualAmount"), u) : "").filter(Boolean).join(" · ") || "—";
+    $("woolStatsDetail").innerHTML = '<p class="wool-note">累计已到账：国内 ' + wlFmtAmt(dom, "元") + "；海外 " + esc(over) + "。国内与海外、不同单位分开统计，不混算。</p>";
+  } else {
+    const platforms = [...new Set(list.map((r) => r.platform).filter(Boolean))];
+    const pSel = $("woolFilterPlatform"), pVal = pSel.value;
+    pSel.innerHTML = '<option value="">全部平台</option>' + platforms.map((p) => '<option>' + esc(p) + "</option>").join("");
+    pSel.value = platforms.includes(pVal) ? pVal : "";
+    const aSel = $("woolFilterAccount"), aVal = aSel.value;
+    aSel.innerHTML = '<option value="">全部账号</option>' + wlAccounts().map((a) =>
+      '<option value="' + esc(a.id) + '">' + esc(wlAccountLabel(a)) + "</option>").join("");
+    aSel.value = aVal;
+    const fr = $("woolFilterRegion").value, fp = pSel.value, fa = aSel.value, fs = $("woolFilterStatus").value;
+    view = list.filter((r) =>
+      (!fr || r.region === fr) && (!fp || r.platform === fp) && (!fa || r.accountId === fa) &&
+      (!fs || (fs === "overdue" ? wlIsOverdue(r, today) : r.status === fs)));
+    view.sort((a, b) => String(b.doneAt || "").localeCompare(String(a.doneAt || "")));
+    emptyText = "没有符合筛选的记录。";
+  }
+  $("woolList").innerHTML = view.length
+    ? view.map((r) => woolRecordCard(r, today)).join("")
+    : '<p class="deals-status">' + emptyText + "</p>";
+}
+$("woolList").addEventListener("click", (e) => {
+  const arrivedBtn = e.target.closest("[data-wool-arrived]");
+  const editBtn = e.target.closest("[data-wool-edit]");
+  const delBtn = e.target.closest("[data-wool-del]");
+  const list = wlRecords();
+  if (arrivedBtn) {
+    const r = list.find((x) => x.id === arrivedBtn.dataset.woolArrived);
+    if (r) woolOpenForm({ ...r, status: "arrived",
+      actualAmount: r.actualAmount != null ? r.actualAmount : r.expectedAmount,
+      actualAt: r.actualAt || wlTodayStr() });
+  } else if (editBtn) {
+    const r = list.find((x) => x.id === editBtn.dataset.woolEdit);
+    if (r) woolOpenForm({ ...r });
+  } else if (delBtn) {
+    const r = list.find((x) => x.id === delBtn.dataset.woolDel);
+    if (r && confirm("删除这条记录？「" + r.title + "」删除后不可恢复（已导出的备份不受影响）。")) {
+      wlSave(WOOL_REC_KEY, list.filter((x) => x.id !== r.id));
+      woolRenderLedger();
+    }
+  }
+});
+
+/* --- 账号档案 --- */
+function woolRenderAccounts() {
+  const accs = wlAccounts(), list = wlRecords();
+  $("woolAccountList").innerHTML = accs.length ? accs.map((a) => {
+    const mine = list.filter((r) => r.accountId === a.id);
+    const newUsed = mine.filter((r) => r.newUserUsed);
+    return '<article class="wool-card"><div class="deal-title">' + esc(wlAccountLabel(a)) + "</div>" +
+      '<div class="wool-card-lines"><span>做过 ' + mine.length + " 笔</span>" +
+      (newUsed.length ? "<span>新用户资格用在：" + esc(newUsed.map((r) => r.title).join("、")) + "</span>" : "<span>新用户资格未记录使用</span>") +
+      (a.note ? "<span>备注 " + esc(a.note) + "</span>" : "") + "</div>" +
+      (mine.length ? '<details class="panel fold wool-card-fold"><summary>这个号做过什么</summary><div class="fold-body">' +
+        mine.map((r) => "<p>" + esc((r.doneAt || "").slice(0, 10)) + " · " + esc(r.title) + " · " + esc(WOOL_STATUS[r.status] || r.status) + "</p>").join("") +
+        "</div></details>" : "") +
+      '<div class="wool-card-btns"><button type="button" class="wool-mini-btn" data-wa-edit="' + esc(a.id) + '">编辑</button>' +
+      '<button type="button" class="wool-mini-btn" data-wa-del="' + esc(a.id) + '">删除</button></div></article>';
+  }).join("") : '<p class="deals-status">还没有账号档案。先在上方添加一个，如「主号」，之后记羊毛时选它即可。</p>';
+}
+$("woolAccountForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const accs = wlAccounts();
+  const acc = {
+    id: $("waId").value || wlId(),
+    alias: $("waAlias").value.trim(),
+    platform: $("waPlatform").value.trim(),
+    identType: $("waIdentType").value,
+    identMasked: wlMaskIdent($("waIdentType").value, $("waIdent").value),
+    note: $("waNote").value.trim(),
+  };
+  if (!acc.alias) return;
+  const i = accs.findIndex((a) => a.id === acc.id);
+  if (i >= 0) {
+    if (!acc.identMasked) acc.identMasked = accs[i].identMasked; // 编辑时不重填标识则保留原脱敏版
+    accs[i] = acc;
+  } else accs.unshift(acc);
+  wlSave(WOOL_ACC_KEY, accs);
+  e.target.reset(); $("waId").value = "";
+  woolRenderAccounts();
+});
+$("waReset").addEventListener("click", () => { $("woolAccountForm").reset(); $("waId").value = ""; });
+$("woolAccountList").addEventListener("click", (e) => {
+  const editBtn = e.target.closest("[data-wa-edit]");
+  const delBtn = e.target.closest("[data-wa-del]");
+  const accs = wlAccounts();
+  if (editBtn) {
+    const a = accs.find((x) => x.id === editBtn.dataset.waEdit);
+    if (!a) return;
+    $("waId").value = a.id; $("waAlias").value = a.alias; $("waPlatform").value = a.platform || "";
+    $("waIdentType").value = a.identType || "手机号"; $("waIdent").value = ""; $("waNote").value = a.note || "";
+    $("waIdent").placeholder = "当前 " + (a.identMasked || "无") + "，不填则保留";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  } else if (delBtn) {
+    const a = accs.find((x) => x.id === delBtn.dataset.waDel);
+    if (a && confirm("删除账号档案「" + a.alias + "」？已有记录保留当时的账号标注，不会被删。")) {
+      wlSave(WOOL_ACC_KEY, accs.filter((x) => x.id !== a.id));
+      woolRenderAccounts();
+    }
+  }
+});
+
+/* --- 导出 / 导入 --- */
+function woolDownload(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: type || "application/json;charset=utf-8" }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$("woolExportJson").addEventListener("click", () => {
+  woolDownload("actnow-wool-ledger-" + wlTodayStr() + ".json", JSON.stringify({
+    version: 1, exportedAt: new Date().toISOString(), records: wlRecords(), accounts: wlAccounts(),
+  }, null, 2));
+});
+$("woolExportCsv").addEventListener("click", () => {
+  const head = ["项目名", "平台", "国内/海外", "分类", "状态", "做的时间", "账号", "预计奖励", "单位", "预计发放日期", "实际到账", "到账时间", "差额", "提现状态", "新用户资格已用", "步骤", "消费", "入金", "Gas", "耗时分钟", "门槛", "奖励规则", "活动截止", "链接", "备注"];
+  const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+  const rows = wlRecords().map((r) => [r.title, r.platform, r.region, r.category,
+    wlIsOverdue(r) ? "逾期未到账" : (WOOL_STATUS[r.status] || r.status), r.doneAt, r.accountLabel,
+    r.expectedAmount, r.expectedUnit, r.expectedDate, r.actualAmount, r.actualAt, wlDiff(r),
+    r.withdrawStatus, r.newUserUsed ? "是" : "否", (r.steps || []).join("/"),
+    r.costSpend, r.costDeposit, r.costGas, r.costMinutes, r.threshold, r.rewardRule, r.deadline, r.url, r.note].map(q).join(","));
+  woolDownload("actnow-wool-ledger-" + wlTodayStr() + ".csv", "﻿" + [head.map(q).join(","), ...rows].join("\n"), "text/csv;charset=utf-8");
+});
+$("woolImportFile").addEventListener("change", (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  file.text().then((text) => {
+    let data;
+    try { data = JSON.parse(text); } catch (err) { alert("导入失败：不是有效的 JSON 备份文件。"); return; }
+    if (!data || !Array.isArray(data.records) || !Array.isArray(data.accounts)) {
+      alert("导入失败：备份格式不对，需要含 records 与 accounts。"); return;
+    }
+    if (!confirm("导入将覆盖当前账本（" + wlRecords().length + " 条记录、" + wlAccounts().length +
+      " 个账号档案），换成备份里的 " + data.records.length + " 条记录、" + data.accounts.length + " 个账号档案。继续？")) return;
+    /* 导入的账号标识再脱敏一遍，防备份里混入完整手机号/钱包 */
+    const accs = data.accounts.map((a) => ({ ...a, identMasked: wlMaskIdent(a.identType || "其他账号", a.identMasked || "") }));
+    wlSave(WOOL_REC_KEY, data.records);
+    wlSave(WOOL_ACC_KEY, accs);
+    woolRenderLedger();
+    alert("导入完成。");
+  }).catch(() => alert("导入失败：文件读取出错。"));
+});
+
+/* 核心纯函数挂出，便于本地冒烟验证（脱敏/逾期/差额/日期换算） */
+window.__woolLedgerTest = { wlMaskIdent, wlIsOverdue, wlDiff, wlComputeExpectedDate, wlLoad, wlSave, WOOL_REC_KEY, WOOL_ACC_KEY };
+woolRenderLedger();
