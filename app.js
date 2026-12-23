@@ -872,7 +872,8 @@ function dealBadges(d) {
   if (d.threshold) b.push('<span class="badge warn">' + esc(d.threshold) + "</span>");
   if (d.joinWay) b.push('<span class="badge">' + esc(d.joinWay) + "</span>");
   if (d.statusText) b.push('<span class="badge grey">' + esc(d.statusText) + "</span>");
-  if (d.expiresAt) b.push('<span class="badge warn">' + esc(expiryText(d.expiresAt)) + "</span>");
+  /* 未截止的倒计时只在下方色条行显示，徽章区不再重复；已截止无色条，保留徽章说明 */
+  if (d.expiresAt && d.expiresAt <= Date.now()) b.push('<span class="badge warn">已截止</span>');
   return b.join("");
 }
 function dealSub(d) {
@@ -938,7 +939,7 @@ function renderDeals() {
   $("expiringList").innerHTML = expiring.map((d) =>
     '<article class="' + dealCardClass("expiring-item", d) + '">' +
     '<span class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></span>" +
-    '<span class="exp-count">' + esc(expiryText(d.expiresAt)) + "</span>" + woolDidBtn(d) + dealCountdown(d) + "</article>"
+    woolDidBtn(d) + dealCountdown(d) + "</article>"
   ).join("");
 
   const cats = ["全部", ...new Set(deals.map((d) => d.category))];
@@ -4366,6 +4367,7 @@ function woolShowView(view) {
       ? view === "feed" && b.dataset.woolRegion === dealRegion
       : b.dataset.woolView === view));
   if (view === "ledger") woolRenderLedger();
+
   if (view === "accounts") woolRenderAccounts();
 }
 document.querySelectorAll("#woolTabs [data-wool-view]").forEach((b) =>
@@ -4750,3 +4752,33 @@ $("woolImportFile").addEventListener("change", (e) => {
 /* 核心纯函数挂出，便于本地冒烟验证（脱敏/逾期/差额/日期换算） */
 window.__woolLedgerTest = { wlMaskIdent, wlIsOverdue, wlDiff, wlComputeExpectedDate, wlLoad, wlSave, WOOL_REC_KEY, WOOL_ACC_KEY };
 woolRenderLedger();
+/* 横滑行右缘渐隐遮罩：溢出且未滚到最右才显示，滚到底/不溢出消失。
+   动态渲染的行靠 MutationObserver 补判，滚动靠捕获阶段委托，不逐行绑定。 */
+(function initScrollFades() {
+  const SEL = ".nav,.radar-tabs,.radar-filter,.radar-ticker,.chip-row";
+  const update = (el) => {
+    if (!el || !el.classList) return;
+    const more = el.scrollWidth > el.clientWidth + 4 &&
+      el.scrollLeft < el.scrollWidth - el.clientWidth - 4;
+    el.classList.toggle("has-more", more);
+  };
+  let queued = false;
+  const updateAll = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      document.querySelectorAll(SEL).forEach(update);
+    });
+  };
+  document.addEventListener("scroll", (e) => {
+    if (e.target && e.target.matches && e.target.matches(SEL)) update(e.target);
+  }, true);
+  window.addEventListener("resize", updateAll);
+  if (window.MutationObserver && document.body) {
+    new MutationObserver(updateAll).observe(document.body, { childList: true, subtree: true });
+  }
+  updateAll();
+  setTimeout(updateAll, 400);
+  setTimeout(updateAll, 1500);
+})();

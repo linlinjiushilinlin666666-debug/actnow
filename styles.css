@@ -627,7 +627,8 @@ details.fold,details.panel{border-radius:14px}
 .gm-zero{border-color:#f0b90b;color:#f0b90b}
 .gm-call{border-color:#0ecb81;color:#0ecb81}
 .gm-put{border-color:#f6465d;color:#f6465d}
-.radar-filter,.radar-ticker,.nav{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);padding-right:28px}
+/* 横滑行右缘渐隐：JS 判定溢出且未滚到最右才加 .has-more，滚到底/不溢出自动消失 */
+.nav.has-more,.radar-tabs.has-more,.radar-filter.has-more,.radar-ticker.has-more,.chip-row.has-more{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 44px),rgba(0,0,0,.35) calc(100% - 12px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 44px),rgba(0,0,0,.35) calc(100% - 12px),transparent)}
 .nav a{white-space:nowrap}
 @media(max-width:560px){
   .gamma-row{grid-template-columns:48px 1fr 72px;gap:6px}
