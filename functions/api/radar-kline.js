@@ -21,15 +21,15 @@ export async function onRequest(context) {
   const cache = caches.default;
   const cacheKey = new Request("https://actnow-cache.local/radar-kline/" + chain + "/" + pool);
   const hit = await cache.match(cacheKey);
-  if (hit && Date.now() - Number(hit.headers.get("x-cached-at") || 0) < 120000) return hit;
+  if (hit && Date.now() - Number(hit.headers.get("x-cached-at") || 0) < 300000) return hit;
   try {
     const api = "https://api.geckoterminal.com/api/v2/networks/" + NETWORKS[chain] +
       "/pools/" + pool + "/ohlcv/minute?aggregate=15&limit=96";
     let r = null;
-    for (let i = 0; i < 3; i++) {
-      r = await fetch(api, { headers: { accept: "application/json;version=20230302", "user-agent": "ActNow-Radar/1.0" } });
+    for (let i = 0; i < 6; i++) {
+      r = await fetch(api, { headers: { accept: "application/json;version=20230302", "user-agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" } });
       if (r.ok || r.status !== 429) break;
-      await new Promise((res) => setTimeout(res, 800 * (i + 1)));
+      await new Promise((res) => setTimeout(res, 700 * (i + 1) + Math.random() * 600));
     }
     if (!r.ok) {
       if (hit) return hit;

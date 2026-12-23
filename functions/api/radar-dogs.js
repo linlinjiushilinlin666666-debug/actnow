@@ -120,7 +120,7 @@ export async function onRequest(context) {
     }
     const order = { S: 0, A: 1, B: 2, C: 3 };
     signals.sort((a, b) => order[a.grade] - order[b.grade] || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
-    const body = {
+    const body = { ok: true,
       source: "DexScreener 公开 API（Solana + BSC）",
       fetchedAt: new Date().toISOString(),
       note: "单源异动最高 A；S 需聪明钱/博主等独立来源共振（人工录入待接入）。C 级只记录不推送。",
