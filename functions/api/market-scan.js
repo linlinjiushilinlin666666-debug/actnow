@@ -1015,7 +1015,7 @@ export async function onRequestGet({ request, env }) {
     for (const mp of t.mergedProvenance || []) delete mp._origText; }
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note+cat-card+subject-card+glyph-atlas+bg-library+avatar-frame", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note+cat-card+subject-card+glyph-atlas+bg-library+cat-v3", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
@@ -1530,7 +1530,7 @@ function dedupeNewsTriggers(list) {
 
 // 配图观点卡文案：观点鲜明易懂、简要核心示意（用户 2026-12-20 定稿）。
 // headline 一句话核心判断（≤16字为主），三格每格 ≤10 字，stance 决定箭头红绿。
-// 配图左下角为用户头像圆角矩形框（post-card 内嵌素材，统一头像无表情映射）
+// 配图左下角为第一版 3D 猫六表情点睛（post-card 内嵌素材，表情服务端按 stance+关键词推导）
 function cardFor(t, metrics) {
   const coin = t.coin || "BTC", m = (metrics && metrics[coin]) || {};
   const title = t.title || "";

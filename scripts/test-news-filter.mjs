@@ -526,11 +526,19 @@ check("标注:数据帖组装不加标注", !appendDisclaimer(normalizePostTags(
 check("标注:剥标注不伤正文", stripNewsSourceNote("正文。\n\n" + NEWS_SOURCE_NOTE) === "正文。", true);
 check("标注prompt:含标注行说明", geminiPromptText.includes("消息源于新闻，未核实溯源，仅供参考。"), true);
 
-// 配图头像框（2026-12-23 用户定：去猫抠图，统一用户头像圆角矩形框小图左下角）
+// 配图第一版3D猫（2026-12-23 用户定恢复v3效果：主体图库+猫左下角点睛，撤头像框）
 const cardSrc = readFileSync(new URL("../functions/api/post-card.js", import.meta.url), "utf8");
-check("头像框:素材内嵌", cardSrc.includes("AVATAR_B64") && cardSrc.includes("AVATAR_W = 192"), true);
-check("头像框:无猫抠图残留", !cardSrc.includes("CAT_B64") && !cardSrc.includes("pickMood") && !cardSrc.includes("loadCat"), true);
-check("头像框:128px左下角不挡应对条", cardSrc.includes("const AX = 44, AY = 444, AS = 128, AR = 28") && 44 + 128 < 216 && 444 > 410, true);
+check("猫:六表情素材内嵌", cardSrc.includes("CAT_B64") && ["excited","angry","nervous","proud","sad","alert"].every(m => cardSrc.includes(m + ":")), true);
+check("猫:无头像框残留", !cardSrc.includes("AVATAR_B64") && !cardSrc.includes("loadAvatar") && !cardSrc.includes("sampleAvatar"), true);
+check("猫:152px左下角不挡应对条", cardSrc.includes("const CH = 152") && cardSrc.includes("CX0 = 16") && 16 + Math.round(301 / 288 * 152) < 216, true);
+const moodBlock = cardSrc.split("function pickMood")[1].split("export async function onRequest")[0];
+const { pickMood } = new Function("function pickMood" + moodBlock + "; return { pickMood };")();
+check("猫表情:利好兴奋", pickMood({ headline: "Anthropic给BTC上量子保险", event: "量子研究", impact: "叙事转暖", stance: "up" }) === "excited", true);
+check("猫表情:被盗愤怒", pickMood({ headline: "交易所被盗先防抛压", event: "被盗/攻击", impact: "安全事件", stance: "down" }) === "angry", true);
+check("猫表情:急涨紧张", pickMood({ headline: "BTC急涨先别追高", event: "短时急涨", impact: "空头回补", stance: "neutral" }) === "nervous", true);
+check("猫表情:数据得意", pickMood({ headline: "多空没一边倒", event: "多空比1.20", impact: "散户中性", stance: "neutral" }) === "proud", true);
+check("猫表情:急跌沮丧", pickMood({ headline: "BTC急跌先别抄底", event: "短时急跌", impact: "清算加速", stance: "down" }) === "sad", true);
+check("猫表情:其余警觉", pickMood({ headline: "名人开口先看跟不跟", event: "名人发声", impact: "资金先冲", stance: "neutral" }) === "alert", true);
 const themeBlock = cardSrc.split("function pickTheme")[1].split("export async function onRequest")[0];
 const { pickTheme } = new Function("function pickTheme" + themeBlock + "; return { pickTheme };")();
 check("主体主题:量子原子环", pickTheme({ headline: "Anthropic量子研究", event: "", impact: "" }) === "quantum", true);
@@ -545,9 +553,9 @@ check("主体主题:监管法庭", pickTheme({ headline: "SEC诉讼监管法案"
 check("主体主题:暴跌瀑布", pickTheme({ headline: "BTC暴跌瀑布", event: "", impact: "" }) === "crash", true);
 check("主体主题:默认通用图", pickTheme({ headline: "市场消息", event: "", impact: "" }) === "quantum", true);
 check("主体图库:十主题独立文件", ["quantum","vault","etf","macro","longshort","crash","breakout","whale","miner","regulation"].every(t => existsSync(new URL(`../functions/api/card-bg-${t}.js`, import.meta.url))), true);
-check("版式:头像圆角框描边裁切", cardSrc.includes("roundRect(AX, AY, AS, AS, AR") && cardSrc.includes("sampleAvatar"), true);
+check("版式:猫alpha合成+矩形倒角", cardSrc.includes("sampleCat") && cardSrc.includes("roundRect(216, 508, 470, 60, 16"), true);
 check("版式:主体币面居中右侧", cardSrc.includes("CX = 824") && cardSrc.includes("CR = 148"), true);
-check("头像素材:统一头像无表情映射", !cardSrc.includes("X-Card-Mood"), true);
+check("猫素材:X-Card-Mood头", cardSrc.includes("X-Card-Mood"), true);
 
 // 字形图集覆盖（GB2312一级常用字全覆盖，缺字画空心框）
 const atlasChars = cardSrc.match(/const ATLAS_CHARS = "((?:[^"\\]|\\.)*)";/)[1].replace(/\\(.)/g, "$1");
