@@ -1824,42 +1824,212 @@ function radarRenderTicker() {
   }).join("");
 }
 
-/* ----- K 线 canvas（蜡烛 + 量能柱，真实数据才画） ----- */
-function radarDrawCandles(canvas, candles, upColor, downColor) {
-  if (!canvas || !candles || !candles.length) return;
-  const dpr = window.devicePixelRatio || 1;
-  const W = canvas.clientWidth, H = canvas.clientHeight;
-  if (!W || !H) return;
-  canvas.width = W * dpr; canvas.height = H * dpr;
-  const ctx = canvas.getContext("2d");
-  ctx.scale(dpr, dpr);
-  const volH = Math.floor(H * 0.18), priceH = H - volH - 8;
-  let hi = -Infinity, lo = Infinity, vmax = 0;
-  candles.forEach((c) => { hi = Math.max(hi, c.h); lo = Math.min(lo, c.l); vmax = Math.max(vmax, c.v || 0); });
-  if (!(hi > lo)) { hi = lo * 1.01 + 1e-12; }
-  const pad = (hi - lo) * 0.06; hi += pad; lo -= pad;
-  const y = (p) => 4 + (hi - p) / (hi - lo) * priceH;
-  const step = W / candles.length;
-  const bw = Math.max(1, Math.min(9, step * 0.62));
-  ctx.strokeStyle = "rgba(255,255,255,.07)"; ctx.lineWidth = 1;
-  [0.25, 0.5, 0.75].forEach((f) => {
-    ctx.beginPath(); ctx.moveTo(0, 4 + priceH * f); ctx.lineTo(W, 4 + priceH * f); ctx.stroke();
-  });
-  candles.forEach((c, i) => {
-    const x = step * i + step / 2;
-    const up = c.c >= c.o;
-    ctx.strokeStyle = ctx.fillStyle = up ? upColor : downColor;
-    ctx.beginPath(); ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l)); ctx.stroke();
-    const top = y(Math.max(c.o, c.c)), bot = y(Math.min(c.o, c.c));
-    ctx.fillRect(x - bw / 2, top, bw, Math.max(1, bot - top));
-    if (vmax > 0) {
-      ctx.globalAlpha = 0.55;
-      const vh = (c.v || 0) / vmax * volH;
-      ctx.fillRect(x - bw / 2, H - vh, bw, vh);
-      ctx.globalAlpha = 1;
+/* ----- K 线交互组件（交易所同款：周期切换/缩放/拖拽回看/十字光标/量能副图） -----
+   自研 canvas，不引外部库。打狗与股票共用。视图状态存 radarChartView，
+   局部刷新重建 canvas 后恢复缩放位置与十字光标。
+   触屏取舍：canvas touch-action:none，单指拖拽回看、双指缩放、点按/长按出
+   十字光标；代价是手指落在图上时不滚动页面，图外区域正常滚动（交易所同款）。 */
+const RADAR_DOG_TFS = ["1m", "5m", "15m", "1h", "4h"];
+const RADAR_STOCK_TFS = [["1m", "1m"], ["5m", "5m"], ["15m", "15m"], ["1h", "1h"], ["1d", "日线"]];
+const RADAR_TF_SPEC = { "1m": ["minute", 1], "5m": ["minute", 5], "15m": ["minute", 15], "1h": ["hour", 1], "4h": ["hour", 4] };
+let radarKlineTf = "15m";
+let radarStockTf = "1d";
+const radarChartView = {}; // key -> {count, end(float), cross}
+function radarTfTime(tSec, tf) {
+  const d = new Date(tSec * 1000 + 8 * 3600 * 1000);
+  const p = (x) => String(x).padStart(2, "0");
+  const hm = p(d.getUTCHours()) + ":" + p(d.getUTCMinutes());
+  const md = p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate());
+  if (tf === "1d") return d.getUTCFullYear() + "-" + md;
+  if (tf === "1h" || tf === "4h") return md + " " + hm;
+  return md + " " + hm;
+}
+function radarAxisPrice(n) {
+  if (n == null || !isFinite(n)) return "--";
+  if (Math.abs(n) >= 1000) return n.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  if (Math.abs(n) >= 1) return n.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  return n.toPrecision(3);
+}
+function radarMountChart(canvas, opt) {
+  const candles = opt.candles || [];
+  if (!canvas || !candles.length) return;
+  const len = candles.length;
+  let view = radarChartView[opt.key];
+  if (!view) view = radarChartView[opt.key] = { count: Math.min(opt.defCount || 90, len), end: len, cross: null };
+  view.count = Math.max(10, Math.min(len, view.count));
+  view.end = Math.max(view.count, Math.min(len, view.end));
+  const box = canvas.closest(".kline-box");
+  const info = box ? box.querySelector(".kline-ohlc") : null;
+  const fmtP = opt.fmtPrice || radarAxisPrice;
+  function clampView() {
+    view.count = Math.max(10, Math.min(len, view.count));
+    view.end = Math.max(view.count, Math.min(len, view.end));
+    if (view.cross != null) view.cross = Math.max(0, Math.min(len - 1, view.cross));
+  }
+  function draw() {
+    clampView();
+    const dpr = window.devicePixelRatio || 1;
+    const W = canvas.clientWidth, H = canvas.clientHeight;
+    if (!W || !H) return;
+    if (canvas.width !== Math.round(W * dpr)) { canvas.width = W * dpr; canvas.height = H * dpr; }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const axisW = 56, timeH = 16, volH = Math.floor(H * 0.16);
+    const plotW = W - axisW, priceH = H - timeH - volH - 10, volTop = 4 + priceH + 4;
+    const startF = view.end - view.count, step = plotW / view.count;
+    const i0 = Math.max(0, Math.floor(startF)), i1 = Math.min(len - 1, Math.ceil(view.end) - 1);
+    let hi = -Infinity, lo = Infinity, vmax = 0;
+    for (let i = i0; i <= i1; i++) { const c = candles[i]; hi = Math.max(hi, c.h); lo = Math.min(lo, c.l); vmax = Math.max(vmax, c.v || 0); }
+    if (!(hi > lo)) { hi = lo * 1.01 + 1e-12; }
+    const pad = (hi - lo) * 0.07; hi += pad; lo -= pad;
+    const y = (p) => 4 + (hi - p) / (hi - lo) * priceH;
+    const x = (i) => (i - startF + 0.5) * step;
+    ctx.font = "10px system-ui,sans-serif"; ctx.textBaseline = "middle";
+    for (let g = 0; g <= 4; g++) {
+      const p = lo + (hi - lo) * g / 4, yy = y(p);
+      ctx.strokeStyle = "rgba(255,255,255,.07)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke();
+      ctx.fillStyle = "rgba(255,255,255,.45)"; ctx.textAlign = "left";
+      ctx.fillText(radarAxisPrice(p), plotW + 4, yy);
+    }
+    ctx.fillStyle = "rgba(255,255,255,.4)"; ctx.textAlign = "center";
+    for (let g = 0; g < 4; g++) {
+      const i = Math.round(i0 + (i1 - i0) * (g + 0.5) / 4);
+      if (candles[i]) ctx.fillText(radarTfTime(candles[i].t, opt.tf).slice(opt.tf === "1d" ? 0 : 6), Math.min(plotW - 24, Math.max(24, x(i))), H - timeH / 2);
+    }
+    const bw = Math.max(1, Math.min(14, step * 0.65));
+    for (let i = i0; i <= i1; i++) {
+      const c = candles[i], xx = x(i), up = c.c >= c.o;
+      ctx.strokeStyle = ctx.fillStyle = up ? opt.up : opt.down;
+      ctx.beginPath(); ctx.moveTo(xx, y(c.h)); ctx.lineTo(xx, y(c.l)); ctx.stroke();
+      const top = y(Math.max(c.o, c.c)), bot = y(Math.min(c.o, c.c));
+      ctx.fillRect(xx - bw / 2, top, bw, Math.max(1, bot - top));
+      if (vmax > 0) {
+        ctx.globalAlpha = 0.5;
+        const vh = (c.v || 0) / vmax * volH;
+        ctx.fillRect(xx - bw / 2, volTop + volH - vh, bw, vh);
+        ctx.globalAlpha = 1;
+      }
+    }
+    // 最新价虚线 + 右轴价签
+    const last = candles[len - 1], ly = y(last.c);
+    if (ly > 0 && ly < 4 + priceH) {
+      ctx.strokeStyle = last.c >= last.o ? opt.up : opt.down;
+      ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(plotW, ly); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = last.c >= last.o ? opt.up : opt.down;
+      ctx.fillRect(plotW + 1, ly - 8, axisW - 2, 16);
+      ctx.fillStyle = "#0b0e11"; ctx.textAlign = "center";
+      ctx.fillText(radarAxisPrice(last.c), plotW + axisW / 2, ly);
+    }
+    // 十字光标 + OHLC 信息条
+    const ci = view.cross == null ? len - 1 : view.cross;
+    const cc = candles[ci];
+    if (view.cross != null && ci >= i0 && ci <= i1) {
+      ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(x(ci), 0); ctx.lineTo(x(ci), volTop + volH); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, y(cc.c)); ctx.lineTo(plotW, y(cc.c)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(255,255,255,.85)";
+      ctx.beginPath(); ctx.arc(x(ci), y(cc.c), 3, 0, 7); ctx.fill();
+    }
+    if (info && cc) {
+      const chg = cc.o ? (cc.c / cc.o - 1) * 100 : null;
+      const cls = cc.c >= cc.o ? "pos" : "neg";
+      info.innerHTML = "<b>" + radarTfTime(cc.t, opt.tf) + "</b> 开 " + fmtP(cc.o) + " 高 " + fmtP(cc.h) +
+        " 低 " + fmtP(cc.l) + " 收 " + fmtP(cc.c) +
+        (chg == null ? "" : ' <span class="' + cls + '">' + fmtPct(chg, 2) + "</span>") +
+        " 量 " + (opt.fmtVol ? opt.fmtVol(cc.v) : fmtMoney(cc.v));
+    }
+    canvas._radarGeom = { plotW, step, startF };
+  }
+  function idxAt(px) {
+    const g = canvas._radarGeom; if (!g) return len - 1;
+    return Math.max(0, Math.min(len - 1, Math.floor(g.startF + px / g.step)));
+  }
+  function zoomTo(newCount, anchorPx) {
+    const g = canvas._radarGeom; if (!g) return;
+    const anchorIdx = g.startF + anchorPx / g.step;
+    const frac = anchorPx / g.plotW;
+    view.count = Math.max(10, Math.min(len, newCount));
+    view.end = anchorIdx + (1 - frac) * view.count;
+    draw();
+  }
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    zoomTo(view.count * Math.exp(e.deltaY * 0.0016), e.clientX - r.left);
+  }, { passive: false });
+  canvas.addEventListener("dblclick", () => { view.count = Math.min(opt.defCount || 90, len); view.end = len; view.cross = null; draw(); });
+  const pointers = new Map();
+  let drag = null, pinch = null, longTimer = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const r = canvas.getBoundingClientRect();
+    if (pointers.size === 2) {
+      const pts = Array.from(pointers.values());
+      pinch = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), count: view.count,
+        midX: (pts[0].x + pts[1].x) / 2 - r.left };
+      drag = null;
+    } else {
+      drag = { x: e.clientX, y: e.clientY, end: view.end, moved: 0, t: Date.now(), crossMode: false };
+      clearTimeout(longTimer);
+      longTimer = setTimeout(() => {
+        if (drag && drag.moved < 6) { drag.crossMode = true; view.cross = idxAt(drag.x - r.left); draw(); }
+      }, 380);
     }
   });
+  canvas.addEventListener("pointermove", (e) => {
+    const r = canvas.getBoundingClientRect();
+    if (e.pointerType === "mouse" && !pointers.size) { view.cross = idxAt(e.clientX - r.left); draw(); return; }
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pointers.size === 2) {
+      const pts = Array.from(pointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (dist > 0 && pinch.dist > 0) zoomTo(pinch.count * pinch.dist / dist, pinch.midX);
+      return;
+    }
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    drag.moved = Math.max(drag.moved, Math.abs(dx) + Math.abs(e.clientY - drag.y));
+    if (drag.crossMode) { view.cross = idxAt(e.clientX - r.left); draw(); return; }
+    const g = canvas._radarGeom;
+    if (g) { view.end = drag.end - dx / g.step; view.cross = idxAt(e.clientX - r.left); draw(); }
+  });
+  const endPointer = (e) => {
+    clearTimeout(longTimer);
+    const r = canvas.getBoundingClientRect();
+    if (drag && pointers.size === 1 && Date.now() - drag.t < 300 && drag.moved < 6)
+      view.cross = idxAt(e.clientX - r.left); // 点按出十字光标
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (!pointers.size) drag = null;
+    draw();
+  };
+  canvas.addEventListener("pointerup", endPointer);
+  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("mouseleave", () => { if (!pointers.size) { view.cross = null; draw(); } });
+  canvas._radarZoom = (f) => { const g = canvas._radarGeom; if (g) zoomTo(view.count * f, g.plotW); };
+  canvas._radarReset = () => { view.count = Math.min(opt.defCount || 90, len); view.end = len; view.cross = null; draw(); };
+  draw();
 }
+function radarTfBarHtml(kind, tfs, cur) {
+  return '<div class="kline-tfbar">' + tfs.map((t) => {
+    const v = Array.isArray(t) ? t[0] : t, label = Array.isArray(t) ? t[1] : t;
+    return '<button type="button" data-radar-' + kind + '-tf="' + v + '"' + (v === cur ? ' class="on"' : "") + ">" + label + "</button>";
+  }).join("") +
+    '<span class="kline-zoom"><button type="button" data-radar-chart-zoom="0.7" title="放大">＋</button>' +
+    '<button type="button" data-radar-chart-zoom="1.45" title="缩小">－</button>' +
+    '<button type="button" data-radar-chart-reset="1" title="回到最新">⟲</button></span></div>';
+}
+function radarChartBoxHtml(canvasAttrs) {
+  return '<div class="kline-box"><div class="kline-ohlc"></div>' +
+    '<canvas class="kline-canvas kline-chart" ' + canvasAttrs + '></canvas></div>' +
+    '<p class="kline-hint">拖拽回看 · 滚轮/双指缩放 · 点按或长按看单根K · 双击复位</p>';
+}
+
 const RADAR_UP = "#0ecb81", RADAR_DOWN = "#f6465d";
 
 /* ----- 打狗 ----- */
@@ -2227,9 +2397,10 @@ async function radarFetchDogs() {
   if (radarTab === "dogs") radarRender();
   radarSecScanQueue();
 }
-async function radarFetchKlineDirect(chain, pool) {
+async function radarFetchKlineDirect(chain, pool, tf) {
+  const spec = RADAR_TF_SPEC[tf] || RADAR_TF_SPEC["15m"];
   const api = "https://api.geckoterminal.com/api/v2/networks/" + chain +
-    "/pools/" + pool + "/ohlcv/minute?aggregate=15&limit=96";
+    "/pools/" + pool + "/ohlcv/" + spec[0] + "?aggregate=" + spec[1] + "&limit=500";
   const r = await fetch(api, { headers: { accept: "application/json;version=20230302" } });
   if (!r.ok) throw new Error("GeckoTerminal http " + r.status);
   const data = await r.json();
@@ -2241,23 +2412,24 @@ async function radarFetchKlineDirect(chain, pool) {
     .map((c) => ({ t: c[0], o: c[1], h: c[2], l: c[3], c: c[4], v: c[5] }))
     .sort((a, b) => a.t - b.t);
   if (!candles.length) throw new Error("GeckoTerminal K 线数据为空");
-  return { ok: true, chain, pool, interval: "15m", source: "GeckoTerminal 免费 OHLCV（浏览器直连）",
+  return { ok: true, chain, pool, interval: tf, source: "GeckoTerminal 免费 OHLCV（浏览器直连）",
     fetchedAt: new Date().toISOString(), candles };
 }
-async function radarFetchKline(chain, pool, force) {
-  const key = chain + ":" + pool;
+async function radarFetchKline(chain, pool, force, tf) {
+  tf = tf || radarKlineTf;
+  const key = chain + ":" + pool + ":" + tf;
   const cur = radarKline[key];
   if (cur && cur.loading) return;
   // 已展开的 K 线 5 分钟内不重拉；失败态不自动重试，点重试按钮才 force
   if (!force && cur && (!cur.ok || Date.now() - (cur.fetchedAtMs || 0) < 300000)) return;
   radarKline[key] = { loading: true };
   try {
-    const d = await radarFetchKlineDirect(chain, pool);
+    const d = await radarFetchKlineDirect(chain, pool, tf);
     d.fetchedAtMs = Date.now();
     radarKline[key] = d;
   } catch (e1) {
     try {
-      const r = await fetch("/api/radar-kline?chain=" + encodeURIComponent(chain) + "&pool=" + encodeURIComponent(pool));
+      const r = await fetch("/api/radar-kline?chain=" + encodeURIComponent(chain) + "&pool=" + encodeURIComponent(pool) + "&tf=" + encodeURIComponent(tf));
       const d = await r.json();
       if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
       d.fetchedAtMs = Date.now();
@@ -2270,15 +2442,30 @@ async function radarFetchKline(chain, pool, force) {
   if (radarTab === "dogs") radarRender();
 }
 function radarDogDetail(s) {
-  const key = s.chain + ":" + (s.pairAddress || "");
+  const tf = radarKlineTf;
+  const key = s.chain + ":" + (s.pairAddress || "") + ":" + tf;
   const k = s.pairAddress ? radarKline[key] : null;
-  let klineHtml;
-  if (!s.pairAddress) klineHtml = '<div class="radar-empty">无交易池地址，K线待接入。</div>';
-  else if (!k || k.loading) klineHtml = '<div class="radar-empty">正在拉取 GeckoTerminal 15m K线…</div>';
-  else if (!k.ok) klineHtml = '<div class="radar-empty">K线源暂不可用（' + escHtml(k.error || "") + '），不画假图。' +
-    '<br><button type="button" data-radar-kline-retry="' + escHtml(s.chain) + ":" + escHtml(s.pairAddress) + '">重试 K线</button></div>';
-  else klineHtml = '<canvas class="kline-canvas" data-radar-kline="' + escHtml(key) + '"></canvas>' +
-    '<p class="kline-note">K线 · 15m · GeckoTerminal 真实 OHLCV（' + k.candles.length + ' 根）· 绿涨红跌 · 大额成交标记见下（GeckoTerminal trades 真实成交）。</p>' + radarTradesHtml(s);
+  const chg = (v) => v == null ? "--" : '<span class="' + (v >= 0 ? "pos" : "neg") + '">' + fmtPct(v, 1) + "</span>";
+  let statHtml = "";
+  if (k && k.ok && k.candles.length) {
+    const cs = k.candles, last = cs[cs.length - 1];
+    const hi = Math.max.apply(null, cs.map((c) => c.h)), lo = Math.min.apply(null, cs.map((c) => c.l));
+    const volSum = cs.reduce((a, c) => a + (c.v || 0), 0);
+    statHtml = '<div class="kline-statbar">' +
+      "<div><span>最新价</span><strong>" + fmtPrice(last.c) + "</strong></div>" +
+      "<div><span>5m / 1h涨跌</span><strong>" + chg(s.changeM5) + " / " + chg(s.changeH1) + "</strong></div>" +
+      "<div><span>1h成交额</span><strong>" + fmtMoney(s.volumeH1) + "</strong></div>" +
+      "<div><span>区间成交额</span><strong>" + fmtMoney(volSum) + "</strong></div>" +
+      "<div><span>区间最高</span><strong>" + fmtPrice(hi) + "</strong></div>" +
+      "<div><span>区间最低</span><strong>" + fmtPrice(lo) + "</strong></div></div>";
+  }
+  let klineHtml = radarTfBarHtml("kline", RADAR_DOG_TFS, tf) + statHtml;
+  if (!s.pairAddress) klineHtml += '<div class="radar-empty">无交易池地址，K线待接入。</div>';
+  else if (!k || k.loading) klineHtml += '<div class="radar-empty">正在拉取 GeckoTerminal ' + tf + ' K线…</div>';
+  else if (!k.ok) klineHtml += '<div class="radar-empty">' + tf + ' K线源暂不可用（' + escHtml(k.error || "") + '），该周期待接入，不画假图。' +
+    '<br><button type="button" data-radar-kline-retry="' + escHtml(s.chain) + ":" + escHtml(s.pairAddress) + ":" + tf + '">重试 K线</button></div>';
+  else klineHtml += radarChartBoxHtml('data-radar-kline="' + escHtml(key) + '"') +
+    '<p class="kline-note">K线 · ' + tf + ' · GeckoTerminal 真实 OHLCV（' + k.candles.length + ' 根，区间高低/成交额为载入区间口径）· 绿涨红跌 · 大额成交标记见下。</p>' + radarTradesHtml(s);
   const dir = s.buysH1 != null && s.sellsH1 != null
     ? (s.buysH1 > s.sellsH1 ? "买单占优（1h " + s.buysH1 + " 买 / " + s.sellsH1 + " 卖）" : "卖单占优或均衡（1h " + s.buysH1 + " 买 / " + s.sellsH1 + " 卖）")
     : "--";
@@ -2321,7 +2508,7 @@ function radarDogCard(s, idx) {
     (open ? radarDogDetail(s) : "") +
     '<p class="sig-meta">合约 ' + escHtml(s.address) + "<br>来源：" + escHtml((s.sources || []).join(" + ")) +
     (s.url ? '<br><a href="' + escHtml(s.url) + '" target="_blank" rel="noopener">DexScreener 查验 →</a>' : "") + "</p>" +
-    '<div class="sig-actions"><button type="button" data-radar-open="' + idx + '">' + (open ? "收起 K线" : "展开 K线 · 15m") + "</button>" +
+    '<div class="sig-actions"><button type="button" data-radar-open="' + idx + '">' + (open ? "收起 K线" : "展开 K线") + "</button>" +
     '<button type="button" data-radar-record="' + idx + '"' + (recorded ? " disabled" : "") + ">" +
     (recorded ? "已记入账本" : "记入复盘账本（模拟）") + "</button></div>" + radarTradeLinks(s.chain, s.address, s.pairAddress, false) + "</div>";
 }
@@ -2398,13 +2585,18 @@ function radarGammaHtml() {
     " · 链时间戳 " + escHtml(g.chainTimestamp || "--") + " · 参与计算合约 " + g.contractsUsed + " 张。<br>" + escHtml(g.note || "") + "</p></div>";
   return html;
 }
-async function radarFetchStock(symbol) {
-  if (radarStock[symbol]) return;
-  radarStock[symbol] = { loading: true };
+async function radarFetchStock(symbol, force) {
+  const key = symbol + "|" + radarStockTf;
+  const cur = radarStock[key];
+  if (cur && cur.loading) return;
+  if (!force && cur && (!cur.ok || Date.now() - (cur.fetchedAtMs || 0) < 120000)) return;
+  radarStock[key] = { loading: true };
   try {
-    const r = await fetch("/api/radar-stock?symbol=" + encodeURIComponent(symbol));
-    radarStock[symbol] = await r.json();
-  } catch (e) { radarStock[symbol] = { ok: false, error: String(e && e.message || e), candles: [] }; }
+    const r = await fetch("/api/radar-stock?symbol=" + encodeURIComponent(symbol) + "&tf=" + encodeURIComponent(radarStockTf));
+    const d = await r.json();
+    d.fetchedAtMs = Date.now();
+    radarStock[key] = d;
+  } catch (e) { radarStock[key] = { ok: false, error: String(e && e.message || e), candles: [] }; }
   if (radarTab === "arbitrage" || radarTab === "dip") radarRender();
 }
 function radarStockSymbolNow() {
@@ -2417,19 +2609,29 @@ function radarStockKlineHtml() {
   const symBtns = m === "us"
     ? RADAR_GAMMA_SYMBOLS.map((x) => '<button type="button" data-radar-gamma-sym="' + x + '"' + (x === sym ? ' class="on"' : "") + ">" + x + "</button>").join("")
     : RADAR_STOCK_SYMBOLS[m].map(([x, label]) => '<button type="button" data-radar-stock-sym="' + x + '"' + (x === sym ? ' class="on"' : "") + ">" + label + "</button>").join("");
-  let html = '<div class="chart-card"><h3>K线 · 日线<small>' + conv + " · Yahoo 延迟行情" + (m === "us" ? "" : " · 示例名单待你定") + "</small></h3>" +
-    '<div class="radar-filter" style="margin:10px 0">' + symBtns + "</div>";
-  const d = radarStock[sym];
-  if (!d || d.loading) html += '<div class="radar-empty">正在拉取 Yahoo 日线…</div>';
-  else if (!d.ok) html += '<div class="radar-empty">Yahoo 接口暂不可达（' + escHtml(d.error || "") + '），标待接入，不画假 K 线。</div>';
+  const tf = radarStockTf, tfLabel = tf === "1d" ? "日线" : tf;
+  let html = '<div class="chart-card"><h3>K线 · ' + tfLabel + '<small>' + conv + " · Yahoo 延迟行情" + (m === "us" ? "" : " · 示例名单待你定") + "</small></h3>" +
+    '<div class="radar-filter" style="margin:10px 0">' + symBtns + "</div>" +
+    radarTfBarHtml("stock", RADAR_STOCK_TFS, tf);
+  const d = radarStock[sym + "|" + tf];
+  if (!d || d.loading) html += '<div class="radar-empty">正在拉取 Yahoo ' + tfLabel + ' K线…</div>';
+  else if (!d.ok) html += '<div class="radar-empty">Yahoo ' + tfLabel + ' 接口暂不可达（' + escHtml(d.error || "") + '），该周期待接入，不画假 K 线。' +
+    '<br><button type="button" data-radar-stock-retry="1">重试</button></div>';
   else {
-    const last = d.candles[d.candles.length - 1], prev = d.candles[d.candles.length - 2];
-    const chgPct = prev && prev.c ? (last.c / prev.c - 1) * 100 : null;
+    const cs = d.candles, last = cs[cs.length - 1];
+    const base = d.previousClose || (cs[cs.length - 2] && cs[cs.length - 2].c);
+    const chgPct = base ? (d.price / base - 1) * 100 : null;
     const upCls = m === "cn" ? "neg" : "pos", downCls = m === "cn" ? "pos" : "neg";
-    html += '<p class="sig-meta" style="margin:0 0 8px">' + escHtml(d.label) + " · 现价 " + d.price.toFixed(2) + " " + escHtml(d.currency || "") +
-      (chgPct == null ? "" : ' · <span class="' + (chgPct >= 0 ? upCls : downCls) + '">' + fmtPct(chgPct, 2) + "</span>") + "</p>" +
-      '<canvas class="kline-canvas" data-radar-stock-kline="' + escHtml(sym) + '"></canvas>' +
-      '<p class="kline-note">日线 · 近6个月 ' + d.candles.length + " 根 · " + conv + " · 来源 Yahoo 延迟行情。</p>";
+    const hi = Math.max.apply(null, cs.map((c) => c.h)), lo = Math.min.apply(null, cs.map((c) => c.l));
+    const volSum = cs.reduce((a, c) => a + (c.v || 0), 0);
+    html += '<div class="kline-statbar">' +
+      "<div><span>" + escHtml(d.label) + " 现价</span><strong>" + d.price.toFixed(2) + " " + escHtml(d.currency || "") + "</strong></div>" +
+      "<div><span>涨跌（对前收）</span><strong>" + (chgPct == null ? "--" : '<span class="' + (chgPct >= 0 ? upCls : downCls) + '">' + fmtPct(chgPct, 2) + "</span>") + "</strong></div>" +
+      "<div><span>区间最高</span><strong>" + hi.toFixed(2) + "</strong></div>" +
+      "<div><span>区间最低</span><strong>" + lo.toFixed(2) + "</strong></div>" +
+      "<div><span>区间成交量</span><strong>" + (volSum ? volSum.toLocaleString("en-US", { maximumFractionDigits: 0 }) : "--") + "</strong></div></div>" +
+      radarChartBoxHtml('data-radar-stock-kline="' + escHtml(sym + "|" + tf) + '"') +
+      '<p class="kline-note">' + tfLabel + " · " + cs.length + " 根 · " + conv + " · 来源 Yahoo 延迟行情，区间高低/量为载入区间口径。</p>";
   }
   return html + "</div>";
 }
@@ -2986,7 +3188,9 @@ function radarRender() {
   }
   document.querySelectorAll("[data-radar-kline]").forEach((cv) => {
     const k = radarKline[cv.dataset.radarKline];
-    if (k && k.ok) radarDrawCandles(cv, k.candles, RADAR_UP, RADAR_DOWN);
+    if (k && k.ok) radarMountChart(cv, { key: "dog:" + cv.dataset.radarKline, candles: k.candles,
+      up: RADAR_UP, down: RADAR_DOWN, tf: radarKlineTf, defCount: 90,
+      fmtPrice: (n) => fmtPrice(n), fmtVol: (v) => fmtMoney(v) });
   });
   if (radarTab === "arbitrage" || radarTab === "dip") {
     radarFetchStock(radarStockSymbolNow());
@@ -2995,7 +3199,11 @@ function radarRender() {
       const d = radarStock[cv.dataset.radarStockKline];
       if (d && d.ok) {
         const cn = radarStockMarket === "cn";
-        radarDrawCandles(cv, d.candles, cn ? RADAR_DOWN : RADAR_UP, cn ? RADAR_UP : RADAR_DOWN);
+        radarMountChart(cv, { key: "stock:" + cv.dataset.radarStockKline, candles: d.candles,
+          up: cn ? RADAR_DOWN : RADAR_UP, down: cn ? RADAR_UP : RADAR_DOWN, tf: radarStockTf,
+          defCount: radarStockTf === "1d" ? 129 : 90,
+          fmtPrice: (n) => n == null || !isFinite(n) ? "--" : n.toFixed(2),
+          fmtVol: (v) => v ? Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 }) : "--" });
       }
     });
   }
@@ -3051,7 +3259,34 @@ function radarBind() {
   document.querySelectorAll("[data-radar-kline-retry]").forEach((b) =>
     b.addEventListener("click", () => {
       const parts = String(b.dataset.radarKlineRetry || "").split(":");
-      if (parts.length >= 2) radarFetchKline(parts[0], parts.slice(1).join(":"), true);
+      if (parts.length >= 3) radarFetchKline(parts[0], parts.slice(1, -1).join(":"), true, parts[parts.length - 1]);
+      else if (parts.length >= 2) radarFetchKline(parts[0], parts.slice(1).join(":"), true);
+    }));
+  document.querySelectorAll("[data-radar-kline-tf]").forEach((b) =>
+    b.addEventListener("click", () => {
+      radarKlineTf = b.dataset.radarKlineTf;
+      radarRender();
+      const sig = radarDogs && (radarDogs.signals || []).find((x) => x.chain + ":" + x.address === radarOpenDog);
+      if (sig && sig.pairAddress) radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf);
+    }));
+  document.querySelectorAll("[data-radar-stock-tf]").forEach((b) =>
+    b.addEventListener("click", () => {
+      radarStockTf = b.dataset.radarStockTf;
+      radarRender();
+      radarFetchStock(radarStockSymbolNow());
+    }));
+  document.querySelectorAll("[data-radar-stock-retry]").forEach((b) =>
+    b.addEventListener("click", () => radarFetchStock(radarStockSymbolNow(), true)));
+  document.querySelectorAll("[data-radar-chart-zoom]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const cv = b.closest(".kline-wrap, .chart-card") && b.closest(".kline-wrap, .chart-card").querySelector("canvas.kline-chart");
+      if (cv && cv._radarZoom) cv._radarZoom(Number(b.dataset.radarChartZoom));
+    }));
+  document.querySelectorAll("[data-radar-chart-reset]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const wrap = b.closest(".kline-wrap, .chart-card");
+      const cv = wrap && wrap.querySelector("canvas.kline-chart");
+      if (cv && cv._radarReset) cv._radarReset();
     }));
   document.querySelectorAll("[data-radar-open]").forEach((b) =>
     b.addEventListener("click", () => {
