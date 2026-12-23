@@ -540,3 +540,45 @@ details.fold,details.panel{border-radius:14px}
 .kline-chart{height:264px;touch-action:none;cursor:crosshair;-webkit-user-select:none;user-select:none}
 .kline-hint{color:var(--muted);font-size:11px;margin-top:5px}
 @media(max-width:560px){.kline-chart{height:232px}.kline-tfbar button{padding:7px 13px}}
+
+/* 机会雷达 · 专业终端重排版（首屏决策字段/次级折叠/等宽数字） */
+.sig-card{padding:12px 14px;margin-bottom:8px}
+.sig-head{gap:8px;flex-wrap:nowrap}
+.sig-name{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sig-chain{color:var(--muted);font-size:11px;border:1px solid var(--line);border-radius:6px;padding:2px 7px;white-space:nowrap}
+.sig-head .risk-chip{white-space:nowrap}
+.sig-price-row{display:flex;align-items:baseline;gap:12px;margin-top:8px;font-variant-numeric:tabular-nums}
+.sig-price{font-size:22px;font-weight:800;letter-spacing:-.01em}
+.sig-chg{margin-left:auto;color:var(--muted);font-size:13px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sig-chg .pos,.sig-price-row .pos{color:var(--up)}
+.sig-chg .neg,.sig-price-row .neg{color:var(--down)}
+.sig-brief{margin-top:8px;display:grid;gap:3px;font-size:13px;line-height:1.55}
+.sig-brief p{margin:0;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sig-brief b{display:inline-block;min-width:42px;margin-right:8px;font-size:11px;letter-spacing:.08em}
+.brief-see{color:var(--accent2)}
+.brief-risk{color:var(--warn)}
+.brief-next{color:var(--text);opacity:.85}
+.sig-title-line{margin-top:8px;line-height:1.55;font-size:14px;font-weight:600}
+.sig-text-sub{color:var(--muted);font-weight:400;font-size:13px}
+.radar-subfold{margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
+.radar-subfold summary{color:var(--muted);font-size:12px;cursor:pointer;list-style:none}
+.radar-subfold summary::-webkit-details-marker{display:none}
+.radar-subfold summary::before{content:"▸ "}
+.radar-subfold[open] summary::before{content:"▾ "}
+.sig-nums-sub{margin-top:8px}
+.sig-nums-sub strong{font-size:13px;color:var(--muted);font-weight:600}
+.kline-statbar-slim{grid-template-columns:repeat(3,1fr)}
+.kline-statbar-slim div:last-child{text-align:right}
+.kline-statbar-slim strong{font-size:15px}
+.radar-scanbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.radar-scanbar .btn{margin-left:auto}
+.radar-lib-status{width:auto;padding:6px 10px;font-size:13px;border-radius:999px}
+.radar-sec-title{margin:18px 0 8px}
+@media(max-width:560px){
+  .sig-card{padding:11px 12px}
+  .sig-price{font-size:20px}
+  .sig-brief{font-size:12.5px}
+  .sig-brief p{white-space:normal}
+  .kline-statbar-slim{grid-template-columns:repeat(3,1fr);gap:6px}
+  .kline-statbar-slim strong{font-size:13px}
+}

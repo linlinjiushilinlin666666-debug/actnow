@@ -3129,7 +3129,7 @@ function radarBinanceActivitiesHtml() {
   const actCard = (it) =>
     '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">' + escHtml(it.kind) + "</span>" +
     '<span class="sig-sub">北京时间 ' + bjDateTime(it.releaseDate) + " · " + escHtml(it.status) + "</span></div>" +
-    '<p style="margin-top:8px;line-height:1.7">' + escHtml(it.title) + "</p>" +
+    '<p class="sig-title-line">' + escHtml(it.title) + "</p>" +
     ((it.prize || it.pair) ? '<div class="sig-nums">' +
       (it.prize ? "<div><span>奖池（标题提取）</span><strong>" + escHtml(it.prize) + "</strong></div>" : "") +
       (it.pair ? "<div><span>标的（标题提取）</span><strong>" + escHtml(it.pair) + "</strong></div>" : "") + "</div>" : "") +
@@ -3144,7 +3144,7 @@ function radarBloggerCard(it) {
   return '<div class="sig-card"><div class="sig-head"><span class="grade grade-C">C</span>' +
     '<span class="sig-name">' + escHtml(it.account || it.handle || "") + '</span>' +
     '<span class="sig-sub">C 级线索 · 只记录不推送 · 北京时间 ' + bjDateTime(it.publishedAt) + "</span></div>" +
-    '<p style="margin-top:8px;line-height:1.7">' + escHtml(it.text || "") + "</p>" +
+    '<p class="sig-title-line sig-text-sub">' + escHtml(it.text || "") + "</p>" +
     (it.link ? '<p class="sig-meta"><a href="' + escHtml(it.link) + '" target="_blank" rel="noopener">原文 →</a></p>' : "") + "</div>";
 }
 function radarBloggersHtml() {
@@ -3206,7 +3206,7 @@ function radarEdgarHtml(limit) {
     '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">' + escHtml(it.form || "") + '</span>' +
     '<span class="sig-name">' + escHtml(it.company || "") + '</span>' +
     '<span class="sig-sub">申报 北京时间 ' + bjDateTime(typeof it.filedAt === 'number' ? it.filedAt : Date.parse(it.filedAt || '')) + "</span></div>" +
-    (it.title ? '<p style="margin-top:8px;line-height:1.7">' + escHtml(it.title) + "</p>" : "") +
+    (it.title ? '<p class="sig-title-line">' + escHtml(it.title) + "</p>" : "") +
     '<p class="sig-meta">来源 SEC EDGAR 官方申报' +
     (it.link ? ' · <a href="' + escHtml(it.link) + '" target="_blank" rel="noopener">原文（sec.gov）→</a>' : "") + "</p></div>";
   const mine = all.filter((it) => WATCH.some((re) => re.test((it.company || "") + " " + (it.title || ""))));
@@ -3318,11 +3318,11 @@ function radarHoldingsHtml() {
     return '<div class="sig-card"><div class="sig-head"><span class="sig-name">' + escHtml(h.symbol) + '</span>' +
       '<span class="sig-sub">' + (h.kind === "dog" ? (h.chain === "solana" ? "Solana" : "BSC") + " · " + escHtml(String(h.address).slice(0, 10)) + "…" : escHtml(h.address)) + "</span>" +
       '<span class="sig-window"><button type="button" data-radar-holding-del="' + i + '">删除</button></span></div>' +
-      '<div class="sig-nums"><div><span>数量</span><strong>' + h.qty + '</strong></div>' +
-      '<div><span>成本价</span><strong>' + (h.cost || "--") + '</strong></div>' +
-      '<div><span>现价</span><strong>' + (p == null ? "待拉取" : fmtPrice(p)) + '</strong></div>' +
-      '<div><span>市值</span><strong>' + (mv == null ? "--" : fmtMoney(mv)) + '</strong></div>' +
-      '<div><span>浮动</span><strong>' + (pnl == null ? "--" : fmtPct(pnl, 1)) + "</strong></div></div></div>";
+      '<div class="sig-price-row"><strong class="sig-price">' + (mv == null ? "--" : fmtMoney(mv)) + "</strong>" +
+      '<span class="sig-chg">浮动 ' + (pnl == null ? "--" : fmtPct(pnl, 1)) + " · 现价 " + (p == null ? "待拉取" : fmtPrice(p)) + "</span></div>" +
+      '<details class="radar-subfold"><summary>数量/成本（次级）</summary><div class="sig-nums sig-nums-sub">' +
+      '<div><span>数量</span><strong>' + h.qty + '</strong></div>' +
+      '<div><span>成本价</span><strong>' + (h.cost || "--") + "</strong></div></div></details></div>";
   }).join("");
   html += '<div class="panel"><div class="radar-form">' +
     '<select class="radar-input" id="radarHoldKind"><option value="dog">打狗代币</option><option value="stock">股票（观察名单代码）</option></select>' +
@@ -3456,12 +3456,13 @@ function radarWatchlistHtml() {
   return items.slice().sort((a,b)=>a.drawdown60-b.drawdown60).map((x) => {
     const upCls = cn ? "neg" : "pos", downCls = cn ? "pos" : "neg";
     return '<div class="sig-card"><div class="sig-head"><span class="sig-name">' + escHtml(x.label || x.symbol) + '</span>' +
-    '<span class="sig-sub">示例名单 · Yahoo 延迟</span></div><div class="sig-nums">' +
-    "<div><span>现价</span><strong>" + x.price.toFixed(2) + "</strong></div>" +
-    '<div><span>日涨跌</span><strong class="' + ((x.changePct||0)>=0?upCls:downCls) + '">' + fmtPct(x.changePct,2) + "</strong></div>" +
-    "<div><span>距60日高点</span><strong>" + fmtPct(x.drawdown60,1) + "</strong></div>" +
+    '<span class="sig-sub">示例名单 · Yahoo 延迟</span>' +
+    '<span class="sig-window">距60日高点 ' + fmtPct(x.drawdown60,1) + "</span></div>" +
+    '<div class="sig-price-row"><strong class="sig-price">' + x.price.toFixed(2) + "</strong>" +
+    '<span class="sig-chg">日 <b class="' + ((x.changePct||0)>=0?upCls:downCls) + '">' + fmtPct(x.changePct,2) + "</b></span></div>" +
+    '<details class="radar-subfold"><summary>波动/动量（次级）</summary><div class="sig-nums sig-nums-sub">' +
     "<div><span>20日波动率</span><strong>" + x.vol20.toFixed(0) + "%</strong></div>" +
-    "<div><span>5日动量</span><strong>" + fmtPct(x.momentum5,1) + "</strong></div></div></div>";
+    "<div><span>5日动量</span><strong>" + fmtPct(x.momentum5,1) + "</strong></div></div></details></div>";
   }).join("") + '<p class="source-line">按回撤深浅排序；触发档位待你定，不自动给买入结论。</p>';
 }
 
@@ -3469,6 +3470,15 @@ function radarWatchlistHtml() {
 function radarRender() {
   const body = $("radarBody");
   if (!body) return;
+  // 板块顺序按决策优先级：打狗信号队列 > 打新窗口 > 套利事件 > 抄底观察 > 账本
+  const tabsEl = $("radarTabs");
+  if (tabsEl && !tabsEl.dataset.radarOrdered) {
+    ["dogs", "launch", "arbitrage", "dip", "ledger"].forEach((k) => {
+      const b = tabsEl.querySelector('[data-radar-tab="' + k + '"]');
+      if (b) tabsEl.appendChild(b);
+    });
+    tabsEl.dataset.radarOrdered = "1";
+  }
   document.querySelectorAll("#radarTabs button").forEach((b) =>
     b.classList.toggle("on", b.dataset.radarTab === radarTab));
   if (radarTab === "dogs") body.innerHTML = radarRenderDogs();
@@ -3478,8 +3488,8 @@ function radarRender() {
   else body.innerHTML = radarRenderLedger();
   radarBind();
   // 展开的打狗卡：拉 K 线并绘制
-  if (radarTab === "dogs" && radarDogs && radarOpenDog) {
-    const sig = (radarDogs.signals || []).find((x) => x.chain + ":" + x.address === radarOpenDog);
+  if (radarTab === "dogs" && radarOpenDog) {
+    const sig = ((radarDogs && radarDogs.signals) || []).find((x) => x.chain + ":" + x.address === radarOpenDog) || radarOpenDogSnapshot;
     if (sig) radarFetchSec(sig.chain, sig.address);
     if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
   }
@@ -3512,7 +3522,8 @@ function radarBind() {
     b.addEventListener("click", () => { radarDogsChainFilter = b.dataset.radarDogChain; radarRender(); }));
   document.querySelectorAll("[data-radar-record]").forEach((b) =>
     b.addEventListener("click", () => {
-      const s = radarDogs && radarDogs.signals[Number(b.dataset.radarRecord)];
+      const s = Number(b.dataset.radarRecord) >= 0
+        ? radarDogs && radarDogs.signals[Number(b.dataset.radarRecord)] : radarOpenDogSnapshot;
       if (!s) return;
       radarLedgerAdd({
         recordedAt: Date.now(), kind: "模拟", grade: s.grade, risk: s.risk,
@@ -3589,10 +3600,13 @@ function radarBind() {
     }));
   document.querySelectorAll("[data-radar-open]").forEach((b) =>
     b.addEventListener("click", () => {
-      const sig = radarDogs && radarDogs.signals[Number(b.dataset.radarOpen)];
+      const sig = Number(b.dataset.radarOpen) >= 0
+        ? radarDogs && radarDogs.signals[Number(b.dataset.radarOpen)]
+        : radarOpenDogSnapshot;
       if (!sig) return;
       const key = sig.chain + ":" + sig.address;
       radarOpenDog = radarOpenDog === key ? null : key;
+      if (radarOpenDog) radarOpenDogSnapshot = sig; else radarOpenDogSnapshot = null;
       radarRender();
       if (radarOpenDog && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
     }));
@@ -3638,6 +3652,65 @@ function radarBind() {
     }));
   document.querySelectorAll(".radar-bubble-fold").forEach((d) =>
     d.addEventListener("toggle", () => { if (d.open) d.querySelectorAll("[data-radar-bubble]").forEach((cv) => radarDrawBubble(cv)); }));
+  document.querySelectorAll("[data-radar-launch-scan]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      b.disabled = true; b.textContent = "扫描中…";
+      await Promise.allSettled([radarFetchLaunch(), radarFetchAlpha(), radarFetchBinance()]);
+      radarLaunchScanAt = Date.now();
+      try { localStorage.setItem(RADAR_LAUNCH_SCAN_KEY, String(radarLaunchScanAt)); } catch (e) {}
+      radarRender();
+    }));
+  document.querySelectorAll("[data-radar-lib-save]").forEach((b) =>
+    b.addEventListener("click", () => {
+      radarLaunchLibAdd({ name: b.dataset.libName || "", type: b.dataset.libType || "打新", link: b.dataset.libLink || "" });
+      radarRender();
+    }));
+  document.querySelectorAll("[data-radar-lib-del]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const list = radarLaunchLib(); list.splice(Number(b.dataset.radarLibDel), 1);
+      radarLaunchLibSave(list); radarRender();
+    }));
+  document.querySelectorAll("[data-radar-lib-status]").forEach((sel) =>
+    sel.addEventListener("change", () => {
+      const list = radarLaunchLib();
+      const it = list[Number(sel.dataset.radarLibStatus)];
+      if (it) { it.status = sel.value; radarLaunchLibSave(list); }
+      radarRender();
+    }));
+  const libAdd = $("radarLibAdd");
+  if (libAdd) libAdd.addEventListener("click", () => {
+    const name = ($("radarLibName").value || "").trim();
+    if (!name) return;
+    radarLaunchLibAdd({ name, type: $("radarLibType").value, link: ($("radarLibLink").value || "").trim(),
+      status: $("radarLibStatus").value, note: ($("radarLibNote").value || "").trim() });
+    radarRender();
+  });
+  const accSel = $("radarLaunchAccountSel");
+  if (accSel) accSel.addEventListener("change", () => {
+    try { localStorage.setItem(RADAR_LAUNCH_ACCOUNT_KEY, accSel.value); } catch (e) {}
+    radarRender();
+  });
+  const accAdd = $("radarLaunchAccountAdd");
+  if (accAdd) accAdd.addEventListener("click", () => {
+    const name = ($("radarLaunchAccountName").value || "").trim().slice(0, 24);
+    if (!name) return;
+    const accs = radarLaunchAccounts();
+    if (!accs.includes(name)) accs.push(name);
+    try {
+      localStorage.setItem(RADAR_LAUNCH_ACCOUNTS_KEY, JSON.stringify(accs.slice(0, 20)));
+      localStorage.setItem(RADAR_LAUNCH_ACCOUNT_KEY, name);
+    } catch (e) {}
+    radarRender();
+  });
+  const accDel = $("radarLaunchAccountDel");
+  if (accDel) accDel.addEventListener("click", () => {
+    const cur = radarLaunchCurrentAccount();
+    try {
+      localStorage.setItem(RADAR_LAUNCH_ACCOUNTS_KEY, JSON.stringify(radarLaunchAccounts().filter((a) => a !== cur)));
+      localStorage.setItem(RADAR_LAUNCH_ACCOUNT_KEY, "");
+    } catch (e) {}
+    radarRender();
+  });
   const backfill = $("radarBackfill");
   if (backfill) backfill.addEventListener("click", () => radarBackfillLedger());
 }
