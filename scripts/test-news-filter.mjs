@@ -526,5 +526,19 @@ check("标注:数据帖组装不加标注", !appendDisclaimer(normalizePostTags(
 check("标注:剥标注不伤正文", stripNewsSourceNote("正文。\n\n" + NEWS_SOURCE_NOTE) === "正文。", true);
 check("标注prompt:含标注行说明", geminiPromptText.includes("消息源于新闻，未核实溯源，仅供参考。"), true);
 
+// 配图猫 IP 表情映射（post-card 服务端推导，Worker 白名单传不过 mood）
+const cardSrc = readFileSync(new URL("../functions/api/post-card.js", import.meta.url), "utf8");
+const moodBlock = cardSrc.split("const CAT_MOODS")[1].split("export async function onRequest")[0];
+const { pickMood } = new Function("const CAT_MOODS" + moodBlock + "; return { pickMood };")();
+const moodOf = (headline, event, stance, chg) => pickMood({ headline, event, impact: "", action: "", stance, chg });
+check("猫表情:利好兴奋", moodOf("美国降息预期升温，流动性转松", "降息信号", "up", 6.8) === "excited", true);
+check("猫表情:被盗愤怒", moodOf("安全事件，先防抛压", "被盗/攻击", "down", -2.25) === "angry", true);
+check("猫表情:急跌沮丧", moodOf("BTC急跌，先别抄底", "短时急跌", "down", -4.6) === "sad", true);
+check("猫表情:急涨异动紧张", moodOf("BTC急涨，先别追高", "短时急涨", "neutral", 8.1) === "nervous", true);
+check("猫表情:数据帖得意", moodOf("多空没一边倒，等方向", "多空比1.42", "neutral", 0.42) === "proud", true);
+check("猫表情:监管警觉", moodOf("监管消息，先动情绪", "监管动作", "neutral", -0.3) === "alert", true);
+check("猫表情:显式mood覆盖", pickMood({ mood: "sad", headline: "降息利好", event: "", impact: "", action: "", stance: "up", chg: 5 }) === "sad", true);
+check("猫素材:六表情内嵌", ["excited","angry","nervous","proud","sad","alert"].every(m => cardSrc.includes(m + ":")), true);
+
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);

@@ -1015,7 +1015,7 @@ export async function onRequestGet({ request, env }) {
     for (const mp of t.mergedProvenance || []) delete mp._origText; }
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note+cat-card", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
@@ -1530,10 +1530,22 @@ function dedupeNewsTriggers(list) {
 
 // 配图观点卡文案：观点鲜明易懂、简要核心示意（用户 2026-12-20 定稿）。
 // headline 一句话核心判断（≤16字为主），三格每格 ≤10 字，stance 决定箭头红绿。
+// 配图猫 IP 表情映射（与 post-card.js pickMood 同口径；Worker 参数白名单传不过 mood，
+// 推送图由 post-card 服务端按同规则推导，此字段供站内预览/API 可见）
+function cardMood(headline, event, impact, action, stance) {
+  const s = [headline, event, impact, action].join(" ");
+  if (/被盗|黑客|制裁|诉讼|起诉|爆仓|清算放大|安全事件/.test(s)) return "angry";
+  if (/急跌|破新低|刷24h新低|不接飞刀|抄底/.test(s)) return "sad";
+  if (/先别追高|短时急涨|假突破/.test(s)) return "nervous";
+  if (/急涨|冲新高|降息|利好/.test(s) || stance === "up") return "excited";
+  if (/多空|乖离|贴着均线|杠杆不挤|没一边倒|方向未选/.test(s)) return "proud";
+  if (/异动|堵了|太挤|踩踏|轧空|先别追|大额转账|手续费飙升/.test(s)) return "nervous";
+  return "alert";
+}
 function cardFor(t, metrics) {
   const coin = t.coin || "BTC", m = (metrics && metrics[coin]) || {};
   const title = t.title || "";
-  const C = (headline, event, impact, action, stance) => ({ headline, event, impact, action, stance });
+  const C = (headline, event, impact, action, stance) => ({ headline, event, impact, action, stance, mood: cardMood(headline, event, impact, action, stance) });
   switch (t.type) {
     case "price_move_15m": case "price_move_1h": {
       const up = /急涨/.test(title);

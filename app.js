@@ -475,7 +475,13 @@ function planRollover(plan) {
   if (!plan.lastDate) { plan.lastDate = today; return plan; }
   if (plan.lastDate === today) return plan;
   const balance = parseFloat(plan.balance);
-  if (!isFinite(balance)) { plan.lastDate = today; return plan; }
+  if (!isFinite(balance)) {
+    /* 没填分数也要跨天推进天数，否则下拉会停在昨天（如第1天不跳第2天） */
+    const elapsed = Math.round((Date.parse(today) - Date.parse(plan.lastDate)) / 86400000);
+    if (elapsed > 0) plan.day = ((parseInt(plan.day, 10) || defaultCycleDay()) - 1 + elapsed) % 7 + 1;
+    plan.lastDate = today;
+    return plan;
+  }
   let days = Math.round((Date.parse(today) - Date.parse(plan.lastDate)) / 86400000);
   if (!(days > 0)) { plan.lastDate = today; return plan; }
   let day = parseInt(plan.day, 10) || defaultCycleDay();
@@ -1088,7 +1094,7 @@ function sqQueueAlert(msg) {
 function sqCardUrl(d) {
   if (!d || !d.card || !d.card.headline) return "";
   const q = new URLSearchParams();
-  for (const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias"])
+  for (const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias","mood"])
     if (d.card[k] !== "" && d.card[k] != null) q.set(k, String(d.card[k]));
   return "/api/post-card?" + q.toString();
 }
