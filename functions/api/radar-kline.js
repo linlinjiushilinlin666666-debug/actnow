@@ -21,24 +21,32 @@ export async function onRequest(context) {
   const cache = caches.default;
   const cacheKey = new Request("https://actnow-cache.local/radar-kline/" + chain + "/" + pool);
   const hit = await cache.match(cacheKey);
-  if (hit && Date.now() - Number(hit.headers.get("x-cached-at") || 0) < 300000) return hit;
+  const hitAge = hit ? Date.now() - Number(hit.headers.get("x-cached-at") || 0) : Infinity;
+  const hitNeg = hit && hit.headers.get("x-neg-cache") === "1";
+  if (hit && !hitNeg && hitAge < 300000) return hit;
+  if (hitNeg && hitAge < 90000) return hit; // 负缓存 90s：期内直接 502 不打上游
+  const negCache = (body) => {
+    const resp = new Response(JSON.stringify(body), { status: 502, headers: { "content-type": "application/json; charset=utf-8", "x-cached-at": String(Date.now()), "x-neg-cache": "1" } });
+    context.waitUntil(cache.put(cacheKey, resp.clone()));
+    return resp;
+  };
   try {
     const api = "https://api.geckoterminal.com/api/v2/networks/" + NETWORKS[chain] +
       "/pools/" + pool + "/ohlcv/minute?aggregate=15&limit=96";
     let r = null;
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 2; i++) {
       r = await fetch(api, { headers: { accept: "application/json;version=20230302", "user-agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36" } });
-      if (r.ok || r.status !== 429) break;
-      await new Promise((res) => setTimeout(res, 700 * (i + 1) + Math.random() * 600));
+      if (r.ok || (r.status !== 429 && r.status !== 503)) break;
+      if (i === 0) await new Promise((res) => setTimeout(res, 600));
     }
     if (!r.ok) {
-      if (hit) return hit;
-      return json({ ok: false, error: "GeckoTerminal http " + r.status, candles: [] }, 502);
+      if (hit && !hitNeg) return hit;
+      return negCache({ ok: false, error: "GeckoTerminal http " + r.status, candles: [] });
     }
     const data = await r.json();
     const list = data && data.data && data.data.attributes && data.data.attributes.ohlcv_list;
     if (!Array.isArray(list) || !list.length)
-      return json({ ok: false, error: "GeckoTerminal 无该池 K 线（新池可能尚未收录）", candles: [] }, 502);
+      return negCache({ ok: false, error: "GeckoTerminal 无该池 K 线（新池可能尚未收录）", candles: [] });
     const candles = list
       .filter((c) => Array.isArray(c) && c.length >= 6 && c.every((x) => isFinite(x)))
       .map((c) => ({ t: c[0], o: c[1], h: c[2], l: c[3], c: c[4], v: c[5] }))
@@ -54,7 +62,7 @@ export async function onRequest(context) {
     context.waitUntil(cache.put(cacheKey, toCache));
     return json(body);
   } catch (e) {
-    if (hit) return hit;
-    return json({ ok: false, error: String(e && e.message || e), candles: [] }, 502);
+    if (hit && !hitNeg) return hit;
+    return negCache({ ok: false, error: String(e && e.message || e), candles: [] });
   }
 }

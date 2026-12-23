@@ -710,12 +710,11 @@ async function fetchLongShort() {
   }
   // 多空账户比（Binance 公开接口，拿不到就标注待接入）
   try {
-    const res = await fetch(
-      "https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=5m&limit=1"
-    );
+    const res = await fetch("/api/radar-ticker?ls=1");
     if (!res.ok) throw new Error("bn " + res.status);
     const data = await res.json();
-    const row = data[data.length - 1];
+    const row = data && data.longShort;
+    if (!row || !row.ok) throw new Error((row && row.error) || "多空比代理无数据");
     const longPct = parseFloat(row.longAccount) * 100;
     const shortPct = parseFloat(row.shortAccount) * 100;
     $("lsRatio").textContent =
@@ -1953,6 +1952,32 @@ async function radarSecEvm(chainId, address) {
     level: !isFinite(hc) || hc <= 0 ? "unknown" : hc < RADAR_SEC.holdersWatch ? "watch" : "ok" });
   return radarSecVerdict(items, "GoPlus token_security（浏览器直连）");
 }
+/* RugCheck 权限字段：null=已放弃；字符串=权限公钥；对象=权限账户的 account info
+   （lamports/owner/data，data 是该账户自身数据、不是 mint 布局，解不出权限公钥本身，
+   实测 USDC 前32字节 bs58 与已知 mint authority 不符，故不拼假公钥，只报持有+owner） */
+function radarBs58(bytes) {
+  const AL = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let zeros = 0; while (zeros < bytes.length && bytes[zeros] === 0) zeros++;
+  const digits = [0];
+  for (let i = zeros; i < bytes.length; i++) {
+    let carry = bytes[i];
+    for (let j = 0; j < digits.length; j++) { carry += digits[j] << 8; digits[j] = carry % 58; carry = (carry / 58) | 0; }
+    while (carry) { digits.push(carry % 58); carry = (carry / 58) | 0; }
+  }
+  return "1".repeat(zeros) + digits.reverse().map((d) => AL[d]).join("");
+}
+function radarAuthorityItem(label, v) {
+  if (v == null || v === "") return { label, value: "已放弃", level: "ok" };
+  if (typeof v === "string") {
+    if (/^1{32,}$/.test(v)) return { label, value: "已放弃（空公钥）", level: "ok" };
+    return { label, value: "未放弃 " + v.slice(0, 8) + "…", level: "hard" };
+  }
+  if (typeof v === "object") {
+    const owner = typeof v.owner === "string" && v.owner ? v.owner.slice(0, 8) + "…" : "未知";
+    return { label, value: "未放弃（权限账户持有，owner " + owner + "）", level: "hard" };
+  }
+  return { label, value: "未放弃（持有）", level: "hard" };
+}
 async function radarSecSolana(address) {
   const items = [];
   let source = "RugCheck report（浏览器直连）";
@@ -1967,10 +1992,8 @@ async function radarSecSolana(address) {
   const feePct = d.transferFee && isFinite(d.transferFee.pct) ? d.transferFee.pct : null;
   items.push({ label: "转账费（税）", value: feePct == null ? "待接入" : feePct + "%",
     level: feePct == null ? "unknown" : feePct > RADAR_SEC.taxHardPct ? "hard" : feePct > RADAR_SEC.taxWatchPct ? "watch" : "ok" });
-  items.push({ label: "铸币权限", value: d.mintAuthority ? "未放弃 " + String(d.mintAuthority).slice(0, 8) + "…" : "已放弃",
-    level: d.mintAuthority ? "hard" : "ok" });
-  items.push({ label: "冻结权限", value: d.freezeAuthority ? "未放弃 " + String(d.freezeAuthority).slice(0, 8) + "…" : "已放弃",
-    level: d.freezeAuthority ? "hard" : "ok" });
+  items.push(radarAuthorityItem("铸币权限", d.mintAuthority));
+  items.push(radarAuthorityItem("冻结权限", d.freezeAuthority));
   // LP 锁定：各市场 lpLockedPct 按 LP 美元值加权；无市场数据标待接入
   const mk = (Array.isArray(d.markets) ? d.markets : []).filter((m) => m.lp && isFinite(m.lp.lpLockedPct));
   if (mk.length) {
@@ -2883,12 +2906,24 @@ async function radarFetchTrades(chain, pool, tokenAddress) {
   if (cur && (cur.loading || (cur.ok && Date.now() - cur.fetchedAtMs < 60000))) return;
   radarTrades[key] = { loading: true };
   try {
-    const r = await fetch("https://api.geckoterminal.com/api/v2/networks/" + chain + "/pools/" + pool +
-      "/trades?trade_volume_in_usd_greater_than=200",
-      { headers: { accept: "application/json;version=20230302" } });
-    if (!r.ok) throw new Error("GeckoTerminal http " + r.status);
-    const d = await r.json();
-    const rows = (d && d.data) || [];
+    let rows = null;
+    try {
+      const r = await fetch("https://api.geckoterminal.com/api/v2/networks/" + chain + "/pools/" + pool +
+        "/trades?trade_volume_in_usd_greater_than=200",
+        { headers: { accept: "application/json;version=20230302" } });
+      if (!r.ok) throw new Error("GeckoTerminal http " + r.status);
+      const d = await r.json();
+      rows = (d && d.data) || [];
+    } catch (eDirect) {
+      // 直连跨域/限流失败走站内代理（同构：>$200、方向按 to_token_address、前12）
+      const rp = await fetch("/api/radar-trades?chain=" + encodeURIComponent(chain) + "&pool=" +
+        encodeURIComponent(pool) + "&tokenAddress=" + encodeURIComponent(tokenAddress || ""));
+      const dp = await rp.json().catch(() => null);
+      if (!rp.ok || !dp || !dp.ok) throw new Error((dp && dp.error) || ("trades 代理 http " + rp.status));
+      radarTrades[key] = { ok: true, items: dp.items || [], fetchedAtMs: Date.now() };
+      if (radarTab === "dogs") radarRender();
+      return;
+    }
     const items = rows.map((x) => {
       const a = x.attributes || {};
       return {

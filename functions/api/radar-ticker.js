@@ -60,7 +60,31 @@ async function yahooIndex(key, label, symbol) {
   }
 }
 
-export async function onRequest() {
+async function longShort() {
+  // Binance 多空账户比：前端直连 fapi 跨域必挂，走服务端代理；
+  // 服务端若被地区限制（451）如实报 ok:false，前端保留待接入文案，不编数。
+  try {
+    const r = await fetch(
+      "https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=5m&limit=1",
+      { headers: UA });
+    if (!r.ok) throw new Error("binance fapi http " + r.status);
+    const data = await r.json();
+    const row = Array.isArray(data) ? data[data.length - 1] : null;
+    if (!row || !isFinite(parseFloat(row.longAccount))) throw new Error("binance fapi 无数据");
+    return { ok: true, symbol: "BTCUSDT", period: "5m",
+      longAccount: row.longAccount, shortAccount: row.shortAccount,
+      longShortRatio: row.longShortRatio, timestamp: row.timestamp,
+      source: "Binance fapi globalLongShortAccountRatio（服务端代理）" };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e), source: "Binance fapi（服务端代理）" };
+  }
+}
+
+export async function onRequest(context) {
+  const url = new URL(context.request.url);
+  if (url.searchParams.get("ls") === "1") {
+    return json({ ok: true, fetchedAt: new Date().toISOString(), longShort: await longShort() });
+  }
   const items = [];
   try { items.push.apply(items, await kraken()); }
   catch (e) {

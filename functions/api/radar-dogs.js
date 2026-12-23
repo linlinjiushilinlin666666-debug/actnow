@@ -20,11 +20,11 @@ function json(body, status) {
 }
 
 async function getJson(url) {
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     const r = await fetch(url, { headers: UA });
     if (r.ok) return r.json();
-    if (r.status !== 429 || i === 2) throw new Error(url + " http " + r.status);
-    await new Promise((res) => setTimeout(res, 800 * (i + 1)));
+    if ((r.status !== 429 && r.status !== 503) || i === 1) throw new Error(url + " http " + r.status);
+    await new Promise((res) => setTimeout(res, 600));
   }
 }
 
