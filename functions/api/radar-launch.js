@@ -1,6 +1,6 @@
 // AI 机会雷达 · 币安打新项目卡聚合（只读，不代签、不自动申购）
 // 数据源：币安官方公告公开接口 bapi/composite/v1/public/cms/article/list/query
-// 按标题关键词归入五条线：Alpha 空投 / 钱包 TGE·Mint / Launchpool / Megadrop / HODLer。
+// 按标题关键词归入五条线：Alpha 空投 / 钱包 TGE / 铸造·Mint / Launchpool / Megadrop / HODLer。
 // 链接安全：公告链接只由接口返回的 code 拼 binance.com 官方域名，
 // 并在返回前校验 hostname === www.binance.com，防钓鱼仿冒页。
 // 口径：Alpha 积分确认走币安 App 本人点；Agentic Wallet 交易 Alpha 代币不计 Alpha 积分。
@@ -16,7 +16,8 @@ const LINES = [
   { key: "megadrop", label: "Megadrop", re: /megadrop/i },
   { key: "hodler", label: "HODLer 空投", re: /hodler/i },
   { key: "alpha", label: "Alpha 空投", re: /alpha.*(airdrop|tge)|airdrop.*alpha/i },
-  { key: "tge", label: "钱包 TGE·Mint", re: /\b(pre-?tge|tge|mint)\b/i },
+  { key: "mint", label: "铸造/Mint", re: /\bmint\b|铸造/i },
+  { key: "tge", label: "钱包 TGE", re: /\b(pre-?tge|tge)\b/i },
 ];
 // 排除非打新公告：交易大赛、下架移除、已完成分发
 const EXCLUDE = /trading competition|will remove|delist|has completed|distribution.*concluded|program has now concluded/i;

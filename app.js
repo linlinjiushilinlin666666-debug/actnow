@@ -2663,15 +2663,37 @@ function radarSocialLinks(s) {
   }
   return out.slice(0, 4);
 }
-async function radarFetchTokenInfo(chain, address) {
+/* GT 请求节流门：免费限流约30次/分钟/IP，进页突发(new_pools+info+迷你图)必爆。
+   全局串行错峰(间隔>=350ms)，展开卡优先插队；失败退避重试见 radarFetchKline。 */
+let radarGtQueue = [], radarGtBusy = false, radarGtLastAt = 0;
+function radarGtGate(fn, priority) {
+  return new Promise((resolve, reject) => {
+    const job = { fn, resolve, reject };
+    if (priority) radarGtQueue.unshift(job); else radarGtQueue.push(job);
+    radarGtPump();
+  });
+}
+async function radarGtPump() {
+  if (radarGtBusy) return;
+  const job = radarGtQueue.shift();
+  if (!job) return;
+  radarGtBusy = true;
+  const wait = Math.max(0, 350 - (Date.now() - radarGtLastAt));
+  if (wait) await new Promise((r) => setTimeout(r, wait));
+  radarGtLastAt = Date.now();
+  try { job.resolve(await job.fn()); } catch (e) { job.reject(e); }
+  radarGtBusy = false;
+  radarGtPump();
+}
+async function radarFetchTokenInfo(chain, address, priority) {
   const key = radarSecKey(chain, address);
   const cur = radarTokenInfo[key];
   if (cur && (cur.loading || Date.now() - (cur.fetchedAtMs || 0) < 300000)) return cur;
   radarTokenInfo[key] = Object.assign({}, cur || {}, { loading: true });
   try {
-    const r = await fetchTimeout("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
+    const r = await radarGtGate(() => fetchTimeout("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
       "/tokens/" + encodeURIComponent(address) + "/info",
-      { headers: { accept: "application/json;version=20230302" } }, 10000);
+      { headers: { accept: "application/json;version=20230302" } }, 10000), priority);
     if (!r.ok) throw new Error("GeckoTerminal info http " + r.status);
     const d = await r.json();
     const a = (d && d.data && d.data.attributes) || {};
@@ -2703,9 +2725,9 @@ async function radarInfoScanQueue() {
   const targets = radarDogs.signals.filter((s) => {
     const d = String(s.dexId || "").toLowerCase();
     return s.fromNewPools || d.includes("pump") || d.includes("four-meme") || s.grade === "A";
-  }).slice(0, 16);
-  for (let i = 0; i < targets.length; i += 4)
-    await Promise.all(targets.slice(i, i + 4).map((s) => radarFetchTokenInfo(s.chain, s.address).catch(() => null)));
+  }).slice(0, 12);
+  for (let i = 0; i < targets.length; i += 2)
+    await Promise.all(targets.slice(i, i + 2).map((s) => radarFetchTokenInfo(s.chain, s.address).catch(() => null)));
 }
 async function radarFetchDogsDirect() {
   const CHAINS = RADAR_CHAINS.map(([k]) => k);
@@ -2775,8 +2797,8 @@ async function radarFetchDogsDirect() {
   const seenKey = new Set(signals.map((s) => radarSecKey(s.chain, s.address)));
   await Promise.all(CHAINS.map(async (chain) => {
     try {
-      const r = await fetchTimeout("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
-        "/new_pools?include=base_token&page=1", { headers: { accept: "application/json;version=20230302" } }, 10000);
+      const r = await radarGtGate(() => fetchTimeout("https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
+        "/new_pools?include=base_token&page=1", { headers: { accept: "application/json;version=20230302" } }, 10000));
       if (!r.ok) return;
       const d = await r.json();
       const inc = {};
@@ -2848,11 +2870,11 @@ async function radarFetchDogs() {
   if (radarTab === "dogs") radarRender();
   radarSecScanQueue(); radarInfoScanQueue();
 }
-async function radarFetchKlineDirect(chain, pool, tf) {
+async function radarFetchKlineDirect(chain, pool, tf, priority) {
   const spec = RADAR_TF_SPEC[tf] || RADAR_TF_SPEC["15m"];
   const api = "https://api.geckoterminal.com/api/v2/networks/" + radarGtNetwork(chain) +
     "/pools/" + pool + "/ohlcv/" + spec[0] + "?aggregate=" + spec[1] + "&limit=500";
-  const r = await fetch(api, { headers: { accept: "application/json;version=20230302" } });
+  const r = await radarGtGate(() => fetchTimeout(api, { headers: { accept: "application/json;version=20230302" } }, 12000), priority);
   if (!r.ok) throw new Error("GeckoTerminal http " + r.status);
   const data = await r.json();
   const list = data && data.data && data.data.attributes && data.data.attributes.ohlcv_list;
@@ -2866,33 +2888,37 @@ async function radarFetchKlineDirect(chain, pool, tf) {
   return { ok: true, chain, pool, interval: tf, source: "GeckoTerminal 免费 OHLCV（浏览器直连）",
     fetchedAt: new Date().toISOString(), candles };
 }
-async function radarFetchKline(chain, pool, force, tf) {
+async function radarFetchKline(chain, pool, force, tf, priority) {
   tf = tf || radarKlineTf;
   const key = chain + ":" + pool + ":" + tf;
   const cur = radarKline[key];
   if (cur && cur.loading) return;
-  // 已展开的 K 线 5 分钟内不重拉；失败态不自动重试，点重试按钮才 force
-  if (!force && cur && (!cur.ok || Date.now() - (cur.fetchedAtMs || 0) < 300000)) return;
+  // 成功 5 分钟内不重拉；失败态退避自动重试(30s起翻倍封顶240s)，不进永久缓存
+  if (!force && cur && cur.ok && Date.now() - (cur.fetchedAtMs || 0) < 300000) return;
+  if (!force && cur && !cur.ok && cur.nextRetryAt && Date.now() < cur.nextRetryAt) return;
   // 保留旧 K 线继续展示（标注更新中），不因刷新/切周期 loading 让图消失
   radarKline[key] = cur && cur.candles && cur.candles.length
     ? Object.assign({}, cur, { loading: true }) : { loading: true };
   try {
-    const d = await radarFetchKlineDirect(chain, pool, tf);
-    d.fetchedAtMs = Date.now();
+    const d = await radarFetchKlineDirect(chain, pool, tf, priority);
+    d.fetchedAtMs = Date.now(); d.fails = 0;
     radarKline[key] = d;
   } catch (e1) {
     try {
       const r = await fetchTimeout("/api/radar-kline?chain=" + encodeURIComponent(chain) + "&pool=" + encodeURIComponent(pool) + "&tf=" + encodeURIComponent(tf));
       const d = await r.json();
       if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
-      d.fetchedAtMs = Date.now();
+      d.fetchedAtMs = Date.now(); d.fails = 0;
       radarKline[key] = d;
     } catch (e2) {
       const err = "直连 " + String(e1 && e1.message || e1) + "；站内接口 " + String(e2 && e2.message || e2);
       const prev = radarKline[key];
+      const fails = ((cur && cur.fails) || 0) + 1;
+      const backoff = Math.min(240000, 30000 * Math.pow(2, fails - 1));
       radarKline[key] = prev && prev.candles && prev.candles.length
-        ? Object.assign({}, prev, { loading: false, staleError: err })
-        : { ok: false, candles: [], error: err };
+        ? Object.assign({}, prev, { loading: false, staleError: err, fails, nextRetryAt: Date.now() + backoff })
+        : { ok: false, candles: [], error: err, fails, nextRetryAt: Date.now() + backoff };
+      setTimeout(() => { if (radarTab === "dogs") radarFetchKline(chain, pool, false, tf, priority); }, backoff + 500);
     }
   }
   if (radarTab === "dogs") radarRender();
@@ -2927,6 +2953,87 @@ function radarDogBrief(s) {
   else next = "观察（等量能或共振确认）";
   return { see: seeParts.join(" · "), risk, next };
 }
+/* 分级依据数值对照（可回看）：指标实值 vs 阈值；等级与风险两轴分开写。
+   规则同 radarGradeDog：流动性<$10k→C；≥$50k且1h量≥$20k且买>卖→A；其余B；S需共振。 */
+function radarGradeBasis(s) {
+  const liq = s.liquidityUsd, vol = s.volumeH1, buys = s.buysH1, sells = s.sellsH1;
+  const m = (v) => v == null ? "待接入" : fmtMoney(v);
+  let basis;
+  if (liq == null || liq < 10000)
+    basis = "流动性 " + m(liq) + " < $10k 门槛 → C（只记录不推送）";
+  else if (liq >= 50000 && (vol || 0) >= 20000 && buys != null && sells != null && buys > sells)
+    basis = "流动性 " + m(liq) + "≥$50k · 1h量 " + m(vol) + "≥$20k · 买/卖 " + buys + "/" + sells + " → A（单源最高 A，S 需多源共振）";
+  else {
+    const miss = [];
+    if (liq < 50000) miss.push("流动性 " + m(liq) + "<$50k");
+    if ((vol || 0) < 20000) miss.push("1h量 " + m(vol) + "<$20k");
+    if (buys == null || sells == null) miss.push("买卖笔数待接入");
+    else if (buys <= sells) miss.push("买/卖 " + buys + "/" + sells + " 未占优");
+    basis = "流动性 " + m(liq) + "≥$10k 过 C 门槛；未达 A：" + (miss.join(" · ") || "—") + " → B 观察";
+  }
+  const sec = radarSec[radarSecKey(s.chain, s.address)];
+  if (sec && !sec.loading && sec.status === "hard")
+    basis += "；安全硬伤降 C：" + sec.hard.join("；") +
+      "（阈值：税>" + RADAR_SEC.taxHardPct + "%/前十>" + RADAR_SEC.top10HardPct +
+      "%/LP锁定<" + RADAR_SEC.lpLockedHardPct + "%/权限未放弃）";
+  const riskBasis = liq == null || liq < 100000 || (s.pairCreatedAt && Date.now() - s.pairCreatedAt < 3600000)
+    ? "风险轴：高危（流动性<$100k 或池龄<1h）"
+    : liq < 300000 ? "风险轴：中（流动性<$300k）" : "风险轴：低";
+  return basis + "；" + riskBasis;
+}
+/* 扫链来源标签：接口/链/北京时间/类型。类型派生阈值写明：
+   新池=GT new_pools；付费曝光=DexScreener Boost；放量=1h量>24h量均值×3；
+   异动=|1h涨跌|≥20%；回购无免费源标待接入（队列注）。 */
+function radarScanLabel(s) {
+  const types = [];
+  if (s.fromNewPools) types.push("新池");
+  if ((s.sources || []).some((x) => /Boost/.test(x))) types.push("付费曝光");
+  if (s.volumeH1 != null && s.volumeH24 != null && s.volumeH24 > 0 && s.volumeH1 > s.volumeH24 / 24 * 3) types.push("放量(1h量>24h均值×3)");
+  if (s.changeH1 != null && Math.abs(s.changeH1) >= 20) types.push("异动(|1h涨跌|≥20%)");
+  if (!types.length) types.push("异动观察");
+  const api = (s.sources || []).map((x) => x.replace(/（.*?）/g, "")).join(" + ") || "待接入";
+  return "扫链：" + types.join("/") + " · " + api + " · " + radarChainLabel(s.chain) +
+    " · 北京时间 " + bjDateTime(Date.parse((radarDogs && radarDogs.fetchedAt) || ""));
+}
+/* 真实窗口涨跌小字（与 K 线分区，明确非 K 线，不画蜡烛不冒充） */
+function radarIntervalChangeHtml(s) {
+  const chg = (v) => v == null ? "--" : fmtPct(v, 1);
+  if (s.changeM5 == null && s.changeH1 == null && s.changeH24 == null) return "";
+  return '<p class="kline-note">区间涨跌·非K线：5m ' + chg(s.changeM5) + " · 1h " + chg(s.changeH1) +
+    " · 24h " + chg(s.changeH24) + "（DexScreener/GT 窗口数据）</p>";
+}
+/* 一键提取汇总三段（展开顶部）：背书/实例/风险，复用已拉数据零新增请求；
+   背书只有社交链接，KOL提及/官方背书无免费源标待接入，不拿 Boost 充背书。 */
+function radarDogSummaryHtml(s) {
+  const socials = radarSocialLinks(s);
+  const boost = (s.sources || []).some((x) => /Boost/.test(x));
+  const endorse = (socials.length
+      ? "社交：" + socials.map(([label, url]) => '<a href="' + escHtml(url) + '" target="_blank" rel="noopener">' + escHtml(label) + "</a>").join(" · ")
+      : "社交链接 待接入") +
+    " · 平台 " + escHtml(radarPlatformLabel(s)) +
+    " · KOL 提及待接入（无按合约检索免费源）· 官方背书待接入" +
+    (boost ? " · Boost 为付费曝光，非背书" : "");
+  const key = s.chain + ":" + String(s.symbol || "").toLowerCase();
+  const same = radarSameName[key];
+  const others = same && same.ok ? (same.items || []).filter((x) => radarSecKey(s.chain, x.address) !== radarSecKey(s.chain, s.address)) : null;
+  const ledgerHits = radarLedger().filter((x) => x.chain === s.chain &&
+    (x.address === s.address || String(x.symbol || "").toLowerCase() === String(s.symbol || "").toLowerCase()));
+  const instance = (others == null ? "同名核查中/待接入" : others.length ? "同链同名另有 " + others.length + " 个（详见下方提醒）" : "同链未发现同名代币") +
+    " · 本地账本历史 " + ledgerHits.length + " 条" +
+    (ledgerHits.length ? "（最近 " + escHtml(ledgerHits[0].grade || "") + " 级 · 北京时间 " + bjDateTime(ledgerHits[0].recordedAt) + "）" : "");
+  const sec = radarSec[radarSecKey(s.chain, s.address)];
+  const secText = !sec ? "安全未查" : sec.loading ? "安全检查中"
+    : sec.status === "hard" ? "安全硬伤：" + sec.hard.join("；")
+    : sec.status === "watch" ? "安全观察项：" + sec.watch.join("；")
+    : sec.status === "unknown" ? "安全检查待接入（未查≠通过）" : "安全检查通过";
+  const risk = secText + " · 流动性 " + fmtMoney(s.liquidityUsd) + " · 池龄 " + fmtAge(s.pairCreatedAt) +
+    " · 买卖盘 " + (s.buysH1 != null && s.sellsH1 != null ? "1h " + s.buysH1 + "买/" + s.sellsH1 + "卖" : "待接入") +
+    " · 风险标签 " + s.risk;
+  return '<div class="sig-detail dog-summary">' +
+    "<div><span>背书</span><div>" + endorse + "</div></div>" +
+    "<div><span>实例</span><div>" + escHtml(instance) + "</div></div>" +
+    "<div><span>风险</span><div>" + escHtml(risk) + "</div></div></div>";
+}
 function radarDogDetail(s) {
   const tf = radarKlineTf;
   const key = s.chain + ":" + (s.pairAddress || "") + ":" + tf;
@@ -2940,15 +3047,17 @@ function radarDogDetail(s) {
     "<div><span>5m / 1h涨跌</span><strong>" + chg(s.changeM5) + " / " + chg(s.changeH1) + "</strong></div>" +
     "<div><span>1h成交额</span><strong>" + fmtMoney(s.volumeH1) + "</strong></div></div>";
   let klineHtml = radarTfBarHtml("kline", RADAR_DOG_TFS, tf) + statHtml;
-  if (!s.pairAddress) klineHtml += '<div class="radar-empty">无交易池地址，K线待接入。</div>';
+  if (!s.pairAddress) klineHtml += '<div class="radar-empty">K线待接入（无交易池地址）</div>' + radarIntervalChangeHtml(s);
   else if (hasK) klineHtml += radarChartBoxHtml('data-radar-kline="' + escHtml(key) + '"') +
     '<p class="kline-note">K线 · ' + tf + ' · GeckoTerminal 真实 OHLCV（' + k.candles.length + ' 根）· 绿涨红跌' +
     (k.loading ? " · 更新中，保留上一版图" : "") +
     (k.staleError ? " · 本轮刷新失败（" + escHtml(k.staleError) + "），显示上一版" : "") +
     "。蜡烛标记：▲买/▼卖，白=大户(&gt;$200)、黄=开发者、紫=本地监控地址（GT trades 钱包比对，有数据才标）。</p>";
   else if (!k || k.loading) klineHtml += '<div class="radar-empty">正在拉取 GeckoTerminal ' + tf + ' K线…</div>';
-  else klineHtml += '<div class="radar-empty">' + tf + ' K线源暂不可用（' + escHtml(k.error || "") + '），该周期待接入，不画假图。' +
-    '<br><button type="button" data-radar-kline-retry="' + escHtml(s.chain) + ":" + escHtml(s.pairAddress) + ":" + tf + '">重试 K线</button></div>';
+  else klineHtml += '<div class="radar-empty">K线待接入（GeckoTerminal 不可达：' + escHtml(k.error || "") +
+    '；不画蜡烛，自动退避重试中）' +
+    '<br><button type="button" data-radar-kline-retry="' + escHtml(s.chain) + ":" + escHtml(s.pairAddress) + ":" + tf + '">立即重试 K线</button></div>' +
+    radarIntervalChangeHtml(s);
   // 次级参数折叠：区间高低/成交额/流动性/市值/买卖盘比/来源/触发/失效/方向/模型
   let rangeHtml = "";
   if (hasK) {
@@ -2964,12 +3073,17 @@ function radarDogDetail(s) {
   const model = s.grade === "C" ? "规则版结论：风险检查未过，只记录不推送，不进执行队列。"
     : s.grade === "A" ? "规则版结论：单源异动达标，重点盯；S 需聪明钱/博主独立来源共振，模型研判待接入。"
     : "规则版结论：观察池，等量能或共振确认；模型研判待接入。";
-  return '<div class="kline-wrap">' + klineHtml +
+  return '<div class="kline-wrap">' + radarDogSummaryHtml(s) + klineHtml +
     '<div class="sig-detail">' + radarSecHtml(s) + "</div>" + radarRiskStructHtml(s) + radarSameNameHtml(s) +
     '<details class="radar-subfold"><summary>参数与依据（流动性/市值/来源/触发/失效）</summary><div class="sig-detail">' +
     rangeHtml +
     "<div><span>流动性 / 市值</span><div>" + fmtMoney(s.liquidityUsd) + " / " + fmtMoney(s.marketCap) + "</div></div>" +
     "<div><span>买卖盘比</span><div>" + escHtml(dir) + "</div></div>" +
+    "<div><span>24h量 / 成交笔数</span><div>" + fmtMoney(s.volumeH24) + " / " +
+    (s.buysH1 != null && s.sellsH1 != null ? "1h " + (s.buysH1 + s.sellsH1) + (s.buysH24 != null && s.sellsH24 != null ? " · 24h " + (s.buysH24 + s.sellsH24) : "") : "待接入") + "</div></div>" +
+    "<div><span>平台 / 社交</span><div>" + escHtml(radarPlatformLabel(s)) + " · " +
+    (radarSocialLinks(s).length ? radarSocialLinks(s).map(([label, url]) => '<a href="' + escHtml(url) + '" target="_blank" rel="noopener">' + escHtml(label) + "</a>").join(" · ") : "社交 待接入") + "</div></div>" +
+    "<div><span>分级依据</span><div>" + escHtml(radarGradeBasis(s)) + "</div></div>" +
     "<div><span>触发依据</span><div>" + escHtml((s.reasons || []).join("；")) + "（共振来源数 " + (s.sources || []).length + "）</div></div>" +
     "<div><span>定级时间</span><div>北京时间 " + bjDateTime(Date.parse((radarDogs && radarDogs.fetchedAt) || "")) + " 拉取定级</div></div>" +
     "<div><span>模型结论</span><div>" + escHtml(model) + "</div></div>" +
@@ -3064,7 +3178,7 @@ function radarDogMarkers(s) {
 /* 打狗卡迷你分时：复用 K 线缓存近30根，前排卡懒加载（限并发），取不到留暂无图 */
 let radarMiniInflight = 0;
 function radarDogMiniHtml(s, pos) {
-  if (!s.pairAddress) return '<div class="dog-mini dog-mini-empty">暂无图（无交易池地址）</div>';
+  if (!s.pairAddress) return '<div class="dog-mini dog-mini-empty">K线待接入（无交易池地址）</div>';
   const k = radarKline[s.chain + ":" + s.pairAddress + ":15m"];
   if (k && k.ok && (k.candles || []).length >= 2) {
     const cs = k.candles.slice(-30);
@@ -3080,8 +3194,9 @@ function radarDogMiniHtml(s, pos) {
       bars.replace(/y="([0-9.]+)"/g, (m, y) => 'y="' + (Number(y) - 38).toFixed(1) + '"') + "</svg>" +
       '<span class="dog-mini-tag">15m 近' + cs.length + '根 · GT OHLCV</span></div>';
   }
-  if (k && !k.ok && !k.loading) return '<div class="dog-mini dog-mini-empty">暂无图（K线源未收录/暂不可达）</div>';
-  if (pos != null && pos >= 8) return '<div class="dog-mini dog-mini-empty">暂无图（展开卡看 K 线）</div>';
+  if (k && !k.ok && !k.loading) return '<div class="dog-mini dog-mini-empty">K线待接入（GT 不可达，退避重试中）' +
+    (s.changeH1 != null ? '<br><small>区间涨跌·非K线 1h ' + fmtPct(s.changeH1, 1) + "</small>" : "") + "</div>";
+  if (pos != null && pos >= 6) return '<div class="dog-mini dog-mini-empty">展开卡看 K 线</div>';
   return '<div class="dog-mini dog-mini-empty" data-radar-mini="' + escHtml(s.chain + ":" + s.pairAddress) + '">迷你图加载中…</div>';
 }
 function radarDogCard(s, idx, pos) {
@@ -3094,9 +3209,6 @@ function radarDogCard(s, idx, pos) {
   const st = radarDogStage(s);
   const info = radarTokenInfo[radarSecKey(s.chain, s.address)];
   const icon = s.icon || (info && info.image);
-  const socials = radarSocialLinks(s);
-  const txH1 = s.buysH1 != null && s.sellsH1 != null ? s.buysH1 + s.sellsH1 : null;
-  const txH24 = s.buysH24 != null && s.sellsH24 != null ? s.buysH24 + s.sellsH24 : null;
   return '<div class="sig-card sig-card-dog"><div class="sig-head">' +
     '<span class="grade grade-' + s.grade + '">' + s.grade + "</span>" +
     '<span class="dog-avatar-wrap"><span class="dog-avatar dog-avatar-fallback" style="background:hsl(' +
@@ -3114,20 +3226,14 @@ function radarDogCard(s, idx, pos) {
     '<span class="sig-chg">5m ' + chg(s.changeM5) + ' · 1h ' + chg(s.changeH1) + ' · 24h ' + chg(s.changeH24) + "</span></div>" +
     radarDogMiniHtml(s, pos) +
     '<div class="sig-brief">' +
-    '<p><b class="brief-see">看点</b>' + escHtml(brief.see) + "</p>" +
     '<p><b class="brief-risk">风险</b>' + escHtml(brief.risk) + "</p>" +
     '<p><b class="brief-next">下一步</b>' + escHtml(brief.next) + "</p></div>" +
+    '<p class="dog-basis">分级依据：' + escHtml(radarGradeBasis(s)) + "</p>" +
+    '<p class="dog-scan">' + escHtml(radarScanLabel(s)) + "</p>" +
     '<div class="dog-grid">' +
     "<div><span>市值</span><b>" + fmtMoney(s.marketCap) + "</b></div>" +
     "<div><span>流动性</span><b>" + fmtMoney(s.liquidityUsd) + "</b></div>" +
-    "<div><span>1h量</span><b>" + fmtMoney(s.volumeH1) + "</b></div>" +
-    "<div><span>24h量</span><b>" + fmtMoney(s.volumeH24) + "</b></div>" +
-    "<div><span>成交笔数</span><b>" + (txH1 == null ? "待接入" : "1h " + txH1 + (txH24 != null ? " / 24h " + txH24 : "")) + "</b></div>" +
-    "<div><span>池龄</span><b>" + fmtAge(s.pairCreatedAt) + "</b></div></div>" +
-    '<div class="dog-foot"><span>平台 ' + escHtml(radarPlatformLabel(s)) + "</span>" +
-    (socials.length ? "<span>" + socials.map(([label, url]) =>
-      '<a href="' + escHtml(url) + '" target="_blank" rel="noopener">' + escHtml(label) + "</a>").join(" · ") + "</span>"
-      : "<span>社交 待接入</span>") + "</div>" +
+    "<div><span>1h量</span><b>" + fmtMoney(s.volumeH1) + "</b></div></div>" +
     (st.grad != null && st.stage !== "dex"
       ? '<div class="grad-bar"><span style="width:' + Math.max(1, Math.min(100, st.grad)) + '%"></span></div>' +
         '<p class="kline-note">内盘毕业进度 ' + st.grad.toFixed(1) + '%（GeckoTerminal launchpad_details）</p>' : "") +
@@ -3186,7 +3292,8 @@ function radarRenderDogs() {
     html += list.length ? list.map((s, pos) => radarDogCard(s, (radarDogs.signals || []).indexOf(s), pos)).join("")
       : '<div class="radar-empty">当前筛选（' + chainLabel + (["A", "B", "C"].includes(radarDogsFilter) ? " · " + radarDogsFilter + "级" : "") + '）下暂无信号。</div>';
     html += '<p class="source-line">来源：' + escHtml(radarDogs.source || "") + " · 拉取于北京时间 " +
-      bjDateTime(Date.parse(radarDogs.fetchedAt || "")) + "。" + escHtml(radarDogs.note || "") + "</p>";
+      bjDateTime(Date.parse(radarDogs.fetchedAt || "")) + "。" + escHtml(radarDogs.note || "") +
+      " 回购信号无免费标注源，待接入，不编。</p>";
   }
   html += radarHoldingsEmpty();
   html += '<h2 class="radar-sec-title">动态流<small>博主信号 · C 级线索</small></h2>' + radarBloggersHtml();
@@ -3431,7 +3538,7 @@ function radarLaunchLibHtml() {
     '</select><button type="button" data-radar-lib-del="' + i + '">删除</button></div></div>').join("");
   html += '<div class="panel"><div class="radar-form">' +
     '<input class="radar-input" id="radarLibName" placeholder="项目名（手动添加）">' +
-    '<select class="radar-input" id="radarLibType"><option>Alpha 空投</option><option>钱包 TGE·Mint</option><option>Launchpool</option><option>Megadrop</option><option>HODLer</option><option>Alpha 代币</option><option>其他</option></select>' +
+    '<select class="radar-input" id="radarLibType"><option>Alpha 空投</option><option>钱包 TGE</option><option>铸造/Mint</option><option>Launchpool</option><option>Megadrop</option><option>HODLer</option><option>Alpha 代币</option><option>其他</option></select>' +
     '<input class="radar-input" id="radarLibLink" placeholder="链接（官方公告/活动页，可空）">' +
     '<select class="radar-input" id="radarLibStatus">' + RADAR_LAUNCH_STATUS.map((st) => '<option value="' + st + '">' + st + "</option>").join("") + "</select>" +
     '<input class="radar-input" id="radarLibNote" placeholder="备注（门槛/窗口/参与情况，可空）">' +
@@ -3445,9 +3552,10 @@ function radarLibSaveBtn(name, type, link) {
     (saved ? " disabled" : "") + ">" + (saved ? "已在项目库" : "存入项目库") + "</button>";
 }
 function radarRenderLaunch() {
-  const lines = [["alpha", "Alpha 空投"], ["tge", "钱包 TGE·Mint"], ["launchpool", "Launchpool"], ["megadrop", "Megadrop"], ["hodler", "HODLer"]];
+  const lines = [["alpha", "Alpha 空投"], ["tge", "钱包 TGE"], ["launchpool", "Launchpool"], ["megadrop", "Megadrop"], ["hodler", "HODLer"]];
   let html = radarLaunchScanBarHtml();
   html += '<h2 class="radar-sec-title">打新窗口 · Alpha 空投 / 钱包 TGE<small>新闻扫描 · 原文链接</small></h2>' + radarAlphaCardsHtml();
+  html += radarMintHtml();
   html += radarLaunchLibHtml();
   html += radarLaunchAccountHtml();
   html += '<h2 class="radar-sec-title">Alpha 代币雷达<small>币安公开接口 · 最新上线 / 积分倍数</small></h2>' + radarBinanceAlphaHtml();
@@ -3510,6 +3618,7 @@ function radarRenderLedger() {
 
 /* ----- 待接入补齐：Alpha扫描/博主/EDGAR/股票统计/价差/钱包/持仓/账本回填 ----- */
 let radarAlpha = null, radarBinance = null, radarBloggers = null, radarEdgar = null, radarStats = null, radarSpread = null;
+let radarMint = null; // 铸造/Mint 组：复用 deals X 源 mint 分类字段
 let radarWalletTx = {};       // chain:address -> {ok, items, error}
 let radarLedgerPrices = {};   // chain:address -> priceUsd
 const RADAR_HOLDINGS_KEY = "actnow-radar-holdings-v1";
@@ -3526,6 +3635,34 @@ async function radarFetchExtra(url, set, tabs) {
   if (tabs.includes(radarTab)) radarRender();
 }
 const radarFetchAlpha = () => radarFetchExtra("/api/radar-alpha", (v) => radarAlpha = v, ["launch"]);
+async function radarFetchMint() {
+  try {
+    const r = await fetchTimeout("/api/deals", null, 12000);
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
+    const items = (d.deals || []).filter((x) => x.mint || x.category === "铸造/Mint");
+    radarMint = { ok: true, items, fetchedAt: d.fetchedAt || new Date().toISOString() };
+  } catch (e) { radarMint = { ok: false, error: String(e && e.message || e), items: [] }; }
+  if (radarTab === "launch") radarRender();
+}
+/* 铸造/Mint 单独成组（与 Alpha/钱包 TGE 分开）：数据来自 X KOL 帖 mint 分类，
+   全部标博主线索·以官方为准；Mint 监控主力 wenxue600/ZF_lab/0xXIAOc/yupaopao0，
+   KuiGas 丰密 Mint 占比低降为活动类（不进本组主力标注）。 */
+function radarMintHtml() {
+  let html = '<h2 class="radar-sec-title">铸造 / Mint<small>X KOL 线索 · 与 Alpha/TGE 分开列</small></h2>';
+  html += '<p class="source-line" style="margin-top:0">Mint 监控：链上达人 @wenxue600 / 追风Lab @ZF_lab / 小C @0xXIAOc / 鱼泡泡 @yupaopao0；丰密 @KuiGas 降为活动类。全部为博主线索·以官方为准，不背书。</p>';
+  if (!radarMint) return html + '<div class="radar-empty">正在扫描 X Mint 线索…</div>';
+  if (!radarMint.ok) return html + '<div class="radar-empty">Mint 线索源暂不可达（' + escHtml(radarMint.error || "") + '），标待接入，不编项目。</div>';
+  if (!radarMint.items.length) return html + '<div class="radar-empty">本轮未扫到 Mint 项目（近 72 小时 X 监控账号无 mint/铸造命中）。不等于没有，官方渠道为准。</div>';
+  return html + radarMint.items.map((it) =>
+    '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">铸造/Mint</span>' +
+    '<span class="sig-sub">' + escHtml(it.source || "") + " · 北京时间 " + bjDateTime(it.publishedAt) + "</span></div>" +
+    '<p class="sig-title-line">' + escHtml(it.title || "") + "</p>" +
+    '<p class="sig-meta">' + escHtml(it.note || "博主线索·以官方为准") + "</p>" +
+    '<div class="sig-actions">' +
+    (it.url ? '<a class="radar-trade-link" href="' + escHtml(it.url) + '" target="_blank" rel="noopener">原帖 →</a>' : "") +
+    radarLibSaveBtn(it.title || "Mint 线索", "铸造/Mint", it.url || "") + "</div></div>").join("");
+}
 const radarFetchBinance = () => radarFetchExtra("/api/radar-binance", (v) => radarBinance = v, ["launch"]);
 const radarFetchBloggers = () => radarFetchExtra("/api/radar-bloggers", (v) => radarBloggers = v, ["dogs"]);
 const radarFetchEdgar = () => radarFetchExtra("/api/radar-edgar", (v) => radarEdgar = v, ["arbitrage", "dip"]);
@@ -3555,7 +3692,7 @@ function radarAlphaCardsHtml() {
       '<p class="sig-meta">新闻扫描 · ' + escHtml(it.source || "") + "。字段从新闻原文提取，提取不到标待核实；新闻转述口径，领取与扣分以币安 App Alpha 活动页为准，不自动申购。</p></details>" +
       '<div class="sig-actions">' +
       (it.link ? '<a class="radar-trade-link" href="' + escHtml(it.link) + '" target="_blank" rel="noopener">新闻原文 →</a>' : "") +
-      radarLibSaveBtn(it.title, it.line === "tge" ? "钱包 TGE·Mint" : "Alpha 空投", it.link || "") + "</div></div>";
+      radarLibSaveBtn(it.title, it.line === "tge" ? "钱包 TGE" : "Alpha 空投", it.link || "") + "</div></div>";
   }).join("");
 }
 
@@ -4007,16 +4144,17 @@ function radarRender() {
   // 展开的打狗卡：拉 K 线并绘制
   if (radarTab === "dogs" && radarOpenDog) {
     const sig = ((radarDogs && radarDogs.signals) || []).find((x) => x.chain + ":" + x.address === radarOpenDog) || radarOpenDogSnapshot;
-    if (sig) { radarFetchSec(sig.chain, sig.address); radarFetchTokenInfo(sig.chain, sig.address); radarFetchSameName(sig); }
-    if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
+    if (sig) { radarFetchSec(sig.chain, sig.address); radarFetchTokenInfo(sig.chain, sig.address, true); radarFetchSameName(sig); }
+    if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf, true); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
   }
-  // 迷你图懒加载：仅前 8 张可见卡、限并发 3，缓存命中不重拉
+  // 迷你图懒加载：仅前 6 张可见卡、限并发 2+GT节流门错峰；失败退避到期可重拉
   if (radarTab === "dogs") {
     document.querySelectorAll("[data-radar-mini]").forEach((el, i) => {
-      if (i >= 8 || radarMiniInflight >= 3) return;
+      if (i >= 6 || radarMiniInflight >= 2) return;
       const parts = String(el.dataset.radarMini).split(":");
       const chain = parts[0], pool = parts.slice(1).join(":");
-      if (radarKline[chain + ":" + pool + ":15m"]) return;
+      const mk = radarKline[chain + ":" + pool + ":15m"];
+      if (mk && (mk.loading || mk.ok || (mk.nextRetryAt && Date.now() < mk.nextRetryAt))) return;
       radarMiniInflight++;
       Promise.resolve(radarFetchKline(chain, pool, false, "15m")).finally(() => { radarMiniInflight--; });
     });
@@ -4191,7 +4329,7 @@ function radarBind() {
       if (radarLaunchScanning) return;
       radarLaunchScanning = true; radarLaunchScanResult = "刷新中（Alpha 新闻/公告目录/Alpha 全表）…";
       radarRender();
-      await Promise.allSettled([radarFetchLaunch(), radarFetchAlpha(), radarFetchBinance()]);
+      await Promise.allSettled([radarFetchLaunch(), radarFetchAlpha(), radarFetchBinance(), radarFetchMint()]);
       radarLaunchScanning = false;
       radarLaunchScanAt = Date.now();
       try { localStorage.setItem(RADAR_LAUNCH_SCAN_KEY, String(radarLaunchScanAt)); } catch (e) {}
@@ -4269,6 +4407,7 @@ document.querySelectorAll("#radarTabs button").forEach((b) =>
     if (radarTab === "launch" && !radarLaunch) radarFetchLaunch();
     if (radarTab === "launch" && !radarAlpha) radarFetchAlpha();
     if (radarTab === "launch" && !radarBinance) radarFetchBinance();
+    if (radarTab === "launch" && !radarMint) radarFetchMint();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarEdgar) radarFetchEdgar();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarStats) radarFetchStats();
     if (radarTab === "arbitrage" && !radarSpread) radarFetchSpread();

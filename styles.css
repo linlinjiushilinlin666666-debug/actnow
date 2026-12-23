@@ -681,3 +681,6 @@ details.fold,details.panel{border-radius:14px}
   .source-state{justify-content:flex-start;text-align:left}
   .deal{gap:10px}
 }
+
+.dog-basis,.dog-scan{margin:6px 0 0;font-size:11.5px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.dog-summary{margin-bottom:8px}

@@ -497,9 +497,9 @@ const X_WOOL_ACCOUNTS = [
 { handle: "Bybit_Official", official: true }, { handle: "BitgetWallet", official: true },
 { handle: "WatcherGuru" }, { handle: "WuBlockchain" }, { handle: "lookonchain" },
 { handle: "whale_alert" }, { handle: "DefiLlama" }, { handle: "ai_9684xtpa" },
-{ handle: "yupaopao0", name: "鱼泡泡", kol: true }, { handle: "KuiGas", name: "丰密", kol: true },
-{ handle: "wenxue600", name: "链上达人", kol: true }, { handle: "ZF_lab", name: "追风Lab", kol: true },
-{ handle: "0xXIAOc", name: "小C", kol: true },
+{ handle: "yupaopao0", name: "鱼泡泡", kol: true, mintMonitor: true }, { handle: "KuiGas", name: "丰密", kol: true, mintMonitor: false },
+{ handle: "wenxue600", name: "链上达人", kol: true, mintMonitor: true }, { handle: "ZF_lab", name: "追风Lab", kol: true, mintMonitor: true },
+{ handle: "0xXIAOc", name: "小C", kol: true, mintMonitor: true },
 ];
 // 关键词门:只收活动/空投/白名单/打新/上线/领取类;「活动」单独出现不算(防线下活动误报),
 // claim 收紧防新闻误报,「撸毛」评论帖噪声大不入门
@@ -538,9 +538,13 @@ items.push({ title: label + "：" + title.slice(0, 140),
 url: "https://x.com/" + acc.handle + "/status/" + sid,
 source: "X " + label + (acc.official ? "(官方账号)" : acc.kol ? "(KOL线索)" : "(博主)"),
 platform: acc.official ? "交易所官方X" : acc.kol ? "X KOL线索" : "X博主", region: "海外",
-category: /空投|airdrop|白名单|whitelist/i.test(title) ? "空投任务"
+category: /\bmint\b|铸造|free\s*mint/i.test(title) ? "铸造/Mint"
+: /空投|airdrop|白名单|whitelist/i.test(title) ? "空投任务"
 : /交易赛|tournament|competition|launchpool|megadrop|奖池|抽奖/i.test(title) ? "交易所活动"
 : acc.official ? "交易所活动" : "空投任务", categoryStrong: true,
+mint: /\bmint\b|铸造|free\s*mint/i.test(title),
+kolHandle: acc.kol ? acc.handle : null, kolName: acc.kol ? (acc.name || acc.handle) : null,
+mintMonitor: !!acc.mintMonitor,
 publishedAt: ts, summary: title.slice(0, 200),
 joinWay: "看原帖后去官方活动页确认参与",
 statusText: "进行中·以官方为准",
