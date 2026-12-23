@@ -1743,6 +1743,7 @@ const RADAR_LEDGER_KEY = "actnow-radar-ledger-v1";
 let radarTab = "dogs";
 let radarDogs = null;      // {ok, signals, fetchedAt, note, error}
 let radarDogsFilter = "all";
+let radarDogsChainFilter = "all"; // all|solana|bsc，跨60秒局部刷新保留
 let radarLaunch = null;
 let radarGamma = {};       // symbol -> payload
 let radarGammaSymbol = "SPY";
@@ -2528,8 +2529,13 @@ function radarDogCard(s, idx) {
     (recorded ? "已记入账本" : "记入复盘账本（模拟）") + "</button></div>" + radarTradeLinks(s.chain, s.address, s.pairAddress, false) + "</div>";
 }
 function radarRenderDogs() {
-  const filters = [["all", "信号队列"], ["solana", "Solana"], ["bsc", "BSC"], ["A", "A级"], ["B", "B级观察"], ["C", "C级记录"]];
+  const sigs = (radarDogs && radarDogs.ok && radarDogs.signals) || null;
+  const chainCount = (c) => sigs ? " · " + (c === "all" ? sigs.length : sigs.filter((s) => s.chain === c).length) : "";
+  const chains = [["all", "全部"], ["solana", "Solana"], ["bsc", "BSC"]];
+  const filters = [["all", "信号队列"], ["A", "A级"], ["B", "B级观察"], ["C", "C级记录"]];
   let html = radarAccountHead("打狗");
+  html += '<div class="radar-filter">' + chains.map(([k, label]) =>
+    '<button type="button" data-radar-dog-chain="' + k + '"' + (radarDogsChainFilter === k ? ' class="on"' : "") + ">" + label + chainCount(k) + "</button>").join("") + "</div>";
   html += '<div class="radar-filter">' + filters.map(([k, label]) =>
     '<button type="button" data-radar-dog-filter="' + k + '"' + (radarDogsFilter === k ? ' class="on"' : "") + ">" + label + "</button>").join("") + "</div>";
   html += '<h2 class="radar-sec-title">信号队列<small>DexScreener 真实数据 · 每60秒局部刷新</small></h2>';
@@ -2538,14 +2544,15 @@ function radarRenderDogs() {
     '<br><button type="button" data-radar-dogs-retry="1">重试拉取信号</button></div>';
   else {
     let list = radarDogs.signals || [];
-    if (radarDogsFilter === "solana" || radarDogsFilter === "bsc") list = list.filter((s) => s.chain === radarDogsFilter);
+    if (radarDogsChainFilter !== "all") list = list.filter((s) => s.chain === radarDogsChainFilter);
     if (["A", "B", "C"].includes(radarDogsFilter)) list = list.filter((s) => s.grade === radarDogsFilter);
-    if (!radarOpenDog) {
+    if (!list.some((x) => x.chain + ":" + x.address === radarOpenDog)) {
       const first = list.find((x) => x.grade === "A" || x.grade === "B") || list[0];
-      if (first) radarOpenDog = first.chain + ":" + first.address;
+      radarOpenDog = first ? first.chain + ":" + first.address : null;
     }
+    const chainLabel = radarDogsChainFilter === "solana" ? "Solana" : radarDogsChainFilter === "bsc" ? "BSC" : "全部链";
     html += list.length ? list.map((s) => radarDogCard(s, (radarDogs.signals || []).indexOf(s))).join("")
-      : '<div class="radar-empty">当前筛选下暂无信号。</div>';
+      : '<div class="radar-empty">当前筛选（' + chainLabel + (["A", "B", "C"].includes(radarDogsFilter) ? " · " + radarDogsFilter + "级" : "") + '）下暂无信号。</div>';
     html += '<p class="source-line">来源：' + escHtml(radarDogs.source || "") + " · 拉取于北京时间 " +
       bjDateTime(Date.parse(radarDogs.fetchedAt || "")) + "。" + escHtml(radarDogs.note || "") + "</p>";
   }
@@ -3226,6 +3233,8 @@ function radarRender() {
 function radarBind() {
   document.querySelectorAll("[data-radar-dog-filter]").forEach((b) =>
     b.addEventListener("click", () => { radarDogsFilter = b.dataset.radarDogFilter; radarRender(); }));
+  document.querySelectorAll("[data-radar-dog-chain]").forEach((b) =>
+    b.addEventListener("click", () => { radarDogsChainFilter = b.dataset.radarDogChain; radarRender(); }));
   document.querySelectorAll("[data-radar-record]").forEach((b) =>
     b.addEventListener("click", () => {
       const s = radarDogs && radarDogs.signals[Number(b.dataset.radarRecord)];
