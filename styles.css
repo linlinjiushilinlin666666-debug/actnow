@@ -684,3 +684,19 @@ details.fold,details.panel{border-radius:14px}
 
 .dog-basis,.dog-scan{margin:6px 0 0;font-size:11.5px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
 .dog-summary{margin-bottom:8px}
+
+/* 羊毛整改二期:类型分组置灰/核实可信度徽章/汇总折叠/游戏源过滤态,390宽不溢出 */
+.chip.chip-dim{opacity:.45}
+.badge.verify-ok{background:rgba(14,203,129,.22);color:#2ee6a8;font-weight:800}
+.badge.verify-pending{background:rgba(251,191,36,.14);color:var(--warn)}
+.badge.trust-badge{background:rgba(255,255,255,.07);color:var(--muted)}
+.source-filtered{color:#8a94a0}
+.source-row.src-filtered{opacity:.75}
+.deal-fold{margin-top:9px}
+.deal-fold summary{cursor:pointer;color:var(--muted);font-size:13px;font-weight:700;padding:4px 0;list-style:none}
+.deal-fold summary::-webkit-details-marker{display:none}
+.deal-fold summary::before{content:"▸ "}
+.deal-fold[open] summary::before{content:"▾ "}
+.deal-fold-body{border-top:1px dashed var(--line);margin-top:6px;padding-top:8px}
+.deal-fold-body p{color:#8a94a0;font-size:13px;line-height:1.65;margin:0 0 6px;overflow-wrap:anywhere}
+.deal-meta,.deal-sub,.deal-title{overflow-wrap:anywhere;min-width:0}

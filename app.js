@@ -859,41 +859,112 @@ function dealCountdown(d) {
   return '<div class="deal-cd ' + cls + '"><span class="deal-cd-label">⏳ ' + esc(expiryText(d.expiresAt)) +
     '</span><span class="deal-cd-bar"><i style="width:' + pct + '%"></i></span></div>';
 }
+/* 类型分组(2026-12-24):固定八类+新项目扫描+其他,0条类置灰显示不隐藏 */
+const DEAL_CATS = ["电商好价","银行支付","证券开户","到店任务","话费会员","实物兑换","空投任务","交易所活动","新项目扫描","其他"];
+const DEAL_CAT_EMPTY = {
+  "证券开户": "证券开户活动多在券商 APP 内定向发放,公开源待接入,不编条目;有可达源会进流。",
+  "到店任务": "到店任务(霸王餐/外卖/大众点评类)多在美团等 APP 内发放,公开源待接入;当前无新鲜条目。",
+  "银行支付": "银行支付活动多在银行 APP 内定向发放,公开源待接入;当前无新鲜条目。",
+  "实物兑换": "实物兑换(积分兑实物)无公开源,待接入;当前无新鲜条目。",
+};
+function dealGroup(d) {
+  const c = d.category || "其他";
+  if (c === "铸造/Mint") return "空投任务";
+  if (c === "国补补贴") return "电商好价";
+  if (c === "外卖" || c === "外卖红包") return "到店任务";
+  return DEAL_CATS.includes(c) ? c : "其他";
+}
+function dealVerify(d) {
+  if (d.verifyStatus) return d;
+  // 旧缓存无核实字段时保守推导:官方级才官方可核,其余待核实
+  const off = dealTier(d) === "official";
+  return { verifyStatus: off ? "官方可核" : "待核实",
+    verifyBasis: off ? "官方公告/官方账号" : "聚合/KOL线索·以官方为准",
+    trustLevel: off ? 1 : 3, trustBasis: [], priceCompareNote: "" };
+}
 function dealBadges(d) {
+  // 卡片精简:首屏只留类型/地区/价格门槛/状态/强信号,明细收折叠
+  const v = dealVerify(d);
   const b = [];
   b.push('<span class="badge tier-badge tier-' + dealTier(d) + '">' + dealTierLabel(d) + "</span>");
+  b.push('<span class="badge verify-badge ' + (v.verifyStatus === "官方可核" ? "verify-ok" : "verify-pending") + '">' + esc(v.verifyStatus) + "</span>");
+  if (v.trustLevel) b.push('<span class="badge trust-badge">可信度' + ["","一级","二级","三级"][v.trustLevel] + "</span>");
+  b.push('<span class="badge">' + esc(dealGroup(d)) + "</span>");
+  (d.tags || []).forEach((t) => b.push('<span class="badge grey">' + esc(t) + "</span>"));
+  b.push('<span class="badge grey">' + esc(dealRegionOf(d)) + "</span>");
   if (d.free) b.push('<span class="badge free-badge">免费 / 0元</span>');
   else if (d.priceText) b.push('<span class="badge price">' + esc(d.priceText) + "</span>");
+  if (d.threshold) b.push('<span class="badge warn">' + esc(d.threshold) + "</span>");
   if (dealRiskHigh(d)) b.push('<span class="badge risk-badge">高风险 · 新池未审计</span>');
   if (d.promo) b.push('<span class="badge promo-badge">疑似推广</span>');
-  if (d.discountText) b.push('<span class="badge price">' + esc(d.discountText) + "</span>");
-  b.push('<span class="badge">' + esc(d.category) + "</span>");
-  if (d.platform && d.platform !== "其他") b.push('<span class="badge grey">' + esc(d.platform) + "</span>");
-  if (d.threshold) b.push('<span class="badge warn">' + esc(d.threshold) + "</span>");
-  if (d.joinWay) b.push('<span class="badge">' + esc(d.joinWay) + "</span>");
   if (d.statusText) b.push('<span class="badge grey">' + esc(d.statusText) + "</span>");
-  /* 未截止的倒计时只在下方色条行显示，徽章区不再重复；已截止无色条，保留徽章说明 */
   if (d.expiresAt && d.expiresAt <= Date.now()) b.push('<span class="badge warn">已截止</span>');
   return b.join("");
 }
 function dealSub(d) {
   const parts = [esc(d.source) + (d.sourceCount > 1 ? " 等 " + d.sourceCount + " 个来源" : "")];
   if (d.publishedAt) parts.push(timeAgo(d.publishedAt));
-  if (d.note) parts.push(esc(d.note));
-  parts.push("价值分 " + d.score);
   return parts.join(" · ");
 }
-function dealSummary(d) {
-  // 海外活动/新池卡的链、流动性、合约等关键信息在 summary 里,列表与必薅都展示
-  return d.summary && dealRegionOf(d) === "海外"
-    ? '<div class="deal-sub">' + esc(d.summary.slice(0, 160)) + "</div>" : "";
+/* 汇总折叠区:明细 + 背书(仅已接17个X账号内匹配) + 实例(只读本地账本) + 风险项 */
+function dealFold(d) {
+  const v = dealVerify(d);
+  const rows = [];
+  if (d.summary) rows.push(esc(d.summary.slice(0, 200)));
+  const meta = [];
+  if (d.discountText) meta.push("优惠:" + esc(d.discountText));
+  if (d.platform && d.platform !== "其他") meta.push("平台:" + esc(d.platform));
+  if (d.joinWay) meta.push("参与:" + esc(d.joinWay));
+  if (d.chain) meta.push("链:" + esc(d.chain));
+  if (d.contract) meta.push("合约:" + esc(d.contract.slice(0, 6) + "…" + d.contract.slice(-4)));
+  meta.push("价值分 " + (d.score != null ? d.score : "—") + "(与可信度/风险分开,不合成总分)");
+  rows.push(meta.join(" · "));
+  if (d.note) rows.push(esc(d.note));
+  rows.push("核实:" + esc(v.verifyStatus) + "(" + esc(v.verifyBasis || "") + ")");
+  if (v.trustBasis && v.trustBasis.length)
+    rows.push("可信度依据:" + v.trustBasis.map(esc).join(";"));
+  if (v.priceCompareNote) rows.push(esc(v.priceCompareNote) + "(无免钥比价源,不自动过滤、不编市价)");
+  // 风险项聚合:能抽多少抽多少,抽不到如实写原文未提及
+  const th = d.threshold || "";
+  const risk = ["门槛:" + (th || "原文未提及"),
+    "实名:" + (/实名/.test(th) ? "需实名" : "原文未提及"),
+    "绑卡:" + (/绑卡/.test(th) ? "需绑卡" : "原文未提及"),
+    "地区:" + (/限地区/.test(th) ? "限地区" : dealRegionOf(d)),
+    "有效期:" + (d.expiresAt ? expiryText(d.expiresAt) : "原文未提及")];
+  if (dealRiskHigh(d)) risk.push("高风险:新池/未审计,波动与跑路风险高");
+  rows.push("风险项:" + risk.map(esc).join(" · "));
+  // 背书:只在已接 X 账号进流条目内按拉丁词/平台匹配,标覆盖边界
+  let endorse = "背书:已接 17 个 X 账号内未检索到相关提及(覆盖边界:仅已接账号,官方背书核实待接入)。";
+  if (dealsData) {
+    const toks = new Set((d.title.toLowerCase().match(/[a-z][a-z0-9]{3,}/g) || []));
+    const hits = dealsData.deals.filter((x) => x !== d && dealTier(x) !== "aggregator" &&
+      ((x.title.toLowerCase().match(/[a-z][a-z0-9]{3,}/g) || []).some((w) => toks.has(w)) ||
+       (d.platform && d.platform !== "其他" && x.platform === d.platform))).slice(0, 3);
+    if (hits.length) endorse = "背书(仅已接 17 个 X 账号内检索):" +
+      hits.map((x) => esc(x.source) + " 提及").join("、") + "。博主线索以官方为准,不背书。";
+  }
+  rows.push(endorse);
+  // 实例:只读本地账本同类记录
+  let inst = "实例:本地账本暂无同类记录(全站历史实例库待接入)。";
+  try {
+    const recs = (typeof wlRecords === "function" ? wlRecords() : []).filter((r) =>
+      (r.category && r.category === dealGroup(d)) || (r.platform && d.platform && r.platform === d.platform));
+    if (recs.length) {
+      const arrived = recs.filter((r) => r.status === "arrived" || r.status === "withdrawn").length;
+      inst = "实例:你本地账本做过同类 " + recs.length + " 次,已到账/提现 " + arrived + " 次(仅本机记录)。";
+    }
+  } catch (e) { /* 账本不可用时保持空态文案 */ }
+  rows.push(inst);
+  return '<details class="deal-fold"><summary>明细 · 背书/实例/风险</summary><div class="deal-fold-body">' +
+    rows.map((r) => "<p>" + r + "</p>").join("") + "</div></details>";
 }
 function topPicks(deals, n) {
   // 今日必薅：按价值分取，同一分类最多 2 条，保证多样性
   const picks = [], perCat = {};
   for (const d of [...deals].sort((a, b) => b.score - a.score)) {
-    if ((perCat[d.category] || 0) >= 2) continue;
-    picks.push(d); perCat[d.category] = (perCat[d.category] || 0) + 1;
+    const g = dealGroup(d);
+    if ((perCat[g] || 0) >= 2) continue;
+    picks.push(d); perCat[g] = (perCat[g] || 0) + 1;
     if (picks.length >= n) break;
   }
   return picks;
@@ -912,6 +983,7 @@ function renderDeals() {
   const upd = new Date(dealsData.updatedAt + 8 * 3600 * 1000);
   const p = (x) => String(x).padStart(2, "0");
   const srcState = (s) => s.state || (s.status === "正常" ? (s.count ? "ok" : "empty") : "failed");
+  const filteredCount = dealsData.sources.filter((s) => srcState(s) === "filtered").length;
   const okCount = dealsData.sources.filter((s) => srcState(s) === "ok").length;
   const emptyCount = dealsData.sources.filter((s) => srcState(s) === "empty").length;
   const failSrc = dealsData.sources.filter((s) => srcState(s) === "failed");
@@ -919,6 +991,7 @@ function renderDeals() {
     "共 " + allDeals.length + " 条情报" + (dealRegion === "全部" ? "" : " · " + dealRegion + "羊毛 " + deals.length + " 条") + " · 数据源 " + okCount + " 正常" +
     (emptyCount ? " / " + emptyCount + " 零命中" : "") +
     (failSrc.length ? " / " + failSrc.length + " 失败（" + failSrc.map((s) => s.name).join("、") + "，见下方数据源状态可重试）" : "") +
+    (filteredCount ? " / " + filteredCount + " 游戏源已过滤" : "") +
     " · 更新于北京时间 " + p(upd.getUTCHours()) + ":" + p(upd.getUTCMinutes());
   $("dealsStatus").classList.remove("err");
   $("dealsMain").hidden = false;
@@ -926,7 +999,7 @@ function renderDeals() {
   $("topDeals").innerHTML = topPicks(deals, 6).map((d) =>
     '<article class="' + dealCardClass("top-deal", d) + '">' +
     '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
-    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealSummary(d) +
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealFold(d) +
     '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
   ).join("") || '<div class="deals-empty">' + (dealRegion === "海外"
     ? "海外当前无新鲜空投/活动条目，官方公告与 X 线索源正常扫描中；有新活动会第一时间进流。"
@@ -942,25 +1015,31 @@ function renderDeals() {
     woolDidBtn(d) + dealCountdown(d) + "</article>"
   ).join("");
 
-  const cats = ["全部", ...new Set(deals.map((d) => d.category))];
-  $("dealCats").innerHTML = cats.map((c) =>
-    '<button class="chip' + (c === dealCat ? " active" : "") + '" data-cat="' + esc(c) + '">' + esc(c) + "</button>"
-  ).join("");
+  const catCounts = {};
+  deals.forEach((d) => { const g = dealGroup(d); catCounts[g] = (catCounts[g] || 0) + 1; });
+  $("dealCats").innerHTML = ["全部", ...DEAL_CATS].map((c) => {
+    const n = c === "全部" ? deals.length : (catCounts[c] || 0);
+    return '<button class="chip' + (c === dealCat ? " active" : "") + (n === 0 ? " chip-dim" : "") +
+      '" data-cat="' + esc(c) + '">' + esc(c) + " " + n + "</button>";
+  }).join("");
   document.querySelectorAll("#dealCats .chip").forEach((el) =>
     el.addEventListener("click", () => { dealCat = el.dataset.cat; dealShown = 30; renderDeals(); })
   );
 
-  const srcState2 = (s) => s.state || (s.status === "正常" ? (s.count ? "ok" : "empty") : "failed");
+  const srcState2 = srcState;
   if ($("dealSourcesSummary")) $("dealSourcesSummary").textContent =
     "数据源状态：" + okCount + " 正常" + (emptyCount ? " · " + emptyCount + " 零命中" : "") +
+    (filteredCount ? " · " + filteredCount + " 游戏源已过滤不进流" : "") +
     (failSrc.length ? " · " + failSrc.length + " 失败（点开看原因/重试）" : "（点开看）");
   const srcFold = document.querySelector(".deals-sources");
   if (srcFold && failSrc.length) srcFold.open = true;
   $("dealSources").innerHTML =
-    '<p class="source-legend"><span class="source-ok">● 正常出条</span> <span class="source-empty">○ 零命中（源通，无新鲜活动）</span> <span class="source-bad">✕ 失败（限流/被拦/超时）</span></p>' +
+    '<p class="source-legend"><span class="source-ok">● 正常出条</span> <span class="source-empty">○ 零命中（源通，无新鲜活动）</span> <span class="source-filtered">◌ 已过滤不进流（游戏类不推）</span> <span class="source-bad">✕ 失败（限流/被拦/超时）</span></p>' +
     dealsData.sources.map((s) => {
       const st = srcState2(s);
-      const right = st === "ok"
+      const right = st === "filtered"
+        ? '<span class="source-filtered">◌ 已过滤不进流' + (s.note ? "（" + esc(s.note) + "）" : "") + "</span>"
+        : st === "ok"
         ? '<span class="source-ok">● 正常 · ' + s.count + " 条" + (s.note ? "（" + esc(s.note) + "）" : "") + "</span>"
         : st === "empty"
         ? '<span class="source-empty">○ 零命中 · 源通但无新鲜活动' + (s.note ? "（" + esc(s.note) + "）" : "") + "</span>"
@@ -982,7 +1061,7 @@ function renderDeals() {
     $("homeDealsList").innerHTML = home.map((d) =>
       '<article class="' + dealCardClass("top-deal", d) + '">' +
       '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
-      '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) +
+      '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealFold(d) +
       '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
     ).join("");
   }
@@ -991,7 +1070,7 @@ function filteredDeals() {
   const q = $("dealSearch").value.trim().toLowerCase();
   let list = dealsData.deals.filter((d) => {
     if (dealRegion !== "全部" && dealRegionOf(d) !== dealRegion) return false;
-    if (dealCat !== "全部" && d.category !== dealCat) return false;
+    if (dealCat !== "全部" && dealGroup(d) !== dealCat) return false;
     if ($("dealFreeOnly").checked && !d.free) return false;
     if ($("dealTodayOnly").checked && !isTodayDeadline(d.expiresAt)) return false;
     if (q && !(d.title + d.platform + d.category + d.source + (d.summary || "")).toLowerCase().includes(q)) return false;
@@ -1008,7 +1087,7 @@ function renderDealList() {
   $("dealsCount").textContent = "筛选后 " + list.length + " 条";
   const q = $("dealSearch").value.trim();
   const emptyMsg = q ? "没有搜到「" + esc(q) + "」相关情报，换个关键词或清除筛选试试。"
-    : dealCat !== "全部" ? (dealRegion === "全部" ? "" : dealRegion + "羊毛") + "「" + esc(dealCat) + "」当前无新鲜条目，源正常扫描中，有新活动会进流。"
+    : dealCat !== "全部" ? (DEAL_CAT_EMPTY[dealCat] || ((dealRegion === "全部" ? "" : dealRegion + "羊毛") + "「" + esc(dealCat) + "」当前无新鲜条目，源正常扫描中，有新活动会进流。"))
     : dealRegion === "海外" ? "海外当前无新鲜空投/活动条目，官方公告与 X 线索源正常扫描中。"
     : dealRegion === "国内" ? "国内当前无新鲜好价条目，公开源正常扫描中，稍后再来。"
     : "当前无符合条件的情报，清除筛选或稍后刷新看看。";
@@ -1017,7 +1096,7 @@ function renderDealList() {
     (d.image ? '<img class="deal-thumb" src="' + esc(d.image) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") +
     '<div class="deal-body"><div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
     esc(d.title) + "</a></div>" +
-    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealSummary(d) +
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealFold(d) +
     '<div class="deal-sub">' + dealSub(d) + "</div></div>" +
     woolDidBtn(d) +
     '<a class="deal-go" href="' + esc(d.url) + '" target="_blank" rel="noopener">去看看 →</a></article>'
@@ -1068,7 +1147,9 @@ async function woolBrowserScanFallback() {
     discountText: "", threshold: "", expiresAt: null, free: false, hot: 0, sourceCount: 1,
     joinWay: "观察/去交易(高风险)", statusText: "新池进流·高风险",
     note: "浏览器直连补流 · 新池风险高,不构成投资建议", score: 40,
-    sourceTier: "aggregator", risk: "high", promo: false };
+    sourceTier: "aggregator", risk: "high", promo: false, tags: [],
+    verifyStatus: "待核实", verifyBasis: "新项目扫描·以官方为准",
+    trustLevel: 3, trustBasis: ["三级·单源线索:浏览器直连扫描"], priceCompareNote: "" };
   if (bad("dex-new")) {
     try {
       const profiles = await (await fetch("https://api.dexscreener.com/token-profiles/latest/v1")).json();

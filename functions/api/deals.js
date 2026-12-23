@@ -77,14 +77,17 @@ for (const [name, re] of PLATFORMS) if (re.test(text)) return name;
 return fallback || "其他";
 }
 function detectCategory(text, fallback) {
-if (/外卖|霸王餐|餐补|奶茶券|咖啡券/.test(text)) return "外卖";
+// 2026-12-24 类型分组:电商好价/银行支付/证券开户/到店任务/话费会员/实物兑换/
+// 空投任务/交易所活动/新项目扫描/其他;归不准进其他不硬塞,国补并入电商好价带标签
+if (/证券开户|券商开户|股票开户|开户.*(证券|券商|股票)|(证券|券商).{0,6}开户|新股申购|可转债申购/.test(text)) return "证券开户";
+if (/霸王餐|大众点评|到店|团购|外卖|餐补|奶茶券|咖啡券|美团.*(券|红包)|饿了么.*(券|红包)/.test(text)) return "到店任务";
+if (/积分兑换|兑换实物|积分兑|兑实物|积分商城/.test(text)) return "实物兑换";
 if (/银行|信用卡|刷卡|立减金|支付红包|云闪付|支付宝|微信支付|数字人民币/.test(text)) return "银行支付";
-if (/话费|流量|会员|月卡|季卡|年卡|视频会员|音乐会员|网盘/.test(text) &&!/PLUS|88VIP|京东PLUS/.test(text)) return "话费会员";
-if (/国补|以旧换新|消费券|政府补贴/.test(text)) return "国补补贴";
-if (/游戏|Epic|Steam|限免.*(玩|领)|DLC/i.test(text)) return "游戏限免";
-if (/软件|限免|激活码|授权|Pro版|专业版/.test(text)) return "软件限免";
-if (/免费领|0元|零元|白嫖|免费送|赠送|免费领取/.test(text)) return "免费领";
-if (/出行|打车|地铁|公交|机票|酒店|加油/.test(text)) return "出行";
+if (/话费|流量|会员|月卡|季卡|年卡|视频会员|音乐会员|网盘/.test(text) && !/PLUS|88VIP|京东PLUS/.test(text)) return "话费会员";
+if (/国补|以旧换新|消费券|政府补贴/.test(text)) return "电商好价";
+if (/游戏|Epic|Steam|DLC/i.test(text)) return "游戏限免";
+if (/软件|限免|激活码|授权|Pro版|专业版|出行|打车|地铁|公交|机票|酒店|加油/.test(text)) return "其他";
+if (/免费领|0元|零元|白嫖|免费送|赠送|免费领取/.test(text)) return "其他";
 return fallback || "电商好价";
 }
 const THRESHOLD_RULES = [
@@ -209,6 +212,9 @@ scoreBoost: raw.scoreBoost || 0,
 sourceTier: ["official","kol","aggregator"].includes(raw.sourceTier) ? raw.sourceTier : "aggregator",
 risk: raw.risk || "",
 promo: !!raw.promo,
+tags: Array.isArray(raw.tags) ? raw.tags : [],
+mint: !!raw.mint, kolHandle: raw.kolHandle || null, kolName: raw.kolName || null,
+mintMonitor: !!raw.mintMonitor,
 };
 d.free = isFree(d);
 if (d.free &&!d.priceText) d.priceText = "免费";
@@ -677,6 +683,47 @@ joinWay: "看原文后去官方活动页确认", statusText: "进行中·以官�
 note: "媒体转述,门槛/扣分待核实,以官方为准", scoreBoost: 6 }));
 }
 
+/* 核实状态 + 可信度(2026-12-24):官方级或官方域名白名单=官方可核,其余待核实;
+   不写已核实。可信度新轴与价值分/风险标签分开,不合成总分。 */
+const OFFICIAL_DOMAINS = ["binance.com","okx.com","bybit.com","bitget.com","jd.com","taobao.com",
+"tmall.com","meituan.com","dianping.com","alipay.com","cmbchina.com","ccb.com","icbc.com.cn",
+"abchina.com","bankofchina.com","bankcomm.com","pingan.com","spdb.com.cn","eastmoney.com",
+"citics.com","gtja.com","htsc.com.cn","95516.com","10086.cn","10010.com","189.cn"];
+function urlHost(u) { try { return new URL(u).hostname.toLowerCase(); } catch (e) { return ""; } }
+function annotateTrust(d) {
+const host = urlHost(d.url);
+const officialDomain = OFFICIAL_DOMAINS.some((x) => host === x || host.endsWith("." + x));
+const tierName = d.sourceTier === "official" ? "官方公告/官方账号"
+: d.sourceTier === "kol" ? "KOL/博主线索" : "资讯聚合";
+if (d.sourceTier === "official" || officialDomain) {
+d.verifyStatus = "官方可核";
+d.verifyBasis = tierName + (host ? " · " + host : "");
+d.trustLevel = 1;
+d.trustBasis = ["一级·官方:" + d.verifyBasis];
+} else {
+d.verifyStatus = "待核实";
+d.verifyBasis = d.region === "国内" && d.sourceTier === "aggregator"
+? "聚合线索·下单前以商家为准(" + d.source + ")"
+: tierName + "·以官方为准(" + d.source + ")";
+if (d.sourceCount >= 2) {
+d.trustLevel = 2;
+d.trustBasis = ["二级·多源印证:" + d.sources.join("、")];
+} else if (d.sourceTier === "kol" && !d.promo) {
+d.trustLevel = 2;
+d.trustBasis = ["二级·KOL线索无推广信号:" + d.source];
+} else {
+d.trustLevel = 3;
+d.trustBasis = ["三级·单源线索:" + d.source + (d.promo ? "·含疑似推广信号" : "")];
+}
+}
+if (d.threshold) d.trustBasis.push("门槛:" + d.threshold);
+if (d.expiresAt) d.trustBasis.push("有效期至 " + new Date(d.expiresAt + 8 * 3600 * 1000).toISOString().slice(0, 10) + "(北京时间)");
+// 比价:无免钥可达比价源,标价实物只标注不自动过滤不编市价
+d.priceCompareNote = (d.priceValue != null && d.priceValue > 0 && d.category === "电商好价")
+? "比价待接入·下单前自行比价" : "";
+return d;
+}
+
 const SOURCES = [
 { key: "manmanbuy", name: "慢慢买好价", run: srcManmanbuy},
 { key: "smzdm-post", name: "什么值得买·原创", run: rssSource("什么值得买·原创", "https://post.smzdm.com/feed/", "utf-8", true)},
@@ -684,9 +731,9 @@ const SOURCES = [
 { key: "sspai", name: "少数派(羊毛过滤)", run: rssSource("少数派", "https://sspai.com/feed", "utf-8", true)},
 { key: "52pojie", name: "吾爱破解(限免过滤)", run: rssSource("吾爱破解", "https://www.52pojie.cn/forum.php?mod=rss", "gbk", true, "软件限免")},
 { key: "v2ex-free", name: "V2EX免费赠送", run: srcV2ex},
-{ key: "epic", name: "Epic免费游戏", run: srcEpic},
-{ key: "steam", name: "Steam中国区特惠", run: srcSteam},
-{ key: "gamerpower", name: "GamerPower", run: srcGamerPower},
+{ key: "epic", name: "Epic免费游戏", run: srcEpic, game: true},
+{ key: "steam", name: "Steam中国区特惠", run: srcSteam, game: true},
+{ key: "gamerpower", name: "GamerPower", run: srcGamerPower, game: true},
 { key: "nodeseek", name: "NodeSeek(福利过滤)", run: rssSource("NodeSeek", "https://www.nodeseek.com/rss.xml", "utf-8", true)},
 { key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn},
 { key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn},
@@ -704,6 +751,13 @@ let deals = [];
 results.forEach((r, i) => {
 const s = SOURCES[i];
 if (r.status === "fulfilled") {
+if (s.game) {
+// 游戏类不推(2026-12-24 用户拍板):源保留抓取展示状态,条目服务端过滤不进流,
+// 计数/必薅/分类自动干净
+sources.push({ key: s.key, name: s.name, status: "已过滤", state: "filtered",
+count: 0, error: "", note: "游戏源·已过滤不进流(本轮抓到 " + r.value.length + " 条,不展示不计数)"});
+return;
+}
 // 三态区分:ok=正常出条,empty=源通但0条命中(无新鲜活动),failed=抓取失败;不混标
 sources.push({ key: s.key, name: s.name, status: "正常",
 state: r.value.length ? "ok" : "empty", count: r.value.length, error: "", note: r.value._note || ""});
@@ -717,14 +771,15 @@ const reason = /429/.test(rawErr) ? "429 限流(云端出口被限,稍后重试)
 sources.push({ key: s.key, name: s.name, status: "失败", state: "failed", count: 0, error: reason });
 }
 });
-// 过滤已过期与过旧条目
+// 过滤已过期与过旧条目;游戏类条目(其他源判游戏限免的)一并过滤不进流
 deals = deals.filter((d) =>
+d.category !== "游戏限免" &&
 (!d.expiresAt || d.expiresAt > now) &&
 (!d.publishedAt || now - d.publishedAt < 7 * 86400000)
 );
 deals.forEach((d) => { d.score = scoreDeal(d, now);});
 deals = dedupe(deals);
-deals.forEach((d) => { d.score = scoreDeal(d, now);});
+deals.forEach((d) => { d.score = scoreDeal(d, now); annotateTrust(d); });
 deals.sort((a, b) => b.score - a.score || (b.publishedAt || 0) - (a.publishedAt || 0));
 return { updatedAt: now, sources, deals: deals.slice(0, 300)};
 }
