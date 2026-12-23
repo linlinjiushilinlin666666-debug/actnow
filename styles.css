@@ -516,3 +516,8 @@ details.fold,details.panel{border-radius:14px}
   .wool-tab{padding:8px 11px;font-size:13px}
   .deal .wool-did-btn{align-self:flex-start}
 }
+
+/* 执行链一期：行情条一行小字 + 交易跳转链接 */
+.radar-ticker{gap:12px;padding:5px 10px;margin-bottom:8px;border-radius:8px}
+.rt-item{font-size:11px}.rt-item b{margin-right:4px}
+.radar-trade-link{border:1px solid rgba(46,189,133,.55);color:var(--accent2);border-radius:999px;padding:6px 14px;font-size:13px;text-decoration:none}

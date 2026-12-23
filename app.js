@@ -1889,6 +1889,234 @@ function radarGradeDog(p) {
   else if (liq < 300000) risk = "中";
   return { grade, risk, reasons, liq, volH1, ageMs };
 }
+
+/* ----- 打狗安全检查（硬门槛）+ 一键跳转交易 -----
+   数据源浏览器直连：EVM 走 GoPlus token_security，Solana 走 RugCheck report
+   （含持有人/LP 锁定）+ GoPlus solana 补权限，两源 CORS 实测通。
+   硬伤未过最高 C；查不到标待接入、不因此降级、卡上明说未查。 */
+const RADAR_SEC = {
+  taxHardPct: 10, taxWatchPct: 5,        // 买卖税 >10% 硬伤，>5% 观察
+  top10HardPct: 50, top10WatchPct: 30,    // 前十集中度（排除 LP/AMM/销毁）>50% 硬伤
+  lpLockedHardPct: 50, lpLockedWatchPct: 90, // LP 锁定占比 <50% 硬伤（未锁）
+  holdersWatch: 100,                      // 持有人数 <100 观察
+  queueScanMax: 12,                       // 队列前排 A/B 自动查上限
+};
+let radarSec = {}; // chain:address -> {loading}|{status,hard,watch,items,source,checkedAt,...}
+const radarSecKey = (chain, addr) => chain + ":" + String(addr || "").toLowerCase();
+function radarSecVerdict(items, source) {
+  const hard = items.filter((x) => x.level === "hard").map((x) => x.label + "：" + x.value);
+  const watch = items.filter((x) => x.level === "watch").map((x) => x.label + "：" + x.value);
+  const unknown = items.filter((x) => x.level === "unknown").map((x) => x.label);
+  return { status: hard.length ? "hard" : watch.length ? "watch" : unknown.length === items.length ? "unknown" : "ok",
+    hard, watch, unknown, items, source, checkedAt: Date.now() };
+}
+async function radarSecEvm(chainId, address) {
+  const r = await fetch("https://api.gopluslabs.io/api/v1/token_security/" + chainId +
+    "?contract_addresses=" + encodeURIComponent(address));
+  if (!r.ok) throw new Error("GoPlus http " + r.status);
+  const d = await r.json();
+  const t = d && d.result && (d.result[String(address).toLowerCase()] || Object.values(d.result)[0]);
+  if (!t) throw new Error("GoPlus 无该合约数据");
+  const items = [];
+  const tax = (v) => { const n = parseFloat(v); return isFinite(n) ? n * 100 : null; };
+  const bt = tax(t.buy_tax), st = tax(t.sell_tax);
+  const taxItem = (label, v) => items.push({ label, value: v == null ? "待接入" : v.toFixed(2) + "%",
+    level: v == null ? "unknown" : v > RADAR_SEC.taxHardPct ? "hard" : v > RADAR_SEC.taxWatchPct ? "watch" : "ok" });
+  items.push({ label: "蜜罐", value: t.is_honeypot === "1" ? "是" : t.is_honeypot === "0" ? "否" : "待接入",
+    level: t.is_honeypot === "1" ? "hard" : t.is_honeypot === "0" ? "ok" : "unknown" });
+  if (t.cannot_sell_all === "1" || t.cannot_buy === "1")
+    items.push({ label: "买卖限制", value: t.cannot_sell_all === "1" ? "不能全部卖出" : "不能买入", level: "hard" });
+  taxItem("买入税", bt); taxItem("卖出税", st);
+  items.push({ label: "铸币权限", value: t.is_mintable === "1" ? "未放弃（可增发）" : t.is_mintable === "0" ? "已放弃/不可增发" : "待接入",
+    level: t.is_mintable === "1" ? "hard" : t.is_mintable === "0" ? "ok" : "unknown" });
+  const paused = t.transfer_pausable === "1", blacklist = t.is_blacklisted === "1";
+  items.push({ label: "冻结/黑名单", value: paused || blacklist ? "合约可暂停转账或拉黑" : "未检出",
+    level: paused || blacklist ? "hard" : "ok" });
+  // LP 锁定：lp_holders 中 is_locked 的占比合计；无数据标待接入不硬判
+  const lpH = Array.isArray(t.lp_holders) ? t.lp_holders : [];
+  if (lpH.length) {
+    const locked = lpH.filter((h) => String(h.is_locked) === "1")
+      .reduce((a, h) => a + (parseFloat(h.percent) || 0) * 100, 0);
+    items.push({ label: "LP 锁定占比", value: locked.toFixed(1) + "%（GoPlus lp_holders）",
+      level: locked < RADAR_SEC.lpLockedHardPct ? "hard" : locked < RADAR_SEC.lpLockedWatchPct ? "watch" : "ok" });
+  } else items.push({ label: "LP 锁定占比", value: "待接入（GoPlus 无 LP 持有人数据）", level: "unknown" });
+  const holders = Array.isArray(t.holders) ? t.holders : [];
+  if (holders.length) {
+    const burn = /^0x0{40}$/i;
+    const top10 = holders.filter((h) => !burn.test(h.address || ""))
+      .slice(0, 10).reduce((a, h) => a + (parseFloat(h.percent) || 0) * 100, 0);
+    items.push({ label: "前十持仓集中度", value: top10.toFixed(1) + "%（排除销毁地址；LP 池地址未单独剔除）",
+      level: top10 > RADAR_SEC.top10HardPct ? "hard" : top10 > RADAR_SEC.top10WatchPct ? "watch" : "ok" });
+  } else items.push({ label: "前十持仓集中度", value: "待接入（GoPlus 无持有人明细）", level: "unknown" });
+  const hc = parseInt(t.holder_count, 10);
+  items.push({ label: "持有人数", value: isFinite(hc) && hc > 0 ? String(hc) : "待接入",
+    level: !isFinite(hc) || hc <= 0 ? "unknown" : hc < RADAR_SEC.holdersWatch ? "watch" : "ok" });
+  return radarSecVerdict(items, "GoPlus token_security（浏览器直连）");
+}
+async function radarSecSolana(address) {
+  const items = [];
+  let source = "RugCheck report（浏览器直连）";
+  const r = await fetch("https://api.rugcheck.xyz/v1/tokens/" + encodeURIComponent(address) + "/report");
+  if (!r.ok) throw new Error("RugCheck http " + r.status);
+  const d = await r.json();
+  if (d.rugged) items.push({ label: "蜜罐/Rug", value: "RugCheck 标记 rugged", level: "hard" });
+  const risks = Array.isArray(d.risks) ? d.risks : [];
+  const danger = risks.filter((x) => /danger/i.test(x.level || ""));
+  if (danger.length) items.push({ label: "RugCheck 高危项", value: danger.map((x) => x.name).join("、"), level: "hard" });
+  else if (!d.rugged) items.push({ label: "蜜罐/Rug", value: "未标记 rugged，无 danger 项", level: "ok" });
+  const feePct = d.transferFee && isFinite(d.transferFee.pct) ? d.transferFee.pct : null;
+  items.push({ label: "转账费（税）", value: feePct == null ? "待接入" : feePct + "%",
+    level: feePct == null ? "unknown" : feePct > RADAR_SEC.taxHardPct ? "hard" : feePct > RADAR_SEC.taxWatchPct ? "watch" : "ok" });
+  items.push({ label: "铸币权限", value: d.mintAuthority ? "未放弃 " + String(d.mintAuthority).slice(0, 8) + "…" : "已放弃",
+    level: d.mintAuthority ? "hard" : "ok" });
+  items.push({ label: "冻结权限", value: d.freezeAuthority ? "未放弃 " + String(d.freezeAuthority).slice(0, 8) + "…" : "已放弃",
+    level: d.freezeAuthority ? "hard" : "ok" });
+  // LP 锁定：各市场 lpLockedPct 按 LP 美元值加权；无市场数据标待接入
+  const mk = (Array.isArray(d.markets) ? d.markets : []).filter((m) => m.lp && isFinite(m.lp.lpLockedPct));
+  if (mk.length) {
+    const wsum = mk.reduce((a, m) => a + (m.lp.lpLockedUSD || 0) + (m.lp.lpUnlocked || 0), 0);
+    const locked = wsum > 0
+      ? mk.reduce((a, m) => a + m.lp.lpLockedPct * ((m.lp.lpLockedUSD || 0) + (m.lp.lpUnlocked || 0)), 0) / wsum
+      : Math.max.apply(null, mk.map((m) => m.lp.lpLockedPct));
+    items.push({ label: "LP 锁定占比", value: locked.toFixed(1) + "%（RugCheck 各市场加权）",
+      level: locked < RADAR_SEC.lpLockedHardPct ? "hard" : locked < RADAR_SEC.lpLockedWatchPct ? "watch" : "ok" });
+  } else items.push({ label: "LP 锁定占比", value: "待接入（RugCheck 无市场 LP 数据）", level: "unknown" });
+  // 前十集中度：排除 knownAccounts 中 AMM/LOCKER 类地址（LP 池）
+  const known = d.knownAccounts || {};
+  const th = (Array.isArray(d.topHolders) ? d.topHolders : []).filter((h) => {
+    const k = known[h.owner] || known[h.address];
+    return !(k && /AMM|LOCKER/i.test(k.type || ""));
+  });
+  if (th.length) {
+    const top10 = th.slice(0, 10).reduce((a, h) => a + (h.pct || 0), 0);
+    items.push({ label: "前十持仓集中度", value: top10.toFixed(1) + "%（已排除 AMM/LP 池地址）",
+      level: top10 > RADAR_SEC.top10HardPct ? "hard" : top10 > RADAR_SEC.top10WatchPct ? "watch" : "ok" });
+  } else items.push({ label: "前十持仓集中度", value: "待接入（RugCheck 无持有人明细）", level: "unknown" });
+  const hc = d.totalHolders;
+  items.push({ label: "持有人数", value: isFinite(hc) ? String(hc) : "待接入",
+    level: !isFinite(hc) ? "unknown" : hc < RADAR_SEC.holdersWatch ? "watch" : "ok" });
+  return radarSecVerdict(items, source);
+}
+async function radarFetchSec(chain, address) {
+  const key = radarSecKey(chain, address);
+  const cur = radarSec[key];
+  if (cur && (cur.loading || Date.now() - (cur.checkedAt || 0) < 600000)) return cur;
+  radarSec[key] = { loading: true };
+  try {
+    radarSec[key] = chain === "solana" ? await radarSecSolana(address)
+      : await radarSecEvm(chain === "bsc" ? 56 : chain === "base" ? 8453 : 1, address);
+  } catch (e) {
+    // Solana RugCheck 挂了用 GoPlus 补权限项（无 LP/持有人，标待接入）
+    if (chain === "solana") {
+      try {
+        const r = await fetch("https://api.gopluslabs.io/api/v1/solana/token_security?contract_addresses=" + encodeURIComponent(address));
+        const d = await r.json();
+        const t = d && d.result && d.result[address];
+        if (!t) throw new Error("GoPlus 无数据");
+        const st = (o) => o && o.status === "1" ? "hard" : o && o.status === "0" ? "ok" : "unknown";
+        radarSec[key] = radarSecVerdict([
+          { label: "铸币权限", value: st(t.mintable) === "hard" ? "未放弃" : "已放弃/待核实", level: st(t.mintable) },
+          { label: "冻结权限", value: st(t.freezable) === "hard" ? "未放弃" : "已放弃/待核实", level: st(t.freezable) },
+          { label: "LP 锁定/集中度/持有人", value: "待接入（RugCheck 不可达）", level: "unknown" },
+        ], "GoPlus solana token_security（RugCheck 兜底失败后）");
+      } catch (e2) {
+        radarSec[key] = { status: "unknown", hard: [], watch: [], unknown: ["全部"], items: [],
+          source: "待接入", checkedAt: Date.now(), error: String(e && e.message || e) };
+      }
+    } else {
+      radarSec[key] = { status: "unknown", hard: [], watch: [], unknown: ["全部"], items: [],
+        source: "待接入", checkedAt: Date.now(), error: String(e && e.message || e) };
+    }
+  }
+  radarApplySecDowngrade();
+  if (radarTab === "dogs") radarRender();
+  return radarSec[key];
+}
+/* 硬伤未过最高 C：降级并标注原因；查不到不降级。原等级存 baseGrade 供落账。 */
+function radarApplySecDowngrade() {
+  if (!radarDogs || !radarDogs.signals) return;
+  let changed = false;
+  radarDogs.signals.forEach((s) => {
+    if (!s.baseGrade) s.baseGrade = s.grade;
+    const sec = radarSec[radarSecKey(s.chain, s.address)];
+    if (sec && sec.status === "hard" && s.grade !== "C") {
+      s.grade = "C"; changed = true;
+      const note = "安全检查硬伤未过（" + sec.hard.join("；") + "），由 " + s.baseGrade + " 降 C，只记录不推送";
+      if (!(s.reasons || []).includes(note)) s.reasons = (s.reasons || []).concat([note]);
+    }
+  });
+  if (changed) {
+    const order = { S: 0, A: 1, B: 2, C: 3 };
+    radarDogs.signals.sort((a, b) => order[a.grade] - order[b.grade] || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
+  }
+}
+async function radarSecScanQueue() {
+  if (!radarDogs || !radarDogs.signals) return;
+  const front = radarDogs.signals.filter((s) => s.grade === "A" || s.grade === "B").slice(0, RADAR_SEC.queueScanMax);
+  for (let i = 0; i < front.length; i += 4)
+    await Promise.all(front.slice(i, i + 4).map((s) => radarFetchSec(s.chain, s.address).catch(() => null)));
+}
+function radarSecChip(s) {
+  const sec = radarSec[radarSecKey(s.chain, s.address)];
+  if (!sec) return '<span class="sig-chip">安全检查未查</span>';
+  if (sec.loading) return '<span class="sig-chip">安全检查中…</span>';
+  if (sec.status === "hard") return '<span class="sig-chip bad">安全硬伤 · 已降 C</span>';
+  if (sec.status === "watch") return '<span class="sig-chip">安全观察项 ' + sec.watch.length + " 项</span>";
+  if (sec.status === "unknown") return '<span class="sig-chip">安全检查待接入 · 未查</span>';
+  return '<span class="sig-chip ok">安全检查通过</span>';
+}
+function radarSecHtml(s) {
+  const sec = radarSec[radarSecKey(s.chain, s.address)];
+  if (!sec || sec.loading)
+    return "<div><span>安全检查</span><div>" + (sec ? "检测中（GoPlus/RugCheck 浏览器直连）…" : "未查（展开后自动检测）") + "</div></div>";
+  if (sec.status === "unknown" && !sec.items.length)
+    return "<div><span>安全检查</span><div>待接入：检测源不可达（" + escHtml(sec.error || "") +
+      "），未查不等于通过，不因此降级。北京时间 " + bjDateTime(sec.checkedAt) + "</div></div>";
+  const mark = (lv) => lv === "hard" ? "✕ 硬伤" : lv === "watch" ? "△ 观察" : lv === "unknown" ? "？待接入" : "✓";
+  return "<div><span>安全检查</span><div>" +
+    sec.items.map((x) => mark(x.level) + " " + escHtml(x.label) + " " + escHtml(x.value)).join("<br>") +
+    "<br>来源：" + escHtml(sec.source) + " · 检测于北京时间 " + bjDateTime(sec.checkedAt) +
+    " · 阈值：税&gt;" + RADAR_SEC.taxHardPct + "% 硬伤、前十&gt;" + RADAR_SEC.top10HardPct +
+    "% 硬伤、LP 锁定&lt;" + RADAR_SEC.lpLockedHardPct + "% 硬伤、铸币/冻结未放弃硬伤；硬伤未过最高 C。</div></div>";
+}
+
+/* 一键跳转交易：只跳白名单域名，带合约与链参数，不内嵌外链表单 */
+const RADAR_TRADE_HOSTS = ["gmgn.ai", "photon-sol.tinyastro.io", "pancakeswap.finance", "app.uniswap.org",
+  "binance.com", "www.binance.com", "solscan.io", "bscscan.com", "etherscan.io", "basescan.org"];
+function radarTradeLinks(chainRaw, address, pairAddress, isAlpha) {
+  if (!address) return "";
+  const chain = String(chainRaw || "").toLowerCase();
+  const a = encodeURIComponent(address);
+  const links = [];
+  const add = (label, url) => { try { if (RADAR_TRADE_HOSTS.includes(new URL(url).hostname)) links.push([label, url]); } catch (e) {} };
+  if (chain === "solana") {
+    add("GMGN 交易", "https://gmgn.ai/sol/token/" + a);
+    if (pairAddress) add("Photon 交易", "https://photon-sol.tinyastro.io/en/lp/" + encodeURIComponent(pairAddress));
+    add("Solscan", "https://solscan.io/token/" + a);
+  } else if (chain === "bsc" || chain === "bnb") {
+    add("GMGN 交易", "https://gmgn.ai/bsc/token/" + a);
+    add("PancakeSwap", "https://pancakeswap.finance/swap?outputCurrency=" + a + "&chain=bsc");
+    add("BscScan", "https://bscscan.com/token/" + a);
+  } else if (chain === "ethereum" || chain === "eth") {
+    add("GMGN 交易", "https://gmgn.ai/eth/token/" + a);
+    add("Uniswap", "https://app.uniswap.org/swap?outputCurrency=" + a + "&chain=ethereum");
+    add("Etherscan", "https://etherscan.io/token/" + a);
+  } else if (chain === "base") {
+    add("GMGN 交易", "https://gmgn.ai/base/token/" + a);
+    add("Uniswap", "https://app.uniswap.org/swap?outputCurrency=" + a + "&chain=base");
+    add("BaseScan", "https://basescan.org/token/" + a);
+  }
+  if (isAlpha) {
+    const seg = chain === "solana" ? "solana" : chain === "ethereum" || chain === "eth" ? "ethereum" : chain;
+    add("币安 Alpha", "https://www.binance.com/en/alpha/" + seg + "/" + a);
+  }
+  if (!links.length && !isAlpha)
+    return '<div class="sig-actions"><button type="button" data-radar-copy="' + escHtml(address) + '">复制合约</button></div>';
+  return '<div class="sig-actions">' + links.map(([label, url]) =>
+    '<a class="radar-trade-link" href="' + escHtml(url) + '" target="_blank" rel="noopener">' + label + " →</a>").join("") +
+    '<button type="button" data-radar-copy="' + escHtml(address) + '">复制合约</button></div>';
+}
+
 async function radarDexJson(url) {
   const r = await fetch(url, { headers: { accept: "application/json" } });
   if (!r.ok) throw new Error("DexScreener http " + r.status);
@@ -1974,6 +2202,7 @@ async function radarFetchDogs() {
     }
   } finally { radarDogsLoading = false; }
   if (radarTab === "dogs") radarRender();
+  radarSecScanQueue();
 }
 async function radarFetchKlineDirect(chain, pool) {
   const api = "https://api.geckoterminal.com/api/v2/networks/" + chain +
@@ -2039,7 +2268,7 @@ function radarDogDetail(s) {
     "<div><span>触发依据</span><div>" + escHtml((s.reasons || []).join("；")) + "（共振来源数 " + (s.sources || []).length + "）</div></div>" +
     "<div><span>定级时间</span><div>北京时间 " + bjDateTime(Date.parse((radarDogs && radarDogs.fetchedAt) || "")) + " 拉取定级</div></div>" +
     "<div><span>模型结论</span><div>" + escHtml(model) + "</div></div>" +
-    "<div><span>失效条件</span><div>流动性骤降 / 信号过期 / 聪明钱出货 / 来源证伪 → 自动降级并标注原因</div></div>" +
+    "<div><span>失效条件</span><div>流动性骤降 / 信号过期 / 聪明钱出货 / 来源证伪 → 自动降级并标注原因</div></div>" + radarSecHtml(s) +
     "</div></div>";
 }
 function radarDogCard(s, idx) {
@@ -2051,7 +2280,7 @@ function radarDogCard(s, idx) {
     (s.grade === "C" ? '<span class="sig-chip bad">风险检查未过 · 只记录不推送</span>'
       : '<span class="sig-chip ok">风险检查通过</span>') +
     '<span class="sig-chip">' + ((s.sources || []).length >= 2 ? "多源共振" : "单源信号") + "</span>" +
-    '<span class="sig-chip' + (s.risk === "高危" ? " bad" : "") + '">' + s.risk + (s.risk === "高危" ? " · 小额" : "") + "</span>";
+    '<span class="sig-chip' + (s.risk === "高危" ? " bad" : "") + '">' + s.risk + (s.risk === "高危" ? " · 小额" : "") + "</span>" + radarSecChip(s);
   return '<div class="sig-card"><div class="sig-head">' +
     '<span class="grade grade-' + s.grade + '">' + s.grade + "</span>" +
     '<span class="sig-name">' + escHtml(s.symbol) + "</span>" +
@@ -2071,7 +2300,7 @@ function radarDogCard(s, idx) {
     (s.url ? '<br><a href="' + escHtml(s.url) + '" target="_blank" rel="noopener">DexScreener 查验 →</a>' : "") + "</p>" +
     '<div class="sig-actions"><button type="button" data-radar-open="' + idx + '">' + (open ? "收起 K线" : "展开 K线 · 15m") + "</button>" +
     '<button type="button" data-radar-record="' + idx + '"' + (recorded ? " disabled" : "") + ">" +
-    (recorded ? "已记入账本" : "记入复盘账本（模拟）") + "</button></div></div>";
+    (recorded ? "已记入账本" : "记入复盘账本（模拟）") + "</button></div>" + radarTradeLinks(s.chain, s.address, s.pairAddress, false) + "</div>";
 }
 function radarRenderDogs() {
   const filters = [["all", "信号队列"], ["solana", "Solana"], ["bsc", "BSC"], ["A", "A级"], ["B", "B级观察"], ["C", "C级记录"]];
@@ -2104,6 +2333,7 @@ function radarRenderDogs() {
     '<input class="radar-input" id="radarManualNote" placeholder="喊单内容 / 代币合约（原文链接留痕）">' +
     '<button type="button" class="btn btn-ghost" id="radarManualAdd">人工录入为 C 级记录（只记录不推送）</button></div></div>';
   html += radarRulesFold("规则与复盘（打狗）", RADAR_GRADE_RULES +
+    "<p>安全检查硬门槛（GoPlus/RugCheck 浏览器直连，队列前排 A/B 自动查、C 级展开查）：蜜罐/不能卖、买卖税&gt;" + RADAR_SEC.taxHardPct + "%、铸币或冻结权限未放弃、LP 锁定占比&lt;" + RADAR_SEC.lpLockedHardPct + "%、前十持仓集中度&gt;" + RADAR_SEC.top10HardPct + "%（排除 LP/AMM/销毁地址）任一命中即硬伤，最高 C 只记录不推送；税&gt;" + RADAR_SEC.taxWatchPct + "%、集中度&gt;" + RADAR_SEC.top10WatchPct + "%、LP 锁定&lt;" + RADAR_SEC.lpLockedWatchPct + "%、持有人&lt;" + RADAR_SEC.holdersWatch + " 为观察项。查不到标待接入、不因此降级、卡上明说未查；检测结果随定级落账。</p>" +
     "<p>复盘窗口：1 小时 / 24 小时 / 7 天。定级时刻落账（时间、等级、价格快照、来源），事后不改；模拟与真实参与分开记。</p>");
   return html;
 }
@@ -2188,7 +2418,7 @@ function radarStockCommon(kindLabel) {
   html += radarStockKlineHtml();
   if (radarStockMarket === "us") html += radarGammaHtml();
   else html += '<h2 class="radar-sec-title">' + (radarStockMarket === "cn" ? "A股" : "港股") + '资金流<small>替代伽马 · 成交额口径</small></h2>' + radarFundFlowHtml();
-  html += '<h2 class="radar-sec-title">风险 × 回撤</h2>' + radarBubbleHtml();
+  html += '<details class="panel fold radar-bubble-fold" style="margin-top:16px"><summary>风险 × 回撤泡泡图（折叠）</summary><div class="fold-body">' + radarBubbleHtml() + "</div></details>";
   if (radarStockMarket === "us") html += radarFundFlowHtml();
   html += '<h2 class="radar-sec-title">权威数据 · SEC EDGAR<small>官方申报原文</small></h2>' + radarEdgarHtml(6);
   return html;
@@ -2196,7 +2426,7 @@ function radarStockCommon(kindLabel) {
 function radarRenderArbitrage() {
   let html = radarAccountHead("股票套利");
   html += '<div class="radar-filter"><button type="button" class="on">事件套利</button><button type="button">价差套利</button><button type="button">指数调整</button></div>';
-  html += '<h2 class="radar-sec-title">价差队列<small>双重上市 / ETF 指示性价差</small></h2>' + radarSpreadHtml();
+  html += '<details class="panel fold" style="margin-top:16px"><summary>价差队列（双重上市 / ETF 指示性价差 · 折叠）</summary><div class="fold-body">' + radarSpreadHtml() + "</div></details>";
   html += '<h2 class="radar-sec-title">事件队列 · SEC EDGAR<small>8-K 等官方申报</small></h2>' + radarEdgarHtml(8);
   html += '<p class="source-line">指数调整：EDGAR 全文检索关键词（index reconstitution 等）已接入服务端 ?q=index 模式，关键词命中不等于已确认调整，须核原文；指数公司官方调整公告无免费结构化源，不编名单。</p>';
   html += radarStockCommon("套利");
@@ -2272,6 +2502,7 @@ function radarRenderLedger() {
     '<p class="sig-meta">' + escHtml(x.note || "") +
     (x.priceUsd != null ? "<br>落账价格快照 " + fmtPrice(x.priceUsd) + " · 流动性 " + fmtMoney(x.liquidityUsd) + " · 市值 " + fmtMoney(x.marketCap) : "") +
     (x.address ? "<br>合约 " + escHtml(x.address) + "（" + escHtml(x.chain || "") + "）" : "") +
+    (x.security ? "<br>安全检查快照：" + escHtml(x.security.status === "hard" ? "硬伤未过（" + (x.security.hard || []).join("；") + "）" : x.security.status === "watch" ? "观察项（" + (x.security.watch || []).join("；") + "）" : x.security.status === "unknown" ? "待接入未查" : "通过") + " · " + escHtml(x.security.source || "") + " · 北京时间 " + bjDateTime(x.security.checkedAt) : "") +
     "<br>来源：" + escHtml((x.sources || []).join(" + ") || x.source || "--") +
     (x.address && x.priceUsd && radarLedgerPrices[x.chain + ":" + x.address] != null
       ? "<br>现价 " + fmtPrice(radarLedgerPrices[x.chain + ":" + x.address]) + " · 较落账 " +
@@ -2346,7 +2577,7 @@ function radarAlphaTokenCard(t, tag) {
     "<div><span>市值</span><strong>" + fmtMoney(t.marketCap) + "</strong></div>" +
     "<div><span>积分倍数</span><strong>" + (t.mulPoint == null ? "--" : "×" + t.mulPoint) + "</strong></div></div>" +
     (t.contractAddress ? '<p class="sig-meta" style="word-break:break-all">合约 ' + escHtml(t.contractAddress) + "</p>" : "") +
-    "</div>";
+    radarTradeLinks(t.chainName, t.contractAddress, null, true) + "</div>";
 }
 function radarBinanceAlphaHtml() {
   if (!radarBinance) return '<div class="radar-empty">正在拉取币安 Alpha 代币全表（公开接口）…</div>';
@@ -2374,18 +2605,32 @@ function radarBinanceActivitiesHtml() {
   let html = '<p class="source-line" style="margin-top:0">来源：币安 Latest Activities 公告目录近 30 天关键词过滤，奖池/交易对从标题提取、提取不到不显示。' +
     "活动是否进行中以公告原文为准；交易大赛排行榜/个人排名需登录、无公开接口，本页不提供。</p>";
   if (!items.length) return html + '<div class="radar-empty">近 30 天公告目录未扫到交易大赛/活动条目，不等于没有活动，以币安 App 为准。</div>';
-  html += items.map((it) =>
+  const prizeNum = (it) => { const m = String(it.prize || "").replace(/,/g, "").match(/([\d.]+)\s*([KMB])?/i);
+    return m ? parseFloat(m[1]) * ({ K: 1e3, M: 1e6, B: 1e9 }[(m[2] || "").toUpperCase()] || 1) : 0; };
+  const ongoing = items.filter((it) => !/已过|结束|expired|ended/i.test(it.status || ""));
+  const top = (ongoing.length ? ongoing : items).slice().sort((a, b) => prizeNum(b) - prizeNum(a)).slice(0, 3);
+  const restAct = items.filter((it) => !top.includes(it));
+  const actCard = (it) =>
     '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">' + escHtml(it.kind) + "</span>" +
     '<span class="sig-sub">北京时间 ' + bjDateTime(it.releaseDate) + " · " + escHtml(it.status) + "</span></div>" +
     '<p style="margin-top:8px;line-height:1.7">' + escHtml(it.title) + "</p>" +
     ((it.prize || it.pair) ? '<div class="sig-nums">' +
       (it.prize ? "<div><span>奖池（标题提取）</span><strong>" + escHtml(it.prize) + "</strong></div>" : "") +
       (it.pair ? "<div><span>标的（标题提取）</span><strong>" + escHtml(it.pair) + "</strong></div>" : "") + "</div>" : "") +
-    '<p class="sig-meta"><a href="' + escHtml(it.announcementUrl) + '" target="_blank" rel="noopener">币安官方公告原文（binance.com）→</a></p></div>').join("");
+    '<p class="sig-meta"><a href="' + escHtml(it.announcementUrl) + '" target="_blank" rel="noopener">币安官方公告原文（binance.com）→</a></p></div>';
+  html += top.map(actCard).join("");
+  if (restAct.length) html += '<details class="panel fold" style="margin-top:10px"><summary>其余活动公告（' + restAct.length + ' 条 · 折叠）</summary><div class="fold-body">' + restAct.map(actCard).join("") + "</div></details>";
   return html;
 }
 
 /* 博主动态（C 级线索） */
+function radarBloggerCard(it) {
+  return '<div class="sig-card"><div class="sig-head"><span class="grade grade-C">C</span>' +
+    '<span class="sig-name">' + escHtml(it.account || it.handle || "") + '</span>' +
+    '<span class="sig-sub">C 级线索 · 只记录不推送 · 北京时间 ' + bjDateTime(it.publishedAt) + "</span></div>" +
+    '<p style="margin-top:8px;line-height:1.7">' + escHtml(it.text || "") + "</p>" +
+    (it.link ? '<p class="sig-meta"><a href="' + escHtml(it.link) + '" target="_blank" rel="noopener">原文 →</a></p>' : "") + "</div>";
+}
 function radarBloggersHtml() {
   if (!radarBloggers) return '<div class="radar-empty">正在拉取权威博主动态（X RSS 镜像）…</div>';
   const items = (radarBloggers && radarBloggers.items) || [];
@@ -2393,13 +2638,12 @@ function radarBloggersHtml() {
     return '<div class="radar-empty">博主 RSS 镜像暂无可用条目' +
       (radarBloggers.error ? "（" + escHtml(radarBloggers.error) + "）" : "") +
       '，如实标注，不编动态。镜像不稳定，靠新闻源转述兜底。</div>';
-  return items.slice(0, 15).map((it) =>
-    '<div class="sig-card"><div class="sig-head"><span class="grade grade-C">C</span>' +
-    '<span class="sig-name">' + escHtml(it.account || it.handle || "") + '</span>' +
-    '<span class="sig-sub">C 级线索 · 只记录不推送 · 北京时间 ' + bjDateTime(it.publishedAt) + "</span></div>" +
-    '<p style="margin-top:8px;line-height:1.7">' + escHtml(it.text || "") + "</p>" +
-    (it.link ? '<p class="sig-meta"><a href="' + escHtml(it.link) + '" target="_blank" rel="noopener">原文 →</a></p>' : "") +
-    "</div>").join("");
+  const big = items.filter((it) => /lookonchain|whale/i.test((it.handle || "") + " " + (it.account || "")));
+  const rest = items.filter((it) => !big.includes(it));
+  let html = big.length ? big.slice(0, 10).map(radarBloggerCard).join("")
+    : '<div class="radar-empty">暂无 lookonchain / Whale Alert 大额异动条目。</div>';
+  if (rest.length) html += '<details class="panel fold" style="margin-top:10px"><summary>普通喊单 / 其他博主（' + rest.length + ' 条 · C 级线索，折叠）</summary><div class="fold-body">' + rest.slice(0, 15).map(radarBloggerCard).join("") + "</div></details>";
+  return html;
 }
 
 /* 聪明钱钱包跟踪（用户自填地址，浏览器直连公共 RPC，不预置名单） */
@@ -2438,16 +2682,23 @@ function radarWalletsHtml() {
 /* EDGAR 事件卡 */
 function radarEdgarHtml(limit) {
   if (!radarEdgar) return '<div class="radar-empty">正在拉取 SEC EDGAR 最近申报…</div>';
-  const items = (radarEdgar.items || []).slice(0, limit || 8);
-  if (!radarEdgar.ok || !items.length)
+  const all = radarEdgar.items || [];
+  if (!radarEdgar.ok || !all.length)
     return '<div class="radar-empty">SEC EDGAR 暂不可达' + (radarEdgar.error ? "（" + escHtml(radarEdgar.error) + "）" : "") + '，如实标注，不编申报。</div>';
-  return items.map((it) =>
+  const WATCH = [/nvidia/i, /tesla/i, /apple/i, /spdr|state street/i, /invesco|qqq/i];
+  const card = (it) =>
     '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">' + escHtml(it.form || "") + '</span>' +
     '<span class="sig-name">' + escHtml(it.company || "") + '</span>' +
     '<span class="sig-sub">申报 北京时间 ' + bjDateTime(typeof it.filedAt === 'number' ? it.filedAt : Date.parse(it.filedAt || '')) + "</span></div>" +
     (it.title ? '<p style="margin-top:8px;line-height:1.7">' + escHtml(it.title) + "</p>" : "") +
     '<p class="sig-meta">来源 SEC EDGAR 官方申报' +
-    (it.link ? ' · <a href="' + escHtml(it.link) + '" target="_blank" rel="noopener">原文（sec.gov）→</a>' : "") + "</p></div>").join("");
+    (it.link ? ' · <a href="' + escHtml(it.link) + '" target="_blank" rel="noopener">原文（sec.gov）→</a>' : "") + "</p></div>";
+  const mine = all.filter((it) => WATCH.some((re) => re.test((it.company || "") + " " + (it.title || ""))));
+  let html = mine.length ? mine.slice(0, limit || 8).map(card).join("")
+    : '<div class="radar-empty">观察名单公司（NVDA/TSLA/AAPL/SPY/QQQ）近期无新申报；随机申报不进首屏，见下方折叠。</div>';
+  html += '<details class="panel fold" style="margin-top:10px"><summary>全部最新申报（' + all.length + ' 条 · 折叠）</summary><div class="fold-body">' + all.slice(0, 15).map(card).join("") + "</div></details>";
+  return html;
+
 }
 
 /* 泡泡图 + 资金流（真实统计，轴名写指标本身，无合并分） */
@@ -2695,6 +2946,7 @@ function radarRender() {
   // 展开的打狗卡：拉 K 线并绘制
   if (radarTab === "dogs" && radarDogs && radarOpenDog) {
     const sig = (radarDogs.signals || []).find((x) => x.chain + ":" + x.address === radarOpenDog);
+    if (sig) radarFetchSec(sig.chain, sig.address);
     if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
   }
   document.querySelectorAll("[data-radar-kline]").forEach((cv) => {
@@ -2724,7 +2976,9 @@ function radarBind() {
         recordedAt: Date.now(), kind: "模拟", grade: s.grade, risk: s.risk,
         symbol: s.symbol, chain: s.chain, address: s.address,
         priceUsd: s.priceUsd, liquidityUsd: s.liquidityUsd, marketCap: s.marketCap,
-        sources: s.sources, note: (s.reasons || []).join("；"),
+        sources: s.sources, note: (s.reasons || []).join("；"), baseGrade: s.baseGrade || s.grade,
+        security: (() => { const sec = radarSec[radarSecKey(s.chain, s.address)];
+          return sec && !sec.loading ? { status: sec.status, hard: sec.hard, watch: sec.watch, items: sec.items, source: sec.source, checkedAt: sec.checkedAt } : null; })(),
       });
       radarRender();
     }));
@@ -2805,6 +3059,16 @@ function radarBind() {
       const list = radarLS(RADAR_WALLETS_KEY); list.splice(Number(b.dataset.radarWalletDel), 1);
       radarLSSave(RADAR_WALLETS_KEY, list); radarRender();
     }));
+  document.querySelectorAll("[data-radar-copy]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const addr = b.dataset.radarCopy;
+      try { await navigator.clipboard.writeText(addr); b.textContent = "已复制 ✓"; }
+      catch (e) { const ta = document.createElement("textarea"); ta.value = addr; document.body.appendChild(ta); ta.select();
+        try { document.execCommand("copy"); b.textContent = "已复制 ✓"; } catch (e2) { b.textContent = addr; } ta.remove(); }
+      setTimeout(() => { b.textContent = "复制合约"; }, 1600);
+    }));
+  document.querySelectorAll(".radar-bubble-fold").forEach((d) =>
+    d.addEventListener("toggle", () => { if (d.open) d.querySelectorAll("[data-radar-bubble]").forEach((cv) => radarDrawBubble(cv)); }));
   const backfill = $("radarBackfill");
   if (backfill) backfill.addEventListener("click", () => radarBackfillLedger());
 }
