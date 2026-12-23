@@ -20,8 +20,8 @@
   <a class="brand" href="#home" aria-label="ActNow 首页"><svg class="brand-logo" viewBox="0 0 360 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ActNow"><path fill="#eceff1" d="M60 6 L114 114 H88 L60 52 L32 114 H6 Z"/><path fill="#0e1113" d="M22 78 H98 L104 90 H16 Z"/><path fill="#0e1113" d="M36 52 H84 L89 62 H31 Z"/><path fill="#2ebd85" d="M60 26 L82 56 H69 V96 H51 V56 H38 Z"/><text x="132" y="82" font-family="Arial,Helvetica,sans-serif" font-size="54" font-weight="800" letter-spacing="-1"><tspan fill="#eceff1">Act</tspan><tspan fill="#2ebd85">Now</tspan></text></svg></a>
   <nav class="nav" id="nav">
     <a href="#home" data-route="home">总览</a>
+    <a href="#radar" data-route="radar">机会雷达</a>
     <a href="#predict" data-route="predict">平台预测</a>
-    <a href="#longshort" data-route="longshort">多空拥挤度</a>
     <a href="#deals" data-route="deals">今日羊毛</a>
     <a href="#automation" data-route="automation">内容工厂</a>
     <a href="#tutorials" data-route="tutorials">搞懂再押</a>
@@ -58,11 +58,11 @@
     </div>
     <details class="panel fold" style="margin-top:14px"><summary>流程解释（点开看）</summary><div class="fold-body"><p>基准取起始1分钟K线收盘价，与平台结算口径对齐；2分半顺偏离给方向与分档押分；按结束K线收盘结算，逐局入账复盘。</p></div></details>
     <div class="land-sec">
-      <h2>四大板块</h2>
-      <p class="sec-sub">预测看方向，多空看拥挤，情报薅羊毛，教程补认知。</p>
+      <h2>主要板块</h2>
+      <p class="sec-sub">雷达扫机会，预测看方向，情报薅羊毛，教程补认知。</p>
       <div class="cards">
         <a class="card" data-sec="predict" href="#predict"><span class="card-icon">◎</span><h2>平台预测</h2><p>TopNod · BTC 5分钟局</p><span class="card-go">进入 →</span></a>
-        <a class="card" data-sec="longshort" href="#longshort"><span class="card-icon">⇅</span><h2>多空拥挤度</h2><p>看哪边更拥挤</p><span class="card-go">进入 →</span></a>
+        <a class="card" data-sec="radar" href="#radar"><span class="card-icon">◎</span><h2>机会雷达</h2><p>打狗 · 套利 · 抄底 · 打新，信号分级与复盘账本</p><span class="card-go">进入 →</span></a>
         <a class="card" data-sec="deals" href="#deals"><span class="card-icon">✦</span><h2>今日羊毛</h2><p>好价与免费领，去重评分</p><span class="card-go">进入 →</span></a>
         <a class="card" data-sec="tutorials" href="#tutorials"><span class="card-icon">▤</span><h2>搞懂再押</h2><p>把术语讲成人话</p><span class="card-go">进入 →</span></a>
       </div>
@@ -621,6 +621,25 @@
       </div>
     </details>
     </div>
+  </section>
+
+
+  <!-- AI 机会雷达 -->
+  <section class="page" id="page-radar" hidden>
+    <div class="section-head">
+      <h1>AI 机会雷达</h1>
+      <p>雷达扫描 → 模型研判分级 S/A/B/C → 执行 → 复盘账本。机会等级与风险标签分开标，永不合并成一个分。</p>
+    </div>
+    <div class="radar-tabs" id="radarTabs">
+      <button type="button" data-radar-tab="dogs" class="on">打狗<small>分钟级 · 高危</small></button>
+      <button type="button" data-radar-tab="arbitrage">股票套利<small>事件级</small></button>
+      <button type="button" data-radar-tab="dip">主流股抄底<small>天—周级</small></button>
+      <button type="button" data-radar-tab="launch">币安打新<small>上新窗口</small></button>
+      <button type="button" data-radar-tab="ledger">复盘账本<small>壁垒层</small></button>
+    </div>
+    <p class="radar-risk">风险披露：打狗可能归零，套利价差可能扩大，抄底可能继续跌；本站只做信息与记录，不代客理财、不承诺收益、不构成投资建议。C 级信号只记录不推送。</p>
+    <div id="radarBody"></div>
+    <p class="source-line">多空拥挤度已并入雷达数据信号：<a href="#longshort" style="color:var(--accent2)">打开多空拥挤度 →</a></p>
   </section>
 
   <!-- 教程 -->
