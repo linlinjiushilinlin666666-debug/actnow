@@ -2137,30 +2137,63 @@ async function kvdbGet(url) {
         headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" } });
   } finally { clearTimeout(timer); }
 }
-// kvdb 读缓存（2026-12-24 推送断链修复）：Pages 出口被 kvdb 429 限流时，
-// 旧逻辑历史读不到→新闻整轮扣下、只在网站队列出现、手机收不到。
-// 模块级缓存：新鲜期内不重复读（降 kvdb 负载）；读失败/429 时用 2 小时内
-// 缓存兜底（去重口径略旧，好过整轮不推；Worker 端去重仍在）。
+// 推送存储（2026-12-24 推送断链修复）：kvdb.io 对 Cloudflare 出口持续 429，
+// 旧逻辑历史读不到→新闻整轮扣下、只在网站队列出现、手机收不到（14:30 后
+// 三轮无下发实证）。改三层：模块缓存 → Cache API（本站同机房持久，免绑定）
+// → kvdb 镜像兜底。写时 Cache+kvdb 双写（kvdb 失败不阻断），读时任一层
+// 命中即可用，限流时用旧缓存照常推（去重口径略旧，Worker 端去重仍在）。
 const kvCache = new Map(); // url -> { at, text }
+function storeCacheKey(url) {
+  return new Request("https://actnow-push-store.local/" + encodeURIComponent(url.split("/").pop()));
+}
+async function cacheApiGet(url) {
+  try {
+    if (typeof caches === "undefined" || !caches.default) return null;
+    const m = await caches.default.match(storeCacheKey(url));
+    if (!m) return null;
+    const obj = JSON.parse(await m.text());
+    return obj && typeof obj.at === "number" && typeof obj.text === "string" ? obj : null;
+  } catch (e) { return null; }
+}
+async function cacheApiPut(url, text, now) {
+  try {
+    if (typeof caches === "undefined" || !caches.default) return;
+    await caches.default.put(storeCacheKey(url), new Response(
+      JSON.stringify({ at: now, text }),
+      { headers: { "Cache-Control": "max-age=" + 7 * 24 * 3600, "Content-Type": "application/json" } }));
+  } catch (e) { /* Cache 写失败不阻断推送 */ }
+}
 async function kvdbGetText(url, cacheMs, now) {
-  const hit = kvCache.get(url);
+  let hit = kvCache.get(url);
+  if (!hit) {
+    const c = await cacheApiGet(url);
+    if (c) { hit = c; kvCache.set(url, c); }
+  }
   if (hit && now - hit.at < cacheMs) return { ok: true, status: 200, text: hit.text, stale: false, cached: true };
   try {
     const r = await kvdbGet(url);
     if (r.ok) {
       const text = await r.text();
-      kvCache.set(url, { at: now, text });
-      return { ok: true, status: r.status, text, stale: false };
+      // kvdb 与本地缓存取较新者（本地刚写过的不被旧镜像覆盖）
+      if (!hit || now >= hit.at) {
+        kvCache.set(url, { at: now, text });
+        await cacheApiPut(url, text, now);
+        return { ok: true, status: r.status, text, stale: false };
+      }
+      return { ok: true, status: 200, text: hit.text, stale: false, cached: true };
     }
-    if (r.status === 404) return { ok: false, status: 404, text: null, stale: false };
-    if (hit && now - hit.at < 2 * 3600e3) return { ok: true, status: r.status, text: hit.text, stale: true };
+    if (r.status === 404 && !hit) return { ok: false, status: 404, text: null, stale: false };
+    if (hit && now - hit.at < 24 * 3600e3) return { ok: true, status: r.status, text: hit.text, stale: true };
     return { ok: false, status: r.status, text: null, stale: false };
   } catch (e) {
-    if (hit && now - hit.at < 2 * 3600e3) return { ok: true, status: 0, text: hit.text, stale: true };
+    if (hit && now - hit.at < 24 * 3600e3) return { ok: true, status: 0, text: hit.text, stale: true };
     return { ok: false, status: 0, text: null, stale: false };
   }
 }
-function kvCacheSet(url, text, now) { kvCache.set(url, { at: now, text }); }
+async function kvCacheSet(url, text, now) {
+  kvCache.set(url, { at: now, text });
+  await cacheApiPut(url, text, now);
+}
 const RETRY_URL = PUSH_HISTORY_URL.replace("news-history-v1", "news-retry-v1");
 async function readRetryList(now) {
   try {
@@ -2195,7 +2228,7 @@ async function recordDelivered(candidate, history, now) {
   const w = await kvdbPut(PUSH_HISTORY_URL, body, Math.floor(PUSH_HISTORY_MS / 1000));
   // 不再回读验证（2026-12-24：回读 GET 加重 kvdb 限流）；写成功/失败都更新
   // 本地缓存，本 isolate 内后续轮次去重口径一致，跨 isolate 靠 kvdb 本体。
-  kvCacheSet(PUSH_HISTORY_URL, body, now);
+  await kvCacheSet(PUSH_HISTORY_URL, body, now);
   return { ...w, verified: w.ok };
 }
 async function applyServerNewsDedup(triggers, now) {
@@ -2215,8 +2248,13 @@ async function applyServerNewsDedup(triggers, now) {
         if (r.stale) info.store = "kvdb-stale-cache"; // 限流时用缓存兜底照常推，不整轮扣新闻
       } else info.store = "kvdb-bad-shape-held";
     } else if (r.status === 404) historyOk = true; // 首次无历史，合法空
-    else info.store = "kvdb-http-" + r.status + "-held";
-  } catch (e) { info.store = "kvdb-unreachable-held"; }
+    else {
+      // kvdb 限流且无缓存（2026-12-24）：不再整轮扣新闻只进队列；
+      // 按空历史放行推送，Worker 端 72h 去重兜底防手机重复，下发后
+      // 历史写进 Cache API，后续轮次服务端去重恢复。
+      historyOk = true; info.store = "kvdb-http-" + r.status + "-worker-dedup";
+    }
+  } catch (e) { historyOk = true; info.store = "kvdb-unreachable-worker-dedup"; }
   info.history = history.length;
   const retryList = historyOk ? await readRetryList(now) : [];
   const kept = [];
@@ -2288,7 +2326,7 @@ async function writeRejectedHistory(list, now) {
   const w = await kvdbPut(REJECTED_URL, body, Math.floor(PUSH_HISTORY_MS / 1000));
   if (!w.ok) throw new Error("kvdb-put-failed:" + w.attempts.join(","));
   rejectedWrittenAt = now;
-  kvCacheSet(REJECTED_URL, body, now);
+  await kvCacheSet(REJECTED_URL, body, now);
   return w;
 }
 const TRIGGER_STATE_URL = PUSH_HISTORY_URL.replace("news-history-v1", "trigger-state-v1");
@@ -2304,7 +2342,7 @@ async function readTriggerState(now) {
 async function writeTriggerState(state, now) {
   const body = JSON.stringify(state);
   const w = await kvdbPut(TRIGGER_STATE_URL, body, Math.floor(PUSH_HISTORY_MS / 1000));
-  kvCacheSet(TRIGGER_STATE_URL, body, now || Date.now());
+  await kvCacheSet(TRIGGER_STATE_URL, body, now || Date.now());
   if (!w.ok) throw new Error("kvdb-put-failed:" + w.attempts.join(","));
   return w;
 }
