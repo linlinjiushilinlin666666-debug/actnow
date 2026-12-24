@@ -3033,15 +3033,10 @@ async function radarFetchKlineDirect(chain, pool, tf, priority) {
     .map((c) => ({ t: c[0], o: c[1], h: c[2], l: c[3], c: c[4], v: c[5] }))
     .sort((a, b) => a.t - b.t);
   if (!candles.length) throw new Error("GeckoTerminal K 线数据为空");
-  return { ok: true, chain, pool, interval: tf, source: "GeckoTerminal·单池口径（浏览器直连）",
+  return { ok: true, chain, pool, interval: tf, source: "GeckoTerminal 免费 OHLCV（浏览器直连）",
     fetchedAt: new Date().toISOString(), candles };
 }
-async function radarFetchKline(chain, pool, force, tf, priority, token) {
-  // token 供服务端 OKX DEX 聚合兜底；调用方没传时按链+池从已加载信号反查
-  if (!token && radarDogs && radarDogs.signals) {
-    const sig = radarDogs.signals.find((x) => x.chain === chain && x.pairAddress === pool);
-    if (sig) token = sig.address;
-  }
+async function radarFetchKline(chain, pool, force, tf, priority) {
   tf = tf || radarKlineTf;
   const key = chain + ":" + pool + ":" + tf;
   const cur = radarKline[key];
@@ -3058,7 +3053,7 @@ async function radarFetchKline(chain, pool, force, tf, priority, token) {
     radarKline[key] = d;
   } catch (e1) {
     try {
-      const r = await fetchTimeout("/api/radar-kline?chain=" + encodeURIComponent(chain) + "&pool=" + encodeURIComponent(pool) + "&tf=" + encodeURIComponent(tf) + (token ? "&token=" + encodeURIComponent(token) : ""));
+      const r = await fetchTimeout("/api/radar-kline?chain=" + encodeURIComponent(chain) + "&pool=" + encodeURIComponent(pool) + "&tf=" + encodeURIComponent(tf));
       const d = await r.json();
       if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
       d.fetchedAtMs = Date.now(); d.fails = 0;
@@ -3071,7 +3066,7 @@ async function radarFetchKline(chain, pool, force, tf, priority, token) {
       radarKline[key] = prev && prev.candles && prev.candles.length
         ? Object.assign({}, prev, { loading: false, staleError: err, fails, nextRetryAt: Date.now() + backoff })
         : { ok: false, candles: [], error: err, fails, nextRetryAt: Date.now() + backoff };
-      setTimeout(() => { if (radarTab === "dogs") radarFetchKline(chain, pool, false, tf, priority, token); }, backoff + 500);
+      setTimeout(() => { if (radarTab === "dogs") radarFetchKline(chain, pool, false, tf, priority); }, backoff + 500);
     }
   }
   if (radarTab === "dogs") radarRender();
@@ -3206,32 +3201,12 @@ function radarScanLabel(s) {
   return "扫链：" + types.join("/") + " · " + api + " · " + radarChainLabel(s.chain) +
     " · 北京时间 " + bjDateTime(Date.parse((radarDogs && radarDogs.fetchedAt) || ""));
 }
-/* 极简走势条兜底（GT+OKX 都失败时）：DexScreener 真实 m5/h1/h24 涨跌三段
-   发散色条 + 1h 买卖笔数比条，与蜡烛区明确分区、标「区间涨跌·非K线」，
-   不画蜡烛不冒充 K 线；源恢复后退避重试自动出真图。 */
+/* 真实窗口涨跌小字（与 K 线分区，明确非 K 线，不画蜡烛不冒充） */
 function radarIntervalChangeHtml(s) {
-  const rows = [["5m", s.changeM5], ["1h", s.changeH1], ["24h", s.changeH24]]
-    .filter((r) => r[1] != null && isFinite(r[1]));
-  const hasTx = s.buysH1 != null && s.sellsH1 != null && (s.buysH1 + s.sellsH1) > 0;
-  if (!rows.length && !hasTx) return "";
-  const scale = Math.max(20, Math.max.apply(null, rows.map((r) => Math.abs(r[1])).concat([0])));
-  let html = '<div class="interval-bars"><p class="kline-note">区间涨跌·非K线（DexScreener 窗口数据，色条按 ±' +
-    scale.toFixed(0) + '% 满格）</p>';
-  rows.forEach(([label, v]) => {
-    const w = Math.min(50, Math.abs(v) / scale * 50);
-    html += '<div class="interval-row"><span>' + label + '</span><span class="interval-track">' +
-      '<i class="interval-zero"></i><i class="interval-fill ' + (v >= 0 ? "up" : "down") +
-      '" style="' + (v >= 0 ? "left:50%" : "right:50%") + ";width:" + w.toFixed(1) + '%"></i></span>' +
-      '<b class="' + (v >= 0 ? "pos" : "neg") + '">' + fmtPct(v, 1) + "</b></div>";
-  });
-  if (hasTx) {
-    const buyPct = s.buysH1 / (s.buysH1 + s.sellsH1) * 100;
-    html += '<div class="interval-row"><span>1h笔数</span><span class="interval-track interval-tx">' +
-      '<i class="interval-buy" style="width:' + buyPct.toFixed(1) + '%"></i>' +
-      '<i class="interval-sell" style="width:' + (100 - buyPct).toFixed(1) + '%"></i></span>' +
-      "<b>" + s.buysH1 + "买/" + s.sellsH1 + "卖</b></div>";
-  }
-  return html + "</div>";
+  const chg = (v) => v == null ? "--" : fmtPct(v, 1);
+  if (s.changeM5 == null && s.changeH1 == null && s.changeH24 == null) return "";
+  return '<p class="kline-note">区间涨跌·非K线：5m ' + chg(s.changeM5) + " · 1h " + chg(s.changeH1) +
+    " · 24h " + chg(s.changeH24) + "（DexScreener/GT 窗口数据）</p>";
 }
 /* P1-5 实例/背书（收进「参数与依据」折叠，不新增按钮、不与顶部汇总重复；
    风险沿用风险结构折叠。背书只在已接17个X账号进流条目内按拉丁词/平台匹配，
@@ -3315,12 +3290,12 @@ function radarDogDetail(s) {
   let klineHtml = radarTfBarHtml("kline", RADAR_DOG_TFS, tf) + statHtml;
   if (!s.pairAddress) klineHtml += '<div class="radar-empty">K线待接入（无交易池地址）</div>' + radarIntervalChangeHtml(s);
   else if (hasK) klineHtml += radarChartBoxHtml('data-radar-kline="' + escHtml(key) + '"') +
-    '<p class="kline-note">K线 · ' + tf + ' · ' + escHtml(k.source || "GeckoTerminal·单池口径") + ' 真实 OHLCV（' + k.candles.length + ' 根）· 绿涨红跌' +
+    '<p class="kline-note">K线 · ' + tf + ' · GeckoTerminal 真实 OHLCV（' + k.candles.length + ' 根）· 绿涨红跌' +
     (k.loading ? " · 更新中，保留上一版图" : "") +
     (k.staleError ? " · 本轮刷新失败（" + escHtml(k.staleError) + "），显示上一版" : "") +
     "。蜡烛标记：▲买/▼卖，白=大户(&gt;$200)、黄=开发者、紫=本地监控地址（GT trades 钱包比对，有数据才标）。</p>";
-  else if (!k || k.loading) klineHtml += '<div class="radar-empty">正在拉取 ' + tf + ' K线（GT 单池优先，OKX DEX 聚合兜底）…</div>';
-  else klineHtml += '<div class="radar-empty">K线待接入·退避重试（GT 单池与 OKX DEX 聚合均不可达：' + escHtml(k.error || "") +
+  else if (!k || k.loading) klineHtml += '<div class="radar-empty">正在拉取 GeckoTerminal ' + tf + ' K线…</div>';
+  else klineHtml += '<div class="radar-empty">K线待接入（GeckoTerminal 不可达：' + escHtml(k.error || "") +
     '；不画蜡烛，自动退避重试中）' +
     '<br><button type="button" data-radar-kline-retry="' + escHtml(s.chain) + ":" + escHtml(s.pairAddress) + ":" + tf + '">立即重试 K线</button></div>' +
     radarIntervalChangeHtml(s);
@@ -3460,13 +3435,10 @@ function radarDogMiniHtml(s, pos) {
     return '<div class="dog-mini">' + sparkSvg(cs.map((c) => c.c), { h: 40 }) +
       '<svg class="spark dog-mini-vol" viewBox="0 0 320 14" preserveAspectRatio="none" aria-hidden="true">' +
       bars.replace(/y="([0-9.]+)"/g, (m, y) => 'y="' + (Number(y) - 38).toFixed(1) + '"') + "</svg>" +
-      '<span class="dog-mini-tag">15m 近' + cs.length + '根 · ' + escHtml(/OKX/.test(k.source || "") ? "OKX DEX 聚合" : "GT 单池") + '</span></div>';
+      '<span class="dog-mini-tag">15m 近' + cs.length + '根 · GT OHLCV</span></div>';
   }
-  if (k && !k.ok && !k.loading) {
-    const wins = [["5m", s.changeM5], ["1h", s.changeH1], ["24h", s.changeH24]].filter((r) => r[1] != null);
-    return '<div class="dog-mini dog-mini-empty">K线待接入·退避重试' +
-      (wins.length ? '<br><small>区间涨跌·非K线' + wins.map((r) => " " + r[0] + " " + fmtPct(r[1], 1)).join(" ·") + "</small>" : "") + "</div>";
-  }
+  if (k && !k.ok && !k.loading) return '<div class="dog-mini dog-mini-empty">K线待接入·退避重试' +
+    (s.changeH1 != null ? '<br><small>区间涨跌·非K线 1h ' + fmtPct(s.changeH1, 1) + "</small>" : "") + "</div>";
   // 未取到（含第7张以后/排队中/拉取中）统一占位，不长时间停在加载文案；
   // 滚动进入视口后由 IntersectionObserver 补拉（见 radarObserveMinis）
   return '<div class="dog-mini dog-mini-empty" data-radar-mini="' + escHtml(s.chain + ":" + s.pairAddress) + '">展开卡看 K 线</div>';
@@ -4558,7 +4530,7 @@ function radarRender() {
   if (radarTab === "dogs" && radarOpenDog) {
     const sig = ((radarDogs && radarDogs.signals) || []).find((x) => x.chain + ":" + x.address === radarOpenDog) || radarOpenDogSnapshot;
     if (sig) { radarFetchSec(sig.chain, sig.address); radarFetchTokenInfo(sig.chain, sig.address, true); radarFetchSameName(sig); radarFetchXFeed(); radarFetchAi(sig); }
-    if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf, true, sig.address); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
+    if (sig && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf, true); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
   }
   // 迷你图懒加载：IntersectionObserver 滚动到可见再补拉（含第7张以后），
   // 并发上限 2+GT节流门错峰；失败退避到期由 radarFetchKline 定时重拉
@@ -4680,7 +4652,7 @@ function radarBind() {
       radarKlineTf = b.dataset.radarKlineTf;
       radarRender();
       const sig = radarDogs && (radarDogs.signals || []).find((x) => x.chain + ":" + x.address === radarOpenDog);
-      if (sig && sig.pairAddress) radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf, false, sig.address);
+      if (sig && sig.pairAddress) radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf);
     }));
   document.querySelectorAll("[data-radar-stock-tf]").forEach((b) =>
     b.addEventListener("click", () => {
@@ -4711,7 +4683,7 @@ function radarBind() {
       radarOpenDog = radarOpenDog === key ? null : key;
       if (radarOpenDog) radarOpenDogSnapshot = sig; else radarOpenDogSnapshot = null;
       radarRender();
-      if (radarOpenDog && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf, false, sig.address); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
+      if (radarOpenDog && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
     }));
   const holdAdd = $("radarHoldAdd");
   if (holdAdd) holdAdd.addEventListener("click", () => {

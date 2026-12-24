@@ -571,7 +571,7 @@ category: /\bmint\b|铸造|free\s*mint/i.test(title) ? "铸造/Mint"
 : /交易赛|tournament|competition|launchpool|megadrop|奖池|抽奖/i.test(title) ? "交易所活动"
 : acc.official ? "交易所活动" : "空投任务", categoryStrong: true,
 mint: /\bmint\b|铸造|free\s*mint/i.test(title),
-kolHandle: acc.kol ? acc.handle : null, kolName: acc.kol ? (acc.name || acc.handle) : null,
+kolHandle: acc.handle, kolName: acc.name || acc.handle, // 官方账号同样前置作者行,标题前缀前端剥离
 mintMonitor: !!acc.mintMonitor,
 publishedAt: ts, summary: title.slice(0, 200),
 joinWay: "看原帖后去官方活动页确认参与",
@@ -783,6 +783,21 @@ return ACCOUNT_TRADE_STRONG.test(t) || ACCOUNT_TRADE_CO.test(t) || IP_TRADE_CO.t
 (BRACKET_TRADE.test(t) && TRADE_NOUN.test(t));
 }
 
+// 导购科普文章不进好价流(2026-12-24 用户复核):什么值得买评测/挑款指南类
+// 混进电商好价。识别:标题导购信号 + 无明确价格/优惠信号,带实付价的真好价不误删。
+// 只作用于国内聚合源(raw 无 sourceTier 或 aggregator),KOL/官方攻略帖不受影响。
+const GUIDE_TITLE = /评测|测评|横评|选购指南|挑款|怎么选|如何选|选购|榜单|避坑指南|科普|入门指南|购买指南|选购攻略|攻略|指南|对比评测|值得买清单|好物清单/;
+const DEAL_PRICE_SIGNAL = /\d+(?:\.\d+)?\s*元|\d+(?:\.\d+)?\s*折(?!射)|满\s*\d+\s*减|立减|满减|优惠券|券后|到手价|实付|红包|返现|0元|零元|免费领/;
+export function isGuideArticle(raw) {
+const tier = raw.sourceTier || "aggregator";
+if (tier !== "aggregator") return false;
+const title = String(raw.title || "");
+if (!GUIDE_TITLE.test(title)) return false;
+const priceSig = (raw.priceText && /\d/.test(raw.priceText)) || DEAL_PRICE_SIGNAL.test(title) ||
+(raw.discountText && String(raw.discountText).trim());
+return !priceSig;
+}
+
 export async function collectDeals(now = Date.now()) {
 const results = await Promise.allSettled(SOURCES.map((s) => s.run(now)));
 const sources = [];
@@ -798,12 +813,15 @@ count: 0, error: "", note: "游戏源·已过滤不进流(本轮抓到 " + r.val
 return;
 }
 // 账号交易/收购类条目服务端过滤不进流,过滤数写进源状态 note 如实展示
-const kept = r.value.filter((raw) => !isAccountTradeTitle(raw.title));
-const tradeFiltered = r.value.length - kept.length;
+const keptTrade = r.value.filter((raw) => !isAccountTradeTitle(raw.title));
+const kept = keptTrade.filter((raw) => !isGuideArticle(raw));
+const tradeFiltered = r.value.length - keptTrade.length;
+const guideFiltered = keptTrade.length - kept.length;
 // 三态区分:ok=正常出条,empty=源通但0条命中(无新鲜活动),failed=抓取失败;不混标
 sources.push({ key: s.key, name: s.name, status: "正常",
 state: kept.length ? "ok" : "empty", count: kept.length, error: "",
-note: (r.value._note || "") + (tradeFiltered ? (r.value._note ? "；" : "") + "账号交易类已过滤 " + tradeFiltered + " 条" : "")});
+note: [r.value._note || "", tradeFiltered ? "账号交易类已过滤 " + tradeFiltered + " 条" : "",
+guideFiltered ? "导购科普类已过滤 " + guideFiltered + " 条" : ""].filter(Boolean).join("；")});
 deals.push(...kept.map((raw) => normalize(raw, now)));
 } else {
 const rawErr = String(r.reason && r.reason.message || r.reason || "抓取失败");
