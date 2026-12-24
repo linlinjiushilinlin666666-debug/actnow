@@ -765,3 +765,7 @@ details.fold,details.panel{border-radius:14px}
 .official-links{display:flex;flex-wrap:wrap;gap:6px}
 .official-link{font-size:12px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:inherit;white-space:nowrap}
 .official-note{font-size:12px;color:var(--muted);line-height:1.6;margin:7px 0 0;overflow-wrap:anywhere}
+
+.bark-toggle{border:1px solid var(--border,#333);border-radius:10px;padding:6px 10px;background:var(--surface,#16181d);color:inherit;font-size:13px;cursor:pointer;transition:transform .08s ease,opacity .15s ease}
+.bark-toggle.off{opacity:.45}
+.bark-toggle:active{transform:scale(.96)}

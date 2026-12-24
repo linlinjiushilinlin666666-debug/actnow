@@ -80,6 +80,38 @@ let currentRoundStart = null;
 let lockedDecision = null; // {roundStart, deviation, dir}
 let livePriceAt = null; // 实时价最后更新时间（自动刷新指示）
 let openFetchAt = 0;
+/* 决策狗叫：真实录音（CC0），进入决策时点播两遍；静音开关本地存 */
+const BARK_SRC = "/assets/sfx/dog-bark.mp3";
+let barkAudio = null;
+let barkAnnouncedRound = null;
+const barkMuted = () => { try { return localStorage.getItem("predictBarkMuted") === "1"; } catch (e) { return false; } };
+function barkEnsureAudio() {
+  if (!barkAudio && typeof Audio !== "undefined") { barkAudio = new Audio(BARK_SRC); barkAudio.preload = "auto"; }
+  return barkAudio;
+}
+function barkPlayOnce() {
+  const au = barkEnsureAudio(); if (!au) return;
+  try { au.currentTime = 0; const p = au.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+function barkPlayTwice() { barkPlayOnce(); setTimeout(barkPlayOnce, 190); }
+function barkSyncToggle() {
+  const b = $("barkToggle"); if (!b) return;
+  const muted = barkMuted();
+  b.textContent = muted ? "🔇 提示音关" : "🔊 决策狗叫";
+  b.classList.toggle("off", muted);
+}
+if (typeof document !== "undefined") {
+  const barkUnlock = () => { barkEnsureAudio(); };
+  document.addEventListener("pointerdown", barkUnlock, { once: true });
+  document.addEventListener("keydown", barkUnlock, { once: true });
+  document.addEventListener("click", (e) => {
+    if (!e.target || e.target.id !== "barkToggle") return;
+    const next = !barkMuted();
+    try { localStorage.setItem("predictBarkMuted", next ? "1" : "0"); } catch (err) {}
+    barkSyncToggle();
+    if (!next) barkPlayTwice();
+  });
+}
 /* 分档押分（2026-12-20 调整）：旧门槛 ≥0.12% 在低波动时几乎不出手
    （近24小时仅4.5%的局达到、近48局0局），改为两档：
    ≥0.08% 主押当日初始分10%，0.05%–0.08% 小押4%，<0.05% 不押。
@@ -207,6 +239,7 @@ function renderPredict() {
     currentRoundStart = roundStart;
     openPrice = null;
     lockedDecision = null;
+    barkAnnouncedRound = null;
   }
   // 开盘价要等起始K线收盘（开盘后1分钟）才定格，之前不取、之后重试直到拿到
   if (openPrice == null && now - roundStart >= 60000 && now - openFetchAt > 3000) {
@@ -214,6 +247,11 @@ function renderPredict() {
     fetchOpenPrice(roundStart).then(renderPredict);
   }
   const elapsed = now - roundStart;
+  barkSyncToggle();
+  if (elapsed >= DECIDE_AT && barkAnnouncedRound !== roundStart) {
+    barkAnnouncedRound = roundStart;
+    if (!barkMuted()) barkPlayTwice();
+  }
   $("roundRange").textContent = bjTime(roundStart) + " – " + bjTime(roundStart + ROUND_MS);
 
   const cdLabel = $("countdownLabel");
@@ -1027,7 +1065,7 @@ function topPicks(deals, n) {
   return picks;
 }
 /* 官方渠道指引块（纯前端外链，不新增后端源）：外链 hostname 白名单校验后生成，只跳转不代领 */
-const OFFICIAL_CHANNEL_HOSTS = ["www.binance.com", "www.okx.com", "x.com"];
+const OFFICIAL_CHANNEL_HOSTS = ["www.binance.com", "www.okx.com", "x.com", "t.me"];
 function officialChannelLink(label, url) {
   try { if (!OFFICIAL_CHANNEL_HOSTS.includes(new URL(url).hostname)) return ""; } catch (e) { return ""; }
   return '<a class="official-link" href="' + escHtml(url) + '" target="_blank" rel="noopener">' + escHtml(label) + " \u2197</a>";
@@ -1036,11 +1074,13 @@ function officialChannelsHtml(variant) {
   const links = [
     officialChannelLink("币安公告", "https://www.binance.com/zh-CN/support/announcement"),
     officialChannelLink("OKX 公告", "https://www.okx.com/zh-CN/support/announcements"),
+    officialChannelLink("币安TG·英文", "https://t.me/binance_announcements"),
+    officialChannelLink("币安TG·中文", "https://t.me/binance_cn"),
   ].concat(["binance", "binancezh", "BinanceWallet", "okx", "Bybit_Official", "BitgetWallet"]
     .map((h) => officialChannelLink("X @" + h, "https://x.com/" + h))).join("");
   const tail = variant === "deals"
     ? "国内电商/开户/到店任务以商家官网/公众号/App 为准，本站聚合线索不背书；公众号/站内定向活动无公开免钥接口，不编条目。"
-    : "未自动接入：微信公众号无公开免钥搜索接口，需在微信内搜官方公众号关注；Telegram 本站出口不可达 t.me/s，需在 TG 内自行加入官方频道；Bitget/Bybit/Gate 公告站出口 403/503，去对应官网公告页或 App 查看；微博及其它社媒暂未接入。外链只跳转不代领；Alpha/钱包 TGE 积分与资格以币安 App 活动页为准。";
+    : "未自动接入：微信公众号无公开免钥搜索接口，需在微信内搜官方公众号关注；Telegram 官方公开频道见上方 TG 链接、可自行加入；本站服务端自动读取 TG 待出口可达性/接口验证，暂不自动抓取；Bitget/Bybit/Gate 公告站出口 403/503，去对应官网公告页或 App 查看；微博及其它社媒暂未接入。外链只跳转不代领；Alpha/钱包 TGE 积分与资格以币安 App 活动页为准。";
   const head = variant === "deals"
     ? "官方渠道：海外官方活动已接币安/OKX 公告 + 官方 X（外链跳转）"
     : "官方渠道（已自动接入：币安/OKX 公告 + 官方 X 镜像，外链跳转）";
