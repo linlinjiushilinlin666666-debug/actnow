@@ -2174,8 +2174,8 @@ let radarLaunchScanResult = ""; // 打新雷达上次扫描时间(ms)，localSto
 let radarStock = {};        // symbol -> payload
 let radarStockSymbol = { cn: "000001.SS", hk: "^HSI" }; // 美股与伽马共用 radarGammaSymbol
 const RADAR_STOCK_SYMBOLS = {
-  cn: [["000001.SS", "上证指数"], ["600519.SS", "贵州茅台"]],
-  hk: [["^HSI", "恒生指数"], ["0700.HK", "腾讯控股"]],
+  cn: [["000001.SS", "上证指数"], ["600519.SS", "贵州茅台"], ["300750.SZ", "宁德时代"], ["002594.SZ", "比亚迪"]],
+  hk: [["^HSI", "恒生指数"], ["0700.HK", "腾讯控股"], ["3690.HK", "美团-W"], ["9988.HK", "阿里巴巴-W"]],
 };
 const RADAR_GAMMA_SYMBOLS = ["SPY", "QQQ", "NVDA", "TSLA", "AAPL"];
 

@@ -79,6 +79,19 @@ async function okxLongShort() {
     series, source: "OKX rubik 多空账户比（公开接口，口径≠币安账户比）" };
 }
 
+async function gateLongShort() {
+  // Gate 合约多空用户数（公开免钥）；口径为 Gate 用户比，≠币安账户比
+  const r = await fetch("https://api.gateio.ws/api/v4/futures/usdt/contracts/BTC_USDT", { headers: UA });
+  if (!r.ok) throw new Error("gate http " + r.status);
+  const d = await r.json();
+  const L = parseInt(d && d.long_users, 10), S = parseInt(d && d.short_users, 10);
+  if (!isFinite(L) || !isFinite(S) || L + S <= 0 || S <= 0) throw new Error("gate 用户数异常");
+  return { ok: true, symbol: "BTC", period: "5m",
+    longAccount: L / (L + S), shortAccount: S / (L + S), longShortRatio: L / S,
+    timestamp: Date.now(),
+    source: "Gate 合约多空用户比（公开接口，口径≠币安账户比）" };
+}
+
 async function longShort() {
   // Binance 多空账户比：fapi 出口常被 403/451，失败自动回退 OKX 并标明口径差异，不编数。
   try {
@@ -99,8 +112,16 @@ async function longShort() {
       okx.note = "币安 fapi 不可达（" + String(eBn && eBn.message || eBn) + "），已切 OKX 口径";
       return okx;
     } catch (eOkx) {
-      return { ok: false, error: "币安 " + String(eBn && eBn.message || eBn) + "；OKX " + String(eOkx && eOkx.message || eOkx),
-        source: "Binance fapi / OKX rubik（服务端代理）" };
+      try {
+        const gate = await gateLongShort();
+        gate.note = "币安 fapi 不可达（" + String(eBn && eBn.message || eBn) + "）；OKX 不可达（" +
+          String(eOkx && eOkx.message || eOkx) + "），已切 Gate 口径";
+        return gate;
+      } catch (eGate) {
+        return { ok: false, error: "币安 " + String(eBn && eBn.message || eBn) + "；OKX " +
+          String(eOkx && eOkx.message || eOkx) + "；Gate " + String(eGate && eGate.message || eGate),
+          source: "Binance fapi / OKX rubik / Gate（服务端代理）" };
+      }
     }
   }
 }

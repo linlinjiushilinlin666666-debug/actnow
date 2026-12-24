@@ -13,6 +13,10 @@ const SYMBOLS = {
   "600519.SS": { market: "cn", label: "贵州茅台（示例名单）" },
   "^HSI": { market: "hk", label: "恒生指数（示例名单）" },
   "0700.HK": { market: "hk", label: "腾讯控股（示例名单）" },
+  "300750.SZ": { market: "cn", label: "宁德时代" },
+  "002594.SZ": { market: "cn", label: "比亚迪" },
+  "3690.HK": { market: "hk", label: "美团-W" },
+  "9988.HK": { market: "hk", label: "阿里巴巴-W" },
 };
 const TIMEFRAMES = {
   "1m": { interval: "1m", range: "1d", ttl: 60000 },
