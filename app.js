@@ -1404,6 +1404,8 @@ function sqTab(api) {
   $("tabApi").classList.toggle("active", api);
   $("tabManual").classList.toggle("active", !api);
   $("subApi").hidden = !api; $("subManual").hidden = api;
+  $("subApi").style.display = api ? "" : "none";
+  $("subManual").style.display = api ? "none" : "";
 }
 
 // AI 手发帖内部平台子集：B站 / X / 后续 IP，各平台规则互不混用
