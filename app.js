@@ -1026,6 +1026,27 @@ function topPicks(deals, n) {
   }
   return picks;
 }
+/* 官方渠道指引块（纯前端外链，不新增后端源）：外链 hostname 白名单校验后生成，只跳转不代领 */
+const OFFICIAL_CHANNEL_HOSTS = ["www.binance.com", "www.okx.com", "x.com"];
+function officialChannelLink(label, url) {
+  try { if (!OFFICIAL_CHANNEL_HOSTS.includes(new URL(url).hostname)) return ""; } catch (e) { return ""; }
+  return '<a class="official-link" href="' + escHtml(url) + '" target="_blank" rel="noopener">' + escHtml(label) + " \u2197</a>";
+}
+function officialChannelsHtml(variant) {
+  const links = [
+    officialChannelLink("币安公告", "https://www.binance.com/zh-CN/support/announcement"),
+    officialChannelLink("OKX 公告", "https://www.okx.com/zh-CN/support/announcements"),
+  ].concat(["binance", "binancezh", "BinanceWallet", "okx", "Bybit_Official", "BitgetWallet"]
+    .map((h) => officialChannelLink("X @" + h, "https://x.com/" + h))).join("");
+  const tail = variant === "deals"
+    ? "国内电商/开户/到店任务以商家官网/公众号/App 为准，本站聚合线索不背书；公众号/站内定向活动无公开免钥接口，不编条目。"
+    : "未自动接入：微信公众号无公开免钥搜索接口，需在微信内搜官方公众号关注；Telegram 本站出口不可达 t.me/s，需在 TG 内自行加入官方频道；Bitget/Bybit/Gate 公告站出口 403/503，去对应官网公告页或 App 查看；微博及其它社媒暂未接入。外链只跳转不代领；Alpha/钱包 TGE 积分与资格以币安 App 活动页为准。";
+  const head = variant === "deals"
+    ? "官方渠道：海外官方活动已接币安/OKX 公告 + 官方 X（外链跳转）"
+    : "官方渠道（已自动接入：币安/OKX 公告 + 官方 X 镜像，外链跳转）";
+  return '<div class="official-channels"><div class="official-head">' + head + '</div><div class="official-links">' + links +
+    '</div><p class="official-note">' + tail + "</p></div>";
+}
 function renderDeals() {
   if (!dealsData) return;
   const allDeals = dealsData.deals;
@@ -1053,7 +1074,7 @@ function renderDeals() {
   $("dealsStatus").classList.remove("err");
   $("dealsMain").hidden = false;
 
-  $("topDeals").innerHTML = topPicks(deals, 6).map((d) =>
+  $("topDeals").innerHTML = officialChannelsHtml("deals") + topPicks(deals, 6).map((d) =>
     '<article class="' + dealCardClass("top-deal", d) + '">' +
     dealAuthor(d) + '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(dealTitleText(d)) + "</a></div>" +
     '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealCountdown(d) + dealFold(d) +
@@ -3984,7 +4005,7 @@ function radarLibSaveBtn(name, type, link) {
 }
 function radarRenderLaunch() {
   const lines = [["alpha", "Alpha 空投"], ["tge", "钱包 TGE"], ["launchpool", "Launchpool"], ["megadrop", "Megadrop"], ["hodler", "HODLer"]];
-  let html = radarLaunchScanBarHtml();
+  let html = radarLaunchScanBarHtml() + officialChannelsHtml("launch");
   html += '<h2 class="radar-sec-title">打新窗口 · Alpha 空投 / 钱包 TGE<small>新闻扫描 · 原文链接</small></h2>' + radarAlphaCardsHtml();
   html += radarMintHtml();
   html += radarLaunchLibHtml();
