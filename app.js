@@ -3955,6 +3955,36 @@ function radarRenderLaunch() {
   return html;
 }
 
+
+/* ----- 活动策略（纯策略笔记记录库，不接交易接口） ----- */
+const RADAR_STRATEGIES = [
+  { name: "同价贴口单", how: "限价单价格贴着买一或卖一挂，与盘口同价、不挂价差", fit: "刷积分 / 交易活动（需成交笔数与 maker 活跃度类）",
+    points: "同价贴口提高成交概率与 maker 活跃度；挂单前先确认活动计分口径（挂单量、成交量还是笔数）",
+    risk: "成交后价格可能继续波动；手续费照常计；活动规则可能中途变动，以官方活动页为准", date: "2026-12-24" },
+  { name: "限价挂单", how: "限价挂单等待成交，不追价", fit: "攒挂单数 / 成交笔数类活动任务",
+    points: "价格挂在可接受区间内等成交，攒活动要求的挂单数或成交笔数；未成交及时撤单复核",
+    risk: "长时间不成交占用资金；成交瞬间滑点与后续波动自担；规则变动可能使挂单不计分", date: "2026-12-24" },
+  { name: "最优价跟随", how: "按当前最优买一 / 卖一价挂单，盘口变动后跟随刷新挂单价格", fit: "需保持盘口前排成交的积分 / 交易活动",
+    points: "手动跟随盘口刷新价格，保持贴口状态；刷新频率与活动计分节奏对齐，不盲目追价",
+    risk: "频繁撤改单可能触发风控或不计分；跟随滞后会挂到价差外；手续费与波动成本累积", date: "2026-12-24" },
+  { name: "maker 挂单领返佣 / 积分", how: "靠挂单（maker）成交吃手续费返佣或活动积分", fit: "交易赛、积分活动、空投激励类任务",
+    points: "以 maker 身份成交对应返佣 / 积分口径；先核对活动是否区分 maker/taker 计分再决定下单方式",
+    risk: "返佣与积分价值不确定、不承诺收益；成交后持仓波动可能盖过返佣；活动规则与结算以官方为准", date: "2026-12-24" },
+];
+function radarRenderStrategy() {
+  let html = '<h2 class="radar-sec-title" style="margin-top:0">活动策略记录<small>纯策略笔记 · 下次做活动翻出来对照</small></h2>' +
+    '<p class="sig-meta">边界：只记录策略笔记，不接币安交易接口、不自动挂单 / 撤单、不代下单；不承诺收益、不给目标价、不编成交数据；公开页不露余额持仓。风险点含手续费、滑点与活动规则变动，参与前以官方活动页规则为准。</p>';
+  html += RADAR_STRATEGIES.map((x) =>
+    '<div class="sig-card"><div class="sig-head"><span class="sig-name">' + escHtml(x.name) + '</span>' +
+    '<span class="sig-sub">记录日期 ' + escHtml(x.date) + '</span></div>' +
+    '<p class="sig-meta">下单方式：' + escHtml(x.how) + '<br>适用活动类型：' + escHtml(x.fit) +
+    '<br>要点：' + escHtml(x.points) + '<br>风险点：' + escHtml(x.risk) + '</p></div>').join("");
+  html += '<div class="sig-card"><div class="sig-head"><span class="sig-name">待补录条目位</span>' +
+    '<span class="sig-sub">待核实后补录</span></div>' +
+    '<p class="sig-meta">分批小额挂单、盘口跟随刷新等其它稳健组合先留空位，核实后再补，不写未验证玩法。</p></div>';
+  return html;
+}
+
 /* ----- 复盘账本 ----- */
 function radarRenderLedger() {
   const list = radarLedger();
@@ -4515,7 +4545,7 @@ function radarRender() {
   // 板块顺序按决策优先级：打狗信号队列 > 打新窗口 > 套利事件 > 抄底观察 > 账本
   const tabsEl = $("radarTabs");
   if (tabsEl && !tabsEl.dataset.radarOrdered) {
-    ["dogs", "launch", "arbitrage", "dip", "ledger"].forEach((k) => {
+    ["dogs", "launch", "arbitrage", "dip", "strategy", "ledger"].forEach((k) => {
       const b = tabsEl.querySelector('[data-radar-tab="' + k + '"]');
       if (b) tabsEl.appendChild(b);
     });
@@ -4527,6 +4557,7 @@ function radarRender() {
   else if (radarTab === "arbitrage") body.innerHTML = radarRenderArbitrage();
   else if (radarTab === "dip") body.innerHTML = radarRenderDip();
   else if (radarTab === "launch") body.innerHTML = radarRenderLaunch();
+  else if (radarTab === "strategy") body.innerHTML = radarRenderStrategy();
   else body.innerHTML = radarRenderLedger();
   radarBind();
   // 展开的打狗卡：拉 K 线并绘制
