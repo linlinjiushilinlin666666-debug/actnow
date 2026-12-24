@@ -23,7 +23,7 @@ export async function onRequestGet({ request }) {
     const url = `https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${TOKEN}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=${uuid()}`;
     const resp = await fetch(url, { headers: { Upgrade: "websocket", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0", Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold" } });
     const ws = resp.webSocket;
-    if (!ws) return new Response("tts unavailable", { status: 502 });
+    if (!ws) return new Response("tts unavailable status=" + resp.status, { status: 502 });
     ws.accept();
     const chunks = [];
     const done = new Promise((resolve, reject) => {
@@ -56,6 +56,6 @@ export async function onRequestGet({ request }) {
     cache.set(text, out);
     return new Response(out, { headers: { "content-type": "audio/mpeg", "cache-control": "public, max-age=3600" } });
   } catch (e) {
-    return new Response("tts failed", { status: 502 });
+    return new Response("tts failed " + (e && e.message), { status: 502 });
   }
 }
