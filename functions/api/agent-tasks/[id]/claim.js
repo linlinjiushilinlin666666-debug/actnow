@@ -14,6 +14,7 @@ export async function onRequest(context) {
     task.status = "in_progress";
     task.claimedBy = String(body.claimedBy || "muse").slice(0, 50);
     task.claimedAt = nowIso(); task.updatedAt = task.claimedAt;
+    task.progress = 0; task.step = "";
     await writeTasks(map);
     // 回读校验：kvdb 无事务，写后回读确认领单者是自己，否则报冲突
     const back = (await readTasks())[task.id];

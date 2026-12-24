@@ -1,5 +1,5 @@
 // POST /api/agent-tasks 投递（idempotencyKey 幂等）；GET /api/agent-tasks?status= 列表
-import { readTasks, writeTasks, json, checkAuth, nowIso, newId, STATUSES, preflight } from "./_agent-tasks-lib.js";
+import { readTasks, writeTasks, json, checkAuth, nowIso, newId, STATUSES, preflight, computeDurationSec } from "./_agent-tasks-lib.js";
 
 export async function onRequest(context) {
   const req = context.request;
@@ -33,6 +33,7 @@ export async function onRequest(context) {
         createdAt: now, updatedAt: now,
         claimedBy: null, claimedAt: null,
         result: null, error: null, artifacts: [], finishedAt: null,
+        progress: 0, step: "",
       };
       map[task.id] = task;
       await writeTasks(map);
@@ -45,7 +46,7 @@ export async function onRequest(context) {
       let list = Object.values(map).sort((a, b) =>
         (b.priority - a.priority) || String(a.createdAt).localeCompare(String(b.createdAt)));
       if (status) list = list.filter((t) => t.status === status);
-      return json({ ok: true, count: list.length, tasks: list });
+      return json({ ok: true, count: list.length, tasks: list.map((t) => ({ ...t, durationSec: computeDurationSec(t) })) });
     }
     return json({ ok: false, error: "method not allowed" }, 405);
   } catch (e) { return json({ ok: false, error: String(e && e.message || e) }, 502); }
