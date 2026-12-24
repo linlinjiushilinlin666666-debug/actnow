@@ -5,9 +5,9 @@ const VOICE = "zh-CN-XiaoxiaoNeural";
 const cache = new Map();
 
 async function secMsGec() {
-  let ticks = (Date.now() / 1000 + 11644473600) * 1e7;
-  ticks -= ticks % 3e9;
-  const data = new TextEncoder().encode(`${ticks.toFixed(0)}${TOKEN}`);
+  let ticks = (BigInt(Math.floor(Date.now() / 1000)) + 11644473600n) * 10000000n;
+  ticks -= ticks % 3000000000n;
+  const data = new TextEncoder().encode(`${ticks.toString()}${TOKEN}`);
   const hash = await crypto.subtle.digest("SHA-256", data);
   return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
 }
