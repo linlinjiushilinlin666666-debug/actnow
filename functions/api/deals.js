@@ -748,13 +748,18 @@ d.priceCompareNote = (d.priceValue != null && d.priceValue > 0 && d.category ===
 return d;
 }
 
-// ⑧ 币安官方 TG 频道(2026-12-24 edge-probe 实测 t.me/s 边缘出口 200):
-// 只列已核实官方句柄,其它交易所 TG 未核实不补防仿冒;静态 HTML 免 Bot Token。
+// ⑧ TG 频道(2026-12-24 edge-probe 实测 t.me/s 边缘出口 200):静态 HTML 免 Bot Token。
+// 币安中英为已核实官方句柄(tier=official);其它交易所 TG 未核实不补防仿冒。
+// ROCKYSCRYPTO 为社区/博主线索频道(2026-12-25 接入),tier=kol、待核实、不背书,
+// 不能标 official。Ron交流群(Ronjiaoliuqun)是群聊,公开预览 t.me/s 不提供历史消息
+// (实测 200 但 0 消息块),本轮不接入、不生成占位假条目;备选方案(未实施,待用户拍板):
+// 自建 Bot 拉入群、Bot Token 存 Cloudflare secret,Bot 只能读入群后的新消息、历史不可回溯。
 const TG_CHANNELS = [
-{ chan: "binance_announcements", name: "币安公告·英文" },
-{ chan: "binance_cn", name: "币安公告·中文" },
+{ chan: "binance_announcements", name: "币安公告·英文", tier: "official" },
+{ chan: "binance_cn", name: "币安公告·中文", tier: "official" },
+{ chan: "ROCKYSCRYPTO", name: "Rocky Web3 社区通知", tier: "kol" },
 ];
-const TG_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|minting|free\s*mint|免费铸造|铸造|\bnft\b|\bnfd\b|铭文|打新|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|奖池|抽奖|交易赛|积分活动|reward|奖励/i;
+const TG_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|minting|free\s*mint|免费铸造|铸造|\bnft\b|\bnfd\b|铭文|打新|\bvote\b|投票|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|奖池|抽奖|交易赛|积分活动|reward|奖励/i;
 const TG_PRODUCT_RE = /年化收益率|年化收益|储蓄|定期理财|活期理财|存款利息|理财计划|理财产品|savings product|earn up to|hold .{0,20}to earn|stake to earn yield/i;
 const TG_MINT_RE = /\bmint\b|minting|铸造|free\s*mint|免费铸造|\bnft\b|\bnfd\b|铭文/i;
 async function srcTgChannels(now) {
@@ -782,14 +787,18 @@ if (ts && (now - ts > 72 * 3600000 || ts - now > 3600000)) continue;
 const isMint = TG_MINT_RE.test(testText);
 const mt = []; if (/\bnft\b/i.test(testText)) mt.push("NFT"); if (/\bnfd\b/i.test(testText)) mt.push("NFD");
 if (/free\s*mint|免费铸造/i.test(testText)) mt.push("免费铸造");
+const isOfficial = c.tier === "official";
 items.push({ title: c.name + "：" + text.slice(0, 140),
 url: "https://t.me/" + c.chan + "/" + pid,
-source: "TG " + c.name + "(官方频道)", platform: "交易所官方TG", region: "海外",
+source: isOfficial ? "TG " + c.name + "(官方频道)" : "TG Rocky社区·线索",
+platform: isOfficial ? "交易所官方TG" : "TG社区线索", region: "海外",
 category: isMint ? "铸造/Mint" : /空投|airdrop|whitelist|白名单|claim|领取|giveaway|奖池|抽奖/i.test(testText) ? "空投任务" : "交易所活动",
 categoryStrong: true, mint: isMint, mintType: mt.length ? mt.join("·") : null,
 publishedAt: ts, summary: text.slice(0, 200),
-joinWay: "官方频道确认后在 App/官网参与", statusText: "进行中·以官方为准",
-note: "官方频道帖,细则以公告/App 为准", scoreBoost: 10, sourceTier: "official" });
+joinWay: isOfficial ? "官方频道确认后在 App/官网参与" : "看原帖后去项目官方渠道确认参与",
+statusText: isOfficial ? "进行中·以官方为准" : "线索·以官方为准",
+note: isOfficial ? "官方频道帖,细则以公告/App 为准" : "社区线索·以官方为准，不背书",
+scoreBoost: isOfficial ? 10 : 3, sourceTier: isOfficial ? "official" : "kol" });
 }
 items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
 return items.slice(0, 4);
@@ -843,7 +852,7 @@ const SOURCES = [
 { key: "gecko-new", name: "GeckoTerminal新池", run: srcGeckoNew},
 { key: "cg-trending", name: "CoinGecko趋势", run: srcCgTrending},
 { key: "panews-wool", name: "PANews(活动过滤)", run: srcPanewsWool},
-{ key: "tg-binance", name: "币安官方 TG 频道", run: srcTgChannels},
+{ key: "tg-binance", name: "TG 频道(币安官方+Rocky社区线索)", run: srcTgChannels},
 { key: "airdrop-99", name: "99airdrops 空投聚合", run: srcAirdrop99},
 ];
 

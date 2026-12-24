@@ -2,6 +2,8 @@
 // 不接受任意 URL、不读不回传密钥；单项 6 秒超时。
 const TARGETS = {
   "telegram": { label: "Telegram 公开频道页", url: "https://t.me/s/binance_announcements" },
+  "telegram-rocky": { label: "Telegram Rocky 社区通知频道", url: "https://t.me/s/ROCKYSCRYPTO", tgBlocks: true },
+  "telegram-ron": { label: "Telegram Ron 交流群(群聊预览)", url: "https://t.me/s/Ronjiaoliuqun", tgBlocks: true },
   "telegram-api": { label: "Telegram Bot API", url: "https://api.telegram.org" },
   "gate": { label: "Gate 合约接口", url: "https://api.gateio.ws/api/v4/futures/usdt/contracts/BTC_USDT" },
   "okx": { label: "OKX rubik 多空比", url: "https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=5m" },
@@ -34,7 +36,12 @@ async function probe(key) {
       body: t.body,
       signal: AbortSignal.timeout(6000),
     });
-    return { key, label: t.label, ok: r.ok, status: r.status, ms: Date.now() - started, error: null };
+    let blocks = null;
+    if (t.tgBlocks) {
+      const html = await r.text();
+      blocks = (html.match(/tgme_widget_message[^"]*"[^>]*data-post=/g) || []).length;
+    }
+    return { key, label: t.label, ok: r.ok, status: r.status, ms: Date.now() - started, blocks, error: null };
   } catch (e) {
     return { key, label: t.label, ok: false, status: null, ms: Date.now() - started,
       error: String(e && e.message || e) };

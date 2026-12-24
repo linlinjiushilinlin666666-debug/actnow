@@ -1117,11 +1117,11 @@ function officialChannelsHtml(variant) {
   ].concat(["binance", "binancezh", "BinanceWallet", "okx", "Bybit_Official", "BitgetWallet"]
     .map((h) => officialChannelLink("X @" + h, "https://x.com/" + h))).join("");
   const tail = variant === "deals"
-    ? "国内电商/开户/到店任务以商家官网/公众号/App 为准，本站聚合线索不背书；公众号/站内定向活动无公开免钥接口，不编条目。Telegram 币安中英官方频道本站服务端已自动读取，上方链接可直达原帖，其它交易所 TG 句柄未逐一核实暂不列。空投聚合站线索不背书，谨防仿冒与付费任务。"
-    : "未自动接入：微信公众号无公开免钥搜索接口，需在微信内搜官方公众号关注；Telegram 币安中英官方频道本站服务端已自动读取，上方链接可直达原帖，其它交易所 TG 句柄未逐一核实暂不列；Bitget/Bybit/Gate 公告站出口 403/503，去对应官网公告页或 App 查看；微博及其它社媒暂未接入。外链只跳转不代领；Alpha/钱包 TGE 积分与资格以币安 App 活动页为准。空投聚合站线索不背书，谨防仿冒与付费任务。";
+    ? "国内电商/开户/到店任务以商家官网/公众号/App 为准，本站聚合线索不背书；公众号/站内定向活动无公开免钥接口，不编条目。Telegram 已接币安官方 TG 频道 + Rocky 社区通知频道（社区线索·待核实·不背书），本站服务端自动读取、条目可直达原帖；Ron 交流群为群聊，公开预览不提供历史消息，暂未自动接入；其它交易所 TG 句柄未逐一核实暂不列。空投聚合站线索不背书，谨防仿冒与付费任务。"
+    : "未自动接入：微信公众号无公开免钥搜索接口，需在微信内搜官方公众号关注；Telegram 已接币安官方 TG 频道 + Rocky 社区通知频道（社区线索·待核实·不背书），本站服务端自动读取、条目可直达原帖；Ron 交流群为群聊，公开预览不提供历史消息，需 Bot 入群后读取新消息，暂未自动接入；其它交易所 TG 句柄未逐一核实暂不列；Bitget/Bybit/Gate 公告站出口 403/503，去对应官网公告页或 App 查看；微博及其它社媒暂未接入。外链只跳转不代领；Alpha/钱包 TGE 积分与资格以币安 App 活动页为准。空投聚合站线索不背书，谨防仿冒与付费任务。";
   const head = variant === "deals"
-    ? "官方渠道：海外官方活动已接币安/OKX 公告、官方 TG 频道 + 官方 X（外链跳转）"
-    : "官方渠道（已自动接入：币安/OKX 公告、官方 TG 频道 + 官方 X 镜像，外链跳转）";
+    ? "官方渠道：海外官方活动已接币安/OKX 公告、币安官方 TG 频道 + Rocky 社区通知频道 + 官方 X（外链跳转）"
+    : "官方渠道（已自动接入：币安/OKX 公告、币安官方 TG 频道 + Rocky 社区通知频道 + 官方 X 镜像，外链跳转）";
   return '<div class="official-channels"><div class="official-head">' + head + '</div><div class="official-links">' + links +
     '</div><p class="official-note">' + tail + "</p></div>";
 }
