@@ -20,8 +20,8 @@ export async function onRequestGet({ request }) {
   if (cache.has(text)) return new Response(cache.get(text), { headers: { "content-type": "audio/mpeg", "cache-control": "public, max-age=3600" } });
   try {
     const gec = await secMsGec();
-    const url = `https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${TOKEN}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=1-130.0.2849.68&ConnectionId=${uuid()}`;
-    const resp = await fetch(url, { headers: { Upgrade: "websocket" } });
+    const url = `https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${TOKEN}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=${uuid()}`;
+    const resp = await fetch(url, { headers: { Upgrade: "websocket", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0", Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold" } });
     const ws = resp.webSocket;
     if (!ws) return new Response("tts unavailable", { status: 502 });
     ws.accept();
