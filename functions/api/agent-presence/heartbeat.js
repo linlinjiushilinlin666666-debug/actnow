@@ -13,12 +13,13 @@ export async function onRequest(context) {
     const map = await readPresence();
     const old = map[agentId] || {};
     const status = ["online", "busy", "offline"].includes(body.status) ? body.status : "online";
+    const hasTask = Object.prototype.hasOwnProperty.call(body, "currentTaskId");
     const record = {
       agentId,
       name: String(body.name || old.name || agentId).slice(0, 80),
       platform: String(body.platform || old.platform || "").slice(0, 50),
       status,
-      currentTaskId: body.currentTaskId ? String(body.currentTaskId).slice(0, 80) : (old.currentTaskId || null),
+      currentTaskId: hasTask ? (body.currentTaskId ? String(body.currentTaskId).slice(0, 80) : null) : (old.currentTaskId || null),
       progress: body.progress !== undefined ? normalizeProgress(body.progress) : (old.progress || 0),
       step: body.step !== undefined ? String(body.step).slice(0, 200) : (old.step || ""),
       completedCount: Number.isFinite(+body.completedCount) ? +body.completedCount : (old.completedCount || 0),
