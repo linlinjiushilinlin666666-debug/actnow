@@ -13,6 +13,7 @@ const TARGETS = {
   "manmanbuy": { label: "慢慢买", url: "https://cu.manmanbuy.com" },
   "coingecko": { label: "CoinGecko search", url: "https://api.coingecko.com/api/v3/search?query=BTC" },
   "panews": { label: "PANews", url: "https://www.panewslab.com" },
+  "airdrop99": { label: "99airdrops 聚合", url: "https://99airdrops.com" },
 };
 const UA = { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36" };
 

@@ -748,6 +748,82 @@ d.priceCompareNote = (d.priceValue != null && d.priceValue > 0 && d.category ===
 return d;
 }
 
+// ⑧ 币安官方 TG 频道(2026-12-24 edge-probe 实测 t.me/s 边缘出口 200):
+// 只列已核实官方句柄,其它交易所 TG 未核实不补防仿冒;静态 HTML 免 Bot Token。
+const TG_CHANNELS = [
+{ chan: "binance_announcements", name: "币安公告·英文" },
+{ chan: "binance_cn", name: "币安公告·中文" },
+];
+const TG_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|minting|free\s*mint|免费铸造|铸造|\bnft\b|\bnfd\b|铭文|打新|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|奖池|抽奖|交易赛|积分活动|reward|奖励/i;
+const TG_MINT_RE = /\bmint\b|minting|铸造|free\s*mint|免费铸造|\bnft\b|\bnfd\b|铭文/i;
+async function srcTgChannels(now) {
+const results = await Promise.allSettled(TG_CHANNELS.map(async (c) => {
+const html = await fetchText("https://t.me/s/" + c.chan);
+const blocks = html.match(/<div class="tgme_widget_message[^"]*"[^>]*data-post="[^"]+"[\s\S]*?(?=<div class="tgme_widget_message[^"]*"[^>]*data-post=|$)/g) || [];
+if (!blocks.length) throw new Error(c.chan + " 无消息块");
+const items = [];
+for (const b of blocks) {
+const pid = (b.match(/data-post="[^"/]+\/(\d+)"/) || [])[1];
+if (!pid) continue;
+const tStart = b.indexOf("tgme_widget_message_text");
+if (tStart < 0) continue;
+let seg = b.slice(tStart);
+const tEnd = seg.search(/tgme_widget_message_(?:footer|date)/);
+if (tEnd > 0) seg = seg.slice(0, tEnd);
+const text = stripTags(seg.replace(/^[^>]*>/, ""));
+// 法律页脚《…铸造与赎回产品条款》类标题不算活动信号,关键词测试前剥掉《》段
+const testText = text.replace(/《[^》]*》/g, "");
+if (!text || !TG_KW.test(testText) || OS_EXCLUDE.test(text)) continue;
+const dt = (b.match(/tgme_widget_message_date[\s\S]*?<time[^>]*datetime="([^"]+)"/) || [])[1];
+const parsed = dt ? Date.parse(dt) : NaN;
+const ts = Number.isFinite(parsed) ? parsed : null;
+if (ts && (now - ts > 72 * 3600000 || ts - now > 3600000)) continue;
+const isMint = TG_MINT_RE.test(testText);
+const mt = []; if (/\bnft\b/i.test(testText)) mt.push("NFT"); if (/\bnfd\b/i.test(testText)) mt.push("NFD");
+if (/free\s*mint|免费铸造/i.test(testText)) mt.push("免费铸造");
+items.push({ title: c.name + "：" + text.slice(0, 140),
+url: "https://t.me/" + c.chan + "/" + pid,
+source: "TG " + c.name + "(官方频道)", platform: "交易所官方TG", region: "海外",
+category: isMint ? "铸造/Mint" : /空投|airdrop|白名单|whitelist/i.test(testText) ? "空投任务" : "交易所活动",
+categoryStrong: true, mint: isMint, mintType: mt.length ? mt.join("·") : null,
+publishedAt: ts, summary: text.slice(0, 200),
+joinWay: "官方频道确认后在 App/官网参与", statusText: "进行中·以官方为准",
+note: "官方频道帖,细则以公告/App 为准", scoreBoost: 10, sourceTier: "official" });
+}
+items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+return items.slice(0, 4);
+}));
+const ok = results.filter((r) => r.status === "fulfilled");
+if (!ok.length) throw new Error("TG 频道全部抓取失败");
+const items = ok.flatMap((r) => r.value);
+items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+return items.slice(0, 15);
+}
+// ⑨ 99airdrops 空投聚合(免钥线索源,不背书;页面日期无年份不硬解析)
+async function srcAirdrop99(now) {
+const html = await fetchText("https://99airdrops.com/");
+const rows = html.split('<li class="row">').slice(1);
+const items = [];
+for (const r of rows) {
+const href = (r.match(/class="row-main"[^>]*href="([^"]+)"/) || r.match(/href="([^"]+)"[^>]*class="row-main"/) || [])[1];
+const name = stripTags((r.match(/class="row-name">([\s\S]*?)<\/span>/) || [])[1] || "");
+if (!href || !name) continue;
+const label = stripTags((r.match(/class="label">([\s\S]*?)<\/span>/) || [])[1] || "");
+const note = stripTags((r.match(/class="row-note">([\s\S]*?)<\/p>/) || [])[1] || "");
+items.push({ title: ("空投聚合：" + name + (label ? " · " + label : "")).slice(0, 140),
+url: href.startsWith("http") ? href : "https://99airdrops.com" + href,
+source: "99airdrops 聚合", platform: "空投聚合站", region: "海外",
+category: "空投任务", categoryStrong: true, publishedAt: null,
+summary: note.slice(0, 200),
+joinWay: "看聚合页后去项目官方渠道确认", statusText: "线索·以官方为准",
+note: "聚合站线索,早期/投机项目多,谨防仿冒与付费任务",
+scoreBoost: -3, sourceTier: "aggregator", risk: "mid" });
+if (items.length >= 15) break;
+}
+if (!items.length) throw new Error("99airdrops 未解析到条目");
+return items;
+}
+
 const SOURCES = [
 { key: "manmanbuy", name: "慢慢买好价", run: srcManmanbuy},
 { key: "smzdm-post", name: "什么值得买·原创", run: rssSource("什么值得买·原创", "https://post.smzdm.com/feed/", "utf-8", true)},
@@ -766,6 +842,8 @@ const SOURCES = [
 { key: "gecko-new", name: "GeckoTerminal新池", run: srcGeckoNew},
 { key: "cg-trending", name: "CoinGecko趋势", run: srcCgTrending},
 { key: "panews-wool", name: "PANews(活动过滤)", run: srcPanewsWool},
+{ key: "tg-binance", name: "币安官方 TG 频道", run: srcTgChannels},
+{ key: "airdrop-99", name: "99airdrops 空投聚合", run: srcAirdrop99},
 ];
 
 // 账号交易/收购类不进流(2026-12-24 用户拍板):账号买卖灰区,既不是活动也不是可薅任务。
