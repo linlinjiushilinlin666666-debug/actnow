@@ -235,7 +235,7 @@ sourceTier: ["official","kol","aggregator"].includes(raw.sourceTier) ? raw.sourc
 risk: raw.risk || "",
 promo: !!raw.promo,
 tags: Array.isArray(raw.tags) ? raw.tags : [],
-mint: !!raw.mint, kolHandle: raw.kolHandle || null, kolName: raw.kolName || null,
+mint: !!raw.mint, mintType: raw.mintType || null, kolHandle: raw.kolHandle || null, kolName: raw.kolName || null,
 mintMonitor: !!raw.mintMonitor,
 };
 d.free = isFree(d);
@@ -531,7 +531,7 @@ const X_WOOL_ACCOUNTS = [
 ];
 // 关键词门:只收活动/空投/白名单/打新/上线/领取类;「活动」单独出现不算(防线下活动误报),
 // claim 收紧防新闻误报,「撸毛」评论帖噪声大不入门
-const X_WOOL_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|打新|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|trading competition|tournament|奖池|抽奖|交易赛|积分活动/i;
+const X_WOOL_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|minting|free\s*mint|免费铸造|铸造|\bnft\b|\bnfd\b|铭文|打新|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|trading competition|tournament|奖池|抽奖|交易赛|积分活动/i;
 // 疑似付费推广:只认强信号(「合作」单独出现多为评论帖,不算)
 const X_PROMO_KW = /#ad\b|#sponsored|推广合作|商务合作|推广链接|返佣|邀请码|注册链接/i;
 async function srcXWool(now) {
@@ -566,11 +566,12 @@ items.push({ title: label + "：" + title.slice(0, 140),
 url: "https://x.com/" + acc.handle + "/status/" + sid,
 source: "X " + label + (acc.official ? "(官方账号)" : acc.kol ? "(KOL线索)" : "(博主)"),
 platform: acc.official ? "交易所官方X" : acc.kol ? "X KOL线索" : "X博主", region: "海外",
-category: /\bmint\b|铸造|free\s*mint/i.test(title) ? "铸造/Mint"
+category: /\bmint\b|minting|铸造|free\s*mint|免费铸造|\bnft\b|\bnfd\b|铭文/i.test(title) ? "铸造/Mint"
 : /空投|airdrop|白名单|whitelist/i.test(title) ? "空投任务"
 : /交易赛|tournament|competition|launchpool|megadrop|奖池|抽奖/i.test(title) ? "交易所活动"
 : acc.official ? "交易所活动" : "空投任务", categoryStrong: true,
-mint: /\bmint\b|铸造|free\s*mint/i.test(title),
+mint: /\bmint\b|minting|铸造|free\s*mint|免费铸造|\bnft\b|\bnfd\b|铭文/i.test(title),
+mintType: (() => { const k = []; if (/\bnft\b/i.test(title)) k.push("NFT"); if (/\bnfd\b/i.test(title)) k.push("NFD"); if (/free\s*mint|免费铸造/i.test(title)) k.push("免费铸造"); return k.length ? k.join("·") : "铸造·类型待核实"; })(),
 kolHandle: acc.handle, kolName: acc.name || acc.handle, // 官方账号同样前置作者行,标题前缀前端剥离
 mintMonitor: !!acc.mintMonitor,
 publishedAt: ts, summary: title.slice(0, 200),

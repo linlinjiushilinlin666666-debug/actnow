@@ -31,6 +31,23 @@ function whitelistFacts(raw) {
     gradeBasis: str(f.gradeBasis, 300), stage: str(f.stage, 30),
   };
 }
+const STRATEGY_LEVELS = ["观察", "小额试", "只记录"];
+/* 规则硬门槛：安全硬伤（分级依据含安全硬伤）/ 流动性<$10k / C 级 → 强制只记录，AI 不得更激进 */
+const hardGate = (f) => /安全硬伤/.test(f.gradeBasis || "") ||
+  f.liquidityUsd == null || f.liquidityUsd < 10000 || f.grade === "C";
+function templateStrategy(f) {
+  if (hardGate(f)) return { level: "只记录", reason: "规则硬门槛（安全硬伤/流动性<$10k/C级），只记录" };
+  if (f.grade === "A" || f.grade === "S") return { level: "小额试", reason: "规则回退：等级达标，本人确认" };
+  return { level: "观察", reason: "规则回退：等量能或共振确认" };
+}
+function clampStrategy(f, st) {
+  if (!st || !STRATEGY_LEVELS.includes(st.level)) return templateStrategy(f);
+  const reason = str(st.reason, 60);
+  if (hardGate(f) && st.level !== "只记录")
+    return { level: "只记录", reason: "规则硬门槛优先，AI 档位已钳制为只记录" };
+  if (!reason || BANNED.test(reason)) return templateStrategy(f);
+  return { level: st.level, reason };
+}
 function factsText(f) {
   const m = (v) => (v == null ? "待接入" : "$" + Math.round(v).toLocaleString("en-US"));
   const p = (v) => (v == null ? "待接入" : (v >= 0 ? "+" : "") + v.toFixed(1) + "%");
@@ -55,11 +72,12 @@ export async function onRequest(context) {
   try { raw = await request.json(); } catch (e) { /* 非 JSON 直接不可用 */ }
   const facts = whitelistFacts(raw && raw.facts);
   if (!facts.symbol && !facts.name) return json({ ok: false, error: UNAVAILABLE });
-  if (!env || !env.DASHSCOPE_API_KEY) return json({ ok: false, error: UNAVAILABLE, reason: "no-key" });
+  if (!env || !env.DASHSCOPE_API_KEY) return json({ ok: false, error: UNAVAILABLE, reason: "no-key", strategy: templateStrategy(facts) });
 
   const prompt = [
     "你是加密市场数据速读员。只根据下面的已核实事实，写 2-3 句客观速读（总长不超过 160 字）。",
     "硬规则：只能用事实清单里的数字，不补充清单外数字、不换算编造；不喊单、不荐股、不给目标价、不预测涨跌方向、不承诺收益；缺失字段如实说待接入；不用 markdown、不用表情、不分点。",
+    '只输出 JSON：{"text":"2-3句客观速读","strategy":{"level":"观察|小额试|只记录","reason":"一句话依据，只引用事实清单"}}。strategy 档位：安全硬伤/流动性<$10k/C级只能只记录；不确定就观察。',
     "已核实事实清单：",
     factsText(facts),
   ].join("\n");
@@ -76,15 +94,18 @@ export async function onRequest(context) {
         temperature: 0.5, max_tokens: 300, stream: false, enable_thinking: false,
       }),
     });
-    if (!res.ok) return json({ ok: false, error: UNAVAILABLE, reason: "http-" + res.status });
+    if (!res.ok) return json({ ok: false, error: UNAVAILABLE, reason: "http-" + res.status, strategy: templateStrategy(facts) });
     const data = await res.json().catch(() => null);
-    const text = String((((data && data.choices || [])[0] || {}).message || {}).content || "")
-      .trim().replace(/^```(?:text)?\s*/i, "").replace(/\s*```$/, "")
+    const rawText = String((((data && data.choices || [])[0] || {}).message || {}).content || "").trim();
+    let parsed = null;
+    try { parsed = JSON.parse(rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")); } catch (e) { /* 非 JSON 走校验回退 */ }
+    const text = String((parsed && parsed.text) || "")
       .replace(/[*#>`]/g, "").replace(/\s+/g, " ").trim();
     if (!text || text.length < 10 || text.length > 320 || BANNED.test(text))
-      return json({ ok: false, error: UNAVAILABLE, reason: "validation" });
-    return json({ ok: true, text, source: "DashScope（复用 genie 模型链）· 仅已核实事实" });
+      return json({ ok: false, error: UNAVAILABLE, reason: "validation", strategy: templateStrategy(facts) });
+    return json({ ok: true, text, strategy: clampStrategy(facts, parsed.strategy),
+      source: "DashScope（复用 genie 模型链）· 仅已核实事实" });
   } catch (e) {
-    return json({ ok: false, error: UNAVAILABLE, reason: "timeout-or-network" });
+    return json({ ok: false, error: UNAVAILABLE, reason: "timeout-or-network", strategy: templateStrategy(facts) });
   } finally { clearTimeout(timer); }
 }

@@ -2713,11 +2713,13 @@ function radarSecHtml(s) {
     : sec.status === "ok" ? "检查通过：蜜罐/买卖税/铸币冻结权限/LP 锁定/前十集中度/持有人 已核无硬伤"
     : "安全检查状态：" + escHtml(sec.status || "待接入");
   return "<div><span>安全检查</span><div>" + summary +
-    '<details class="radar-subfold"><summary>检查明细（' + sec.items.length + ' 项）</summary><div>' +
-    sec.items.map((x) => mark(x.level) + " " + escHtml(x.label) + " " + escHtml(x.value)).join("<br>") +
-    "<br>来源：" + escHtml(sec.source) + " · 检测于北京时间 " + bjDateTime(sec.checkedAt) +
+    '<details class="radar-subfold"><summary>检查明细（' + sec.items.length + ' 项）</summary>' +
+    '<div class="sec-grid">' + sec.items.map((x) =>
+      '<span class="sec-item sec-' + escHtml(x.level || "ok") + '">' + mark(x.level) + " " +
+      escHtml(x.label) + " " + escHtml(x.value) + "</span>").join("") + "</div>" +
+    '<p class="sec-src">来源：' + escHtml(sec.source) + " · 检测于北京时间 " + bjDateTime(sec.checkedAt) +
     " · 阈值：税&gt;" + RADAR_SEC.taxHardPct + "% 硬伤、前十&gt;" + RADAR_SEC.top10HardPct +
-    "% 硬伤、LP 锁定&lt;" + RADAR_SEC.lpLockedHardPct + "% 硬伤、铸币/冻结未放弃硬伤；硬伤未过最高 C。</div></details></div></div>";
+    "% 硬伤、LP 锁定&lt;" + RADAR_SEC.lpLockedHardPct + "% 硬伤、铸币/冻结未放弃硬伤；硬伤未过最高 C。</p></details></div></div>";
 }
 
 /* 一键跳转交易：只跳白名单域名，带合约与链参数，不内嵌外链表单 */
@@ -3107,11 +3109,14 @@ function radarDogsUpdatedText() {
 }
 /* AI 速读：展开卡时按需单次请求 /api/radar-ai（服务端复用 DashScope 环境变量），
    只传已核实事实白名单；缓存 10 分钟，失败缓存不自动重试（手动重试按钮）。 */
+const radarAiFingerprint = (s) => [s.buysH1, s.sellsH1, s.volumeH1, s.liquidityUsd, s.grade].join("|");
 async function radarFetchAi(s, force) {
   const key = radarSecKey(s.chain, s.address);
   const cur = radarAi[key];
-  if (!force && cur && (cur.loading || Date.now() - (cur.at || 0) < 600000)) return;
-  radarAi[key] = { loading: true, at: Date.now() };
+  const fp = radarAiFingerprint(s);
+  // 60s 刷新指纹（买卖/量/流动性/等级）变了才重拉，未变用缓存不烧额度；失败同指纹不自动重试
+  if (!force && cur && cur.fp === fp && (cur.loading || Date.now() - (cur.at || 0) < 600000)) return;
+  radarAi[key] = Object.assign({}, cur, { loading: true, at: Date.now(), fp });
   try {
     const r = await fetchTimeout("/api/radar-ai", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -3126,9 +3131,9 @@ async function radarFetchAi(s, force) {
     }, 12000);
     const d = await r.json().catch(() => null);
     radarAi[key] = d && d.ok && d.text
-      ? { ok: true, text: d.text, source: d.source || "", at: Date.now() }
-      : { ok: false, error: "AI 分析暂不可用", at: Date.now() };
-  } catch (e) { radarAi[key] = { ok: false, error: "AI 分析暂不可用", at: Date.now() }; }
+      ? { ok: true, text: d.text, source: d.source || "", strategy: d.strategy || null, at: Date.now(), fp }
+      : { ok: false, error: "AI 分析暂不可用", strategy: (d && d.strategy) || null, at: Date.now(), fp };
+  } catch (e) { radarAi[key] = { ok: false, error: "AI 分析暂不可用", strategy: null, at: Date.now(), fp }; }
   if (radarTab === "dogs") radarRender();
 }
 function radarDogAiHtml(s) {
@@ -3138,8 +3143,20 @@ function radarDogAiHtml(s) {
   else if (a.ok) body = escHtml(a.text) + '<br><small>' + escHtml(a.source || "") + " · 不喊单/无目标价/不预测涨跌</small>";
   else body = "AI 分析暂不可用（无 key / 超时 / 校验未过时如实回退，不编）" +
     ' <button type="button" data-radar-ai-retry="' + escHtml(s.chain + ":" + s.address) + '">重试</button>';
-  return '<details class="radar-subfold" open><summary>AI 速读（已核实事实 · 客观）</summary>' +
+  return '<details class="radar-subfold dog-ai-box" open><summary>AI 速读（已核实事实 · 客观）</summary>' +
     '<p class="sig-meta dog-ai">' + body + "</p></details>";
+}
+/* AI 策略行：有 AI 结果用 AI 档位；未生成/回退用规则版下一步映射档位并如实标注，不批量烧额度 */
+function radarAiStrategyHtml(s, brief) {
+  const a = radarAi[radarSecKey(s.chain, s.address)];
+  const st = a && a.strategy;
+  if (st && st.level)
+    return '<p><b class="brief-ai">AI策略</b>' + escHtml(st.level) +
+      (st.reason ? "（" + escHtml(st.reason) + "）" : "") +
+      ' <small>AI 建议·非投资建议</small></p>';
+  const lvl = /^只记录/.test(brief.next) ? "只记录" : /^可小额试/.test(brief.next) ? "小额试" : "观察";
+  return '<p><b class="brief-ai">AI策略</b>' + lvl +
+    ' <small>规则回退档位，展开卡生成 AI 策略 · AI 建议·非投资建议</small></p>';
 }
 /* 打狗实操三行：看点/风险/下一步，规则模板从真实字段拼，缺字段写待接入；
    下一步只给动作分档（小额试/观察/只记录），不调大模型、不编判断、不给目标价。 */
@@ -3359,6 +3376,10 @@ function radarDogDetail(s) {
     "<div><span>实例</span><div>" + radarDogInstanceHtml(s) + "</div></div>" +
     "<div><span>背书</span><div>" + radarDogEndorseHtml(s) + "</div></div>" +
     "<div><span>分级依据</span><div>" + escHtml(radarGradeBasis(s)) + "</div></div>" +
+    "<div><span>扫链来源</span><div>" + escHtml(radarScanLabel(s)) + "</div></div>" +
+    "<div><span>聪明钱</span><div>持有数待接入（无免费源）</div></div>" +
+    (radarDogStage(s).grad != null && radarDogStage(s).stage !== "dex"
+      ? "<div><span>内盘毕业进度</span><div>" + radarDogStage(s).grad.toFixed(1) + "%（GeckoTerminal launchpad_details）</div></div>" : "") +
     "<div><span>触发依据</span><div>" + escHtml((s.reasons || []).join("；")) + "（共振来源数 " + (s.sources || []).length + "）</div></div>" +
     "<div><span>定级时间</span><div>北京时间 " + bjDateTime(Date.parse((radarDogs && radarDogs.fetchedAt) || "")) + " 拉取定级</div></div>" +
     "<div><span>模型结论</span><div>" + escHtml(model) + "</div></div>" +
@@ -3505,27 +3526,18 @@ function radarDogCard(s, idx, pos) {
     '<span class="dog-gate-sub"><span class="sig-chain">' + escHtml(radarChainLabel(s.chain)) + "</span> 池龄 " + fmtAge(s.pairCreatedAt) + "</span></span>" +
     '<span class="dog-gate-right"><span class="dog-gate-mcap">' + fmtMoney(s.marketCap) + '</span>' +
     '<span class="dog-gate-chg">1h ' + chg(s.changeH1) + "</span></span></div>" +
-    '<div class="dog-subrow"><span>交易量 1h ' + fmtMoney(s.volumeH1) + "</span><span>" + escHtml(holders.text) + "</span>" +
+    '<div class="dog-subrow"><span>1h量 ' + fmtMoney(s.volumeH1) + " · 流动性 " + fmtMoney(s.liquidityUsd) + "</span><span>" + escHtml(holders.text) + "</span>" +
     "<span>最新价 " + fmtPrice(s.priceUsd) + " · 5m " + chg(s.changeM5) + " · 24h " + chg(s.changeH24) + "</span></div>" +
     '<div class="dog-pills"><span class="risk-chip' + riskCls + '">' + s.risk + "风险</span>" +
     '<span class="sig-chip stage-' + st.stage + '">' + st.label +
       (st.grad != null ? " " + st.grad.toFixed(0) + "%" : st.approx ? "（近似）" : "") + "</span>" +
-    '<span class="sig-chip" title="聪明钱持有数无免费源">聪明钱待接入</span>' +
     (recorded || inHoldings ? '<span class="sig-chip ok">持续关注中（本地' + (recorded ? "账本" : "持仓") + "）</span>" : "") +
     "</div>" +
     radarDogMiniHtml(s, pos) +
     '<div class="sig-brief">' +
     '<p><b class="brief-risk">风险</b>' + escHtml(brief.risk) + "</p>" +
-    '<p><b class="brief-next">下一步</b>' + escHtml(brief.next) + "</p></div>" +
-    '<p class="dog-basis">分级依据：' + escHtml(radarGradeBasis(s)) + "</p>" +
-    '<p class="dog-scan">' + escHtml(radarScanLabel(s)) + "</p>" +
-    '<div class="dog-grid">' +
-    "<div><span>市值</span><b>" + fmtMoney(s.marketCap) + "</b></div>" +
-    "<div><span>流动性</span><b>" + fmtMoney(s.liquidityUsd) + "</b></div>" +
-    "<div><span>1h量</span><b>" + fmtMoney(s.volumeH1) + "</b></div></div>" +
-    (st.grad != null && st.stage !== "dex"
-      ? '<div class="grad-bar"><span style="width:' + Math.max(1, Math.min(100, st.grad)) + '%"></span></div>' +
-        '<p class="kline-note">内盘毕业进度 ' + st.grad.toFixed(1) + '%（GeckoTerminal launchpad_details）</p>' : "") +
+    '<p><b class="brief-next">下一步</b>' + escHtml(brief.next) + "</p>" +
+    radarAiStrategyHtml(s, brief) + "</div>" +
     (open ? radarDogDetail(s) : "") +
     '<div class="sig-actions"><button type="button" data-radar-open="' + idx + '">' + (open ? "收起 K线" : "展开 K线") + "</button>" +
     '<button type="button" data-radar-record="' + idx + '"' + (recorded ? " disabled" : "") + ">" +
@@ -4059,7 +4071,9 @@ async function radarFetchMint() {
     const r = await fetchTimeout("/api/deals", null, 12000);
     const d = await r.json().catch(() => null);
     if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
-    const items = (d.deals || []).filter((x) => x.mint || x.category === "铸造/Mint");
+    const mintRe = /\bmint\b|minting|铸造|free\s*mint|免费铸造|\bnft\b|\bnfd\b|铭文/i;
+    const items = (d.deals || []).filter((x) => x.mint || x.category === "铸造/Mint" ||
+      mintRe.test(String(x.title || "") + " " + String(x.summary || "")));
     radarMint = { ok: true, items, fetchedAt: d.fetchedAt || new Date().toISOString() };
   } catch (e) { radarMint = { ok: false, error: String(e && e.message || e), items: [] }; }
   if (radarTab === "launch") radarRender();
@@ -4067,20 +4081,36 @@ async function radarFetchMint() {
 /* 铸造/Mint 单独成组（与 Alpha/钱包 TGE 分开）：数据来自 X KOL 帖 mint 分类，
    全部标博主线索·以官方为准；Mint 监控主力 wenxue600/ZF_lab/0xXIAOc/yupaopao0，
    KuiGas 丰密 Mint 占比低降为活动类（不进本组主力标注）。 */
+function radarMintType(it) {
+  if (it.mintType) return it.mintType;
+  const t = String(it.title || "") + " " + String(it.summary || "");
+  const kinds = [];
+  if (/\bnft\b/i.test(t)) kinds.push("NFT");
+  if (/\bnfd\b/i.test(t)) kinds.push("NFD");
+  if (/free\s*mint|免费铸造/i.test(t)) kinds.push("免费铸造");
+  return kinds.length ? kinds.join("·") : "铸造·类型待核实";
+}
 function radarMintHtml() {
-  let html = '<h2 class="radar-sec-title">铸造 / Mint<small>X KOL 线索 · 与 Alpha/TGE 分开列</small></h2>';
-  html += '<p class="source-line" style="margin-top:0">Mint 监控：链上达人 @wenxue600 / 追风Lab @ZF_lab / 小C @0xXIAOc / 鱼泡泡 @yupaopao0；丰密 @KuiGas 降为活动类。全部为博主线索·以官方为准，不背书。</p>';
-  if (!radarMint) return html + '<div class="radar-empty">正在扫描 X Mint 线索…</div>';
-  if (!radarMint.ok) return html + '<div class="radar-empty">Mint 线索源暂不可达（' + escHtml(radarMint.error || "") + '），标待接入，不编项目。</div>';
-  if (!radarMint.items.length) return html + '<div class="radar-empty">本轮未扫到 Mint 项目（近 72 小时 X 监控账号无 mint/铸造命中）。不等于没有，官方渠道为准。</div>';
-  return html + radarMint.items.map((it) =>
-    '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">铸造/Mint</span>' +
-    '<span class="sig-sub">' + escHtml(it.source || "") + " · 北京时间 " + bjDateTime(it.publishedAt) + "</span></div>" +
-    '<p class="sig-title-line">' + escHtml(it.title || "") + "</p>" +
-    '<p class="sig-meta">' + escHtml(it.note || "博主线索·以官方为准") + "</p>" +
+  let html = '<h2 class="radar-sec-title">铸造 / NFT / NFD<small>X KOL 线索 · 与 Alpha/TGE 分开列</small></h2>';
+  html += '<p class="source-line" style="margin-top:0">监控：链上达人 @wenxue600 / 追风Lab @ZF_lab / 小C @0xXIAOc / 鱼泡泡 @yupaopao0；丰密 @KuiGas 降为活动类。' +
+    '受限：X 免钥只抓镜像 RSS，无官方 mint 名单接口。全部博主线索·以官方为准，不背书。</p>';
+  if (!radarMint) return html + '<div class="radar-empty">正在扫描 X 铸造线索…</div>';
+  if (!radarMint.ok) return html + '<div class="radar-empty">铸造线索源暂不可达（' + escHtml(radarMint.error || "") + '），标待接入，不编项目。</div>';
+  if (!radarMint.items.length) return html + '<div class="radar-empty">本轮未扫到铸造/NFT/NFD 项目，不等于没有（近 72 小时 X 监控账号无命中），以官方渠道为准。</div>';
+  return html + radarMint.items.map((it) => {
+    const author = (it.kolName || "") + (it.kolHandle ? " @" + it.kolHandle : "");
+    const title = String(it.title || "").replace(/^[^：:]{1,30}[：:]\s*/, "");
+    return '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">' + escHtml(radarMintType(it)) + "</span>" +
+    '<span class="sig-sub">' + escHtml(author || it.source || "") +
+    (it.publishedAt ? " · " + escHtml(timeAgo(it.publishedAt)) : "") + "</span></div>" +
+    '<p class="sig-title-line">' + (it.url
+      ? '<a href="' + escHtml(it.url) + '" target="_blank" rel="noopener">' + escHtml(title) + "</a>"
+      : escHtml(title)) + "</p>" +
+    '<p class="sig-meta">博主线索·以官方为准，不背书。</p>' +
     '<div class="sig-actions">' +
     (it.url ? '<a class="radar-trade-link" href="' + escHtml(it.url) + '" target="_blank" rel="noopener">原帖 →</a>' : "") +
-    radarLibSaveBtn(it.title || "Mint 线索", "铸造/Mint", it.url || "") + "</div></div>").join("");
+    radarLibSaveBtn(title || "铸造线索", "铸造/Mint", it.url || "") + "</div></div>";
+  }).join("");
 }
 const radarFetchBinance = () => radarFetchExtra("/api/radar-binance", (v) => radarBinance = v, ["launch"]);
 const radarFetchBloggers = () => radarFetchExtra("/api/radar-bloggers", (v) => radarBloggers = v, ["dogs"]);

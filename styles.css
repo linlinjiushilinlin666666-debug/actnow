@@ -749,3 +749,14 @@ details.fold,details.panel{border-radius:14px}
 .interval-fill.up{background:#0ecb81}.interval-fill.down{background:#f6465d}
 .interval-tx{display:flex}
 .interval-buy{background:#0ecb81;height:100%}.interval-sell{background:#f6465d;height:100%}
+
+/* 第四批：安全明细横排小卡 + AI 速读框 + 策略行 */
+.sec-grid{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.sec-item{flex:1 1 140px;max-width:100%;border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.sec-item.sec-hard{border-color:rgba(246,70,93,.55)}
+.sec-item.sec-watch{border-color:rgba(240,185,11,.55)}
+.sec-src{margin:6px 0 0;font-size:11.5px;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+.dog-ai-box{border:1px solid var(--accent,#0ecb81);border-radius:13px;padding:10px 12px;background:color-mix(in srgb,var(--accent,#0ecb81) 8%,transparent)}
+.dog-ai-box summary{font-weight:700;font-size:13px}
+.dog-ai-box .dog-ai{font-size:13.5px;line-height:1.65;margin:6px 0 0}
+.brief-ai{color:var(--accent,#0ecb81)}
