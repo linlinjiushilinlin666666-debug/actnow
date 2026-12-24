@@ -737,3 +737,15 @@ details.fold,details.panel{border-radius:14px}
 .deal-author-name{font-weight:700}
 .deal-author-handle,.deal-author-time{color:#8a949c}
 .deal-joinway{font-size:13px;color:var(--muted);margin-top:7px;line-height:1.5;overflow-wrap:anywhere}
+
+/* 区间涨跌走势条兜底（非K线）：三段发散色条+买卖笔数比，390不溢出 */
+.interval-bars{margin-top:6px}
+.interval-row{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted);margin-top:4px}
+.interval-row>span:first-child{flex:0 0 36px}
+.interval-row b{flex:0 0 auto;font-variant-numeric:tabular-nums}
+.interval-track{position:relative;flex:1 1 auto;min-width:0;height:8px;border-radius:4px;background:rgba(255,255,255,.06);overflow:hidden}
+.interval-zero{position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(255,255,255,.35)}
+.interval-fill{position:absolute;top:0;bottom:0}
+.interval-fill.up{background:#0ecb81}.interval-fill.down{background:#f6465d}
+.interval-tx{display:flex}
+.interval-buy{background:#0ecb81;height:100%}.interval-sell{background:#f6465d;height:100%}
