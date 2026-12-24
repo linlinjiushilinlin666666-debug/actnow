@@ -755,6 +755,7 @@ const TG_CHANNELS = [
 { chan: "binance_cn", name: "币安公告·中文" },
 ];
 const TG_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|minting|free\s*mint|免费铸造|铸造|\bnft\b|\bnfd\b|铭文|打新|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|奖池|抽奖|交易赛|积分活动|reward|奖励/i;
+const TG_PRODUCT_RE = /年化收益率|年化收益|储蓄|定期理财|活期理财|存款利息|理财计划|理财产品|savings product|earn up to|hold .{0,20}to earn|stake to earn yield/i;
 const TG_MINT_RE = /\bmint\b|minting|铸造|free\s*mint|免费铸造|\bnft\b|\bnfd\b|铭文/i;
 async function srcTgChannels(now) {
 const results = await Promise.allSettled(TG_CHANNELS.map(async (c) => {
@@ -773,7 +774,7 @@ if (tEnd > 0) seg = seg.slice(0, tEnd);
 const text = stripTags(seg.replace(/^[^>]*>/, ""));
 // 法律页脚《…铸造与赎回产品条款》类标题不算活动信号,关键词测试前剥掉《》段
 const testText = text.replace(/《[^》]*》/g, "");
-if (!text || !TG_KW.test(testText) || OS_EXCLUDE.test(text)) continue;
+if (!text || !TG_KW.test(testText) || OS_EXCLUDE.test(text) || TG_PRODUCT_RE.test(testText)) continue;
 const dt = (b.match(/tgme_widget_message_date[\s\S]*?<time[^>]*datetime="([^"]+)"/) || [])[1];
 const parsed = dt ? Date.parse(dt) : NaN;
 const ts = Number.isFinite(parsed) ? parsed : null;
@@ -784,7 +785,7 @@ if (/free\s*mint|免费铸造/i.test(testText)) mt.push("免费铸造");
 items.push({ title: c.name + "：" + text.slice(0, 140),
 url: "https://t.me/" + c.chan + "/" + pid,
 source: "TG " + c.name + "(官方频道)", platform: "交易所官方TG", region: "海外",
-category: isMint ? "铸造/Mint" : /空投|airdrop|白名单|whitelist/i.test(testText) ? "空投任务" : "交易所活动",
+category: isMint ? "铸造/Mint" : /空投|airdrop|whitelist|白名单|claim|领取|giveaway|奖池|抽奖/i.test(testText) ? "空投任务" : "交易所活动",
 categoryStrong: true, mint: isMint, mintType: mt.length ? mt.join("·") : null,
 publishedAt: ts, summary: text.slice(0, 200),
 joinWay: "官方频道确认后在 App/官网参与", statusText: "进行中·以官方为准",
