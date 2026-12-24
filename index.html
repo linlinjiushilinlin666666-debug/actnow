@@ -425,7 +425,7 @@
 
     <div class="auto-tabs" role="tablist">
       <button class="auto-tab active" id="tabApi" type="button">币安广场 · 手动发布（主流程）</button>
-      <button class="auto-tab" id="tabManual" type="button">AI 手发帖 · 今日头条 / B站 / X</button>
+      <button class="auto-tab" id="tabManual" type="button">AI 手发帖 · B站 / X / 后续 IP</button>
     </div>
 
     <div id="subManual" hidden>
@@ -433,127 +433,23 @@
         <h2 class="panel-title">AI 手发帖 · 国内与非金融平台</h2>
         <p class="source-line">结构定死：<strong>国内平台的所有规则、定位与开发，只放在「AI 手发帖」这个子集里，不进币安广场子集</strong>；币安子集只管币安的触发、发文与佣金规则。AI 手发帖内部再按平台分子集，各平台规则互不混用，后面加平台就再开一个子板块。</p>
         <div class="auto-tabs sub-tabs" role="tablist" aria-label="AI手发帖平台子集">
-          <button class="auto-tab active" type="button" data-manual-tab="toutiao">今日头条子集</button>
-          <button class="auto-tab" type="button" data-manual-tab="bilibili">B站子集</button>
+          <button class="auto-tab" type="button" data-manual-tab="nextip">后续 IP 待定</button>
+          <button class="auto-tab active" type="button" data-manual-tab="bilibili">B站子集</button>
           <button class="auto-tab" type="button" data-manual-tab="x">X 子集（规划中）</button>
         </div>
       </div>
 
-      <div data-manual-panel="toutiao">
-        <div class="panel toutiao-head">
-          <img class="toutiao-avatar" src="/toutiao-avatar.jpg" alt="夏雨 · AI 虚拟形象头像" width="96" height="96">
-          <div>
-            <h2 class="panel-title">今日头条子集 · AI 相关（不做财经）</h2>
-            <p class="source-line"><strong>人设/虚拟形象：夏雨</strong>——开朗乐观、有青葱感，内核坚韧严谨：语气明亮亲切，但数字要核、来源要查、翻车要认。女主形象做成的 AI 工具虚拟形象（不戴眼镜，露出眼睛做表情），用作今日头条头像与 AI 作品展示的固定形象。今日头条人设就是夏雨，与币安人设完全分开、互不混用；夏雨不使用币安人设的口头禅，头条文案里一律不带。</p>
-            <p class="source-line"><strong>账号简介</strong>：夏雨｜AI 实操派。只发真跑通的系统和实测结果，帮上班族用 AI 省时间、避坑。</p>
-            <p class="source-line">头条号与抖音号默认独立：头条发什么不会自动同步抖音，抖音也不会自动同步头条；只有主动在抖音绑定头条号并开启同步才会互通，不想关联就不要绑定。</p>
-          </div>
-        </div>
-
-        <div class="auto-tabs sub-tabs" role="tablist" aria-label="今日头条子集入口">
-          <button class="auto-tab active" type="button" data-tt-tab="write">✍️ 写文区 · 每日文章</button>
-          <button class="auto-tab" type="button" data-tt-tab="rules">规则与定位</button>
-        </div>
-
-        <div data-tt-panel="write">
-          <div class="panel">
-            <h2 class="panel-title">夏雨写文区 · 每天 5 篇</h2>
-            <p class="source-line">生成的文章都放在这里，和头条上发的样子一致，先在这里审核效果再发。模拟与定稿同质量：钩子前置、有具体场景步骤、结尾互动钩子，每篇至少 3 张配图直接配在文章里：开篇图、关键点/难点图、结尾总结图，夏雨的表情和肢体动作配合内容，不同选题结尾动作也不同（夏雨不戴眼镜，道具随选题具象化情绪）。阅读版式按头条手机端排：正文栏宽约 375px、17px 字号、1.8 倍行高，每行约 20 字，段间空行——看到的行数就是发出去的行数，点「复制正文」直接粘贴，不用再排版。</p>
-            <p class="source-line" id="ttStatus">正在加载文章…</p>
-            <p class="source-line" id="ttStats"></p>
-            <div class="tt-actions" id="ttFilters">
-              <button class="tt-btn primary" type="button" data-tt-filter="all">全部</button>
-              <button class="tt-btn" type="button" data-tt-filter="unpub">未发</button>
-              <button class="tt-btn" type="button" data-tt-filter="pub">已发 √</button>
-            </div>
-          </div>
-          <div id="ttArticles"></div>
-        </div>
-
-        <div data-tt-panel="rules" hidden>
+      <div data-manual-panel="nextip" hidden>
         <div class="panel">
-          <h2 class="panel-title">定位与用户画像（按事实数据）</h2>
-          <ul class="plain-list">
-            <li><strong>方向：只做 AI 相关，不做财经。</strong>不荐股、不荐币、不讲投资指导、不导流交易所；财经内容全部留在币安子集，头条这边一条都不混。</li>
-            <li>用户画像（第三方报告口径不一，取区间共识）：25–40 岁职场人是主力（约六成），男性略多（约 55%–61%），新一线/二三线及以下占大头。写法落到职场提效、办公实操、副业与避坑，话术接地气、少黑话，多用具体数字和结果。</li>
-            <li>一句话定位：普通人用 AI 省时间、提效率、避坑的实操号——新闻快评带观点，工具亲自测，作品直接秀。</li>
-          </ul>
-        </div>
-
-        <div class="panel">
-          <h2 class="panel-title">选题引擎（源源不断，不靠教程撑）</h2>
-          <ul class="plain-list">
-            <li><strong>AI 新闻快评</strong>：每天的新模型、新功能、新政策，系统抓取核实后改成头条版观点帖，日更主力。</li>
-            <li><strong>AI 工具实测</strong>：新工具上手测效果、翻车现场、和旧工具对比，天然有冲突和数字。</li>
-            <li><strong>AI 作品展示</strong>：生成图、短视频、虚拟形象（如本页虚拟形象「夏雨」的 AI 头像），秀成品加一句怎么做到的。</li>
-            <li><strong>AI 副业与避坑</strong>：用 AI 接单、做号、防诈骗、识别 AI 造假，职场人最爱看。</li>
-            <li>教程只占约一成，作补充；新闻 + 实测 + 作品才是日更引擎。</li>
-          </ul>
-        </div>
-
-        <details class="panel fold" open>
-          <summary>今日头条成长权益与红线（官方规则要点，2026-12-20 核对头条创作者百科）</summary>
-          <div class="fold-body">
-            <ul class="plain-list">
-              <li>成长阶段：累计发文 ≥1 篇即新手作者，解锁微头条/文章/视频/小视频创作收益；近 30 天发文天数 ≥3 升级成长作者，开图文/视频赞赏；发文天数 ≥5、热度分 ≥100、篇均阅读 ≥200 进潜力作者；篇均阅读 ≥2000 且内容原创优质，可申请新锐作者（分成补贴等），再往上是领航作者。数据每日 20 点前更新，连续 30 天不满足会降级。</li>
-              <li>热度分看近 30 天点击率与互动率（评论+点赞+转发+收藏）；发文天数只统计手动发布的图文、微头条、长视频、小视频，转发与同步内容不计。</li>
-              <li>信用分 ≤60 分时所有权益关闭，恢复到 60 分以上实时恢复。</li>
-              <li>红线（频繁低质会关权益）：无财经资质发布股票买卖指导/投资指南；荐股荐彩、诱导参与区块链等投资；留联系方式/营销链接/诱导私信导流；虚假谣言、关键信息不准确；标题夸张与内文不符。头条只做 AI、不做财经，正好避开财经资质与诱导投资这两条。</li>
-              <li>查看入口：手机端「我的 → 创作中心 → 全部服务 → 创作权益」；电脑端「成长指南 → 创作权益」。</li>
-            </ul>
-          </div>
-        </details>
-
-        <div class="panel">
-          <h2 class="panel-title">今日 AI 热选题池（每天先看这里定题）</h2>
-          <ul class="plain-list">
-            <li>来源：今日头条热榜、百度热搜、微博热搜、知乎热榜、B站热门，实时聚合后只筛 AI 相关，按来源权重+排名+多榜共振打分。</li>
-            <li>用法：每天 5 篇里 2–3 篇从热选题池借势（先核事件日期、来源、数据，核不实不写），其余用常青实操/避坑/生活类补齐；所有选题先过下方台账防撞。</li>
-          </ul>
-          <p class="source-line" id="ttHotStatus">正在加载今日热选题…</p>
-          <ul class="plain-list" id="ttHot"></ul>
-        </div>
-
-        <div class="panel">
-          <h2 class="panel-title">选题防撞系统（别撞文、别重复）</h2>
-          <ul class="plain-list">
-            <li>每篇选题先登记再写：日期、标题、类别、切入角度、关键词、涉及实体，进选题台账 toutiao-topics.json。</li>
-            <li>写前查台账：同一核心问题/同一角度 30 天内不重复；同一工具/实体 14 天内不重复，之后也要换角度；新闻同一事件指纹不重复，有实质进展才写并标注「进展更新」。</li>
-            <li>关键词重叠高、标题换汤不换药的，一律换题；5 篇类别错开轮换（新闻快评/实测/实操/翻车避坑/生活应用/防诈骗/省钱），不扎堆同一类。</li>
-          </ul>
-          <p class="source-line" id="ttTopicStatus">正在加载选题台账…</p>
-          <ul class="plain-list" id="ttTopics"></ul>
-        </div>
-
-        <div class="panel">
-          <h2 class="panel-title">夏雨配图规则（2026-12-20 定）</h2>
-          <ul class="plain-list">
-            <li>每篇至少 3 张插图配在文章里：开篇图（核心判断+3 个关键点）、关键点/难点图（难懂点逐个配，基础两张以上）、结尾总结图（夏雨总结+一句判断+3 个要点）；不要纯文字卡。</li>
-            <li>夏雨不戴眼镜，露出眼睛和眉毛做表情；表情与肢体动作配合内容，不同选题结尾图的表情动作也不同，不许一个姿势走天下。</li>
-            <li>手里道具随选题随机搭配，把情绪、信号、内容属性具象化：危险抱卡通炸弹坏笑，暖心手捧热汤面竖大拇指，省钱抱存钱罐，翻车抱冒烟笔记本，防诈骗举盾牌，效率抱闹钟，好消息撒花举奖杯；不要每张都拿手机。</li>
-            <li>文章和改文直接进写文区上站审核，对话只发简短通知；阅读版式按头条手机端，复制正文直接粘贴不用再排。</li>
-          </ul>
-        </div>
-
-        <div class="panel">
-          <h2 class="panel-title">首发微头条（按画像重写版，复制发布）</h2>
-          <pre class="plain-list" style="white-space:pre-wrap;font:inherit">25 到 40 岁上班的兄弟姐妹，每天重复刷消息、抄数据、整理表格，到底有多少活能交给 AI？
-
-我自己搭了个系统实测一周：每 15 分钟自动扫一遍消息，重复的过滤，时间对不上的拦下，最后只推 1 条到手机。以前早上刷半小时，现在 1 分钟看完。
-
-关键不是 AI 多聪明，是三条规矩：消息要溯源、跟过去重复的不推、数字对不上不写。AI 负责表达，人负责把关。
-
-你每天重复做的事，就是 AI 能替你的活。我是夏雨，后面天天分享实操。#AI工具 #职场效率 #人工智能</pre>
+          <h2 class="panel-title">后续 IP 待定</h2>
+          <p class="source-line">新的 IP 还没定。定下来后在这里开它自己的子集：人设、定位、选题与规则只放这里，不与币安蒸蚌、B站、X 混用。</p>
         </div>
       </div>
 
-        </div>
-      </div>
-
-      <div data-manual-panel="bilibili" hidden>
+      <div data-manual-panel="bilibili">
         <div class="panel">
           <h2 class="panel-title">B站子集 · 横屏视频（AI 相关 / 短片）</h2>
-          <p class="source-line">B站与今日头条、X 并列，同在「AI 手发帖」子集下单独开子板块：B站的定位、选题与激励规则只放这里，不与今日头条规则混用，更不进币安子集。当前尚未开通自动发布，发布仍手动，不假装可用。</p>
+          <p class="source-line">B站与 X、后续 IP 并列，同在「AI 手发帖」子集下单独开子板块：B站的定位、选题与激励规则只放这里，不与其它平台规则混用，更不进币安子集。当前尚未开通自动发布，发布仍手动，不假装可用。</p>
           <ul class="plain-list">
             <li><strong>内容方向</strong>：AI 相关与短片为主——AI 工具实测/作品展示、AI 生成横屏短片、角色与建模过程；财经与币安内容不进 B站子集。</li>
             <li><strong>形式</strong>：横屏视频优先（16:9），封面突出主体、背景讲清故事；已有素材如《画中人》110 秒横屏、《野人陆压·三化长虹》105 秒横屏动态分镜（是否发布以本人确认为准）。</li>
