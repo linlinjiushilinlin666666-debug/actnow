@@ -1658,7 +1658,12 @@ async function sqScan(auto) {
   $("sqSources").innerHTML = (j.sources || []).map((s) =>
     '<p class="source-line">' + (s.ok ? "✓ " : "✗ ") + esc(s.name) + "：" + esc(s.note || "") + "</p>").join("");
   const need = Math.max(0, sqFloor() - sqTodayCount());
-  status.textContent = "扫描完成（" + bjTime(Date.now()) + "）：新触发 " + fresh.length + " 条" +
+  const ps = j.pushState || {};
+  const pushLine = ps.lastDispatchedAt
+    ? "最近推送下发 " + bjTime(new Date(ps.lastDispatchedAt).getTime()) +
+      (ps.lastTitle ? "《" + ps.lastTitle.slice(0, 40) + "》" : "") + "（以手机 WxPusher 为准，本队列只是候选备份）。"
+    : "尚无推送下发记录（本队列只是候选备份，推送以手机 WxPusher 为准）。";
+  status.textContent = pushLine + "扫描完成（" + bjTime(Date.now()) + "）：新触发 " + fresh.length + " 条" +
     (cooled.length ? "，冷却中跳过 " + cooled.length + " 条" : "") +
     "。今日手动已发 " + sqTodayCount() + "/保底 " + sqFloor() +
     (!fresh.length && need > 0 ? "。无触发且未达保底，可点「生成保底帖」补 " + need + " 条。" : "。") +

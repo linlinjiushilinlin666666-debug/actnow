@@ -355,11 +355,16 @@ function pickAiCandidate(triggers, dataPosts, bjHour, state, now) {
 function nextTriggerState(state, candidate, isTriggerPost, now) {
   const next = { lastTriggerAt: (state && state.lastTriggerAt) || null,
     lastTriggerType: (state && state.lastTriggerType) || null,
+    lastTriggerTitle: (state && state.lastTriggerTitle) || null,
     dataPostSentAt: { ...((state && state.dataPostSentAt) || {}) } };
-  if (isTriggerPost) { next.lastTriggerAt = now; next.lastTriggerType = candidate.type; }
+  if (isTriggerPost) { next.lastTriggerAt = now; next.lastTriggerType = candidate.type;
+    next.lastTriggerTitle = candidate.title || null; }
   else if (candidate) next.dataPostSentAt[candidate.type] = now;
   return next;
 }
+// kvdb 限流判定（2026-12-24）：云端出口被 kvdb 429 限流时三路重试只会加重限流、
+// 整轮新闻被扣下只剩网站队列；429 立即停手，靠缓存兜底等下一轮。
+function kvdbShouldRetry(status) { return status !== 429; }
 // __DOWNGRADE_END__
 // X 名人监控：公开 Nitter RSS 镜像（实测 2026-12-20 xcopy.uk 可抓，镜像随时可能失效，
 // 抓不到如实标注待接入；替代信号是新闻源转述名人言论的关键词命中）。
@@ -977,7 +982,7 @@ export async function onRequestGet({ request, env }) {
   const bjHour = new Date(now + 8 * 3600e3).getUTCHours();
   // 触发降级状态：服务端 kvdb 记录最近触发帖下发时间；网站扫描只读展示，推送扫描读写。
   let triggerState = null;
-  try { triggerState = await readTriggerState(); } catch (e) { triggerState = null; }
+  try { triggerState = await readTriggerState(now); } catch (e) { triggerState = null; }
   const aiCandidate = pickAiCandidate(triggers, dataPosts, bjHour, triggerState, now);
   // 省免费额度：只有推送扫描才调 Gemini（Helium 每天仅20次），网站手动扫描不调、
   // 只看触发队列，避免看页面就把额度烧光导致正式推送没得写。
@@ -995,8 +1000,18 @@ export async function onRequestGet({ request, env }) {
     // 保底数据帖只记自身冷却、不刷新触发计时。已推历史也在下发后记，
     // 写失败不撤稿（Worker端去重兜底），状态回传 serverDedup.write 诊断。
     if (aiWriting.used && aiCandidate) {
+      if (aiCandidate.verifyBlock && aiCandidate.draft && !aiCandidate.draft.includes(aiCandidate.txid))
+        aiCandidate.draft += "\n\n" + aiCandidate.verifyBlock;
+      // 服务端直推手机（配了 WxPusher 密钥才启用）；成功则清空返回防 Worker 双推，
+      // 失败保留 triggers 交 Worker 兜底。结果记 serverDedup.wxServer 可查。
+      const wx = await sendWxPusherServer(env, aiCandidate, metrics, u.origin);
+      serverDedup.wxServer = wx;
+      if (wx.ok) { triggers = []; dataPosts = []; serverDedup.deliveredVia = "pages-wxpusher"; }
+      else if (wx.configured) serverDedup.deliveredVia = "worker-fallback";
       triggerState = nextTriggerState(triggerState, aiCandidate, isTriggerPost, now);
-      try { serverDedup.triggerStateWrite = await writeTriggerState(triggerState); }
+      triggerState.lastPush = { at: now, title: aiCandidate.title, via: serverDedup.deliveredVia || "worker",
+        wxOk: wx.configured ? wx.ok : null };
+      try { serverDedup.triggerStateWrite = await writeTriggerState(triggerState, now); }
       catch (e) { serverDedup.triggerStateWrite = { ok: false, error: String(e && e.message || e) }; }
       if (isTriggerPost && pushHistoryOk) {
         try { serverDedup.write = await recordDelivered(aiCandidate, pushHistory, now);
@@ -1015,8 +1030,15 @@ export async function onRequestGet({ request, env }) {
     for (const mp of t.mergedProvenance || []) delete mp._origText; }
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note+cat-card+subject-card+glyph-atlas+bg-library+cat-v3+bg-variants", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note+cat-card+subject-card+glyph-atlas+bg-library+cat-v3+bg-variants+push-delivery", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
+    // 推送状态上屏：队列只是候选备份，是否已推手机看这里（最近下发时间/标题/通道）
+    pushState: { lastDispatchedAt: triggerState && triggerState.lastTriggerAt
+        ? new Date(triggerState.lastTriggerAt).toISOString() : null,
+      lastTitle: (triggerState && triggerState.lastTriggerTitle) || null,
+      lastPush: (triggerState && triggerState.lastPush) || null,
+      wxServerConfigured: !!(env.WXPUSHER_SPT || (env.WXPUSHER_APP_TOKEN && env.WXPUSHER_UID)),
+      store: serverDedup.store || "kvdb" },
     selection: { rejected: verifyStats.held, rejectedHistory,
       sectors: NEWS_SECTORS.map((x) => x.label),
       grading: "S一手/A数据商/B专业媒体/C快讯线索；能溯源的单B/单C快讯/名人本人发声可进队（双源印证排序优先），无源传闻/溯源不全仍拦；新闻帖尾带「消息源于新闻，未核实溯源，仅供参考。」",
@@ -2099,6 +2121,7 @@ async function kvdbPut(url, body, ttlSec) {
       const r = await fetch(v.url, { method: "PUT", body, signal: ctrl.signal, ...v.init });
       attempts.push(v.name + ":" + r.status);
       if (r.ok) return { ok: true, variant: v.name, attempts };
+      if (!kvdbShouldRetry(r.status)) return { ok: false, variant: null, attempts, rateLimited: true };
     } catch (e) { attempts.push(v.name + ":" + (e && e.name === "AbortError" ? "timeout" : "fetch-error")); }
     finally { clearTimeout(timer); }
   }
@@ -2114,12 +2137,36 @@ async function kvdbGet(url) {
         headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" } });
   } finally { clearTimeout(timer); }
 }
+// kvdb 读缓存（2026-12-24 推送断链修复）：Pages 出口被 kvdb 429 限流时，
+// 旧逻辑历史读不到→新闻整轮扣下、只在网站队列出现、手机收不到。
+// 模块级缓存：新鲜期内不重复读（降 kvdb 负载）；读失败/429 时用 2 小时内
+// 缓存兜底（去重口径略旧，好过整轮不推；Worker 端去重仍在）。
+const kvCache = new Map(); // url -> { at, text }
+async function kvdbGetText(url, cacheMs, now) {
+  const hit = kvCache.get(url);
+  if (hit && now - hit.at < cacheMs) return { ok: true, status: 200, text: hit.text, stale: false, cached: true };
+  try {
+    const r = await kvdbGet(url);
+    if (r.ok) {
+      const text = await r.text();
+      kvCache.set(url, { at: now, text });
+      return { ok: true, status: r.status, text, stale: false };
+    }
+    if (r.status === 404) return { ok: false, status: 404, text: null, stale: false };
+    if (hit && now - hit.at < 2 * 3600e3) return { ok: true, status: r.status, text: hit.text, stale: true };
+    return { ok: false, status: r.status, text: null, stale: false };
+  } catch (e) {
+    if (hit && now - hit.at < 2 * 3600e3) return { ok: true, status: 0, text: hit.text, stale: true };
+    return { ok: false, status: 0, text: null, stale: false };
+  }
+}
+function kvCacheSet(url, text, now) { kvCache.set(url, { at: now, text }); }
 const RETRY_URL = PUSH_HISTORY_URL.replace("news-history-v1", "news-retry-v1");
 async function readRetryList(now) {
   try {
-    const r = await kvdbGet(RETRY_URL);
+    const r = await kvdbGetText(RETRY_URL, 60e3, now);
     if (!r.ok) return [];
-    const arr = JSON.parse(await r.text());
+    const arr = JSON.parse(r.text);
     return Array.isArray(arr) ? arr.filter((x) => x && x.fp && now - (x.ts || 0) < PUSH_HISTORY_MS) : [];
   } catch (e) { return []; }
 }
@@ -2144,17 +2191,12 @@ async function recordDelivered(candidate, history, now) {
     provenance: candidate.provenance ? { source: candidate.provenance.source,
       url: candidate.provenance.url, publishedAt: candidate.provenance.publishedAt,
       tier: candidate.provenance.tier } : null });
-  const w = await kvdbPut(PUSH_HISTORY_URL, JSON.stringify(history.slice(-500)),
-    Math.floor(PUSH_HISTORY_MS / 1000));
-  let verified = false;
-  if (w.ok) {
-    try {
-      const back = await kvdbGet(PUSH_HISTORY_URL);
-      const arr = back.ok ? JSON.parse(await back.text()) : null;
-      verified = Array.isArray(arr) && arr.some((x) => x && x.ts === now && x.title === candidate.title);
-    } catch (e) { verified = false; }
-  }
-  return { ...w, verified };
+  const body = JSON.stringify(history.slice(-500));
+  const w = await kvdbPut(PUSH_HISTORY_URL, body, Math.floor(PUSH_HISTORY_MS / 1000));
+  // 不再回读验证（2026-12-24：回读 GET 加重 kvdb 限流）；写成功/失败都更新
+  // 本地缓存，本 isolate 内后续轮次去重口径一致，跨 isolate 靠 kvdb 本体。
+  kvCacheSet(PUSH_HISTORY_URL, body, now);
+  return { ...w, verified: w.ok };
 }
 async function applyServerNewsDedup(triggers, now) {
   const info = { applied: true, store: "kvdb", history: 0, historyWindowDays: 7,
@@ -2162,14 +2204,15 @@ async function applyServerNewsDedup(triggers, now) {
     followUps: [], recorded: null };
   let history = [], historyOk = false;
   try {
-    const r = await kvdbGet(PUSH_HISTORY_URL);
+    const r = await kvdbGetText(PUSH_HISTORY_URL, 60e3, now);
     if (r.ok) {
-      const arr = JSON.parse(await r.text());
+      const arr = JSON.parse(r.text);
       if (Array.isArray(arr)) {
         history = arr.filter((x) => x && typeof x.ts === "number" &&
           x.ts <= now + 60e3 && now - x.ts < PUSH_HISTORY_MS &&
           ((x.dedup && Array.isArray(x.dedup.tokens)) || x.cooldownKey));
         historyOk = true;
+        if (r.stale) info.store = "kvdb-stale-cache"; // 限流时用缓存兜底照常推，不整轮扣新闻
       } else info.store = "kvdb-bad-shape-held";
     } else if (r.status === 404) historyOk = true; // 首次无历史，合法空
     else info.store = "kvdb-http-" + r.status + "-held";
@@ -2218,10 +2261,10 @@ async function applyServerNewsDedup(triggers, now) {
 }
 const REJECTED_URL = PUSH_HISTORY_URL.replace("news-history-v1", "news-rejected-v1");
 async function readRejectedHistory(now) {
-  const r = await kvdbGet(REJECTED_URL);
+  const r = await kvdbGetText(REJECTED_URL, 10 * 60e3, now);
   if (r.status === 404) return [];
   if (!r.ok) throw new Error("HTTP " + r.status);
-  const arr = JSON.parse(await r.text());
+  const arr = JSON.parse(r.text);
   if (!Array.isArray(arr)) return [];
   return arr.filter((x) => x && typeof x.ts === "number" && now - x.ts < PUSH_HISTORY_MS);
 }
@@ -2237,25 +2280,84 @@ function mergeRejected(prev, held, now) {
   }
   return [...byKey.values()].sort((a, b) => b.ts - a.ts).slice(0, 200);
 }
+let rejectedWrittenAt = 0;
 async function writeRejectedHistory(list, now) {
-  const w = await kvdbPut(REJECTED_URL, JSON.stringify(list.slice(0, 200)),
-    Math.floor(PUSH_HISTORY_MS / 1000));
+  // 落选留痕每小时最多写一次（2026-12-24：每轮写加重 kvdb 限流，留痕非推送关键路径）
+  if (now - rejectedWrittenAt < 3600e3) return { ok: true, skipped: "throttled" };
+  const body = JSON.stringify(list.slice(0, 200));
+  const w = await kvdbPut(REJECTED_URL, body, Math.floor(PUSH_HISTORY_MS / 1000));
   if (!w.ok) throw new Error("kvdb-put-failed:" + w.attempts.join(","));
+  rejectedWrittenAt = now;
+  kvCacheSet(REJECTED_URL, body, now);
   return w;
 }
 const TRIGGER_STATE_URL = PUSH_HISTORY_URL.replace("news-history-v1", "trigger-state-v1");
-async function readTriggerState() {
-  const r = await kvdbGet(TRIGGER_STATE_URL);
+async function readTriggerState(now) {
+  // 网站扫描频繁读此键：5 分钟缓存降 kvdb 负载；限流时用 2 小时内缓存兜底，
+  // 不再误报「从未下发/降级中」。
+  const r = await kvdbGetText(TRIGGER_STATE_URL, 5 * 60e3, now || Date.now());
   if (r.status === 404) return null;
   if (!r.ok) throw new Error("HTTP " + r.status);
-  const obj = JSON.parse(await r.text());
+  const obj = JSON.parse(r.text);
   return obj && typeof obj === "object" ? obj : null;
 }
-async function writeTriggerState(state) {
-  const w = await kvdbPut(TRIGGER_STATE_URL, JSON.stringify(state),
-    Math.floor(PUSH_HISTORY_MS / 1000));
+async function writeTriggerState(state, now) {
+  const body = JSON.stringify(state);
+  const w = await kvdbPut(TRIGGER_STATE_URL, body, Math.floor(PUSH_HISTORY_MS / 1000));
+  kvCacheSet(TRIGGER_STATE_URL, body, now || Date.now());
   if (!w.ok) throw new Error("kvdb-put-failed:" + w.attempts.join(","));
   return w;
+}
+
+// 服务端直推 WxPusher（2026-12-24 用户定：帖子要推到手机，不要只进预发列表）。
+// Pages 环境配了 WXPUSHER_SPT（或 APP_TOKEN+UID）时，本接口写稿成功后直接
+// 推手机并记录送达结果，返回给 Worker 的 triggers 清空防双推；服务端推失败
+// 则保留 triggers 交 Worker 兜底推。未配密钥时维持原 Worker 推送链不变。
+// 密钥只读 env，绝不入代码/日志/响应。
+function escHtmlWx(x){return String(x).replace(/[<>&"']/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;","'":"&#39;"}[c]));}
+async function sendWxPusherServer(env, candidate, metrics, origin) {
+  const spt = env.WXPUSHER_SPT, appToken = env.WXPUSHER_APP_TOKEN, uid = env.WXPUSHER_UID;
+  if (!spt && !(appToken && uid)) return { configured: false, ok: false };
+  const draft = String(candidate.draft || "").trim();
+  if (!draft) return { configured: true, ok: false, error: "empty-draft" };
+  // 配图：抓本站 post-card PNG 上传图床拿国内可直连直链（与 Worker 同口径）
+  let imgHtml = "";
+  try {
+    const m = (metrics && metrics[candidate.coin]) || {};
+    const c = candidate.card || {};
+    const q = new URLSearchParams();
+    const card = { coin: candidate.coin || "BTC", headline: c.headline || "", event: c.event || "",
+      impact: c.impact || "", action: c.action || "", stance: c.stance || "neutral",
+      px: m.px ?? "", chg24: m.chg24 ?? "", funding: m.fundingApr ?? "", bias: m.bias72 ?? "" };
+    for (const k of Object.keys(card)) if (card[k] !== "" && card[k] != null) q.set(k, String(card[k]));
+    if (card.headline) {
+      const pr = await fetch(origin + "/api/post-card?" + q.toString());
+      if (pr.ok) {
+        const blob = await pr.blob();
+        const fd = new FormData(); fd.append("file", blob, "actnow-card.png");
+        const ur = await fetch("https://beeimg.com/api/upload/file/json/", { method: "POST", body: fd });
+        const uj = await ur.json().catch(() => ({}));
+        const direct = uj && uj.files && uj.files.url;
+        if (direct) imgHtml = '<a href="' + escHtmlWx(direct) + '"><img src="' + escHtmlWx(direct) +
+          '" alt="观点卡配图" style="width:100%;border-radius:8px" /></a>' +
+          '<p><a href="' + escHtmlWx(direct) + '">保存配图（点开后长按图片保存）</a></p>';
+      }
+    }
+  } catch (e) { /* 配图失败不中断正文推送 */ }
+  const message = imgHtml + "<p>" + escHtmlWx("复制下面发布\n" + draft).replace(/\n/g, "<br/>") + "</p>" +
+    '<p><copy data-clipboard-text="' + escHtmlWx(draft) + '">点这里复制帖子</copy></p>';
+  const summary = ("ActNow 触发：" + candidate.title).slice(0, 100);
+  try {
+    const r = spt
+      ? await fetch("https://wxpusher.zjiecode.com/api/send/message/simple-push", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ spt, content: message, summary, contentType: 2, url: origin + "/#automation" }) })
+      : await fetch("https://wxpusher.zjiecode.com/api/send/message", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ appToken, content: message, summary, contentType: 2, uids: [uid], url: origin + "/#automation" }) });
+    const j = await r.json().catch(() => ({}));
+    return { configured: true, ok: r.ok && j.code === 1000, status: r.status, code: j.code ?? null, msg: j.msg || "" };
+  } catch (e) { return { configured: true, ok: false, error: String(e && e.message || e) }; }
 }
 // 存储诊断（?diag=storage）：云端写一个60秒过期的测试键，证明PUT链路通不通
 async function storageDiag(now) {

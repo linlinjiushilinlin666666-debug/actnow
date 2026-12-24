@@ -8,9 +8,9 @@ const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDU
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
 const downgradeBlock = src.split("// __DOWNGRADE_START__")[1].split("// __DOWNGRADE_END__")[0];
-const { downgradeState, pickAiCandidate, nextTriggerState, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict } =
+const { downgradeState, pickAiCandidate, nextTriggerState, kvdbShouldRetry, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock + downgradeBlock +
-    "; return { jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict, downgradeState, pickAiCandidate, nextTriggerState };")();
+    "; return { kvdbShouldRetry, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict, downgradeState, pickAiCandidate, nextTriggerState, kvdbShouldRetry };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -571,6 +571,16 @@ const atlasChars = cardSrc.match(/const ATLAS_CHARS = "((?:[^"\\]|\\.)*)";/)[1].
 check("图集:暖叙撑量子护盾齐全", [..."暖叙撑量子护盾"].every(c => atlasChars.includes(c)), true);
 check("图集:字符数≥3800", atlasChars.length >= 3800, true);
 check("图集:无重复字符", new Set(atlasChars).size === atlasChars.length, true);
+
+// 推送下发（2026-12-24：帖子推手机不只进预发列表；kvdb限流不整轮扣新闻）
+check("推送:kvdb429停手不重试", kvdbShouldRetry(429), false);
+check("推送:kvdb500可重试", kvdbShouldRetry(500), true);
+const ts1 = nextTriggerState(null, { type: "news", title: "测试新闻" }, true, 1000);
+check("推送:下发状态记标题", ts1.lastTriggerTitle === "测试新闻" && ts1.lastTriggerAt === 1000, true);
+const scanSrc = readFileSync(new URL("../functions/api/market-scan.js", import.meta.url), "utf8");
+check("推送:服务端直推WxPusher", scanSrc.includes("sendWxPusherServer") && scanSrc.includes("pages-wxpusher"), true);
+check("推送:kvdb缓存兜底", scanSrc.includes("kvdb-stale-cache"), true);
+check("推送:pushState上屏", scanSrc.includes("pushState"), true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);
