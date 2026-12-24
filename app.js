@@ -2708,11 +2708,16 @@ function radarSecHtml(s) {
     return "<div><span>安全检查</span><div>待接入：检测源不可达（" + escHtml(sec.error || "") +
       "），未查不等于通过，不因此降级。北京时间 " + bjDateTime(sec.checkedAt) + "</div></div>";
   const mark = (lv) => lv === "hard" ? "✕ 硬伤" : lv === "watch" ? "△ 观察" : lv === "unknown" ? "？待接入" : "✓";
-  return "<div><span>安全检查</span><div>" +
+  const summary = sec.status === "hard" ? "安全硬伤：" + escHtml((sec.hard || []).join("；"))
+    : sec.status === "watch" ? "安全观察：" + escHtml((sec.watch || []).join("；"))
+    : sec.status === "ok" ? "检查通过：蜜罐/买卖税/铸币冻结权限/LP 锁定/前十集中度/持有人 已核无硬伤"
+    : "安全检查状态：" + escHtml(sec.status || "待接入");
+  return "<div><span>安全检查</span><div>" + summary +
+    '<details class="radar-subfold"><summary>检查明细（' + sec.items.length + ' 项）</summary><div>' +
     sec.items.map((x) => mark(x.level) + " " + escHtml(x.label) + " " + escHtml(x.value)).join("<br>") +
     "<br>来源：" + escHtml(sec.source) + " · 检测于北京时间 " + bjDateTime(sec.checkedAt) +
     " · 阈值：税&gt;" + RADAR_SEC.taxHardPct + "% 硬伤、前十&gt;" + RADAR_SEC.top10HardPct +
-    "% 硬伤、LP 锁定&lt;" + RADAR_SEC.lpLockedHardPct + "% 硬伤、铸币/冻结未放弃硬伤；硬伤未过最高 C。</div></div>";
+    "% 硬伤、LP 锁定&lt;" + RADAR_SEC.lpLockedHardPct + "% 硬伤、铸币/冻结未放弃硬伤；硬伤未过最高 C。</div></details></div></div>";
 }
 
 /* 一键跳转交易：只跳白名单域名，带合约与链参数，不内嵌外链表单 */
