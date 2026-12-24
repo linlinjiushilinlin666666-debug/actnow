@@ -20,21 +20,70 @@ function textLines(lines, x, y, size, lh, fill, weight, anchor="start") {
     `<text x="${x}" y="${y + i * lh}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="${size}"${weight ? ` font-weight="${weight}"` : ""} fill="${fill}" text-anchor="${anchor}">${esc(ln)}</text>`
   ).join("");
 }
-// 主体图库主题：关键词选预生成主体图，匹配不到用 quantum 通用图兜底；?theme= 可覆盖（站内预览）
+// 主体图库主题（2026-12-24 多元化随机搭配）：语义主题强匹配优先，每主题一个适配背景池，
+// 池内按帖子标题哈希确定性随机选图+变体（同帖重推同图、不同帖不同图），禁止不适配乱配。
+// 每张底图 4 种服务端变换变体（原图/裁切放大/色相偏移+光晕/放大+反向色相），不增函数体积。
+// 无强匹配走通用池按 stance 哈希轮换，不再一律 quantum 兜底。?theme=/?variant= 可覆盖（站内预览）。
+const BG_POOLS = {
+  quantum: ["quantum", "longshort", "macro"],
+  vault: ["vault", "regulation", "crash"],
+  etf: ["etf", "macro", "breakout"],
+  macro: ["macro", "etf", "regulation"],
+  whale: ["whale", "etf", "longshort"],
+  miner: ["miner", "macro", "quantum"],
+  regulation: ["regulation", "macro", "vault"],
+  crash: ["crash", "longshort", "vault"],
+  breakout: ["breakout", "etf", "longshort"],
+  longshort: ["longshort", "crash", "breakout"],
+  stablecoin: ["etf", "regulation", "macro"],
+  exchange: ["etf", "vault", "regulation"],
+  altseason: ["breakout", "longshort", "etf"],
+  liquidation: ["crash", "longshort", "vault"],
+  election: ["regulation", "macro", "breakout"],
+  ai: ["quantum", "breakout", "longshort"],
+  rwa: ["etf", "macro", "regulation"],
+  meme: ["breakout", "longshort", "crash"],
+  options: ["longshort", "macro", "crash"],
+  genericUp: ["breakout", "etf", "longshort", "quantum"],
+  genericDown: ["crash", "longshort", "macro", "vault"],
+  generic: ["longshort", "macro", "quantum", "etf", "breakout"]
+};
+function hashStr(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
 function pickTheme(o) {
-  if (["quantum", "vault", "etf", "macro", "longshort", "crash", "breakout", "whale", "miner", "regulation"].includes(o.theme)) return o.theme;
+  if (BG_POOLS[o.theme]) return o.theme;
   const s = [o.headline, o.event, o.impact].join(" ");
   if (/量子|quantum|密码学|Anthropic|Claude/i.test(s)) return "quantum";
-  if (/被盗|黑客|安全事件|金库|盗取|攻击|漏洞/.test(s)) return "vault";
+  if (/被盗|黑客|安全事件|金库|盗取|攻击|漏洞|钓鱼|私钥泄露/.test(s)) return "vault";
+  if (/爆仓|清算连锁|连环清算|强平|liquidation/i.test(s)) return "liquidation";
+  if (/稳定币|USDT|USDC|脱锚|铸造|赎回稳定/i.test(s)) return "stablecoin";
   if (/ETF|资金流入|资金流出|净流入|净流出|申购|赎回/i.test(s)) return "etf";
-  if (/美联储|降息|加息|CPI|PCE|通胀|非农|利率|央行|宏观/i.test(s)) return "macro";
-  if (/巨鲸|大额转账|链上大额|whale/i.test(s)) return "whale";
-  if (/矿工|算力|挖矿|难度调整|哈希/.test(s)) return "miner";
-  if (/监管|法案|诉讼|起诉|法院|SEC|CFTC|制裁|禁令/i.test(s)) return "regulation";
-  if (/急跌|暴跌|瀑布|破新低|刷24h新低|崩盘/.test(s)) return "crash";
-  if (/急涨|突破|冲新高|刷24h新高|新高/.test(s)) return "breakout";
-  if (/多空|拥挤|乖离|费率|杠杆|对峙/.test(s)) return "longshort";
-  return "quantum";
+  if (/期权到期|期权|最大痛点|伽马|gamma|隐含波动/i.test(s)) return "options";
+  if (/选举|大选|总统|国会|议员|政策法案|白宫/.test(s)) return "election";
+  if (/RWA|现实世界资产|代币化国债|链上美债/i.test(s)) return "rwa";
+  if (/山寨季|山寨币|altcoin|以太坊领涨|轮动/i.test(s)) return "altseason";
+  if (/Meme|meme|迷因|打狗|土狗|表情包币/i.test(s)) return "meme";
+  if (/AI代理|人工智能|AI加密|算力币|GPU|智能体/i.test(s)) return "ai";
+  if (/交易所|币安|Coinbase|OKX|上币|下架|储备证明|提币/i.test(s)) return "exchange";
+  if (/美联储|降息|加息|CPI|PCE|通胀|非农|利率|央行|宏观|鲍威尔|FOMC/i.test(s)) return "macro";
+  if (/巨鲸|大额转账|链上大额|whale|聪明钱/i.test(s)) return "whale";
+  if (/矿工|算力|挖矿|难度调整|哈希|减半/.test(s)) return "miner";
+  if (/监管|法案|诉讼|起诉|法院|SEC|CFTC|制裁|禁令|牌照/.test(s)) return "regulation";
+  if (/急跌|暴跌|瀑布|破新低|刷24h新低|崩盘|阴跌|破位/.test(s)) return "crash";
+  if (/急涨|突破|冲新高|刷24h新高|新高|轧空/.test(s)) return "breakout";
+  if (/多空|拥挤|乖离|费率|杠杆|对峙|持仓量|未平仓/.test(s)) return "longshort";
+  return o.stance === "up" ? "genericUp" : o.stance === "down" ? "genericDown" : "generic";
+}
+// 适配池内确定性随机：seed=标题+事件+影响+币种哈希；变体 0原图/1放大裁切/2色相+光晕/3放大+反向色相
+function pickBg(o) {
+  const pool = BG_POOLS[o.theme] || BG_POOLS.generic;
+  const seed = hashStr([o.headline, o.event, o.impact, o.coin].join("|"));
+  const bg = pool[seed % pool.length];
+  const variant = Number.isInteger(o.variant) && o.variant >= 0 && o.variant <= 3 ? o.variant : (seed >>> 8) % 4;
+  return { bg, variant, seed };
 }
 
 // 猫表情映射（第一版口径）：利好兴奋高举/被盗诉讼愤怒指向/异动急涨紧张抱紧/
@@ -62,7 +111,8 @@ export async function onRequest(context) {
   const pxTxt = Number.isFinite(px) ? "$" + px.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "--";
   const chg = Number(q.get("chg24"));
   const chgTxt = Number.isFinite(chg) ? (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%" : "--";
-  const theme = pickTheme({ theme: q.get("theme"), headline, event, impact });
+  const theme = pickTheme({ theme: q.get("theme"), headline, event, impact, stance });
+  const bgPick = pickBg({ theme, headline, event, impact, coin, variant: q.get("variant") === null ? null : Number(q.get("variant")) });
   const mood = pickMood({ mood: q.get("mood"), headline, event, impact, stance });
   const coinColor = coin === "ETH" ? "#7b8cff" : coin === "SOL" ? "#9945ff" : "#f7931a";
   const dir = stance === "up" ? { arrow: "▲", color: "#1fbf6b", label: "偏多" }
@@ -96,8 +146,8 @@ ${textLines(headLines, 56, 182, 72, 84, "#f5f7fa", "bold")}
   if (q.get("format") === "svg") return svgResp();
   try {
     const png = await renderPng({ coin, headLines, dir, chgTxt, chgColor, pxTxt, event, impact, action,
-      fundingTxt: num(q.get("funding"), 1, "%"), theme, mood, origin: u.origin });
-    return new Response(png, { headers: { "Content-Type": "image/png", "Content-Disposition": "inline; filename=actnow-card.png", "Cache-Control": "public, max-age=86400", "X-Card-Theme": theme, "X-Card-Mood": mood } });
+      fundingTxt: num(q.get("funding"), 1, "%"), theme: bgPick.bg, variant: bgPick.variant, mood, origin: u.origin });
+    return new Response(png, { headers: { "Content-Type": "image/png", "Content-Disposition": "inline; filename=actnow-card.png", "Cache-Control": "public, max-age=86400", "X-Card-Theme": theme, "X-Card-Bg": bgPick.bg + ":v" + bgPick.variant, "X-Card-Mood": mood } });
   } catch (e) {
     return svgResp("png-err-" + (e && e.message));
   }
@@ -8980,10 +9030,34 @@ async function renderPng(o) {
       }
       return out;
     };
+    // 变体变换：1/3 裁切放大（锚点右侧主体），2/3 色相偏移，避免同图反复出现
+    const variant = o.variant || 0;
+    const zoom = variant === 1 ? 1.22 : variant === 3 ? 1.38 : 1;
+    const hue = variant === 2 ? 0.55 : variant === 3 ? -0.45 : 0;
+    const cosH = Math.cos(hue), sinH = Math.sin(hue);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const rgb = sampleBg(x / W * BG_W, y / H * BG_H);
+      let fx = x / W * BG_W, fy = y / H * BG_H;
+      if (zoom !== 1) { fx = BG_W * 0.72 + (fx - BG_W * 0.72) / zoom; fy = BG_H * 0.48 + (fy - BG_H * 0.48) / zoom; }
+      let rgb = sampleBg(fx, fy);
+      if (hue) {
+        const [r, g, b] = rgb;
+        rgb = [
+          r * (0.299 + 0.701 * cosH + 0.168 * sinH) + g * (0.587 - 0.587 * cosH + 0.330 * sinH) + b * (0.114 - 0.114 * cosH - 0.5 * sinH),
+          r * (0.299 - 0.299 * cosH - 0.328 * sinH) + g * (0.587 + 0.413 * cosH + 0.035 * sinH) + b * (0.114 - 0.114 * cosH + 0.292 * sinH),
+          r * (0.299 - 0.3 * cosH + 1.25 * sinH) + g * (0.587 - 0.588 * cosH - 1.05 * sinH) + b * (0.114 + 0.886 * cosH - 0.203 * sinH)
+        ];
+      }
       const i = (y * W + x) * 4;
       px[i] = rgb[0]; px[i+1] = rgb[1]; px[i+2] = rgb[2];
+    }
+    if (variant === 2 || variant === 3) { // 光晕位置随变体换，弱化重复感
+      const gx = variant === 2 ? 880 : 700, gy = variant === 2 ? 150 : 430;
+      const tint = variant === 2 ? [34, 211, 238] : [247, 147, 26];
+      for (let y = Math.max(0, gy - 260); y < Math.min(H, gy + 260); y += 2)
+        for (let x = Math.max(0, gx - 260); x < Math.min(W, gx + 260); x += 2) {
+          const d = Math.hypot(x - gx, y - gy) / 260;
+          if (d < 1) fillRect(x, y, 2, 2, tint, 0.13 * (1 - d) * (1 - d));
+        }
     }
     // 左侧半透明暗罩：x<760 渐隐，底部应对条区加深
     for (let y = 0; y < H; y++) for (let x = 0; x < 760; x++) {

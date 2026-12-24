@@ -539,8 +539,8 @@ check("猫表情:急涨紧张", pickMood({ headline: "BTC急涨先别追高", ev
 check("猫表情:数据得意", pickMood({ headline: "多空没一边倒", event: "多空比1.20", impact: "散户中性", stance: "neutral" }) === "proud", true);
 check("猫表情:急跌沮丧", pickMood({ headline: "BTC急跌先别抄底", event: "短时急跌", impact: "清算加速", stance: "down" }) === "sad", true);
 check("猫表情:其余警觉", pickMood({ headline: "名人开口先看跟不跟", event: "名人发声", impact: "资金先冲", stance: "neutral" }) === "alert", true);
-const themeBlock = cardSrc.split("function pickTheme")[1].split("export async function onRequest")[0];
-const { pickTheme } = new Function("function pickTheme" + themeBlock + "; return { pickTheme };")();
+const themeBlock = cardSrc.split("const BG_POOLS")[1].split("// 猫表情映射")[0];
+const { pickTheme, pickBg, BG_POOLS } = new Function("const BG_POOLS" + themeBlock + "; return { pickTheme, pickBg, BG_POOLS };")();
 check("主体主题:量子原子环", pickTheme({ headline: "Anthropic量子研究", event: "", impact: "" }) === "quantum", true);
 check("主体主题:被盗金库", pickTheme({ headline: "交易所被盗", event: "", impact: "" }) === "vault", true);
 check("主体主题:急涨突破", pickTheme({ headline: "BTC急涨突破", event: "", impact: "" }) === "breakout", true);
@@ -551,7 +551,16 @@ check("主体主题:巨鲸转账", pickTheme({ headline: "巨鲸大额转账", e
 check("主体主题:矿工算力", pickTheme({ headline: "矿工算力难度调整", event: "", impact: "" }) === "miner", true);
 check("主体主题:监管法庭", pickTheme({ headline: "SEC诉讼监管法案", event: "", impact: "" }) === "regulation", true);
 check("主体主题:暴跌瀑布", pickTheme({ headline: "BTC暴跌瀑布", event: "", impact: "" }) === "crash", true);
-check("主体主题:默认通用图", pickTheme({ headline: "市场消息", event: "", impact: "" }) === "quantum", true);
+check("主体主题:无匹配走通用池非量子兜底", pickTheme({ headline: "市场消息", event: "", impact: "" }) === "generic", true);
+check("主体主题:稳定币", pickTheme({ headline: "USDT稳定币铸造增加", event: "", impact: "" }) === "stablecoin", true);
+check("主体主题:清算爆仓", pickTheme({ headline: "全网爆仓清算连锁", event: "", impact: "" }) === "liquidation", true);
+check("主体主题:山寨季", pickTheme({ headline: "山寨季轮动开启", event: "", impact: "" }) === "altseason", true);
+check("主体主题:期权到期", pickTheme({ headline: "BTC期权到期最大痛点", event: "", impact: "" }) === "options", true);
+check("主体主题:Meme", pickTheme({ headline: "Meme币打狗热度升温", event: "", impact: "" }) === "meme", true);
+check("背景随机:同帖同图", JSON.stringify(pickBg({ theme: "etf", headline: "ETF净流入", event: "a", impact: "b", coin: "BTC" })) === JSON.stringify(pickBg({ theme: "etf", headline: "ETF净流入", event: "a", impact: "b", coin: "BTC" })), true);
+check("背景随机:不同帖多图多变体", new Set(Array.from({ length: 30 }, (_, i) => { const r = pickBg({ theme: "generic", headline: "帖子" + i, event: "", impact: "", coin: "BTC" }); return r.bg + r.variant; })).size >= 8, true);
+check("背景适配:被盗池不含突破图", !BG_POOLS.vault.includes("breakout") && BG_POOLS.vault.includes("vault"), true);
+check("背景变体:四种变换代码在", cardSrc.includes("variant === 3") && cardSrc.includes("X-Card-Bg"), true);
 check("主体图库:十主题独立文件", ["quantum","vault","etf","macro","longshort","crash","breakout","whale","miner","regulation"].every(t => existsSync(new URL(`../functions/api/card-bg-${t}.js`, import.meta.url))), true);
 check("版式:猫alpha合成+矩形倒角", cardSrc.includes("sampleCat") && cardSrc.includes("roundRect(216, 508, 470, 60, 16"), true);
 check("版式:主体币面居中右侧", cardSrc.includes("CX = 824") && cardSrc.includes("CR = 148"), true);
