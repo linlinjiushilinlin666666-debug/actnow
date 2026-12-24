@@ -877,14 +877,37 @@ function dealGroup(d) {
 function dealVerify(d) {
   if (d.verifyStatus) return d;
   // 旧缓存无核实字段时保守推导:官方级才官方可核,其余待核实
-  const off = dealTier(d) === "official";
+  const off = dealTier(d) === "official" && dealRegionOf(d) === "海外";
   return { verifyStatus: off ? "官方可核" : "待核实",
     verifyBasis: off ? "官方公告/官方账号" : "聚合/KOL线索·以官方为准",
     trustLevel: off ? 1 : 3, trustBasis: [], priceCompareNote: "" };
 }
+function dealIsEcomAgg(d) { return dealGroup(d) === "电商好价" && dealTier(d) === "aggregator"; }
+function dealAuthor(d) {
+  // X/KOL 卡作者前置:kolName + 灰色 @kolHandle,发布时间紧挨作者
+  if (!d.kolHandle && !d.kolName) return "";
+  return '<div class="deal-author"><span class="deal-author-name">' + esc(d.kolName || d.kolHandle) + "</span>" +
+    (d.kolHandle ? ' <span class="deal-author-handle">@' + esc(d.kolHandle) + "</span>" : "") +
+    (d.publishedAt ? ' <span class="deal-author-time">· ' + esc(timeAgo(d.publishedAt)) + "</span>" : "") + "</div>";
+}
+function dealJoinWayLine(d) {
+  // 如何做:kol/official 条目卡面一行小字;聚合电商仍留折叠区
+  const t = dealTier(d);
+  if (!d.joinWay || (t !== "kol" && t !== "official")) return "";
+  return '<div class="deal-joinway">如何做：' + esc(d.joinWay) + "</div>";
+}
 function dealBadges(d) {
-  // 卡片精简:首屏只留类型/地区/价格门槛/状态/强信号,明细收折叠
   const v = dealVerify(d);
+  // 电商好价卡精简:卡面只留实付价+优惠方式,类型/地区/门槛/可信度收折叠
+  if (dealIsEcomAgg(d)) {
+    const eb = [];
+    if (d.free) eb.push('<span class="badge free-badge">免费 / 0元</span>');
+    else if (d.priceText) eb.push('<span class="badge price">' + esc(d.priceText) + "</span>");
+    if (d.discountText) eb.push('<span class="badge warn">' + esc(d.discountText) + "</span>");
+    if (d.promo) eb.push('<span class="badge promo-badge">疑似推广</span>');
+    return eb.join("");
+  }
+  // 卡片精简:首屏只留类型/地区/价格门槛/状态/强信号,明细收折叠
   const b = [];
   b.push('<span class="badge tier-badge tier-' + dealTier(d) + '">' + dealTierLabel(d) + "</span>");
   b.push('<span class="badge verify-badge ' + (v.verifyStatus === "官方可核" ? "verify-ok" : "verify-pending") + '">' + esc(v.verifyStatus) + "</span>");
@@ -902,6 +925,8 @@ function dealBadges(d) {
   return b.join("");
 }
 function dealSub(d) {
+  if (d.kolHandle || d.kolName) return "";
+  if (dealIsEcomAgg(d)) return "";
   const parts = [esc(d.source) + (d.sourceCount > 1 ? " 等 " + d.sourceCount + " 个来源" : "")];
   if (d.publishedAt) parts.push(timeAgo(d.publishedAt));
   return parts.join(" · ");
@@ -912,9 +937,14 @@ function dealFold(d) {
   const rows = [];
   if (d.summary) rows.push(esc(d.summary.slice(0, 200)));
   const meta = [];
-  if (d.discountText) meta.push("优惠:" + esc(d.discountText));
+  if (dealIsEcomAgg(d)) {
+    meta.push("类型:" + esc(dealGroup(d)), "地区:" + esc(dealRegionOf(d)),
+      "来源:" + esc(d.source) + (d.publishedAt ? " · " + esc(timeAgo(d.publishedAt)) : ""));
+    if (d.threshold) meta.push("门槛:" + esc(d.threshold));
+    if (v.trustLevel) meta.push("可信度" + ["", "一级", "二级", "三级"][v.trustLevel]);
+  } else if (d.discountText) meta.push("优惠:" + esc(d.discountText));
   if (d.platform && d.platform !== "其他") meta.push("平台:" + esc(d.platform));
-  if (d.joinWay) meta.push("参与:" + esc(d.joinWay));
+  if (d.joinWay && dealTier(d) === "aggregator") meta.push("参与:" + esc(d.joinWay));
   if (d.chain) meta.push("链:" + esc(d.chain));
   if (d.contract) meta.push("合约:" + esc(d.contract.slice(0, 6) + "…" + d.contract.slice(-4)));
   meta.push("价值分 " + (d.score != null ? d.score : "—") + "(与可信度/风险分开,不合成总分)");
@@ -958,10 +988,16 @@ function dealFold(d) {
   return '<details class="deal-fold"><summary>明细 · 背书/实例/风险</summary><div class="deal-fold-body">' +
     rows.map((r) => "<p>" + r + "</p>").join("") + "</div></details>";
 }
+function dealTierRank(d) { return { official: 3, kol: 2, aggregator: 1 }[dealTier(d)] || 1; }
+function dealSortTierTime(a, b) {
+  // 官方提权首报:tier 权重 official>kol>aggregator,同档发布时间新→旧,价值分兜底
+  return dealTierRank(b) - dealTierRank(a) ||
+    (b.publishedAt || 0) - (a.publishedAt || 0) || (b.score || 0) - (a.score || 0);
+}
 function topPicks(deals, n) {
-  // 今日必薅：按价值分取，同一分类最多 2 条，保证多样性
+  // 今日必薅:官方提权排序取,同一分类最多 2 条保证多样性
   const picks = [], perCat = {};
-  for (const d of [...deals].sort((a, b) => b.score - a.score)) {
+  for (const d of [...deals].sort(dealSortTierTime)) {
     const g = dealGroup(d);
     if ((perCat[g] || 0) >= 2) continue;
     picks.push(d); perCat[g] = (perCat[g] || 0) + 1;
@@ -998,8 +1034,8 @@ function renderDeals() {
 
   $("topDeals").innerHTML = topPicks(deals, 6).map((d) =>
     '<article class="' + dealCardClass("top-deal", d) + '">' +
-    '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
-    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealFold(d) +
+    dealAuthor(d) + '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealCountdown(d) + dealFold(d) +
     '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
   ).join("") || '<div class="deals-empty">' + (dealRegion === "海外"
     ? "海外当前无新鲜空投/活动条目，官方公告与 X 线索源正常扫描中；有新活动会第一时间进流。"
@@ -1060,8 +1096,8 @@ function renderDeals() {
     $("homeDeals").hidden = false;
     $("homeDealsList").innerHTML = home.map((d) =>
       '<article class="' + dealCardClass("top-deal", d) + '">' +
-      '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
-      '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealFold(d) +
+      dealAuthor(d) + '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(d.title) + "</a></div>" +
+      '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealCountdown(d) + dealFold(d) +
       '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
     ).join("");
   }
@@ -1077,9 +1113,11 @@ function filteredDeals() {
     return true;
   });
   const sort = $("dealSort").value;
-  if (sort === "new") list.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
-  else if (sort === "hot") list.sort((a, b) => (b.hot || 0) - (a.hot || 0) || b.score - a.score);
-  else list.sort((a, b) => b.score - a.score);
+  // 官方提权:tier 为第一序,所选排序只在同档内生效
+  if (sort === "new") list.sort(dealSortTierTime);
+  else if (sort === "hot") list.sort((a, b) => dealTierRank(b) - dealTierRank(a) ||
+    (b.hot || 0) - (a.hot || 0) || (b.publishedAt || 0) - (a.publishedAt || 0));
+  else list.sort(dealSortTierTime);
   return list;
 }
 function renderDealList() {
@@ -1094,9 +1132,9 @@ function renderDealList() {
   $("dealList").innerHTML = list.slice(0, dealShown).map((d) =>
     '<article class="' + dealCardClass("deal", d) + '">' +
     (d.image ? '<img class="deal-thumb" src="' + esc(d.image) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") +
-    '<div class="deal-body"><div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
+    '<div class="deal-body">' + dealAuthor(d) + '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
     esc(d.title) + "</a></div>" +
-    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealFold(d) +
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealCountdown(d) + dealFold(d) +
     '<div class="deal-sub">' + dealSub(d) + "</div></div>" +
     woolDidBtn(d) +
     '<a class="deal-go" href="' + esc(d.url) + '" target="_blank" rel="noopener">去看看 →</a></article>'

@@ -733,3 +733,7 @@ details.fold,details.panel{border-radius:14px}
   .radar-account-form{grid-template-columns:1fr}
   .dog-gate-row{gap:6px}
 }
+.deal-author{font-size:13px;margin-bottom:4px;overflow-wrap:anywhere}
+.deal-author-name{font-weight:700}
+.deal-author-handle,.deal-author-time{color:#8a949c}
+.deal-joinway{font-size:13px;color:var(--muted);margin-top:7px;line-height:1.5;overflow-wrap:anywhere}

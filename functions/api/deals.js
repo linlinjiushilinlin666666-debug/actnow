@@ -101,10 +101,32 @@ const hits = [];
 for (const [name, re] of THRESHOLD_RULES) if (re.test(text)) hits.push(name);
 return hits.slice(0, 3).join(" · ");
 }
+// 价格清洗:先切有效期/日期串再抽价,防"到期日20270129 9.9元"被标签剥离拼成
+// "202701299.9元"(2026-12-24 线上实样)。priceValue 必须数值,非法置 null。
+function stripDateStrings(text) {
+return String(text || "")
+.replace(/(到期日?|有效期至?|截止日期?|活动时间|使用期限)\s*[:：]?\s*20\d{2}[-/.年]?\d{1,2}[-/.月]?\d{1,2}日?/g, " ")
+.replace(/20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}/g, " ")
+.replace(/20\d{2}年\d{1,2}月\d{1,2}日/g, " ")
+// 紧凑日期紧贴价格(标签剥离拼接):202701299.9元 -> 9.9元
+.replace(/20\d{6}(?=\d+(?:\.\d+)?\s*元)/g, " ")
+.replace(/(^|\s)20\d{6}(?=\s|$)/g, " ");
+}
 function extractPrice(text) {
-const m = text.match(/(\d+(?:\.\d+)?)\s*元/);
+const m = stripDateStrings(text).match(/(\d+(?:\.\d+)?)\s*元/);
 if (!m) return { priceText: "", priceValue: null};
-return { priceText: m[1] + "元", priceValue: parseFloat(m[1])};
+const v = parseFloat(m[1]);
+return Number.isFinite(v) ? { priceText: m[1] + "元", priceValue: v} : { priceText: "", priceValue: null};
+}
+// 结构化 priceText 同样清洗重算,不信任上游拼接值;清洗后无价且原值非法则置 null
+function sanitizePrice(priceText, priceValue) {
+const cleaned = stripDateStrings(priceText);
+const m = cleaned.match(/(\d+(?:\.\d+)?)\s*元/) || cleaned.match(/[¥￥]\s*(\d+(?:\.\d+)?)/);
+if (m) { const v = parseFloat(m[1]); if (Number.isFinite(v)) return { priceText: m[1] + "元", priceValue: v}; }
+const v = Number(priceValue);
+if (priceText && Number.isFinite(v) && !/20\d{6}/.test(String(priceText)))
+return { priceText: String(priceText), priceValue: v};
+return { priceText: "", priceValue: null};
 }
 function extractDiscount(text) {
 const parts = [];
@@ -112,7 +134,7 @@ let m = text.match(/满\s*(\d+(?:\.\d+)?)\s*减\s*(\d+(?:\.\d+)?)/);
 if (m) parts.push("满" + m[1] + "减" + m[2]);
 m = text.match(/立减\s*(\d+(?:\.\d+)?)\s*元?/);
 if (m) parts.push("立减" + m[1] + "元");
-m = text.match(/(\d+(?:\.\d+)?)\s*折/);
+m = text.match(/(\d+(?:\.\d+)?)\s*折(?!射)/);
 if (m && parseFloat(m[1]) < 10) parts.push(m[1] + "折");
 m = text.match(/返(?:现|超市卡|京豆|红包)?\s*(\d+(?:\.\d+)?)\s*元/);
 if (m) parts.push("返" + m[1] + "元");
@@ -158,7 +180,7 @@ else if (d.priceValue <= 10) s += 15;
 else if (d.priceValue <= 50) s += 8;
 else if (d.priceValue <= 200) s += 3;
 }
-const dm = text.match(/(\d+(?:\.\d+)?)\s*折/);
+const dm = text.match(/(\d+(?:\.\d+)?)\s*折(?!射)/);
 if (dm) { const z = parseFloat(dm[1]); if (z <= 3) s += 16; else if (z <= 5) s += 12; else if (z <= 8) s += 6;}
 if (/满\d+减\d+|立减|红包|返现|免单/.test(text)) s += 8;
 if (/国补|消费券/.test(text)) s += 6;
@@ -182,7 +204,7 @@ return "国内";
 }
 function normalize(raw, now) {
 const text = raw.title + " " + (raw.summary || "") + " " + (raw.priceText || "");
-const price = raw.priceText? { priceText: raw.priceText, priceValue: raw.priceValue?? null}: extractPrice(text);
+const price = raw.priceText? sanitizePrice(raw.priceText, raw.priceValue): extractPrice(raw.title);
 const d = {
 title: raw.title.trim(),
 url: raw.url,
@@ -695,15 +717,16 @@ const host = urlHost(d.url);
 const officialDomain = OFFICIAL_DOMAINS.some((x) => host === x || host.endsWith("." + x));
 const tierName = d.sourceTier === "official" ? "官方公告/官方账号"
 : d.sourceTier === "kol" ? "KOL/博主线索" : "资讯聚合";
-if (d.sourceTier === "official" || officialDomain) {
+// 官方可核只给海外官方公告/官方账号(2026-12-24 用户拍板);国内聚合一律待核实
+if (d.region === "海外" && (d.sourceTier === "official" || officialDomain)) {
 d.verifyStatus = "官方可核";
 d.verifyBasis = tierName + (host ? " · " + host : "");
 d.trustLevel = 1;
 d.trustBasis = ["一级·官方:" + d.verifyBasis];
 } else {
 d.verifyStatus = "待核实";
-d.verifyBasis = d.region === "国内" && d.sourceTier === "aggregator"
-? "聚合线索·下单前以商家为准(" + d.source + ")"
+d.verifyBasis = d.region === "国内"
+? "聚合线索·以商家页为准(" + d.source + ")"
 : tierName + "·以官方为准(" + d.source + ")";
 if (d.sourceCount >= 2) {
 d.trustLevel = 2;
@@ -749,9 +772,15 @@ const SOURCES = [
 // 单独「收」不算(收藏/收入/收货等正常标题不受影响),「新号」不入名词表(开新号活动不误伤)
 const ACCOUNT_TRADE_STRONG = /账号交易|代注册|内测号|收号|出号|卖号|买号|租号|号商|转让账号|出售账号|收购账号|回收账号|账号转让|账号出售|账号收购|账号回收/;
 const ACCOUNT_TRADE_CO = /(收购|出售|回收|求购|转让|出租|收|购|卖|出|租)(一个|个|入)?[^，。；、\s]{0,8}(内测号|账号|小号|老号)|(内测号|账号|小号|老号)[^，。；、\s]{0,6}(转让|出售|收购|回收|出租)/;
+// IP/落地机交易(2026-12-24 线上漏网实样:【收】美西洛杉矶特价落地机,要求原生/干净 IP):
+// 收/购/出须与 号/账号/IP/落地机 共现才判,单字「收」不误伤(收藏/收货/收入排除)
+const IP_TRADE_CO = /(收购|求购|出售|转让|回收|出租|收(?!藏|货|入|纳|费|到|看|听|件)|购(?!物|买)|卖|租)[^。；\n]{0,24}?(落地机|原生\s*IP|干净\s*IP|住宅\s*IP|独享\s*IP|\bIP\b)|(落地机|原生\s*IP|干净\s*IP)[^。；\n]{0,12}?(转让|出售|收购|回收|出租)/i;
+const BRACKET_TRADE = /[【\[(（](收|购|出|卖|租)[】\])）]/;
+const TRADE_NOUN = /内测号|账号|小号|老号|落地机|原生\s*IP|干净\s*IP|\bIP\b/i;
 export function isAccountTradeTitle(title) {
 const t = String(title || "");
-return ACCOUNT_TRADE_STRONG.test(t) || ACCOUNT_TRADE_CO.test(t);
+return ACCOUNT_TRADE_STRONG.test(t) || ACCOUNT_TRADE_CO.test(t) || IP_TRADE_CO.test(t) ||
+(BRACKET_TRADE.test(t) && TRADE_NOUN.test(t));
 }
 
 export async function collectDeals(now = Date.now()) {
