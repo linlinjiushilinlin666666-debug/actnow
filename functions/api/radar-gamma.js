@@ -23,10 +23,28 @@ function json(body, status) {
 }
 
 function normPdf(x) { return Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI); }
+function normCdf(x) { // Abramowitz-Stegun 近似，|误差|<7.5e-8
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const y = 1 - normPdf(x) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return x >= 0 ? y : 1 - y;
+}
+function bsD1(S, K, T, iv) { return (Math.log(S / K) + 0.5 * iv * iv * T) / (iv * Math.sqrt(T)); }
 function bsGamma(S, K, T, iv) {
   if (!(S > 0) || !(K > 0) || !(T > 0) || !(iv > 0)) return 0;
-  const d1 = (Math.log(S / K) + 0.5 * iv * iv * T) / (iv * Math.sqrt(T));
-  return normPdf(d1) / (S * iv * Math.sqrt(T));
+  return normPdf(bsD1(S, K, T, iv)) / (S * iv * Math.sqrt(T));
+}
+/* BS Greeks（r=0、q=0 口径，与零伽马重定价一致）：
+   delta call=N(d1) put=N(d1)-1；theta 每日 = -(S·φ(d1)·iv)/(2√T)/365；
+   vega 每 1 个波动率百分点 = S·φ(d1)·√T/100。 */
+function bsGreeks(S, K, T, iv, call) {
+  if (!(S > 0) || !(K > 0) || !(T > 0) || !(iv > 0)) return null;
+  const d1 = bsD1(S, K, T, iv), pdf = normPdf(d1), sqT = Math.sqrt(T);
+  return {
+    delta: call ? normCdf(d1) : normCdf(d1) - 1,
+    gamma: pdf / (S * iv * sqT),
+    thetaPerDay: -(S * pdf * iv) / (2 * sqT) / 365,
+    vegaPerVolPt: S * pdf * sqT / 100,
+  };
 }
 
 export async function onRequest(context) {
@@ -43,9 +61,10 @@ export async function onRequest(context) {
     const now = Date.now();
     const re = new RegExp("^" + symbol + "(\\d{6})([CP])(\\d{8})$");
     const contracts = [];
+    let excludedAdjusted = 0; // 调整后合约（root 非纯代码）剔除计数
     for (const o of data.options || []) {
       const m = re.exec(o.option || "");
-      if (!m) continue;
+      if (!m) { excludedAdjusted++; continue; }
       const expiry = Date.UTC(2000 + Number(m[1].slice(0, 2)), Number(m[1].slice(2, 4)) - 1, Number(m[1].slice(4, 6)), 21, 0, 0);
       const T = (expiry - now) / (365.25 * 86400000);
       if (T <= 0) continue;
@@ -95,6 +114,26 @@ export async function onRequest(context) {
       }
       prevS = S; prevV = v;
     }
+    // Greeks 聚合（同链 BS 自算）：OI 加权、假设多头口径（OI 不含持仓方，
+    // 不能据此断言做市商净敞口方向）；ATM 取距现价最近且到期最近的合约。
+    let netDeltaShares = 0, netThetaPerDay = 0, netVegaPerVolPt = 0, greeksUsed = 0, atm = null;
+    for (const c of contracts) {
+      if (!c.iv) continue;
+      const g = bsGreeks(spot, c.strike, c.T, c.iv, c.call);
+      if (!g) continue;
+      greeksUsed++;
+      netDeltaShares += g.delta * c.oi * 100;
+      netThetaPerDay += g.thetaPerDay * c.oi * 100;
+      netVegaPerVolPt += g.vegaPerVolPt * c.oi * 100;
+      const score = Math.abs(c.strike / spot - 1) + c.T * 0.05;
+      if (!atm || score < atm.score) atm = { score, strike: c.strike, call: c.call, days: Math.round(c.T * 365.25), iv: c.iv, ...g };
+    }
+    const greeks = greeksUsed ? {
+      netDeltaShares, netThetaPerDay, netVegaPerVolPt, contractsUsed: greeksUsed,
+      atm: atm ? { strike: atm.strike, call: atm.call, days: atm.days, iv: atm.iv,
+        delta: atm.delta, gamma: atm.gamma, thetaPerDay: atm.thetaPerDay, vegaPerVolPt: atm.vegaPerVolPt } : null,
+      basis: "BS 公式（r=0、q=0）同 CBOE 延迟链 IV 自算；净值=ΣGreek×OI×100，假设多头口径，OI 不含持仓方；theta 为美元/日，vega 为美元/波动率百分点。",
+    } : null;
     return json({
       ok: true,
       symbol,
@@ -103,13 +142,15 @@ export async function onRequest(context) {
       chainTimestamp: payload.timestamp || null,
       lastTradeTime: data.last_trade_time || null,
       contractsUsed: contracts.length,
+      excludedAdjusted,
+      greeks,
       netGex: gexAt(spot, false),
       zeroGamma,
       callWall: callWall ? callWall.strike : null,
       putWall: putWall ? putWall.strike : null,
       bars,
       source: "CBOE 公开延迟期权链（约15分钟延迟，OI 每日更新）",
-      note: "GEX 按 call 正 / put 负的做市商方向惯例假设自算，OI 不含持仓方信息；仅美股，A股/港股不画伽马。",
+      note: "权威口径：BS 公式（r=0、q=0）自算 gamma/Greeks，零伽马以各合约 IV 重定价扫描；CBOE 延迟链约 15 分钟延迟、OI 每日更新且不含持仓方信息，GEX 的 call 正/put 负是做市商方向惯例假设、不是持仓事实；调整后合约（root 非纯代码）已剔除 " + excludedAdjusted + " 张防 OI 重复。仅美股，A股/港股不画伽马。",
     });
   } catch (e) {
     return json({ ok: false, symbol, error: String(e && e.message || e) }, 502);

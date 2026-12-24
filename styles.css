@@ -706,3 +706,30 @@ details.fold,details.panel{border-radius:14px}
 .radar-search button{flex:0 0 auto;background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:7px 14px;font-size:13px;cursor:pointer}
 .radar-lib-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
 .radar-lib-filters .radar-input{min-width:0;box-sizing:border-box}
+
+/* 打狗 Gate 行布局 + AI速读 + 权威档位 + 实战账号入口（390不溢出） */
+.dog-gate-row{display:flex;align-items:center;gap:8px;min-width:0}
+.dog-gate-left{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.dog-gate-left .sig-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dog-gate-sub{color:var(--muted);font-size:11px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.dog-gate-right{flex:0 0 auto;text-align:right;display:flex;flex-direction:column;gap:1px;font-variant-numeric:tabular-nums}
+.dog-gate-mcap{font-size:16px;font-weight:800;white-space:nowrap}
+.dog-gate-chg{font-size:12px;color:var(--muted);white-space:nowrap}
+.dog-gate-chg .pos{color:var(--up)}.dog-gate-chg .neg{color:var(--down)}
+.dog-fire{display:inline-grid;place-items:center;width:17px;height:17px;border-radius:50%;background:rgba(240,140,60,.22);color:#f08c3c;font-size:10px;font-weight:900;vertical-align:2px}
+.dog-subrow{display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:7px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dog-subrow .pos{color:var(--up)}.dog-subrow .neg{color:var(--down)}
+.dog-pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.dog-live{margin:2px 0 8px;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
+.dog-ai{overflow-wrap:anywhere;line-height:1.6}
+.tier-chip{font-size:10.5px;padding:1px 7px;vertical-align:2px;white-space:nowrap}
+.radar-account-entry{margin-bottom:12px;border:1px solid rgba(46,189,133,.4)}
+.radar-account-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.radar-account-form{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.radar-account-form .btn{grid-column:1/-1}
+.radar-account-use{background:none;border:0;color:var(--accent2);font-size:11px;cursor:pointer;padding:0 2px}
+@media(max-width:560px){
+  .dog-gate-mcap{font-size:14.5px}
+  .radar-account-form{grid-template-columns:1fr}
+  .dog-gate-row{gap:6px}
+}
