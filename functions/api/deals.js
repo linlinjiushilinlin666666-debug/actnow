@@ -757,7 +757,8 @@ return d;
 const TG_CHANNELS = [
 { chan: "binance_announcements", name: "币安公告·英文", tier: "official" },
 { chan: "binance_cn", name: "币安公告·中文", tier: "official" },
-{ chan: "ROCKYSCRYPTO", name: "Rocky Web3 社区通知", tier: "kol" },
+// name 不带第二个拉丁词:标题前缀含 Rocky+Web3 会触发 dedupe 的拉丁同名判定自并
+{ chan: "ROCKYSCRYPTO", name: "Rocky社区通知", tier: "kol" },
 ];
 const TG_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|minting|free\s*mint|免费铸造|铸造|\bnft\b|\bnfd\b|铭文|打新|\bvote\b|投票|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|奖池|抽奖|交易赛|积分活动|reward|奖励/i;
 const TG_PRODUCT_RE = /年化收益率|年化收益|储蓄|定期理财|活期理财|存款利息|理财计划|理财产品|savings product|earn up to|hold .{0,20}to earn|stake to earn yield/i;
