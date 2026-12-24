@@ -49,7 +49,7 @@ export async function onRequest(context) {
   const tf = url.searchParams.get("tf") || url.searchParams.get("timeframe") || "15m";
   if (!TIMEFRAMES[tf]) return json({ ok: false, error: "不支持的周期：" + tf + "（该周期待接入）", candles: [] }, 400);
   const cache = caches.default;
-  const cacheKey = new Request("https://actnow-cache.local/radar-kline/" + chain + "/" + pool + "/" + tf);
+  const cacheKey = new Request("https://actnow-cache.local/radar-kline/" + chain + "/" + pool + "/" + tf + "/" + (token || "-"));
   const hit = await cache.match(cacheKey);
   const hitAge = hit ? Date.now() - Number(hit.headers.get("x-cached-at") || 0) : Infinity;
   const hitNeg = hit && hit.headers.get("x-neg-cache") === "1";
