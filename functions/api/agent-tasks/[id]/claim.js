@@ -1,6 +1,7 @@
 // POST /api/agent-tasks/:id/claim 领单：pending→in_progress，已领/非 pending 返回 409 防并发重复领
-import { readTasks, writeTasks, json, nowIso } from "../../_agent-tasks-lib.js";
+import { readTasks, writeTasks, json, nowIso, preflight } from "../../_agent-tasks-lib.js";
 export async function onRequest(context) {
+  if (context.request.method === "OPTIONS") return preflight();
   if (context.request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
   try {
     let body = {};

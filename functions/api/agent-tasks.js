@@ -1,8 +1,9 @@
 // POST /api/agent-tasks 投递（idempotencyKey 幂等）；GET /api/agent-tasks?status= 列表
-import { readTasks, writeTasks, json, checkAuth, nowIso, newId, STATUSES } from "./_agent-tasks-lib.js";
+import { readTasks, writeTasks, json, checkAuth, nowIso, newId, STATUSES, preflight } from "./_agent-tasks-lib.js";
 
 export async function onRequest(context) {
   const req = context.request;
+  if (req.method === "OPTIONS") return preflight();
   try {
     if (req.method === "POST") {
       const denied = checkAuth(context); if (denied) return denied;

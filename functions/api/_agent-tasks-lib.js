@@ -66,9 +66,18 @@ export async function writeTasks(map) {
   if (!w.ok) throw new Error("kvdb-put-failed:" + w.attempts.join(","));
   return kept;
 }
+const CORS_HEADERS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET,POST,OPTIONS",
+  "access-control-allow-headers": "content-type, authorization",
+  "access-control-max-age": "86400"
+};
+export function preflight() {
+  return new Response(null, { status: 204, headers: { ...CORS_HEADERS } });
+}
 export function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), { status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...CORS_HEADERS } });
 }
 // 鉴权范围：AGENT_TASK_TOKEN 只校验 POST /api/agent-tasks 投递端；claim/result/GET 不校验（领单方 Muse 定时任务不持有 token）。环境变量未设置时投递端先放行
 export function checkAuth(context) {

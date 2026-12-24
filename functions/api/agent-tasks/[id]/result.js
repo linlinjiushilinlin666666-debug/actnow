@@ -1,7 +1,8 @@
 // POST /api/agent-tasks/:id/result 回写状态/结果/产物/错误
 // status 可为 done/failed/pending_approval/in_progress；pending_approval=撞审批卡挂起等人工，不自动放行
-import { readTasks, writeTasks, json, nowIso, STATUSES } from "../../_agent-tasks-lib.js";
+import { readTasks, writeTasks, json, nowIso, STATUSES, preflight } from "../../_agent-tasks-lib.js";
 export async function onRequest(context) {
+  if (context.request.method === "OPTIONS") return preflight();
   if (context.request.method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
   try {
     let body = {};

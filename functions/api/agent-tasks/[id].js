@@ -1,6 +1,7 @@
 // GET /api/agent-tasks/:id 轮询单条
-import { readTasks, json } from "../_agent-tasks-lib.js";
+import { readTasks, json, preflight } from "../_agent-tasks-lib.js";
 export async function onRequest(context) {
+  if (context.request.method === "OPTIONS") return preflight();
   if (context.request.method !== "GET") return json({ ok: false, error: "method not allowed" }, 405);
   try {
     const map = await readTasks();
