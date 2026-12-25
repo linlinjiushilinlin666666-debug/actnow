@@ -7,7 +7,7 @@
 //   流动性不足（<$30k 含缺失）/ 成交量不足·防假流动性（1h 量 <$10k）/ 双低才标
 //   「薄池双低」→ C，只记录不进 A/B 推荐位（阈值不变，只拆理由标签）
 //   推广位 promoted（sources 含 DexScreener Boost）：卡面标「付费推广」，排序降权
-//   （自然 A/B 之后、C 之前），不作自然信号背书、不进首屏 A/B。
+//   （自然队列含 C 之后），不作自然信号背书、不进首屏 A/B。
 //   追高（24h ≥ +200%，或池龄 <1h 且 1h ≥ +50%）→ 标「追高风险·短期急涨」，
 //     降 C 只记录、不进首屏 A/B，不预测回落
 //   A：流动性 ≥ $50k 且 1h 量 ≥ $20k 且买>卖，且无高危标签
@@ -316,7 +316,7 @@ export async function onRequest(context) {
 
     // 排序：stale 沉底不混排；推广位降权（自然 A/B 之后、C 之前），不进首屏 A/B
     const rank = (s) => (s.stale ? 100 : 0) +
-      (s.promoted ? (s.grade === "C" ? 5 : 3) : { S: 0, A: 1, B: 2, C: 4 }[s.grade]);
+      (s.promoted ? (s.grade === "C" ? 5 : 4) : { S: 0, A: 1, B: 2, C: 3 }[s.grade]);
     signals.sort((a, b) => rank(a) - rank(b) ||
       (a.chase ? 1 : 0) - (b.chase ? 1 : 0) || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
     const freshSignals = signals.filter((s) => !s.stale);

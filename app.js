@@ -2434,9 +2434,9 @@ function radarGradeDog(p) {
   return { grade, risk, reasons, liq, volH1, ageMs, chase, thin, thinLabel, liqLow, volLow };
 }
 /* 队列排序：stale 缓存沉底不与新数据混排；推广位（Boost 付费曝光）降权——
-   自然 A/B 之后、C 之前，不进首屏 A/B、不与自然池同权。 */
+   自然队列（含 C）之后，不进首屏 A/B、不与自然池同权。 */
 const radarDogRank = (s) => (s.stale ? 100 : 0) +
-  (s.promoted ? (s.grade === "C" ? 5 : 3) : ({ S: 0, A: 1, B: 2, C: 4 })[s.grade] ?? 4);
+  (s.promoted ? (s.grade === "C" ? 5 : 4) : ({ S: 0, A: 1, B: 2, C: 3 })[s.grade] ?? 3);
 const radarDogCmp = (a, b) => radarDogRank(a) - radarDogRank(b) ||
   (a.chase ? 1 : 0) - (b.chase ? 1 : 0) || (b.liquidityUsd || 0) - (a.liquidityUsd || 0);
 /* 同名聚合 + 首次捕获（sessionStorage 一期）+ 地址去重：直连与站内兜底共用。
