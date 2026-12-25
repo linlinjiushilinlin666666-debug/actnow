@@ -1,0 +1,43 @@
+# GitHub App 无 workflows 权限，需本人在网页端新建 .github/workflows/launchpad-reconcile.yml 后粘贴以下内容。
+name: Launchpad WAITING 对账巡检
+# 每 30 分钟纯 HTTP 触发站点对账端点，不 checkout 业务代码。
+# LAUNCHPAD_CRON_SECRET 只放仓库 Settings → Secrets and variables → Actions，不进代码；
+# 站点端点仅在 Cloudflare Pages env 配置了 LAUNCHPAD_CRON_SECRET 后才校验
+# x-launchpad-cron-secret 头，secret 未配置时不强制校验。
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: "手动探测触发（仅在请求体中标记 probe）"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: launchpad-reconcile
+  cancel-in-progress: true
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: 触发 WAITING 对账巡检
+        env:
+          LAUNCHPAD_CRON_SECRET: ${{ secrets.LAUNCHPAD_CRON_SECRET }}
+          PROBE: ${{ inputs.probe }}
+        run: |
+          if [ "$PROBE" = "true" ]; then
+            BODY='{"probe":true}'
+          else
+            BODY='{"probe":false}'
+          fi
+          curl -fsS -X POST https://actnow-cwi.pages.dev/api/launchpad-reconcile \
+            -H "x-launchpad-cron-secret: $LAUNCHPAD_CRON_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "$BODY"
+          echo

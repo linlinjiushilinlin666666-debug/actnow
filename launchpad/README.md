@@ -101,13 +101,17 @@
 | `src/db.js` + `scripts/migrate.mjs` | Postgres 访问层骨架（参数化 SQL、resume_url/token_hash 永不 SELECT）、迁移计划/入口 |
 | `src/orchestration.js` | resume_url 留存、签名回调、限流、确认令牌、WAITING 对账 |
 | `functions/api/launchpad-*.js` | 健康检查（只报 env 就位）/确认 POST/对账触发骨架，DB 未就位如实 503/未配置 |
-| `.github/workflows/launchpad-reconcile.yml` | 对账 cron（30 分钟） |
+| `scripts/launchpad-reconcile-workflow.yml.txt` | 对账 cron 模板（30 分钟，模板，待网页端落地为 `.github/workflows/launchpad-reconcile.yml`） |
 | `test/stage2.test.mjs` | 阶段2 单测 10 项（合计 21 项全绿） |
 
 运行测试（仓库根目录）：`node --test "launchpad/test/*.test.mjs"`
 
 ## 阻塞 / 不在本轮
 
+- 对账 cron 需本人网页端新建 `.github/workflows/launchpad-reconcile.yml`
+  粘贴 `scripts/launchpad-reconcile-workflow.yml.txt` 模板内容，并配
+  `LAUNCHPAD_CRON_SECRET`（Actions secret，站点 env 配置后才校验该头）；
+  DB 未就位前端点返回空动作、不产生实际对账。
 - Supabase 项目与连接串：本人登录创建后填 CF secret，之后跑 `node launchpad/scripts/migrate.mjs`（需 `npm i pg`）。
 - n8n 实例部署：阶段5。
 - 可选 TG Bot：本人 @BotFather 创号，不阻塞。
