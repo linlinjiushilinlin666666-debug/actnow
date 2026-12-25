@@ -885,8 +885,8 @@ const tutorials = [
 function renderTutorials() {
   $("tutorialList").innerHTML = tutorials
     .map(
-      ([q, a]) =>
-        '<details class="panel fold"><summary>' + q + '</summary><div class="fold-body"><p>' +
+      ([q, a], i) =>
+        '<details class="panel fold"><summary><span class="tut-num">' + String(i + 1).padStart(2, "0") + '</span>' + q + '</summary><div class="fold-body"><p>' +
         a + "</p></div></details>"
     )
     .join("");
