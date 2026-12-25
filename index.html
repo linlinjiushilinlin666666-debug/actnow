@@ -392,6 +392,20 @@
       </div>
     </details>
 
+    <details class="panel fold qqmail-group" id="tgmonGroup">
+      <summary>TG 群聊线索（口令可见）</summary>
+      <div class="fold-body">
+        <p class="wool-note">TG 群聊消息的只读摘要，来源统一标「TG 群聊 · 待核实」，不与官方可核条目混排，不喊单、不给目标价。输入口令后才展示，未解锁不返回任何线索。</p>
+        <div class="qqmail-unlock" id="tgmonUnlock">
+          <input type="password" id="tgmonPass" placeholder="输入口令解锁" autocomplete="current-password" aria-label="TG 群聊线索口令">
+          <button type="button" class="btn wool-btn-main" id="tgmonUnlockBtn">解锁</button>
+        </div>
+        <p class="qqmail-status" id="tgmonStatus" hidden></p>
+        <div class="qqmail-list" id="tgmonList"></div>
+        <button type="button" class="btn btn-ghost deals-more" id="tgmonMore" hidden>展开全部</button>
+      </div>
+    </details>
+
     <div id="dealsFeed">
     <p class="deals-status" id="dealsStatus">情报加载中…</p>
 

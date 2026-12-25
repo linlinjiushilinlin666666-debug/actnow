@@ -5919,3 +5919,103 @@ woolRenderLedger();
   moreBtn.addEventListener("click", () => { expanded = true; render(); });
   if (token) load({ token });
 })();
+
+/* TG 群聊线索：与邮箱线索同口令体系（前端不硬编码、不比对口令），解锁后只读渲染。
+   群聊内容一律 textContent 渲染防 XSS；来源统一标「TG 群聊 · 待核实」。 */
+(function initTgmon() {
+  const group = document.getElementById("tgmonGroup");
+  if (!group) return;
+  const passInput = document.getElementById("tgmonPass");
+  const unlockBtn = document.getElementById("tgmonUnlockBtn");
+  const statusEl = document.getElementById("tgmonStatus");
+  const listEl = document.getElementById("tgmonList");
+  const moreBtn = document.getElementById("tgmonMore");
+  let token = sessionStorage.getItem("tgmon-token") || "";
+  let allItems = [];
+  let expanded = false;
+
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const fmtTime = (v) => {
+    if (!v) return "";
+    const d = new Date(v);
+    if (isNaN(d)) return "";
+    const mins = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+    const rel = mins < 60 ? mins + " 分钟前" : mins < 1440 ? Math.round(mins / 60) + " 小时前" : Math.round(mins / 1440) + " 天前";
+    return rel + " · " + d.toLocaleString("zh-CN", { hour12: false });
+  };
+
+  function render() {
+    listEl.replaceChildren();
+    const show = expanded ? allItems : allItems.slice(0, 20);
+    for (const it of show) {
+      const card = el("article", "qqmail-card");
+      const meta = el("div", "qqmail-meta");
+      meta.append(el("span", "", it.sourceLabel || "TG 群聊 · 待核实"));
+      if (it.category) meta.append(el("span", "", "#" + it.category));
+      if (it.chain) meta.append(el("span", "", "#" + it.chain));
+      if (it.fromUser) meta.append(el("span", "", it.fromUser));
+      meta.append(el("span", "", fmtTime(it.publishedAt)));
+      card.append(meta, el("h3", "", it.title || "（无标题）"));
+      if (it.summary) card.append(el("p", "qqmail-snippet", it.summary));
+      if (it.note) card.append(el("p", "qqmail-snippet", it.note));
+      if (it.contract) card.append(el("p", "qqmail-snippet", "合约：" + it.contract));
+      if (it.risk) card.append(el("p", "qqmail-warn", "风险：" + it.risk));
+      if (it.url) {
+        const links = el("div", "qqmail-links");
+        const a = el("a", "", "原文链接（待核实）");
+        a.href = it.url; a.target = "_blank"; a.rel = "noopener noreferrer nofollow";
+        links.append(a);
+        card.append(links);
+      }
+      listEl.append(card);
+    }
+    moreBtn.hidden = expanded || allItems.length <= 20;
+    moreBtn.textContent = "展开全部（" + allItems.length + " 条）";
+  }
+
+  async function load(body) {
+    statusEl.hidden = false; statusEl.className = "qqmail-status"; statusEl.textContent = "加载中…";
+    let data;
+    try {
+      const r = await fetch("/api/tg-monitor-items", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      data = await r.json().catch(() => null);
+    } catch { data = null; }
+    if (!data || !data.ok) {
+      token = ""; sessionStorage.removeItem("tgmon-token");
+      allItems = []; render();
+      statusEl.className = "qqmail-status is-error";
+      statusEl.textContent = (data && data.message) || "TG 群聊线索暂不可用";
+      return;
+    }
+    if (data.token) { token = data.token; sessionStorage.setItem("tgmon-token", token); }
+    passInput.value = "";
+    allItems = Array.isArray(data.items) ? data.items : [];
+    expanded = false;
+    const s = data.sync;
+    if (s && s.lastRunAt) {
+      const hhmm = new Date(s.lastRunAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+      statusEl.textContent = "上次采集 " + hhmm + " · 抓取 " + (s.fetched || 0) + " · 保留 " + (s.kept || 0) + " 条";
+    } else {
+      statusEl.textContent = allItems.length ? "" : "暂无线索（采集节点未上线或尚无消息）";
+    }
+    statusEl.hidden = !statusEl.textContent;
+    render();
+  }
+
+  unlockBtn.addEventListener("click", () => {
+    const pass = passInput.value;
+    if (!pass) { statusEl.hidden = false; statusEl.textContent = "需口令解锁"; return; }
+    load({ pass });
+  });
+  passInput.addEventListener("keydown", (e) => { if (e.key === "Enter") unlockBtn.click(); });
+  moreBtn.addEventListener("click", () => { expanded = true; render(); });
+  if (token) load({ token });
+})();
