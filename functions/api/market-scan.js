@@ -21,6 +21,9 @@ const NEWS_FEEDS = [
   { name: "CryptoSlate", url: "https://cryptoslate.com/feed/" },
   // PANews 中文加密媒体（2026-12-23 实测官方 RSS 可用，B级；币安新闻流同类源）
   { name: "PANews", url: "https://rss.panewslab.com/zh/gtimg/rss", zh: true },
+  // 火星财经 MarsBit（2026-12-26 实测无公开 RSS、快讯页 SSR 自带标题/时间/正文，
+  // 解析 https://news.marsbit.co/flash HTML 列表，B级中文源，与 PANews 同门同去重）
+  { name: "火星财经 MarsBit", url: "https://news.marsbit.co/flash", zh: true, html: true },
 ];
 const KEYWORDS = [
   ["ETF", "ETF 资金流直接改变现货买盘"], ["SEC", "监管动作影响合规预期"],
@@ -186,7 +189,7 @@ function classifySector(text) {
 // 来源分级：S一手公告/原始数据，A一手数据商，B专业媒体，C快讯聚合/转述线索
 const OFFICIAL_SOURCE_RE = /美联储|federal reserve|日本央行|欧洲央行|英国央行|\bSEC\b|\bCFTC\b|\bOCC\b|统计局|劳工统计|bureau of labor|财政部|treasury department|官方公告|监管公告/i;
 const DATA_VENDOR_RE = /farside|sosovalue|cryptoquant|glassnode|mempool\.space|hyperliquid|okx|finra|chartexchange/i;
-const B_MEDIA_RE = /cointelegraph|decrypt|the block|cryptoslate|coindesk|ainvest|panews|路透|reuters|彭博|bloomberg/i;
+const B_MEDIA_RE = /cointelegraph|decrypt|the block|cryptoslate|coindesk|ainvest|panews|marsbit|火星财经|路透|reuters|彭博|bloomberg/i;
 function sourceGradeOf(prov, fallbackSource) {
   const name = String((prov && (prov.upstreamSource || prov.source)) || fallbackSource || "");
   const type = String((prov && prov.sourceType) || "");
@@ -559,14 +562,37 @@ export async function onRequestGet({ request, env }) {
       const res = await fetch(feed.url, { headers: { "User-Agent": "Mozilla/5.0 ActNow" } });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const xml = await res.text();
-      const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 30);
+      // 统一成 {title,desc,link,pub,author,guid} 再走同一关键词门/分级/去重；
+      // html 源（火星财经快讯页）解析列表项，发布时间取快讯 id 前14位
+      // YYYYMMDDHHmmss（北京时间，与页面 time-left 显示一致），无 id 时间不用
+      const items = feed.html
+        ? [...xml.matchAll(/<div class="time-left">[^<]+<\/div><\/div><a href="(https:\/\/news\.marsbit\.co\/flash\/(\d+)\.html)" class="item-title[^"]*"[^>]*>([^<]+)<\/a><h3 class="item-detail"><div>([\s\S]*?)<\/h3>/g)]
+            .slice(0, 30).map((m) => {
+              const ts = m[2].slice(0, 14);
+              const pub = /^\d{14}$/.test(ts)
+                ? Date.parse(ts.slice(0, 4) + "-" + ts.slice(4, 6) + "-" + ts.slice(6, 8) +
+                    "T" + ts.slice(8, 10) + ":" + ts.slice(10, 12) + ":" + ts.slice(12, 14) + "+08:00")
+                : NaN;
+              return { title: clean(m[3]),
+                desc: clean(m[4].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").slice(0, 500),
+                link: m[1], pub, author: null, guid: m[2] };
+            })
+        : [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 30).map(([, block]) => ({
+            title: clean(tag(block, "title")),
+            desc: clean(tag(block, "description")).replace(/<[^>]+>/g, " "),
+            link: clean(tag(block, "link")),
+            pub: Date.parse(tag(block, "pubDate") || ""),
+            author: clean(tag(block, "dc:creator")) || null,
+            guid: clean(tag(block, "guid")) || null,
+          }));
+      if (feed.html && !items.length) throw new Error("快讯列表解析为空（页面结构可能已变）");
       let hit = 0;
-      for (const [, block] of items) {
-        const title = clean(tag(block, "title"));
-        const desc = clean(tag(block, "description")).replace(/<[^>]+>/g, " ");
-        const link = clean(tag(block, "link"));
-        const pub = Date.parse(tag(block, "pubDate") || "");
+      for (const { title, desc, link, pub, author, guid } of items) {
         if (!title || !pub || now - pub > 48 * 3600e3) continue; // 时间硬门48h+须有明确时间戳
+        // 火星快讯混排泛AI/半导体/美股（2026-12-26 接入要求）：标题属非加密
+        // 科技且标题无加密锚点的一律过滤，不靠正文顺带命中的「算力」等词混入
+        if (feed.html && /人工智能|数据要素|半导体|存储芯片|芯片|美股|纳斯达克|标普|道琼斯|机器人/.test(title) &&
+            !/比特币|以太坊|\bBTC\b|\bETH\b|加密|区块链|稳定币|数字货币|代币|链上|钱包|交易所|币安|binance|coinbase|MEV|质押|挖矿|矿企|矿工/i.test(title)) continue;
         const low = title.toLowerCase();
         // 中文源（PANews）用中文关键词门（含歧义共现），英文源用英文关键词表
         const kw = feed.zh ? (jin10Match(title + " " + desc) ||
@@ -588,7 +614,7 @@ export async function onRequestGet({ request, env }) {
           originalTitle: title, originalText: title + " " + desc, headlineZh,
           provenance: makeProvenance({ source: feed.name, sourceType: "established_media", tier: 60,
             url: link, publishedAt: pub || null, originalTitle: title, originalText: title + " " + desc,
-            author: clean(tag(block, "dc:creator")) || null, guid: clean(tag(block, "guid")) || null,
+            author, guid,
             upstreamSource: upstreamZh }),
           title: "新闻触发：" + title,
           why: "命中「" + kw[0] + "」：" + kw[1] + (cls.kind === "report" ? "；这是报告/累计统计口径（" + cls.period + "），不是刚发生的新事件" : "") + "。新闻先动情绪、后动价格，看 $" + coin + " 关键位是否被有效突破/跌破再下结论。",
@@ -604,9 +630,10 @@ export async function onRequestGet({ request, env }) {
         });
         if (hit >= 10) break;
       }
-      sources.push({ name: feed.name + " 新闻 RSS", ok: true, note: "扫描" + items.length + "条，命中" + hit + "条" });
+      sources.push({ name: feed.name + (feed.html ? " 快讯" : " 新闻 RSS"), ok: true, note: "扫描" + items.length + "条，命中" + hit + "条" });
     } catch (e) {
-      sources.push({ name: feed.name + " 新闻 RSS", ok: false, note: e.message });
+      sources.push({ name: feed.name + (feed.html ? " 快讯" : " 新闻 RSS"), ok: false,
+        note: (feed.html ? "暂不可用：" : "") + e.message });
     }
   }
 
@@ -1030,7 +1057,7 @@ export async function onRequestGet({ request, env }) {
     for (const mp of t.mergedProvenance || []) delete mp._origText; }
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note+cat-card+subject-card+glyph-atlas+bg-library+cat-v3+bg-variants+push-delivery", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note+cat-card+subject-card+glyph-atlas+bg-library+cat-v3+bg-variants+push-delivery+marsbit", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     // 推送状态上屏：队列只是候选备份，是否已推手机看这里（最近下发时间/标题/通道）
     pushState: { lastDispatchedAt: triggerState && triggerState.lastTriggerAt
