@@ -1,7 +1,7 @@
 "use strict";
 
 /* ---------- 路由 ---------- */
-const routes = ["home", "radar", "predict", "longshort", "deals", "automation", "tutorials"];
+const routes = ["home", "radar", "predict", "longshort", "deals", "automation", "tutorials", "models"];
 function applyRoute() {
   let r = location.hash.replace("#", "") || "home";
   if (!routes.includes(r)) r = "home";

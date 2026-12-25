@@ -25,6 +25,7 @@
     <a href="#deals" data-route="deals">羊毛</a>
     <a href="#automation" data-route="automation">内容工厂</a>
     <a href="#tutorials" data-route="tutorials">搞懂再押</a>
+    <a href="#models" data-route="models">模型资源</a>
   </nav>
 </header>
 
@@ -702,6 +703,30 @@
       <p>合约与交易基础，简洁版</p>
     </div>
     <div id="tutorialList"></div>
+  </section>
+
+  <!-- 模型资源 -->
+  <section class="page" id="page-models" hidden>
+    <div class="section-head">
+      <h1>模型资源</h1>
+      <p>官方免费层入口与规则整理 + 开源可自托管模型。只展示入口与规则，不放任何 API key。</p>
+    </div>
+    <div class="panel mr-rules">
+      <h2 class="panel-title">红线与规则（先看这段）</h2>
+      <ul class="plain-list">
+        <li><strong>只收官方免费层与开源自托管：</strong>不收他人共享、泄露、打包转卖的现成 API key，不收中转群共享/破解 key。</li>
+        <li><strong>注册本人完成：</strong>本人邮箱/手机，验证码与实名本人完成；一人一号、按厂商 ToS 使用，多账号绕额度后果自负。</li>
+        <li><strong>key 不上站：</strong>API key 只进 Cloudflare secret，不进代码/前端/页面/聊天；站内只展示入口与规则。</li>
+        <li><strong>额度以官方为准：</strong>免费额度/RPM/并发/有效期以官方定价页或控制台实时展示为准；标「待实测」的条目不写死限流数字。</li>
+        <li><strong>国内/国际站分开算：</strong>同一厂商国内站与国际站（如智谱 bigmodel.cn / api.z.ai）额度分别计算；缓存列「限时免费」不等于模型免费。</li>
+      </ul>
+    </div>
+    <h2 class="mr-group">A · 托管 API · 官方免费层（注册本人完成）</h2>
+    <div class="mr-grid"><article class="mr-card"><h3>Google Gemini API</h3><p class="mr-tags">文本 / 多模态 / 嵌入 / TTS / 转写</p><p><strong>免费层：</strong>覆盖部分 Flash / Flash-Lite / Live / 转写 / 嵌入 / Gemma；图像、视频部分付费。额度与限流以官方页/控制台为准。</p><p><strong>门槛：</strong>Google 账号，在 AI Studio 本人生成 key。</p><p><strong>风险：</strong>免费层仅供原型评测，内容可能用于改进产品。</p><p><strong>可达性：</strong>国内通常需代理，待实测。</p><p class="mr-links"><a href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener">限流说明 ↗</a> · <a href="https://aistudio.google.com" target="_blank" rel="noopener">AI Studio ↗</a></p></article><article class="mr-card"><h3>硅基流动 SiliconFlow</h3><p class="mr-tags">文本 / 视觉 / 嵌入 / 重排 / 生图 / 语音</p><p><strong>免费层：</strong>单价栏标「免费/¥0」的模型调用为 0；另有新用户积分，以页面为准。</p><p><strong>免费方向：</strong>翻译 Hunyuan-MT-7B、OCR/文档解析 PaddleOCR-VL-1.5、向量/重排 bge-m3 与 bge-reranker-v2-m3、生图 Kolors、语音识别 SenseVoiceSmall；小参数老版本 Qwen2 系 / GLM-4-9B / ChatGLM3-6B / Yi-1.5 在计费规则页列免费。</p><p><strong>注意：</strong>同名 Pro 版收费，部分需实名；目录会轮换、下线通知短。</p><p><strong>可达性：</strong>国内直连。</p><p class="mr-links"><a href="https://www.siliconflow.cn/zh/pricing" target="_blank" rel="noopener">定价页 ↗</a></p></article><article class="mr-card"><h3>智谱 AI（bigmodel.cn）</h3><p class="mr-tags">文本 / 视觉 / 生图 / 视频</p><p><strong>免费目录：</strong>文本 GLM-4.7-Flash、GLM-4.5-Flash、GLM-4.6V-Flash；生图 CogView-3-Flash；视频 CogVideoX-Flash，均为 ¥0。</p><p><strong>坑：</strong>GLM-5.3-Flash 带 Flash 名但为付费，勿标免费。</p><p><strong>门槛：</strong>国内站需实名。</p><p><strong>可达性：</strong>国内直连。</p><p class="mr-links"><a href="https://docs.bigmodel.cn/cn/guide/start/pricing" target="_blank" rel="noopener">定价页 ↗</a></p></article><article class="mr-card"><h3>阿里云百炼 Model Studio</h3><p class="mr-tags">文本 / 语音 / 视觉</p><p><strong>免费层：</strong>新人专属免费额度（北京地域），按模型发放，用完转按量，可开「用完即停」；额度数值以官方页/控制台为准。</p><p><strong>有效期：</strong>90 天，仅抵扣实时推理。</p><p><strong>门槛：</strong>阿里云账号 + 实名。</p><p><strong>风险：</strong>同主体重注不补发、过期不延期。</p><p><strong>可达性：</strong>国内直连。</p><p class="mr-links"><a href="https://help.aliyun.com/zh/model-studio/new-free-quota" target="_blank" rel="noopener">新人免费额度 ↗</a></p></article><article class="mr-card"><h3>火山方舟 Ark</h3><p class="mr-tags">文本 / 视觉 / 视频 / 语音</p><p><strong>免费层：</strong>新用户免费推理试用额度，按模型分别计算、主账号共享；安心体验模式接近上限自动暂停。额度数值以官方页/控制台为准。</p><p><strong>注意：</strong>邀测模型暂不能自助开通。</p><p><strong>可达性：</strong>国内直连。</p><p class="mr-links"><a href="https://docs.volcengine.com/docs/ark/free-inference-quota" target="_blank" rel="noopener">免费推理额度 ↗</a></p></article><article class="mr-card"><h3>Groq Cloud</h3><p class="mr-tags">文本 / Whisper 语音识别 / Orpheus TTS</p><p><strong>免费层：</strong>免费计划开放部分 gpt-oss、Qwen 小模型、Whisper、Orpheus；组织级限速，数值以控制台 Limits 为准。</p><p><strong>风险：</strong>阵容会调整，Llama 已离开免费层；不适合生产。</p><p><strong>可达性：</strong>国内通常需代理，待实测。</p><p class="mr-links"><a href="https://console.groq.com/docs/rate-limits" target="_blank" rel="noopener">限流说明 ↗</a></p></article><article class="mr-card"><h3>OpenRouter</h3><p class="mr-tags">聚合文本 / 多模态</p><p><strong>免费层：</strong>25+ 免费模型（ID 以 :free 结尾），新用户少量试用额度；限流以响应头与 limits 页为准。</p><p><strong>风险：</strong>不适合生产；多账号/多 key 不提升限额。</p><p><strong>可达性：</strong>国内可达性待实测。</p><p class="mr-links"><a href="https://openrouter.ai/docs/faq" target="_blank" rel="noopener">FAQ ↗</a> · <a href="https://openrouter.ai/collections/free-models" target="_blank" rel="noopener">免费模型目录 ↗</a></p></article></div>
+    <h2 class="mr-group">B · 开源可自托管模型（免费权重，本地/自有服务器部署）</h2>
+    <p class="source-line">权重免费不等于零成本：算力门槛与许可证需逐模型核对，先在本机硬件验证可跑。</p>
+    <div class="mr-grid"><article class="mr-card"><h3>Qwen 系列（阿里）</h3><p class="mr-tags">文本 / 多模态 · 开源自托管</p><p><strong>说明：</strong>Apache 2.0 为主，小参数到 MoE，中文/视觉/OCR 较强；本地可用 Ollama 一键拉取。许可证逐模型核对。</p><p class="mr-links"><a href="https://huggingface.co/Qwen" target="_blank" rel="noopener">Hugging Face ↗</a></p></article><article class="mr-card"><h3>DeepSeek 开源权重</h3><p class="mr-tags">文本 · 开源自托管</p><p><strong>说明：</strong>MIT 为主，V3/R1 系，偏推理/代码/数学。算力门槛高，许可证逐模型核对。</p><p class="mr-links"><a href="https://huggingface.co/deepseek-ai" target="_blank" rel="noopener">Hugging Face ↗</a></p></article><article class="mr-card"><h3>GLM 开源（智谱）</h3><p class="mr-tags">文本 / 多模态 · 开源自托管</p><p><strong>说明：</strong>智谱开源权重，许可证与算力门槛逐模型核对。</p><p class="mr-links"><a href="https://huggingface.co/THUDM" target="_blank" rel="noopener">Hugging Face ↗</a></p></article><article class="mr-card"><h3>Gemma（Google）</h3><p class="mr-tags">轻量文本 · 开源自托管</p><p><strong>说明：</strong>轻量端侧/本地方向，许可证逐模型核对。</p><p class="mr-links"><a href="https://huggingface.co/google" target="_blank" rel="noopener">Hugging Face ↗</a></p></article><article class="mr-card"><h3>Ollama</h3><p class="mr-tags">本地运行工具</p><p><strong>说明：</strong>本地拉取运行开源模型；选 GGUF 量化版，先在本机硬件验证可跑再投入。</p><p class="mr-links"><a href="https://ollama.com" target="_blank" rel="noopener">官网 ↗</a></p></article><article class="mr-card"><h3>edge-tts</h3><p class="mr-tags">语音 TTS · 非官方客户端</p><p><strong>说明：</strong>非官方 Python 客户端，免 key 免注册、需联网；可能被微软调整或返回 403。</p><p class="mr-links"><a href="https://github.com/rany2/edge-tts" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>Piper TTS</h3><p class="mr-tags">语音 TTS · 离线</p><p><strong>说明：</strong>纯 CPU 可实时；仓库 OHF-Voice/piper1-gpl，GPL-3.0-or-later。</p><p class="mr-links"><a href="https://github.com/OHF-Voice/piper1-gpl" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>CosyVoice（阿里）</h3><p class="mr-tags">语音 TTS · 自托管</p><p><strong>说明：</strong>阿里官方多音色/可控 TTS，许可证逐版本核对。</p><p class="mr-links"><a href="https://github.com/FunAudioLLM/CosyVoice" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>ChatTTS</h3><p class="mr-tags">语音 TTS · 自托管</p><p><strong>说明：</strong>对话式 TTS，许可证逐版本核对。</p><p class="mr-links"><a href="https://github.com/2noise/ChatTTS" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>Zonos / Zonos2（Zyphra）</h3><p class="mr-tags">语音 TTS · 自托管</p><p><strong>说明：</strong>Apache 2.0，多语种 TTS；Zonos2 为 8B MoE，算力门槛较高。</p><p class="mr-links"><a href="https://github.com/Zyphra/Zonos2" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>图像 / 视频（占位）</h3><p class="mr-tags">FLUX · SD · Qwen-Image · Wan2.2 · LTX-Video</p><p><strong>说明：</strong>算力门槛高，先占位登记；许可证逐模型核对，本机现有硬件不承担成片产能。</p><p class="mr-links"></p></article></div>
+    <p class="fineprint">本板块为官方免费层入口与规则整理，信息以各厂商官方页面实时展示为准；免费层可能随时调整或下线，不构成任何额度承诺。</p>
   </section>
 </main>
 

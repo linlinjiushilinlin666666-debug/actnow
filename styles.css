@@ -769,3 +769,14 @@ details.fold,details.panel{border-radius:14px}
 .qqmail-snippet{font-size:13px;opacity:.9;margin:6px 0}
 .qqmail-links{display:flex;gap:10px;flex-wrap:wrap;font-size:12px}
 .qqmail-warn{color:#e5484d}
+
+/* 模型资源 */
+.mr-group{font-size:20px;margin:26px 0 14px}
+.mr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.mr-card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+.mr-card h3{font-size:17px;margin-bottom:6px}
+.mr-tags{color:var(--accent2);font-size:13px;font-weight:700;margin-bottom:10px}
+.mr-card p{color:var(--muted);line-height:1.75;font-size:14px;margin-bottom:8px}
+.mr-card strong{color:var(--text)}
+.mr-links a{color:var(--accent2);font-weight:700;text-decoration:none}
+.mr-rules .plain-list{margin:0}
