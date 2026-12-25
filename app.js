@@ -11,9 +11,25 @@ function applyRoute() {
   document.querySelectorAll("#nav a").forEach((a) => {
     a.classList.toggle("active", a.dataset.route === r);
   });
+  document.querySelectorAll(".dock a[data-route]").forEach((a) => {
+    a.classList.toggle("active", a.dataset.route === r);
+  });
   window.scrollTo({ top: 0 });
 }
 window.addEventListener("hashchange", applyRoute);
+/* 液态玻璃 dock「更多」sheet 开合（仅外壳，不动业务逻辑） */
+(function initDockSheet() {
+  const btn = document.getElementById("dockMore");
+  const wrap = document.getElementById("moreSheet");
+  if (!btn || !wrap) return;
+  const close = () => { wrap.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+  const open = () => { wrap.hidden = false; btn.setAttribute("aria-expanded", "true"); };
+  btn.addEventListener("click", () => (wrap.hidden ? open() : close()));
+  wrap.querySelectorAll("[data-sheet-close]").forEach((el) => el.addEventListener("click", close));
+  wrap.querySelectorAll(".sheet-row").forEach((el) => el.addEventListener("click", close));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !wrap.hidden) close(); });
+})();
+
 
 /* ---------- 工具 ---------- */
 const $ = (id) => document.getElementById(id);
