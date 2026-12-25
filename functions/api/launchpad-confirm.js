@@ -29,6 +29,6 @@ export async function onRequest(context) {
     return json({ ok: false, error: "db_not_configured", missing: db.missing,
       note: "Supabase 连接串就位后接入 consume_action_token + Freshness Check" }, 503);
   }
-  return json({ ok: false, error: "db_executor_missing",
-    note: "连接串已就位但 Postgres 执行器未接入，真实联调待阶段2收尾" }, 503);
+  return json({ ok: false, error: "confirm_not_wired",
+    note: "Supabase REST 执行器已接线（consume_action_token RPC 在 launchpad/src/supabase-rest.js），但确认流的 Freshness Check 分流尚未接入，未消费任何令牌" }, 503);
 }
