@@ -2,6 +2,8 @@
 // 复用天猫精灵 genie.js 同一条 DashScope 链：密钥只读 Cloudflare 环境变量
 // DASHSCOPE_API_KEY（模型 DASHSCOPE_MODEL 可覆盖，默认 deepseek-v4.1-flash-1214），
 // 密钥绝不写进代码。只收前端传来的已核实事实白名单字段，2-3 句客观速读；
+// P6-4 速读去重：卡面已直接呈现的流动性/1h量/涨幅/市值/价/买卖笔数/火标
+// 数字一律不复述，速读只给研判视角与风险要点；输出含数字/$/% 校验不过。
 // 不喊单、不给目标价、不预测涨跌。无 key / 超时 / 空 / 输出校验不过一律回
 // 「AI 分析暂不可用」，不编。前端展开卡时按需请求并缓存，不自动批量调用。
 
@@ -45,7 +47,7 @@ function clampStrategy(f, st) {
   const reason = str(st.reason, 60);
   if (hardGate(f) && st.level !== "只记录")
     return { level: "只记录", reason: "规则硬门槛优先，AI 档位已钳制为只记录" };
-  if (!reason || BANNED.test(reason)) return templateStrategy(f);
+  if (!reason || BANNED.test(reason) || /[0-9$%]/.test(reason)) return templateStrategy(f);
   return { level: st.level, reason };
 }
 function factsText(f) {
@@ -76,7 +78,8 @@ export async function onRequest(context) {
 
   const prompt = [
     "你是加密市场数据速读员。只根据下面的已核实事实，写 2-3 句客观速读（总长不超过 160 字）。",
-    "硬规则：只能用事实清单里的数字，不补充清单外数字、不换算编造；不喊单、不荐股、不给目标价、不预测涨跌方向、不承诺收益；缺失字段如实说待接入；不用 markdown、不用表情、不分点。",
+    "去重硬规则：卡面已经直接呈现流动性、成交量、涨跌幅、市值、价格、买卖笔数与热度标记，速读禁止复述这些数字，也禁止出现任何阿拉伯数字、美元符号与百分号；只写研判视角：等级与风险标签意味着什么、当前阶段的主要风险点、下一步应核验什么（合约安全/持有人/同名地址/社交来源等缺失项如实说待接入）。",
+    "硬规则：不补充清单外事实、不换算编造；不喊单、不荐股、不给目标价、不预测涨跌方向、不承诺收益；不用 markdown、不用表情、不分点。strategy.reason 同样禁止数字。",
     '只输出 JSON：{"text":"2-3句客观速读","strategy":{"level":"观察|小额试|只记录","reason":"一句话依据，只引用事实清单"}}。strategy 档位：安全硬伤/流动性<$10k/C级只能只记录；不确定就观察。',
     "已核实事实清单：",
     factsText(facts),
@@ -101,7 +104,7 @@ export async function onRequest(context) {
     try { parsed = JSON.parse(rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")); } catch (e) { /* 非 JSON 走校验回退 */ }
     const text = String((parsed && parsed.text) || "")
       .replace(/[*#>`]/g, "").replace(/\s+/g, " ").trim();
-    if (!text || text.length < 10 || text.length > 320 || BANNED.test(text))
+    if (!text || text.length < 10 || text.length > 320 || BANNED.test(text) || /[0-9$%]/.test(text))
       return json({ ok: false, error: UNAVAILABLE, reason: "validation", strategy: templateStrategy(facts) });
     return json({ ok: true, text, strategy: clampStrategy(facts, parsed.strategy),
       source: "DashScope（复用 genie 模型链）· 仅已核实事实" });

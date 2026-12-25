@@ -2042,6 +2042,7 @@ let radarGamma = {};       // symbol -> payload
 let radarGammaSymbol = "SPY";
 let radarStockMarket = "us"; // us / cn / hk（套利与抄底共用股票域组件）
 let radarTicker = null;
+let radarTickerOpen = false; // P6-2 顶部行情条默认折叠，点开才请求 /api/radar-ticker
 let radarKline = {};        // chain:pool -> payload
 let radarOpenDog = undefined; // undefined=未初始化(首次自动展开第一张) / null=用户已收起 / string=展开的信号 key，刷新不重置
 let radarOpenDogSnapshot = null; // 已展开信号的最近快照：本轮队列未再出现时保留展示，不让展开的 K 线消失
@@ -2118,6 +2119,7 @@ const RADAR_GRADE_RULES =
 
 /* ----- 顶部行情条 ----- */
 async function radarFetchTicker() {
+  if (!radarTickerOpen) return; // 折叠态不请求、不渲染 items
   try {
     const r = await fetchTimeout("/api/radar-ticker", null, 12000);
     radarTicker = await r.json();
@@ -2127,6 +2129,13 @@ async function radarFetchTicker() {
 function radarRenderTicker() {
   const el = $("radarTicker");
   if (!el) return;
+  el.hidden = !radarTickerOpen;
+  const btn = $("radarTickerToggle");
+  if (btn) {
+    btn.textContent = radarTickerOpen ? "收起行情条" : "展开行情条（股指/大盘）";
+    btn.setAttribute("aria-expanded", radarTickerOpen ? "true" : "false");
+  }
+  if (!radarTickerOpen) return;
   if (!radarTicker || !(radarTicker.items || []).length) {
     el.innerHTML = '<span class="rt-item">行情条暂不可用（源未返回）</span>';
     return;
@@ -2439,9 +2448,83 @@ const radarDogRank = (s) => (s.stale ? 100 : 0) +
   (s.promoted ? (s.grade === "C" ? 5 : 4) : ({ S: 0, A: 1, B: 2, C: 3 })[s.grade] ?? 3);
 const radarDogCmp = (a, b) => radarDogRank(a) - radarDogRank(b) ||
   (a.chase ? 1 : 0) - (b.chase ? 1 : 0) || (b.liquidityUsd || 0) - (a.liquidityUsd || 0);
-/* 同名聚合 + 首次捕获（sessionStorage 一期）+ 地址去重：直连与站内兜底共用。
+/* 同名聚合 + 首次捕获（P6-1 跨会话落 KV，sessionStorage 仅回退）+ 地址去重：直连与站内兜底共用。
    同名按 symbol 跨地址聚合列全；无官网/社交且持有人无源标「同名无源·自行核验合约」。 */
 const RADAR_FIRST_SEEN_KEY = "actnow-radar-first-seen-v1";
+const RADAR_FIRST_SEEN_KV_KEY = "actnow-radar-first-seen-kv-v1";
+const RADAR_DOGS_PREV_KEY = "actnow-radar-dogs-prev-v1";
+/* 主键 chain:address：EVM 小写，Solana base58 大小写敏感不折叠（与后端一致） */
+const radarFirstSeenKey = (chain, addr) =>
+  chain + ":" + (chain === "solana" ? String(addr || "") : String(addr || "").toLowerCase());
+let radarFirstSeenSyncing = false;
+/* P6-1：直连路径信号的首次捕获时间同步到服务端 KV（key radar-dogs-firstseen-v1）。
+   本地 localStorage 缓存已确认的 KV 时间，只同步未知键，不每轮打 kvdb；
+   同步失败保持会话内时间，卡面标「首次捕获时间待接入」，不编跨会话时间。 */
+async function radarSyncFirstSeen() {
+  if (radarFirstSeenSyncing || !radarDogs || !radarDogs.ok) return;
+  let kvCache = {};
+  try { kvCache = JSON.parse(localStorage.getItem(RADAR_FIRST_SEEN_KV_KEY) || "{}") || {}; } catch (e) { kvCache = {}; }
+  const unknown = [];
+  let changed = false;
+  (radarDogs.signals || []).forEach((s) => {
+    const k = radarFirstSeenKey(s.chain, s.address);
+    if (s.firstSeenSource === "kv") { if (kvCache[k] !== s.firstSeenAt) { kvCache[k] = s.firstSeenAt; changed = true; } }
+    else if (kvCache[k]) { s.firstSeenAt = kvCache[k]; s.firstSeenSource = "kv"; changed = true; }
+    else unknown.push(k);
+  });
+  if (changed) {
+    try { localStorage.setItem(RADAR_FIRST_SEEN_KV_KEY, JSON.stringify(kvCache)); } catch (e) {}
+    if (radarTab === "dogs") radarRender();
+  }
+  if (!unknown.length) return;
+  radarFirstSeenSyncing = true;
+  try {
+    const r = await fetchTimeout("/api/radar-firstseen", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ keys: Array.from(new Set(unknown)).slice(0, 80) }),
+    }, 10000);
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok || !d.firstSeen) return; // KV 不可达：保持会话回退标注
+    Object.assign(kvCache, d.firstSeen);
+    const keys = Object.keys(kvCache);
+    if (keys.length > 500) keys.sort((a, b) => kvCache[a] - kvCache[b])
+      .slice(0, keys.length - 500).forEach((k) => delete kvCache[k]);
+    try { localStorage.setItem(RADAR_FIRST_SEEN_KV_KEY, JSON.stringify(kvCache)); } catch (e) {}
+    let updated = false;
+    (radarDogs.signals || []).forEach((s) => {
+      const k = radarFirstSeenKey(s.chain, s.address);
+      if (d.firstSeen[k] && s.firstSeenSource !== "kv") {
+        s.firstSeenAt = d.firstSeen[k]; s.firstSeenSource = "kv"; updated = true;
+      }
+    });
+    if (updated && radarTab === "dogs") radarRender();
+  } catch (e) { /* 同步失败不阻断队列，会话回退标注保留 */ }
+  finally { radarFirstSeenSyncing = false; }
+}
+/* P6-3：上一轮信号快照落 sessionStorage（每链上限 20 条），页面刷新后
+   丢链兜底仍有 ≤10 分钟缓存可用；旧版只存内存，刷新即无 prev、base/eth 0 条。 */
+function radarSaveDogsPrev(signals, fetchedAt) {
+  try {
+    const byChain = {};
+    (signals || []).forEach((s) => {
+      if (s.stale) return;
+      (byChain[s.chain] = byChain[s.chain] || []).push(s);
+    });
+    const kept = [];
+    Object.values(byChain).forEach((list) => kept.push.apply(kept, list.slice(0, 20)));
+    sessionStorage.setItem(RADAR_DOGS_PREV_KEY,
+      JSON.stringify({ fetchedAt, signals: kept }));
+  } catch (e) { /* 配额不足时放弃快照，内存 prev 仍可用 */ }
+}
+function radarLoadDogsPrev() {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(RADAR_DOGS_PREV_KEY) || "null");
+    if (d && Array.isArray(d.signals) && d.signals.length)
+      return { ok: true, fetchedAt: d.fetchedAt, signals: d.signals };
+  } catch (e) {}
+  return null;
+}
+
 function radarAnnotateDogs(signals, fetchedAtIso) {
   const byKey = new Map();
   (signals || []).forEach((s) => {
@@ -2462,9 +2545,14 @@ function radarAnnotateDogs(signals, fetchedAtIso) {
   try { seen = JSON.parse(sessionStorage.getItem(RADAR_FIRST_SEEN_KEY) || "{}") || {}; } catch (e) { seen = {}; }
   const now = Date.now();
   list.forEach((s) => {
-    const k = s.chain + ":" + String(s.address || "").toLowerCase();
-    if (!seen[k]) seen[k] = now;
-    s.firstSeenAt = seen[k];
+    const k = radarFirstSeenKey(s.chain, s.address);
+    if (s.firstSeenAt && s.firstSeenSource === "kv") {
+      seen[k] = s.firstSeenAt; // 后端 KV 回填的跨会话时间优先，不被会话时间覆盖
+    } else {
+      if (!seen[k]) seen[k] = now;
+      s.firstSeenAt = seen[k];
+      s.firstSeenSource = "session"; // 待 KV 同步确认，卡面标首次捕获时间待接入
+    }
     if (!s.fetchedAt) s.fetchedAt = fetchedAtIso || new Date(now).toISOString();
     if (s.holdersCount === undefined) s.holdersCount = null;
     if (s.chase === undefined) {
@@ -2946,7 +3034,8 @@ async function radarFetchDogsDirect() {
   const chainStatus = CHAINS.map((chain) => ({ chain, ok: false, source: "", count: 0, error: null, fetchedAt }));
   const csOf = (chain) => chainStatus.find((x) => x.chain === chain);
   const failedChains = new Set(); let gtRawCount = 0;
-  const prevDogs = (typeof radarDogs !== "undefined" && radarDogs && radarDogs.ok) ? radarDogs : null;
+  const prevDogs = (typeof radarDogs !== "undefined" && radarDogs && radarDogs.ok)
+    ? radarDogs : radarLoadDogsPrev();
   const [profR, boostR] = await Promise.all([
     radarFetchJsonStatus("https://api.dexscreener.com/token-profiles/latest/v1", 1),
     radarFetchJsonStatus("https://api.dexscreener.com/token-boosts/latest/v1", 1),
@@ -2991,7 +3080,11 @@ async function radarFetchDogsDirect() {
       cs.ok = batchErrors.length === 0;
       cs.error = batchErrors.length ? batchErrors.join("；") : null;
       if (batchErrors.length) failedChains.add(chain);
-    } else { cs.ok = profR.ok || boostR.ok; cs.source = "DexScreener（本链本轮无新地址）"; }
+    } else {
+      cs.ok = profR.ok || boostR.ok;
+      cs.source = "DexScreener（本链本轮无新地址）";
+      if (!profR.ok && !boostR.ok) failedChains.add(chain); // 双源失败不是无新币，进兜底
+    }
     best.forEach((p, addr) => {
       const meta = byChain[chain].get(addr) || { sources: new Set(), icon: null, links: [] };
       const g = radarGradeDog(p);
@@ -3041,6 +3134,7 @@ async function radarFetchDogsDirect() {
       gtRawCount += pools.length;
       if (!r.ok) {
         cs.error = [cs.error, "GT new_pools " + r.error].filter(Boolean).join("；");
+        cs.ok = false;
         failedChains.add(chain);
         return;
       }
@@ -3090,7 +3184,8 @@ async function radarFetchDogsDirect() {
       });
       cs.count = signals.filter((x) => x.chain === chain).length;
       cs.source = [cs.source, "GT new_pools"].filter(Boolean).join(" + ");
-      cs.ok = true;
+      // cs.ok 保持 Dex 段结果（与后端同口径）：GT 成功不掩盖 Dex 段失败
+      //（旧版 cs.ok=true 恒真，base/eth 丢链时链状态仍显示正常）
     } catch (e) {
       sourcesStatus.push({ source: "GeckoTerminal new_pools·" + chain, ok: false, status: null,
         count: 0, error: String(e && e.message || e), fetchedAt });
@@ -3102,8 +3197,8 @@ async function radarFetchDogsDirect() {
   // 沉底不混排；无缓存/超 10 分钟如实空缺。stale 信号保留原始 cachedAt 防无限续命。
   CHAINS.forEach((chain) => {
     const cs = csOf(chain);
-    const freshN = signals.filter((s) => s.chain === chain).length;
-    if (!failedChains.has(chain) && !(freshN === 0 && sourcesStatus.some((x) => !x.ok))) return;
+    // 只对本链源失败的链兜底（与后端同口径）；源正常但 0 条是真实空缺不塞旧值
+    if (!failedChains.has(chain)) return;
     const prev = (prevDogs && prevDogs.signals) || [];
     const curKeys = new Set(signals.map((s) => radarSecKey(s.chain, s.address)));
     let added = 0, oldestOrig = null;
@@ -3131,6 +3226,7 @@ async function radarFetchDogsDirect() {
     rawCount: profiles.length + boosts.length + gtRawCount,
     signals: (() => {
       const deduped = radarAnnotateDogs(signals, fetchedAt);
+      radarSaveDogsPrev(deduped, fetchedAt); // 截断前全量落快照，靠后链不被 slice 截掉兜底源
       const out = deduped.slice(0, 80);
       // 链状态条目数与实际返回队列对齐（截断前计数会与筛选计数对不上）
       chainStatus.forEach((cs) => { cs.count = out.filter((x) => x.chain === cs.chain).length; });
@@ -3152,6 +3248,7 @@ async function radarFetchDogs() {
       const d = await r.json();
       if (!d || !d.ok) throw new Error((d && d.error) || ("http " + r.status));
       d.signals = radarAnnotateDogs(d.signals || [], d.fetchedAt);
+      radarSaveDogsPrev(d.signals, d.fetchedAt);
       radarDogs = d;
     } catch (e2) {
       const err = "直连 " + String(e1 && e1.message || e1) + "；站内接口 " + String(e2 && e2.message || e2);
@@ -3162,6 +3259,7 @@ async function radarFetchDogs() {
     }
   } finally { radarDogsLoading = false; }
   if (radarTab === "dogs") radarRender();
+  radarSyncFirstSeen();
   radarSecScanQueue(); radarInfoScanQueue();
 }
 async function radarFetchKlineDirect(chain, pool, tf, priority) {
@@ -3565,7 +3663,9 @@ function radarDogDetail(s) {
     "<div><span>触发依据</span><div>" + escHtml((s.reasons || []).join("；")) + "（共振来源数 " + (s.sources || []).length + "）</div></div>" +
     "<div><span>信号时间戳</span><div>抓取 fetchedAt 北京时间 " + bjDateTime(Date.parse(s.fetchedAt || (radarDogs && radarDogs.fetchedAt) || "")) +
     " · 池创建 pairCreatedAt " + (s.pairCreatedAt ? bjDateTime(s.pairCreatedAt) : "待接入") + "（池龄 " + fmtAge(s.pairCreatedAt) + "）" +
-    " · 雷达首次捕获 " + (s.firstSeenAt ? radarHm(s.firstSeenAt) + "（会话内，sessionStorage 一期；跨会话 KV 二期）" : "待接入") +
+    " · 雷达首次捕获 " + (s.firstSeenAt
+      ? radarHm(s.firstSeenAt) + (s.firstSeenSource === "kv" ? "（跨会话 KV）" : "（会话内 · 首次捕获时间待接入）")
+      : "首次捕获时间待接入") +
     (s.stale ? " · ⚠ stale 缓存信号" : "") + "</div></div>" +
     "<div><span>持有人</span><div>" + escHtml(radarDogHolders(s).text) + "（无源不作正面信号）</div></div>" +
     "<div><span>模型结论</span><div>" + escHtml(model) + "</div></div>" +
@@ -3717,7 +3817,8 @@ function radarDogCard(s, idx, pos) {
       escHtml(s.name || s.symbol || "?") + (s.name && s.symbol ? ' <small class="sig-ticker">' + escHtml(s.symbol) + "</small>" : "") +
       (radarDogHot(s) ? ' <span class="dog-fire" title="热度：1h量≥$100k 或 1h涨幅≥50%">火</span>' : "") + "</span>" +
     '<span class="dog-gate-sub"><span class="sig-chain">' + escHtml(radarChainLabel(s.chain)) + "</span> 池龄 " + fmtAge(s.pairCreatedAt) +
-    (s.firstSeenAt ? " · 雷达首次捕获 " + radarHm(s.firstSeenAt) + "（会话内）" : "") +
+    (s.firstSeenAt ? " · 雷达首次捕获 " + radarHm(s.firstSeenAt) +
+      (s.firstSeenSource === "kv" ? "" : "（会话内·待接入）") : "") +
     " · 抓取 " + radarHm(Date.parse(s.fetchedAt || "")) + "</span></span>" +
     '<span class="dog-gate-right"><span class="dog-gate-mcap">' + fmtMoney(s.marketCap) + '</span>' +
     '<span class="dog-gate-chg">1h ' + chg(s.changeH1) + "</span></span></div>" +
@@ -3908,7 +4009,7 @@ function radarRenderDogs() {
     "持有人无源标「持有人数据待接入（新池/无源）」不作正面信号，&lt;100 标 watch。雷达只是候选发现层，A/B 与「可小额试」不算进场依据。</p>" +
     "<p>数据完整性：按链独立容错，源状态/链状态在队列头部明示（正常/限流/条目数/沿用缓存）；缓存兜底标 stale 与缓存时间不混排。" +
     "同名跨地址聚合标「同名 N 个地址」，无官网/社交且持有人无源标「同名无源·自行核验合约」。" +
-    "卡面显示抓取时间、池龄与雷达首次捕获（会话内）；卡面价与 K 线统一 pairAddress，偏差&gt;5% 标「价源偏差·以交易池为准」。" +
+    "卡面显示抓取时间、池龄与雷达首次捕获（跨会话 KV 落库，KV 不可达时会话内回退并标注待接入）；卡面价与 K 线统一 pairAddress，偏差&gt;5% 标「价源偏差·以交易池为准」。" +
     "聪明钱/KOL/博主持仓免钥无公开源，保持待接入，不编条目。</p>" +
     "<p>安全检查硬门槛（GoPlus/RugCheck 浏览器直连，队列前排 A/B 自动查、C 级展开查）：蜜罐/不能卖、买卖税&gt;" + RADAR_SEC.taxHardPct + "%、铸币或冻结权限未放弃、LP 锁定占比&lt;" + RADAR_SEC.lpLockedHardPct + "%、前十持仓集中度&gt;" + RADAR_SEC.top10HardPct + "%（排除 LP/AMM/销毁地址）任一命中即硬伤，最高 C 只记录不推送；税&gt;" + RADAR_SEC.taxWatchPct + "%、集中度&gt;" + RADAR_SEC.top10WatchPct + "%、LP 锁定&lt;" + RADAR_SEC.lpLockedWatchPct + "%、持有人&lt;" + RADAR_SEC.holdersWatch + " 为观察项。查不到标待接入、不因此降级、卡上明说未查；检测结果随定级落账。</p>" +
     "<p>复盘窗口：1 小时 / 24 小时 / 7 天。定级时刻落账（时间、等级、价格快照、来源），事后不改；模拟与真实参与分开记。</p>");
@@ -5197,10 +5298,20 @@ document.querySelectorAll("#radarTabs button").forEach((b) =>
   }));
 radarRender();
 radarFetchDogs();
-radarFetchTicker();
+radarRenderTicker(); // 默认折叠：只渲染展开按钮，不请求行情条
+const radarTickerBtn = $("radarTickerToggle");
+if (radarTickerBtn) radarTickerBtn.addEventListener("click", () => {
+  radarTickerOpen = !radarTickerOpen;
+  if (radarTickerOpen) {
+    const el = $("radarTicker");
+    if (el && !radarTicker) el.innerHTML = '<span class="rt-item">行情条拉取中…</span>';
+    radarRenderTicker();
+    radarFetchTicker();
+  } else radarRenderTicker();
+});
 setInterval(() => {
   const page = $("page-radar");
-  if (page && !page.hidden) radarFetchTicker();
+  if (page && !page.hidden && radarTickerOpen) radarFetchTicker();
 }, 60000);
 // 打狗队列局部刷新：仅雷达页可见且停在打狗 tab 时每 60 秒重拉该区，不刷整页
 setInterval(() => {

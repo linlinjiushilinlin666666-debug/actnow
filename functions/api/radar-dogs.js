@@ -18,6 +18,8 @@
 // 回传 sourcesStatus / chainStatus（每源/每链 ok、HTTP、条目数、错误、抓取时间），
 // 缓存兜底标 stale/cachedAt 不与新数据混排。绝不输出合并分数（无「机会分」）。
 
+import { annotateFirstSeen } from "./_radar-firstseen-lib.js";
+
 const CHAINS = ["solana", "bsc", "base", "ethereum"];
 const GT_NET = { solana: "solana", bsc: "bsc", base: "base", ethereum: "eth" };
 const UA = { "user-agent": "ActNow-Radar/1.0", accept: "application/json" };
@@ -106,6 +108,12 @@ export async function onRequest(context) {
     prevBody = await hit.clone().json().catch(() => null);
     if (prevBody && Date.now() - prevCachedAt < 90000) {
       prevBody.cached = true; prevBody.cachedAt = new Date(prevCachedAt).toISOString();
+      prevBody.signals = (prevBody.signals || []).slice(0, 80);
+      chainStatus.forEach((cs) => { cs.count = prevBody.signals.filter((x) => x.chain === cs.chain).length; });
+      prevBody.chainStatus = chainStatus.map((cs) => {
+        const old = (prevBody.chainStatus || []).find((x) => x.chain === cs.chain) || {};
+        return Object.assign({}, old, { count: cs.count });
+      });
       return json(prevBody);
     }
   }
@@ -160,6 +168,9 @@ export async function onRequest(context) {
         cs.ok = batchErrors.length === 0;
         cs.error = batchErrors.length ? batchErrors.join("；") : null;
         if (batchErrors.length) failedChains.add(chain);
+      } else if (!profR.ok && !boostR.ok) {
+        // profiles/boosts 双失败时本链无地址不是「无新币」，是源失败，进兜底
+        failedChains.add(chain);
       }
       best.forEach((p, addr) => {
         const meta = byChain[chain].get(addr) || { sources: new Set(), icon: null, links: [] };
@@ -211,6 +222,7 @@ export async function onRequest(context) {
       gtRawCount += pools.length;
       if (!r.ok) {
         cs.error = [cs.error, "GT new_pools " + r.error].filter(Boolean).join("；");
+        cs.ok = false;
         failedChains.add(chain);
         return;
       }
@@ -260,16 +272,19 @@ export async function onRequest(context) {
       });
       cs.count += added;
       cs.source = [cs.source, "GT new_pools"].filter(Boolean).join(" + ");
-      cs.ok = cs.ok || true;
+      // cs.ok = Dex 段与 GT 段都正常；任一源失败即 false（旧版 cs.ok||true
+      // 恒真，base/eth 源失败时链状态仍显示正常、掩盖丢链）
+      cs.ok = cs.ok && true;
     }));
 
     // 丢链缓存兜底：失败链按链沿用上一轮信号（≤10 分钟），标 stale+cachedAt，
     // 排序沉底不与新数据混排；无缓存/超 10 分钟则如实空缺，chainStatus 记 error。
     CHAINS.forEach((chain) => {
       const cs = csOf(chain);
-      const freshN = signals.filter((s) => s.chain === chain).length;
-      const anySrcErr = sourcesStatus.some((x) => !x.ok);
-      if (!failedChains.has(chain) && !(freshN === 0 && anySrcErr)) return;
+      // 只对本链源失败的链兜底（Dex 批次/GT/profiles+boosts 双失败均已记
+      // failedChains）；本链源正常但本轮 0 条是真实空缺，不拿旧值冒充。
+      // 旧版 freshN===0 && 任一源错误 会给正常链也塞 stale，且掩盖真空缺。
+      if (!failedChains.has(chain)) return;
       const prev = (prevBody && prevBody.signals) || [];
       const curKeys = new Set(signals.map((s) => s.chain + ":" + String(s.address).toLowerCase()));
       let added = 0;
@@ -319,11 +334,16 @@ export async function onRequest(context) {
       (s.promoted ? (s.grade === "C" ? 5 : 4) : { S: 0, A: 1, B: 2, C: 3 }[s.grade]);
     signals.sort((a, b) => rank(a) - rank(b) ||
       (a.chase ? 1 : 0) - (b.chase ? 1 : 0) || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
+    // P6-1 firstSeenAt 跨会话落 KV（失败不阻断，信号无 firstSeenAt，
+    // 前端回退会话内并标「首次捕获时间待接入」）
+    const fsRes = await annotateFirstSeen(signals);
     const freshSignals = signals.filter((s) => !s.stale);
     const body = { ok: true,
       source: "DexScreener 公开 API + GeckoTerminal new_pools（SOL/BSC/Base/ETH，站内代理兜底）",
       fetchedAt, sourcesStatus, chainStatus, stale: false,
       note: "流动性不足（<$30k）/成交量不足·防假流动性（1h量<$10k）/双低才标薄池双低，与追高（24h≥+200% 或池龄<1h 且 1h≥+50%）降 C 只记录、不进首屏 A/B；A 须无高危标签。DexScreener Boost 为付费推广（promoted），卡面明示、排序降权、不作背书。单源最高 A，S 需独立来源共振。聪明钱/KOL 无免费源待接入，不编条目。",
+      firstSeen: { ok: fsRes.ok, added: fsRes.added, error: fsRes.error,
+        source: "kvdb radar-dogs-firstseen-v1" },
       independentCount: freshSignals.length,
       staleCount: signals.length - freshSignals.length,
       rawCount: profiles.length + boosts.length + gtRawCount,
@@ -332,7 +352,10 @@ export async function onRequest(context) {
     // 链状态条目数与实际返回队列对齐（截断前计数会与前端筛选计数对不上）
     chainStatus.forEach((cs) => { cs.count = body.signals.filter((x) => x.chain === cs.chain).length; });
     const resp = json(body);
-    const toCache = new Response(JSON.stringify(body), { headers: { "content-type": "application/json; charset=utf-8", "x-cached-at": String(Date.now()) } });
+    // 缓存存截断前全量信号：旧版只缓存 slice(0,80) 后的队列，base/eth 等
+    // 排名靠后的链信号常被截掉，丢链时 prevBody 里根本没有该链可兜底（0 条根因之一）
+    const cacheBody = Object.assign({}, body, { signals });
+    const toCache = new Response(JSON.stringify(cacheBody), { headers: { "content-type": "application/json; charset=utf-8", "x-cached-at": String(Date.now()) } });
     context.waitUntil(cache.put(cacheKey, toCache));
     return resp;
   } catch (e) {
@@ -343,6 +366,7 @@ export async function onRequest(context) {
         stale.stale = true;
         stale.cachedAt = cachedAt ? new Date(cachedAt).toISOString() : null;
         (stale.signals || []).forEach((s) => (s.stale = true));
+        stale.signals = (stale.signals || []).slice(0, 80);
         stale.note = (stale.note || "") + "（源站限流/不可达，显示缓存信号，已标 stale 与缓存时间，不与新数据混排）";
         return json(stale);
       }

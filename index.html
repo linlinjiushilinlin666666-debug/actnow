@@ -666,7 +666,8 @@
       <h1>AI 机会雷达</h1>
       <p>雷达扫描 → 模型研判分级 S/A/B/C → 执行 → 复盘账本。机会等级与风险标签分开标，永不合并成一个分。</p>
     </div>
-    <div class="radar-ticker" id="radarTicker"><span class="rt-item">行情条拉取中…</span></div>
+    <div class="radar-ticker-bar"><button type="button" class="radar-ticker-toggle" id="radarTickerToggle" aria-expanded="false">展开行情条（股指/大盘）</button></div>
+    <div class="radar-ticker" id="radarTicker" hidden><span class="rt-item">行情条拉取中…</span></div>
     <div class="radar-tabs" id="radarTabs">
       <button type="button" data-radar-tab="dogs" class="on">打狗<small>分钟级 · 高危</small></button>
       <button type="button" data-radar-tab="arbitrage">股票套利<small>事件级</small></button>
