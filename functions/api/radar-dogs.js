@@ -99,20 +99,23 @@ function gradeSignal(p) {
 const num = (v) => (v != null && isFinite(Number(v)) ? Number(v) : null);
 
 export async function onRequest(context) {
-  const cache = caches.default;
+  // Cache API 兜底（对齐 deals.js）：不可用时 cache=null，跳过缓存读写，不抛错。
+  let cache = null;
+  try { cache = caches.default; } catch (e) { /* 本地测试无 Cache API */ }
   const cacheKey = new Request("https://actnow-cache.local/radar-dogs");
-  const hit = await cache.match(cacheKey);
+  let hit = null;
+  if (cache) { try { hit = await cache.match(cacheKey); } catch (e) { hit = null; } }
   let prevBody = null, prevCachedAt = 0;
   if (hit) {
     prevCachedAt = Number(hit.headers.get("x-cached-at") || 0);
     prevBody = await hit.clone().json().catch(() => null);
     if (prevBody && Date.now() - prevCachedAt < 90000) {
+      // 快路径直接返回旧 body（其 chainStatus 已带 count）；只按截断后队列
+      // 在旧 chainStatus 上重算 count 对齐，不引用下方尚未声明的 chainStatus（TDZ）。
       prevBody.cached = true; prevBody.cachedAt = new Date(prevCachedAt).toISOString();
       prevBody.signals = (prevBody.signals || []).slice(0, 80);
-      chainStatus.forEach((cs) => { cs.count = prevBody.signals.filter((x) => x.chain === cs.chain).length; });
-      prevBody.chainStatus = chainStatus.map((cs) => {
-        const old = (prevBody.chainStatus || []).find((x) => x.chain === cs.chain) || {};
-        return Object.assign({}, old, { count: cs.count });
+      (prevBody.chainStatus || []).forEach((cs) => {
+        cs.count = prevBody.signals.filter((x) => x.chain === cs.chain).length;
       });
       return json(prevBody);
     }
@@ -356,7 +359,7 @@ export async function onRequest(context) {
     // 排名靠后的链信号常被截掉，丢链时 prevBody 里根本没有该链可兜底（0 条根因之一）
     const cacheBody = Object.assign({}, body, { signals });
     const toCache = new Response(JSON.stringify(cacheBody), { headers: { "content-type": "application/json; charset=utf-8", "x-cached-at": String(Date.now()) } });
-    context.waitUntil(cache.put(cacheKey, toCache));
+    if (cache) context.waitUntil(cache.put(cacheKey, toCache).catch(() => {}));
     return resp;
   } catch (e) {
     if (hit && Date.now() - prevCachedAt <= 600000) {
