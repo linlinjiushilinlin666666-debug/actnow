@@ -637,6 +637,8 @@ details.fold,details.panel{border-radius:14px}
 .badge.free-badge{background:#0ecb81;color:#04150d;font-weight:900;font-size:13px}
 .badge.risk-badge{background:rgba(246,70,93,.2);color:#ff7a90;font-weight:800}
 .badge.promo-badge{background:rgba(246,70,93,.14);color:#ff7a90}
+.sig-card-dog.promoted{border-color:rgba(246,70,93,.55);background:linear-gradient(180deg,rgba(246,70,93,.06),transparent 42%)}
+.dog-promo-badge{font-weight:700;letter-spacing:.02em}
 .deal-title{overflow-wrap:anywhere}
 .deal-cd{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
 .deal-cd-label{font-size:13px;font-weight:800;white-space:nowrap}
