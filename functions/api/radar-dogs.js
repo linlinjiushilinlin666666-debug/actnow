@@ -1,15 +1,22 @@
-// AI 机会雷达 · 打狗信号（只读）
-// 数据源：DexScreener 公开 API（免钥）。token-profiles/latest + token-boosts/latest
-// 给出最新代币地址，再用 tokens/v1/{chain}/{addrs} 拿价格/流动性/成交量。
-// 分级口径（规则先筛，单源异动最高 A；S 需 ≥2 独立来源共振，本接口只有
-// DexScreener 一个来源，永不给 S）：
-//   风险检查未过（流动性 < $10k 或无流动性数据）→ C，只记录不推送
-//   A：流动性 ≥ $50k 且 1h 成交量 ≥ $20k 且 1h 买单 > 卖单
-//   B：其余通过风险检查者（观察池）
-// 风险标签独立于等级：流动性 < $100k 或链上年龄 < 1h → 高危；< $300k → 中；其余低。
-// 绝不输出任何合并分数（无「机会分」）。
+// AI 机会雷达 · 打狗信号（只读，站内兜底；前端优先浏览器直连）
+// 数据源：DexScreener 公开 API（免钥）token-profiles/latest + token-boosts/latest
+// 给出最新代币地址，再 tokens/v1/{chain}/{addrs}（15/批、失败重试2次）取
+// 价格/流动性/成交量；GeckoTerminal new_pools 四链新池流补齐（单链失败不拖垮其他链）。
+// 分级口径（与前端 radarGradeDog 完全一致，2026-12-25 加严；单源最高 A，
+// S 需 ≥2 独立来源共振，本接口永不给 S）：
+//   薄池双低（流动性 < $30k 或 1h 量 < $10k，含缺失）→ C，只记录不进 A/B 推荐位
+//   追高（24h ≥ +200%，或池龄 <1h 且 1h ≥ +50%）→ 标「追高风险·短期急涨」，
+//     降 C 只记录、不进首屏 A/B，不预测回落
+//   A：流动性 ≥ $50k 且 1h 量 ≥ $20k 且买>卖，且无高危标签
+//     （高危=池龄<1h 或流动性<$100k，故 A 实际须流动性≥$100k、池龄≥1h）
+//   B：其余通过薄池/追高过滤者（观察池）
+// 风险标签独立于等级：流动性 < $100k 或池龄 < 1h → 高危；< $300k → 中；其余低。
+// 持有人无源标 null 待接入，不作正面信号；<100 标 watch。
+// 回传 sourcesStatus / chainStatus（每源/每链 ok、HTTP、条目数、错误、抓取时间），
+// 缓存兜底标 stale/cachedAt 不与新数据混排。绝不输出合并分数（无「机会分」）。
 
 const CHAINS = ["solana", "bsc", "base", "ethereum"];
+const GT_NET = { solana: "solana", bsc: "bsc", base: "base", ethereum: "eth" };
 const UA = { "user-agent": "ActNow-Radar/1.0", accept: "application/json" };
 
 function json(body, status) {
@@ -19,13 +26,23 @@ function json(body, status) {
   });
 }
 
-async function getJson(url) {
-  for (let i = 0; i < 2; i++) {
-    const r = await fetch(url, { headers: UA });
-    if (r.ok) return r.json();
-    if ((r.status !== 429 && r.status !== 503) || i === 1) throw new Error(url + " http " + r.status);
-    await new Promise((res) => setTimeout(res, 600));
+// 带状态回传的抓取：失败重试 retries 次（429/503/网络错），最终结果含 HTTP 与错误，
+// 供 sourcesStatus/chainStatus 如实展示，不把失败伪装成空数据。
+async function fetchJsonStatus(url, retries, headers) {
+  let last = { ok: false, status: null, data: null, error: "unknown" };
+  for (let i = 0; i <= (retries || 0); i++) {
+    try {
+      const r = await fetch(url, { headers: headers || UA });
+      if (r.ok) return { ok: true, status: r.status, data: await r.json(), error: null };
+      last = { ok: false, status: r.status, data: null,
+        error: "http " + r.status + (r.status === 429 ? "（限流）" : "") };
+      if (r.status !== 429 && r.status !== 503) break;
+    } catch (e) {
+      last = { ok: false, status: null, data: null, error: String((e && e.message) || e) };
+    }
+    if (i < (retries || 0)) await new Promise((res) => setTimeout(res, 500 * (i + 1)));
   }
+  return last;
 }
 
 function gradeSignal(p) {
@@ -33,76 +50,118 @@ function gradeSignal(p) {
   const volH1 = p.volume && typeof p.volume.h1 === "number" ? p.volume.h1 : 0;
   const txH1 = (p.txns && p.txns.h1) || { buys: 0, sells: 0 };
   const ageMs = p.pairCreatedAt ? Date.now() - p.pairCreatedAt : null;
+  const changeH1 = p.priceChange && typeof p.priceChange.h1 === "number" ? p.priceChange.h1 : null;
+  const changeH24 = p.priceChange && typeof p.priceChange.h24 === "number" ? p.priceChange.h24 : null;
+  const chase = (changeH24 != null && changeH24 >= 200) ||
+    (ageMs != null && ageMs < 3600000 && changeH1 != null && changeH1 >= 50);
+  const thin = liq == null || liq < 30000 || volH1 < 10000;
+  const highRisk = liq == null || liq < 100000 || ageMs == null || ageMs < 3600000;
   const reasons = [];
   let grade;
-  if (liq == null || liq < 10000) {
+  if (thin) {
     grade = "C";
-    reasons.push("流动性过低或缺失，风险检查未过，只记录不推送");
-  } else if (liq >= 50000 && volH1 >= 20000 && txH1.buys > txH1.sells) {
+    reasons.push("薄池双低（流动性 " + (liq == null ? "待接入" : "$" + Math.round(liq)) +
+      " / 1h量 $" + Math.round(volH1) + "，门槛流动性≥$30k 且 1h量≥$10k），只记录不进 A/B 推荐位");
+  } else if (chase) {
+    grade = "C";
+    reasons.push("追高风险·短期急涨（" +
+      (changeH24 != null && changeH24 >= 200 ? "24h " + changeH24.toFixed(0) + "%" : "池龄<1h 且 1h " + (changeH1 || 0).toFixed(0) + "%") +
+      "），不进首屏 A/B，只记录观察，不预测回落");
+  } else if (liq >= 50000 && volH1 >= 20000 && txH1.buys > txH1.sells && !highRisk) {
     grade = "A";
-    reasons.push("单源异动：流动性与 1h 量能达标、买单占优（S 需多源共振，本源最高 A）");
+    reasons.push("单源异动：流动性≥$100k（无高危）、1h 量≥$20k、买单占优、池龄≥1h（S 需多源共振，本源最高 A）");
   } else {
     grade = "B";
-    reasons.push("通过流动性检查，量能或买卖比未达 A 档，进观察池");
+    const miss = [];
+    if (liq < 100000) miss.push("流动性<$100k 带高危标签");
+    if (ageMs == null) miss.push("池龄待接入");
+    else if (ageMs < 3600000) miss.push("池龄<1h 带高危标签");
+    if (volH1 < 20000) miss.push("1h量<$20k");
+    if (txH1.buys <= txH1.sells) miss.push("买单未占优");
+    reasons.push("通过薄池/追高过滤，未达 A：" + (miss.join(" · ") || "—") + "，进观察池");
   }
+  if (chase && thin) reasons.push("追高风险·短期急涨（同上口径），不进首屏 A/B");
   let risk = "低";
   if (liq == null || liq < 100000 || (ageMs != null && ageMs < 3600000)) risk = "高危";
   else if (liq < 300000) risk = "中";
-  return { grade, risk, reasons, liq, volH1, ageMs };
+  return { grade, risk, reasons, liq, volH1, ageMs, chase, thin };
 }
+
+const num = (v) => (v != null && isFinite(Number(v)) ? Number(v) : null);
 
 export async function onRequest(context) {
   const cache = caches.default;
   const cacheKey = new Request("https://actnow-cache.local/radar-dogs");
   const hit = await cache.match(cacheKey);
   if (hit) {
-    const age = Date.now() - Number(hit.headers.get("x-cached-at") || 0);
-    if (age < 90000) return hit;
+    const cachedAt = Number(hit.headers.get("x-cached-at") || 0);
+    if (Date.now() - cachedAt < 90000) {
+      const body = await hit.clone().json().catch(() => null);
+      if (body) { body.cached = true; body.cachedAt = new Date(cachedAt).toISOString(); return json(body); }
+      return hit;
+    }
   }
+  const fetchedAt = new Date().toISOString();
+  const sourcesStatus = [];
+  const chainStatus = CHAINS.map((chain) => ({ chain, ok: false, source: "", count: 0, error: null, fetchedAt }));
+  const csOf = (chain) => chainStatus.find((x) => x.chain === chain);
   try {
-    const [profiles, boosts] = await Promise.all([
-      getJson("https://api.dexscreener.com/token-profiles/latest/v1"),
-      getJson("https://api.dexscreener.com/token-boosts/latest/v1").catch(() => []),
+    const [profR, boostR] = await Promise.all([
+      fetchJsonStatus("https://api.dexscreener.com/token-profiles/latest/v1", 1),
+      fetchJsonStatus("https://api.dexscreener.com/token-boosts/latest/v1", 1),
     ]);
-    const byChain = {}; CHAINS.forEach((c) => byChain[c] = new Map());
+    const profiles = profR.ok && Array.isArray(profR.data) ? profR.data : [];
+    const boosts = boostR.ok && Array.isArray(boostR.data) ? boostR.data : [];
+    sourcesStatus.push(
+      { source: "DexScreener token-profiles", ok: profR.ok, status: profR.status, count: profiles.length, error: profR.error, fetchedAt },
+      { source: "DexScreener token-boosts", ok: boostR.ok, status: boostR.status, count: boosts.length, error: boostR.error, fetchedAt });
+    const byChain = {}; CHAINS.forEach((c) => (byChain[c] = new Map()));
     const add = (item, source) => {
       if (!item || !CHAINS.includes(item.chainId) || !item.tokenAddress) return;
       const m = byChain[item.chainId];
       if (!m.has(item.tokenAddress)) m.set(item.tokenAddress, { sources: new Set(), icon: item.icon || null, links: item.links || [] });
       m.get(item.tokenAddress).sources.add(source);
     };
-    (Array.isArray(profiles) ? profiles : []).forEach((x) => add(x, "DexScreener 最新代币资料"));
-    (Array.isArray(boosts) ? boosts : []).forEach((x) => add(x, "DexScreener Boost 推广位（付费曝光，非信号背书）"));
+    profiles.forEach((x) => add(x, "DexScreener 最新代币资料"));
+    boosts.forEach((x) => add(x, "DexScreener Boost 推广位（付费曝光，非信号背书）"));
 
     const signals = [];
+    // 按链独立容错 + tokens/v1 拆 15/批、单批失败重试 2 次
     for (const chain of CHAINS) {
+      const cs = csOf(chain);
       const addrs = Array.from(byChain[chain].keys()).slice(0, 30);
-      if (!addrs.length) continue;
-      let pairs = [];
-      try {
-        pairs = await getJson("https://api.dexscreener.com/tokens/v1/" + chain + "/" + addrs.join(","));
-      } catch (e) { pairs = []; }
       const best = new Map();
-      (Array.isArray(pairs) ? pairs : []).forEach((p) => {
-        if (!p.baseToken || !p.baseToken.address) return;
-        const cur = best.get(p.baseToken.address);
-        const liq = (p.liquidity && p.liquidity.usd) || 0;
-        if (!cur || liq > ((cur.liquidity && cur.liquidity.usd) || 0)) best.set(p.baseToken.address, p);
-      });
+      const batchErrors = [];
+      for (let i = 0; i < addrs.length; i += 15) {
+        const batch = addrs.slice(i, i + 15);
+        const r = await fetchJsonStatus(
+          "https://api.dexscreener.com/tokens/v1/" + chain + "/" + batch.join(","), 2);
+        if (!r.ok) { batchErrors.push(r.error); continue; }
+        (Array.isArray(r.data) ? r.data : []).forEach((p) => {
+          if (!p.baseToken || !p.baseToken.address) return;
+          const cur = best.get(p.baseToken.address); // 同地址多池只取流动性最高池
+          const liq = (p.liquidity && p.liquidity.usd) || 0;
+          if (!cur || liq > ((cur.liquidity && cur.liquidity.usd) || 0)) best.set(p.baseToken.address, p);
+        });
+      }
+      if (addrs.length) {
+        cs.source = "DexScreener tokens/v1";
+        cs.ok = batchErrors.length === 0;
+        cs.error = batchErrors.length ? batchErrors.join("；") : null;
+      }
       best.forEach((p, addr) => {
         const meta = byChain[chain].get(addr) || { sources: new Set(), icon: null, links: [] };
         const g = gradeSignal(p);
         signals.push({
-          chain,
-          address: addr,
-          symbol: p.baseToken.symbol || "?",
-          name: p.baseToken.name || "",
+          chain, address: addr,
+          symbol: p.baseToken.symbol || "?", name: p.baseToken.name || "",
           icon: (p.info && p.info.imageUrl) || meta.icon || null,
-        socials: [].concat(
-          ((p.info && p.info.websites) || []).map((w) => ["官网", w.url || w]),
-          ((p.info && p.info.socials) || []).map((x) => [x.type === "twitter" ? "X" : x.type === "telegram" ? "Telegram" : x.type, x.url]),
-          (meta.links || []).map((l) => [l.type === "twitter" ? "X" : l.type === "telegram" ? "Telegram" : l.type === "website" ? "官网" : l.type, l.url])),
-          priceUsd: p.priceUsd != null ? Number(p.priceUsd) : null,
+          socials: [].concat(
+            ((p.info && p.info.websites) || []).map((w) => ["官网", w.url || w]),
+            ((p.info && p.info.socials) || []).map((x) => [x.type === "twitter" ? "X" : x.type === "telegram" ? "Telegram" : x.type, x.url]),
+            (meta.links || []).map((l) => [l.type === "twitter" ? "X" : l.type === "telegram" ? "Telegram" : l.type === "website" ? "官网" : l.type, l.url])),
+          priceUsd: num(p.priceUsd),
+          priceSource: "DexScreener 单池（pairAddress）",
           liquidityUsd: g.liq,
           marketCap: p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null),
           volumeH1: g.volH1,
@@ -115,22 +174,109 @@ export async function onRequest(context) {
           buysH1: p.txns && p.txns.h1 ? p.txns.h1.buys : null,
           sellsH1: p.txns && p.txns.h1 ? p.txns.h1.sells : null,
           pairCreatedAt: p.pairCreatedAt || null,
-          dexId: p.dexId || null,
-          pairAddress: p.pairAddress || null,
-          url: p.url || null,
-          sources: Array.from(meta.sources),
-          grade: g.grade,
-          risk: g.risk,
-          reasons: g.reasons,
+          dexId: p.dexId || null, pairAddress: p.pairAddress || null, url: p.url || null,
+          holdersCount: null, // DexScreener 免钥无持有人字段，如实待接入
+          holdersNote: "持有人数据待接入（新池/无源）",
+          chase: g.chase, thinPool: g.thin, fetchedAt, stale: false,
+          sources: Array.from(meta.sources), grade: g.grade, risk: g.risk, reasons: g.reasons,
         });
       });
+      cs.count = signals.filter((s) => s.chain === chain).length;
+      if (!addrs.length) { cs.ok = profR.ok || boostR.ok; cs.source = "DexScreener（本链本轮无新地址）"; }
     }
+
+    // GeckoTerminal new_pools 四链（单链失败只记 chainStatus/sourcesStatus，不拖垮其他链）
+    const seenKey = new Set(signals.map((s) => s.chain + ":" + String(s.address).toLowerCase()));
+    await Promise.all(CHAINS.map(async (chain) => {
+      const cs = csOf(chain);
+      const r = await fetchJsonStatus(
+        "https://api.geckoterminal.com/api/v2/networks/" + GT_NET[chain] + "/new_pools?include=base_token&page=1",
+        1, { "user-agent": "ActNow-Radar/1.0", accept: "application/json;version=20230302" });
+      const pools = r.ok && r.data && Array.isArray(r.data.data) ? r.data.data : [];
+      sourcesStatus.push({ source: "GeckoTerminal new_pools·" + chain, ok: r.ok, status: r.status,
+        count: pools.length, error: r.error, fetchedAt });
+      if (!r.ok) {
+        cs.error = [cs.error, "GT new_pools " + r.error].filter(Boolean).join("；");
+        return;
+      }
+      const inc = {};
+      ((r.data && r.data.included) || []).forEach((x) => (inc[x.id] = x.attributes || {}));
+      let added = 0;
+      pools.slice(0, 20).forEach((pool) => {
+        const a = pool.attributes || {}, rel = pool.relationships || {};
+        const btId = rel.base_token && rel.base_token.data && rel.base_token.data.id;
+        const bt = inc[btId] || {};
+        const addr = bt.address || (btId ? btId.split("_").slice(1).join("_") : null);
+        if (!addr || seenKey.has(chain + ":" + String(addr).toLowerCase())) return;
+        seenKey.add(chain + ":" + String(addr).toLowerCase());
+        const tx = (a.transactions && a.transactions.h1) || {};
+        const fakePair = {
+          liquidity: { usd: num(a.reserve_in_usd) },
+          volume: { h1: num(a.volume_usd && a.volume_usd.h1) || 0 },
+          txns: { h1: { buys: tx.buys || 0, sells: tx.sells || 0 } },
+          priceChange: {
+            h1: num(a.price_change_percentage && a.price_change_percentage.h1),
+            h24: num(a.price_change_percentage && a.price_change_percentage.h24),
+          },
+          pairCreatedAt: a.pool_created_at ? Date.parse(a.pool_created_at) : null,
+        };
+        const g = gradeSignal(fakePair);
+        signals.push({
+          chain, address: addr, symbol: bt.symbol || (a.name || "?").split(" / ")[0],
+          name: bt.name || "", icon: bt.image_url || null, socials: [],
+          priceUsd: num(a.base_token_price_usd), priceSource: "GeckoTerminal 单池（pairAddress）",
+          liquidityUsd: g.liq,
+          marketCap: num(a.market_cap_usd) != null ? num(a.market_cap_usd) : num(a.fdv_usd),
+          volumeH1: g.volH1, volumeH24: num(a.volume_usd && a.volume_usd.h24),
+          changeH1: fakePair.priceChange.h1, changeH24: fakePair.priceChange.h24,
+          changeM5: num(a.price_change_percentage && a.price_change_percentage.m5),
+          buysH1: tx.buys != null ? tx.buys : null, sellsH1: tx.sells != null ? tx.sells : null,
+          buysH24: a.transactions && a.transactions.h24 ? a.transactions.h24.buys : null,
+          sellsH24: a.transactions && a.transactions.h24 ? a.transactions.h24.sells : null,
+          pairCreatedAt: fakePair.pairCreatedAt,
+          dexId: rel.dex && rel.dex.data ? rel.dex.data.id : null,
+          pairAddress: a.address || null, url: null, fromNewPools: true,
+          holdersCount: null, holdersNote: "持有人数据待接入（新池/无源）",
+          chase: g.chase, thinPool: g.thin, fetchedAt, stale: false,
+          sources: ["GeckoTerminal new_pools 新池流"], grade: g.grade, risk: g.risk, reasons: g.reasons,
+        });
+        added++;
+      });
+      cs.count += added;
+      cs.source = [cs.source, "GT new_pools"].filter(Boolean).join(" + ");
+      cs.ok = cs.ok || true;
+    }));
+
+    if (!signals.length) throw new Error("各源本轮均无信号（" +
+      sourcesStatus.filter((x) => !x.ok).map((x) => x.source + " " + x.error).join("；") + "）");
+
+    // 同名聚合：跨地址同 symbol（大小写不敏感）列全，卡面标「同名 N 个地址」
+    const bySymbol = new Map();
+    signals.forEach((s) => {
+      const k = String(s.symbol || "").toLowerCase();
+      if (!bySymbol.has(k)) bySymbol.set(k, []);
+      bySymbol.get(k).push(s);
+    });
+    signals.forEach((s) => {
+      const group = bySymbol.get(String(s.symbol || "").toLowerCase()) || [];
+      const distinct = group.filter((x, i) =>
+        group.findIndex((y) => y.chain === x.chain &&
+          String(y.address).toLowerCase() === String(x.address).toLowerCase()) === i);
+      s.sameName = distinct.length > 1
+        ? distinct.map((x) => ({ chain: x.chain, address: x.address, pairAddress: x.pairAddress || null }))
+        : [];
+      s.sameNameCount = s.sameName.length;
+      s.sameNameNoSource = s.sameNameCount > 1 && !(s.socials || []).length && s.holdersCount == null;
+      if (s.sameNameNoSource) s.reasons = s.reasons.concat(["同名无源·自行核验合约（无官网/社交、持有人无源）"]);
+    });
+
     const order = { S: 0, A: 1, B: 2, C: 3 };
-    signals.sort((a, b) => order[a.grade] - order[b.grade] || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
+    signals.sort((a, b) => order[a.grade] - order[b.grade] ||
+      (a.chase ? 1 : 0) - (b.chase ? 1 : 0) || (b.liquidityUsd || 0) - (a.liquidityUsd || 0));
     const body = { ok: true,
-      source: "DexScreener 公开 API（SOL/BSC/Base/ETH，站内代理兜底；新池流为浏览器直连 GT）",
-      fetchedAt: new Date().toISOString(),
-      note: "单源异动最高 A；S 需聪明钱/博主等独立来源共振（人工录入待接入）。C 级只记录不推送。",
+      source: "DexScreener 公开 API + GeckoTerminal new_pools（SOL/BSC/Base/ETH，站内代理兜底）",
+      fetchedAt, sourcesStatus, chainStatus, stale: false,
+      note: "薄池双低（流动性<$30k 或 1h量<$10k）与追高（24h≥+200% 或池龄<1h 且 1h≥+50%）降 C 只记录、不进首屏 A/B；A 须无高危标签。单源最高 A，S 需独立来源共振。聪明钱/KOL 无免费源待接入，不编条目。",
       signals: signals.slice(0, 80),
     };
     const resp = json(body);
@@ -140,8 +286,15 @@ export async function onRequest(context) {
   } catch (e) {
     if (hit) {
       const stale = await hit.clone().json().catch(() => null);
-      if (stale) { stale.stale = true; stale.note = (stale.note || "") + "（源站限流，显示缓存信号）"; return json(stale); }
+      if (stale) {
+        const cachedAt = Number(hit.headers.get("x-cached-at") || 0);
+        stale.stale = true;
+        stale.cachedAt = cachedAt ? new Date(cachedAt).toISOString() : null;
+        (stale.signals || []).forEach((s) => (s.stale = true));
+        stale.note = (stale.note || "") + "（源站限流/不可达，显示缓存信号，已标 stale 与缓存时间，不与新数据混排）";
+        return json(stale);
+      }
     }
-    return json({ ok: false, error: String(e && e.message || e), signals: [] }, 502);
+    return json({ ok: false, error: String((e && e.message) || e), signals: [], sourcesStatus, chainStatus, fetchedAt }, 502);
   }
 }
