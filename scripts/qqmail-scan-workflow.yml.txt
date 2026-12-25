@@ -1,0 +1,41 @@
+# 复制到 .github/workflows/qqmail-scan.yml 后生效（GitHub App 无 workflows 权限，MS-A 推不进 .github/workflows/，需网页端新建该文件粘贴以下内容）。
+name: QQ 邮箱线索扫描
+# 每 15 分钟只读拉取 QQ 邮箱 INBOX 摘要写专用 kvdb 桶（独立于 push-scan，邮箱故障不拖累新闻推送）。
+# 密钥只放仓库 Settings → Secrets and variables → Actions，不要写进代码：
+#   QQMAIL_USER / QQMAIL_AUTH_CODE（QQ 邮箱 IMAP 授权码）/ QQMAIL_KVDB_BUCKET（专用桶）
+#   QQMAIL_FILTER_JSON（可选过滤配置）/ MAIL_ACCESS_PASS（站点口令，Pages 侧同名 secret）
+# 缺 QQMAIL_USER 或 QQMAIL_AUTH_CODE 时脚本不登录、写状态键后优雅退出 0。
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: "只做连通性探测（DNS+TLS+greeting，不登录）"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: qqmail-scan
+  cancel-in-progress: true
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: 安装依赖
+        run: npm ci
+      - name: 扫描邮箱线索
+        env:
+          QQMAIL_USER: ${{ secrets.QQMAIL_USER }}
+          QQMAIL_AUTH_CODE: ${{ secrets.QQMAIL_AUTH_CODE }}
+          QQMAIL_KVDB_BUCKET: ${{ secrets.QQMAIL_KVDB_BUCKET }}
+          QQMAIL_FILTER_JSON: ${{ secrets.QQMAIL_FILTER_JSON }}
+          MAIL_ACCESS_PASS: ${{ secrets.MAIL_ACCESS_PASS }}
+        run: node scripts/qqmail-scan.mjs ${{ inputs.probe && '--probe' || '' }}
