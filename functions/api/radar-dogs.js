@@ -279,6 +279,8 @@ export async function onRequest(context) {
       note: "薄池双低（流动性<$30k 或 1h量<$10k）与追高（24h≥+200% 或池龄<1h 且 1h≥+50%）降 C 只记录、不进首屏 A/B；A 须无高危标签。单源最高 A，S 需独立来源共振。聪明钱/KOL 无免费源待接入，不编条目。",
       signals: signals.slice(0, 80),
     };
+    // 链状态条目数与实际返回队列对齐（截断前计数会与前端筛选计数对不上）
+    chainStatus.forEach((cs) => { cs.count = body.signals.filter((x) => x.chain === cs.chain).length; });
     const resp = json(body);
     const toCache = new Response(JSON.stringify(body), { headers: { "content-type": "application/json; charset=utf-8", "x-cached-at": String(Date.now()) } });
     context.waitUntil(cache.put(cacheKey, toCache));

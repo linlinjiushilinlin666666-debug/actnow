@@ -3081,7 +3081,12 @@ async function radarFetchDogsDirect() {
   return { ok: true, source: "DexScreener 公开 API + GeckoTerminal new_pools（SOL/BSC/Base/ETH，浏览器直连）",
     fetchedAt, sourcesStatus, chainStatus, stale: false,
     note: "薄池双低（流动性<$30k 或 1h量<$10k）与追高（24h≥+200% 或池龄<1h 且 1h≥+50%）降 C 只记录、不进首屏 A/B；A 须无高危标签。单源最高 A，S 需独立来源共振。聪明钱/KOL 无免费源待接入，不编条目。状态分档：内盘进度<50% 新池 / 50–99% 临近上线 / 100% 已上线 DEX（GT graduation_percentage）；无进度按池龄/流动性近似并标注。",
-    signals: radarAnnotateDogs(signals, fetchedAt).slice(0, 80) };
+    signals: (() => {
+      const out = radarAnnotateDogs(signals, fetchedAt).slice(0, 80);
+      // 链状态条目数与实际返回队列对齐（截断前计数会与筛选计数对不上）
+      chainStatus.forEach((cs) => { cs.count = out.filter((x) => x.chain === cs.chain).length; });
+      return out;
+    })() };
 }
 let radarDogsLoading = false;
 async function radarFetchDogs() {
