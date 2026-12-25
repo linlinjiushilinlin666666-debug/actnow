@@ -70,3 +70,45 @@
 - 数据库选型与实例、n8n 实例位置、框架路线（建议 CF Functions 等价 API）、
   Telegram Bot、评分模型——五项拍板后才进阶段2（情报入口+Event 归并）。
 - 仓位档位（positionTiers）保持未配置=0，直到用户显式设定。
+
+## 五项选型（已拍板，2026-12-26 落地代码层）
+
+1. **数据库**：Postgres（Supabase）。`src/db.js` 访问层 + `scripts/migrate.mjs` 迁移入口，
+   env `DATABASE_URL` 或 `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`；不连真实库，
+   连接串就位后再跑迁移。无库时方法抛结构化 `db_not_configured`，不假成功。
+2. **编排**：n8n 自托管单实例（不裸露公网，部署属阶段5）。本轮落回调契约
+   `src/orchestration.js`：resume_url 服务端留存不返回前端、HMAC 签名头调用
+   （env `LAUNCHPAD_CALLBACK_SECRET`）、回调限流、确认令牌 hash 存储+原子消费+
+   Freshness Check、WAITING 对账巡检（GitHub Actions cron 每 30 分钟触发
+   `/api/launchpad-reconcile`）。
+3. **框架**：不新建 Next.js，全部在现有 Cloudflare Pages Functions（ESM）内实现，
+   复用 `launchpad/src` 纯函数（`functions/api/launchpad-{health,confirm,reconcile}.js`）。
+4. **通知**：决策通知与系统告警两条独立通路，`src/notify.js` 复用 WxPusher
+   （env `WXPUSHER_SPT` 或 `WXPUSHER_APP_TOKEN`+`WXPUSHER_UID`），接 `alerts.js` 注入口；
+   未配密钥如实 `delivered:false`。不新建 TG Bot（需本人 @BotFather 创号，可选后续）。
+5. **评分模型**：`src/scoring-model.js` 百炼兼容模式（env `DASHSCOPE_API_KEY`，
+   模型 `LAUNCHPAD_SCORING_MODEL` 缺省回退 `DASHSCOPE_MODEL`），不占 Gemini 额度；
+   严格 JSON Schema 校验、缺信息 null、总分与建议仓位由 `scoring.js` 代码算。
+
+## 阶段2 已落地（情报归并骨架 + 上述代码层）
+
+| 文件 | 内容 |
+|---|---|
+| `src/intake.js` | RSS/官方 API/Webhook/人工提交四类入口统一入参 + content_hash |
+| `src/repository.js` | 内存仓库（raw_items/events/event_keys/assessments/decisions/outcomes/task_logs/tasks）+ ingest 归并：同线报换文案只 1 事件、后补合约归并升版本、仅同名进人工复核 |
+| `src/scoring-model.js` | 百炼调用、`<materials>` 喂入防注入、严格 Schema 校验与不可用回退 |
+| `src/notify.js` | WxPusher 决策四项通知 + 系统告警独立通路 |
+| `src/db.js` + `scripts/migrate.mjs` | Postgres 访问层骨架（参数化 SQL、resume_url/token_hash 永不 SELECT）、迁移计划/入口 |
+| `src/orchestration.js` | resume_url 留存、签名回调、限流、确认令牌、WAITING 对账 |
+| `functions/api/launchpad-*.js` | 健康检查（只报 env 就位）/确认 POST/对账触发骨架，DB 未就位如实 503/未配置 |
+| `.github/workflows/launchpad-reconcile.yml` | 对账 cron（30 分钟） |
+| `test/stage2.test.mjs` | 阶段2 单测 10 项（合计 21 项全绿） |
+
+运行测试（仓库根目录）：`node --test "launchpad/test/*.test.mjs"`
+
+## 阻塞 / 不在本轮
+
+- Supabase 项目与连接串：本人登录创建后填 CF secret，之后跑 `node launchpad/scripts/migrate.mjs`（需 `npm i pg`）。
+- n8n 实例部署：阶段5。
+- 可选 TG Bot：本人 @BotFather 创号，不阻塞。
+- 真实库读写联调：待连接串就位（内存仓库与 Postgres 仓库方法签名已对齐）。
