@@ -5816,3 +5816,106 @@ woolRenderLedger();
   setTimeout(updateAll, 400);
   setTimeout(updateAll, 1500);
 })();
+
+/* 邮箱线索：口令提交后端校验（前端不硬编码、不比对口令），解锁后只读渲染。
+   邮件内容一律 textContent 渲染防 XSS；仿冒官方域名链接不直达；退订链接后端已过滤。 */
+(function initQqmail() {
+  const group = document.getElementById("qqmailGroup");
+  if (!group) return;
+  const passInput = document.getElementById("qqmailPass");
+  const unlockBtn = document.getElementById("qqmailUnlockBtn");
+  const statusEl = document.getElementById("qqmailStatus");
+  const listEl = document.getElementById("qqmailList");
+  const moreBtn = document.getElementById("qqmailMore");
+  let token = sessionStorage.getItem("qqmail-token") || "";
+  let allItems = [];
+  let expanded = false;
+
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const fmtTime = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d)) return "";
+    const mins = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
+    const rel = mins < 60 ? mins + " 分钟前" : mins < 1440 ? Math.round(mins / 60) + " 小时前" : Math.round(mins / 1440) + " 天前";
+    return rel + " · " + d.toLocaleString("zh-CN", { hour12: false });
+  };
+
+  function render() {
+    listEl.replaceChildren();
+    const show = expanded ? allItems : allItems.slice(0, 20);
+    for (const it of show) {
+      const card = el("article", "qqmail-card");
+      const meta = el("div", "qqmail-meta");
+      meta.append(el("span", "", it.sourceLabel || "邮箱订阅 · 待核实"));
+      meta.append(el("span", "", [it.fromName, it.fromAddrMasked].filter(Boolean).join(" ")));
+      meta.append(el("span", "", fmtTime(it.date)));
+      (it.tags || []).forEach((t) => meta.append(el("span", "", "#" + t)));
+      card.append(meta, el("h3", "", it.subject || "（无主题）"), el("p", "qqmail-snippet", it.snippet || ""));
+      const links = el("div", "qqmail-links");
+      (it.links || []).forEach((l) => {
+        if (l.suspicious) {
+          links.append(el("span", "qqmail-warn", l.host + "（链接域名待核实，不直达）"));
+        } else {
+          const a = el("a", "", l.host);
+          a.href = l.url; a.target = "_blank"; a.rel = "noopener noreferrer nofollow";
+          links.append(a);
+        }
+      });
+      if (links.childNodes.length) card.append(links);
+      listEl.append(card);
+    }
+    moreBtn.hidden = expanded || allItems.length <= 20;
+    moreBtn.textContent = "展开全部（" + allItems.length + " 条）";
+  }
+
+  async function load(body) {
+    statusEl.hidden = false; statusEl.className = "qqmail-status"; statusEl.textContent = "加载中…";
+    let data;
+    try {
+      const r = await fetch("/api/qqmail-items", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      data = await r.json().catch(() => null);
+    } catch { data = null; }
+    if (!data || !data.ok) {
+      token = ""; sessionStorage.removeItem("qqmail-token");
+      allItems = []; render();
+      statusEl.className = "qqmail-status is-error";
+      statusEl.textContent = (data && data.message) || "邮箱线索暂不可用";
+      return;
+    }
+    if (data.token) { token = data.token; sessionStorage.setItem("qqmail-token", token); }
+    passInput.value = "";
+    allItems = Array.isArray(data.items) ? data.items : [];
+    expanded = false;
+    const s = data.sync;
+    if (s && !s.ok) {
+      statusEl.className = "qqmail-status is-error";
+      statusEl.textContent = "同步失败：" + (s.errorHint || s.errorCode || "未知类别") +
+        (s.lastSuccessAt ? " · 上次成功 " + fmtTime(s.lastSuccessAt) : "");
+    } else if (s && s.lastRunAt) {
+      const hhmm = new Date(s.lastRunAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+      statusEl.textContent = "上次同步 " + hhmm + " · 本轮新增 " + (s.added || 0) + " 条";
+    } else {
+      statusEl.textContent = allItems.length ? "" : "暂无线索（未配置或尚无邮件）";
+    }
+    statusEl.hidden = !statusEl.textContent;
+    render();
+  }
+
+  unlockBtn.addEventListener("click", () => {
+    const pass = passInput.value;
+    if (!pass) { statusEl.hidden = false; statusEl.textContent = "需口令解锁"; return; }
+    load({ pass });
+  });
+  passInput.addEventListener("keydown", (e) => { if (e.key === "Enter") unlockBtn.click(); });
+  moreBtn.addEventListener("click", () => { expanded = true; render(); });
+  if (token) load({ token });
+})();

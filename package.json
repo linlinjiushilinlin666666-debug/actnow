@@ -1,0 +1,1 @@
+{"dependencies":{"imapflow":"^1.0.0","mailparser":"^3.7.0"},"engines":{"node":">=20"},"name":"actnow","private":true,"type":"module"}

@@ -755,3 +755,17 @@ details.fold,details.panel{border-radius:14px}
 .bark-toggle{border:1px solid var(--border,#333);border-radius:10px;padding:6px 10px;background:var(--surface,#16181d);color:inherit;font-size:13px;cursor:pointer;transition:transform .08s ease,opacity .15s ease}
 .bark-toggle.off{opacity:.45}
 .bark-toggle:active{transform:scale(.96)}
+
+/* 邮箱线索（口令可见，只读卡片组） */
+.qqmail-group{margin:14px 0}
+.qqmail-unlock{display:flex;gap:8px;margin:10px 0}
+.qqmail-unlock input{flex:1;min-width:0;padding:9px 12px;border-radius:10px;border:1px solid var(--border,#333);background:transparent;color:inherit}
+.qqmail-status{font-size:13px;opacity:.85;margin:8px 0}
+.qqmail-status.is-error{color:#e5484d;opacity:1}
+.qqmail-list{display:grid;gap:10px}
+.qqmail-card{border:1px solid var(--border,#333);border-radius:12px;padding:12px}
+.qqmail-card h3{margin:4px 0;font-size:15px}
+.qqmail-meta{font-size:12px;opacity:.75;display:flex;gap:8px;flex-wrap:wrap}
+.qqmail-snippet{font-size:13px;opacity:.9;margin:6px 0}
+.qqmail-links{display:flex;gap:10px;flex-wrap:wrap;font-size:12px}
+.qqmail-warn{color:#e5484d}
