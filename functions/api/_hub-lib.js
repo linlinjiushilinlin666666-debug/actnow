@@ -206,9 +206,15 @@ export async function planIngest(existing, deals, now = Date.now()) {
       skipped++;
       if (exact.id != null && !updatedIds.has(exact.id)) {
         updatedIds.add(exact.id);
-        if (exact.manualStatus) {
-          // 人工结果锁定：只记 last_seen，确认/合并/丢弃不被采集改回、不复活
+        if (exact.manualStatus === "merged" || exact.manualStatus === "discarded") {
+          // 人工终态锁定：只记 last_seen，不被采集改回、不复活
           updates.push({ id: exact.id, patch: { last_seen_at: toIso(now) } });
+        } else if (exact.manualStatus === "confirmed") {
+          // 人工确认：不打回待复核，但接收后来抓到的截止时间并据此转临期/过期
+          const deadline = toMs(item.deadline_at) ?? exact.deadlineAt;
+          updates.push({ id: exact.id, patch: { last_seen_at: toIso(now),
+            deadline_at: toIso(deadline),
+            status: computeStatus({ deadlineAt: deadline, firstSeenAt: exact.firstSeenAt }, now) } });
         } else {
           const deadline = toMs(item.deadline_at) ?? exact.deadlineAt;
           updates.push({
@@ -429,7 +435,9 @@ export function parseItemFilters(params) {
 }
 
 export const SENSITIVE_STEP_RE = /(支付|付款|充值|提现|下单|购买|账号|注册|登录|登陆|交易|发布|发帖|转账|授权|验证码|密码|pay|login|register|trade|publish|checkout)/i;
-/** 代码强制：敏感步骤一律 C（模型给 A/B 也改 C 并记录），与 DB 触发器同口径。 */
+/** A 白名单：只有整理/写文案/提醒可自动，其余至少 B 需确认（黑名单漏项如绑卡/续费/抢购由此兜住）。 */
+export const AUTO_A_WHITELIST_RE = /(整理|写文案|提醒)/;
+/** 代码强制：敏感步骤一律 C；非白名单 A 降 B。改动记录 forced，与 DB 触发器同口径。 */
 export function forceSensitiveSteps(steps) {
   const forced = [];
   const out = (steps || []).map((s, i) => {
@@ -439,6 +447,8 @@ export function forceSensitiveSteps(steps) {
       artifact: String(s.artifact || ""), blocker: String(s.blocker || "") };
     if (SENSITIVE_STEP_RE.test(step.action) && step.automation !== "C") {
       forced.push(step.seq); step.automation = "C";
+    } else if (step.automation === "A" && !AUTO_A_WHITELIST_RE.test(step.action)) {
+      forced.push(step.seq); step.automation = "B";
     }
     return step;
   });
@@ -464,7 +474,7 @@ export function validateTaskDraft(draft, item) {
   }
   if (!String(d.skip_if ?? d.skipIf ?? "").trim()) errors.push("skip_if 缺失");
   return { ok: errors.length === 0, errors, forced,
-    draft: { goal: String(d.goal || "").trim(),
+    draft: { goal: String(d.goal || "").trim() || ("处理情报：" + String((item && item.title) || "未命名条目")), // 缺 goal 用条目标题兜底落待复核，不报错丢草稿
       prerequisites: Array.isArray(d.prerequisites) ? d.prerequisites.map(String) : [],
       steps, risks: String(d.risks || ""), skip_if: String(d.skip_if ?? d.skipIf ?? ""),
       artifacts: Array.isArray(d.artifacts) ? d.artifacts.map(String) : [],
@@ -524,7 +534,7 @@ export function parseReviewBatch(body) {
   return { batch: Array.isArray(b.items) || Array.isArray(b.ids), entries };
 }
 export const TASK_TRANSITIONS = {
-  draft: ["ready","cancelled"], ready: ["running","cancelled"],
+  draft: ["ready","cancelled"], ready: ["cancelled"], // ready->running 只走 claim（计重试），transition 直转拒绝
   running: ["blocked","done","failed","cancelled"],
   blocked: ["running","cancelled","failed"],
   failed: ["ready","blocked","cancelled"], done: [], cancelled: [],

@@ -13,16 +13,20 @@ const deal = (o = {}) => ({ title: "京东PLUS会员年卡限时优惠活动",
   region: "国内", publishedAt: NOW - H, expiresAt: null, free: false,
   sourceTier: "aggregator", sourceCount: 1, discountText: "", note: "", ...o });
 
-test("人工结果不被采集改回：confirmed/merged/discarded 只更新 last_seen", async () => {
+test("人工终态不被采集改回；confirmed 接收新截止转临期", async () => {
   for (const manual of ["confirmed", "merged", "discarded"]) {
     const existing = [{ id: 7, normalized_url: "https://example.com/deal/1",
       title_key: "京东plus会员年卡限时优惠活动", domain: "example.com",
       title: deal().title, first_seen_at: new Date(NOW - 9 * 24 * H).toISOString(),
       deadline_at: null, status: manual === "confirmed" ? "active" : manual,
       manual_status: manual, duplicate_of: null }];
-    const plan = await planIngest(existing, [deal()], NOW);
+    const plan = await planIngest(existing,
+      [deal({ expiresAt: NOW + 24 * H })], NOW);
     assert.equal(plan.inserts.length, 0, manual + " 不得复活新增");
-    assert.deepEqual(Object.keys(plan.updates[0].patch), ["last_seen_at"]);
+    if (manual === "confirmed") {
+      assert.equal(plan.updates[0].patch.status, "expiring", "确认条目临近截止须转临期");
+      assert.equal(plan.updates[0].patch.deadline_at, new Date(NOW + 24 * H).toISOString());
+    } else assert.deepEqual(Object.keys(plan.updates[0].patch), ["last_seen_at"]);
   }
 });
 
@@ -123,5 +127,61 @@ test("待复核批量执行：逐条结果、部分失败不回滚已成功条�
     assert.deepEqual(calls, [1, 2, 3], "非法条不打 DB，其余逐条执行不因失败中断");
     const one = await reviewPost(req({ id: 1, action: "confirm" }));
     assert.deepEqual(Object.keys(await one.json()).sort(), ["item", "ok"], "单条旧形状不变");
+  } finally { globalThis.fetch = origFetch; }
+});
+
+test("漏洞2 A白名单：绑卡实名/自动续费/扫码抢购不得标A", () => {
+  const { steps, forced } = forceSensitiveSteps([
+    { seq: 1, action: "绑定银行卡并实名认证", automation: "A" },
+    { seq: 2, action: "开通会员自动续费", automation: "A" },
+    { seq: 3, action: "扫码抢购", automation: "A" },
+    { seq: 4, action: "整理记录", automation: "A" },
+    { seq: 5, action: "写文案并提醒站长", automation: "A" },
+    { seq: 6, action: "打开原文核对", automation: "A" }]);
+  assert.deepEqual(steps.map((x) => x.automation), ["B", "B", "B", "A", "A", "B"]);
+  assert.deepEqual(forced, [1, 2, 3, 6]);
+});
+test("漏洞3 ready直转running非法（只走claim）", () => {
+  assert.ok(!isLegalTaskTransition("ready", "running"));
+  assert.ok(isLegalTaskTransition("blocked", "running"));
+});
+test("漏洞5 模型草稿缺goal进待复核不报错；模型失败记录原因", async () => {
+  const item = { title: "甲活动", source_url: "https://example.com/a", domain: "example.com",
+    deadline_at: null, note: "" };
+  const v = validateTaskDraft({ steps: [{ seq: 1, action: "整理", automation: "A",
+    evidence_url: item.source_url }], skip_if: "s" }, item);
+  assert.equal(v.ok, false); assert.match(v.errors.join(), /goal 缺失/);
+  assert.ok(v.draft.goal.length > 0, "goal 兜底非空可落库待复核");
+  // 接口层：模型返回缺 goal / 模型 500，两路都落 draft+review_needed 并记录
+  const origFetch = globalThis.fetch; const inserted = [];
+  let modelMode = "nogoal";
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("dashscope")) {
+      if (modelMode === "fail") return new Response("err", { status: 500 });
+      return new Response(JSON.stringify({ choices: [{ message: { content:
+        JSON.stringify({ steps: [{ seq: 1, action: "整理", automation: "A",
+          evidence_url: item.source_url }], skip_if: "s" }) } }] }),
+        { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (u.includes("items?")) return new Response(JSON.stringify([item]),
+      { status: 200, headers: { "content-type": "application/json" } });
+    inserted.push(JSON.parse(opts.body));
+    return new Response(JSON.stringify([{ id: 1, ...inserted[inserted.length - 1] }]),
+      { status: 201, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = { AGENT_TASK_TOKEN: "t", SUPABASE_URL: "https://db.example.com",
+      SUPABASE_SERVICE_ROLE_KEY: "k", DASHSCOPE_API_KEY: "d" };
+    const req = () => ({ env, request: new Request("https://x/api/hub-tasks",
+      { method: "POST", headers: { "content-type": "application/json",
+        authorization: "Bearer t" }, body: JSON.stringify({ itemId: 1 }) }) });
+    let res = await tasksPost(req()); assert.equal(res.status, 202);
+    assert.equal(inserted[0].review_needed, true);
+    assert.ok(inserted[0].goal.length > 0);
+    modelMode = "fail";
+    res = await tasksPost(req()); assert.equal(res.status, 202);
+    assert.equal(inserted[1].review_needed, true);
+    assert.match(inserted[1].validation_errors.join(), /model_http_500/);
   } finally { globalThis.fetch = origFetch; }
 });

@@ -65,6 +65,47 @@ begin
   assert (select relrowsecurity from pg_class where oid='hub.tasks'::regclass), 'tasks RLS off';
   assert (select relrowsecurity from pg_class where oid='hub.task_events'::regclass), 'events RLS off';
   assert not has_table_privilege('anon','hub.tasks','select'), 'anon can read tasks';
-  raise notice 'PASS 1..6 s2';
+  -- PASS7 漏洞1 review_needed 草稿禁转 ready/领单
+  insert into hub.tasks(goal,steps,review_needed,validation_errors)
+  values ('待复核草稿','[{"seq":1,"action":"整理记录","automation":"A"}]'::jsonb,true,'["goal 缺失"]'::jsonb)
+  returning id into t;
+  begin perform hub.transition_task(t,'ready','owner',''); assert false,'review_needed to ready accepted';
+  exception when sqlstate '23514' then null; end;
+  assert hub.claim_task(t,'owner') is null, 'review_needed claim should be null';
+
+  -- PASS8 漏洞2 A 白名单：绑卡/续费/抢购标 A 拒绝，整理标 A 可入
+  begin insert into hub.tasks(goal,steps) values ('x','[{"seq":1,"action":"绑定银行卡并实名认证","automation":"A"}]'::jsonb);
+    assert false,'bind card A accepted'; exception when sqlstate '23514' then null; end;
+  begin insert into hub.tasks(goal,steps) values ('x','[{"seq":1,"action":"开通会员自动续费","automation":"A"}]'::jsonb);
+    assert false,'auto renew A accepted'; exception when sqlstate '23514' then null; end;
+  begin insert into hub.tasks(goal,steps) values ('x','[{"seq":1,"action":"扫码抢购","automation":"A"}]'::jsonb);
+    assert false,'scan buy A accepted'; exception when sqlstate '23514' then null; end;
+  insert into hub.tasks(goal,steps) values ('x','[{"seq":1,"action":"整理记录","automation":"A"}]'::jsonb);
+
+  -- PASS9 漏洞3 ready 绕领单直转 running 与直接改 status 均拒绝；claim 正常计 attempts
+  insert into hub.tasks(goal,steps) values ('领单任务','[{"seq":1,"action":"整理记录","automation":"A"}]'::jsonb)
+  returning id into t;
+  perform hub.transition_task(t,'ready','owner','');
+  begin perform hub.transition_task(t,'running','owner',''); assert false,'ready->running via transition accepted';
+  exception when sqlstate '23514' then null; end;
+  begin update hub.tasks set status='running' where id=t; assert false,'direct status update accepted';
+  exception when sqlstate '23514' then null; end;
+  begin insert into hub.tasks(goal,status) values ('直入','ready'); assert false,'insert ready accepted';
+  exception when sqlstate '23514' then null; end;
+  v := hub.claim_task(t,'owner');
+  assert (v->>'status')='running' and (v->>'attempts')::int=1, 'claim after guards failed';
+
+  -- PASS10 漏洞4 confirmed 接收后抓截止并转临期（apply_ingest + refresh）
+  perform hub.apply_ingest(jsonb_build_object('now',now(),
+    'updates', jsonb_build_array(jsonb_build_object('id',a,'patch',
+      jsonb_build_object('status','expiring','deadline_at',now()+interval '24 hours','last_seen_at',now()))),
+    'inserts','[]'::jsonb,'source_runs','[]'::jsonb));
+  assert (select status from hub.items where id=a)='expiring', 'confirmed not expiring';
+  assert (select deadline_at from hub.items where id=a) is not null, 'confirmed deadline not accepted';
+  update hub.items set status='active' where id=a;
+  perform hub.refresh_item_statuses(now());
+  assert (select status from hub.items where id=a)='expiring', 'refresh confirmed not expiring';
+
+  raise notice 'PASS 1..10 s2';
 end $$;
 rollback;

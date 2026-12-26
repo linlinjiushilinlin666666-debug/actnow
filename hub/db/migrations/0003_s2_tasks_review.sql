@@ -15,7 +15,7 @@ alter table hub.items drop constraint if exists items_status_check;
 alter table hub.items add constraint items_status_check
   check (status in ('active','expiring','expired','needs_review','merged','discarded'));
 
--- 2) 时效刷新守卫人工结果：merged/discarded 永不变；confirmed 只允许 deadline 过后转 expired，
+-- 2) 时效刷新守卫人工结果：merged/discarded 永不变；confirmed 临近截止转 expiring、过后转 expired，
 --    不因无截止满 7 天/疑似重复被打回 needs_review。
 create or replace function hub.refresh_item_statuses(p_now timestamptz default now())
 returns jsonb language plpgsql set search_path = hub, pg_catalog as $$
@@ -26,11 +26,11 @@ begin
      and deadline_at is not null and deadline_at <= p_now;
   get diagnostics v_expired=row_count;
   update hub.items set status='expiring', updated_at=p_now
-   where status='active' and manual_status is null and deadline_at is not null
+   where status='active' and coalesce(manual_status,'') not in ('merged','discarded') and deadline_at is not null
      and deadline_at > p_now and deadline_at - p_now < interval '48 hours';
   get diagnostics v_expiring=row_count;
   update hub.items set status='active', updated_at=p_now
-   where status='expiring' and manual_status is null and deadline_at is not null
+   where status='expiring' and coalesce(manual_status,'') not in ('merged','discarded') and deadline_at is not null
      and deadline_at - p_now >= interval '48 hours';
   get diagnostics v_active=row_count;
   update hub.items set status='needs_review', updated_at=p_now
@@ -41,7 +41,7 @@ begin
     'back_to_active',v_active,'needs_review',v_review);
 end $$;
 
--- 3) apply_ingest 更新守卫：manual_status 非空只更新 last_seen_at，不改 status/priority/deadline/note。
+-- 3) apply_ingest 更新守卫：merged/discarded 只更新 last_seen_at；confirmed 接收新 deadline 并转临期/过期（不打回待复核），priority/note 仍锁定。
 --    （与 0002 版函数同体，仅 updates 段加守卫；整段重建保证幂等）
 create or replace function hub.apply_ingest(p_payload jsonb)
 returns jsonb language plpgsql set search_path = hub, pg_catalog as $$
@@ -79,9 +79,10 @@ begin
   for v_row in select * from jsonb_array_elements(coalesce(p_payload->'updates','[]'::jsonb)) loop
     update hub.items set
       last_seen_at=coalesce(nullif(v_row->'patch'->>'last_seen_at','')::timestamptz,last_seen_at),
-      deadline_at=case when manual_status is not null then deadline_at
+      deadline_at=case when manual_status in ('merged','discarded') then deadline_at
         else coalesce(nullif(v_row->'patch'->>'deadline_at','')::timestamptz,deadline_at) end,
-      status=case when manual_status is not null then status
+      status=case when manual_status in ('merged','discarded') then status
+        when manual_status='confirmed' and nullif(v_row->'patch'->>'status','')='needs_review' then status
         else coalesce(nullif(v_row->'patch'->>'status',''),status) end,
       priority=case when manual_status is not null then priority
         else coalesce(nullif(v_row->'patch'->>'priority',''),priority) end,
@@ -175,7 +176,7 @@ create table if not exists hub.task_events (
 );
 create index if not exists idx_hub_task_events_task on hub.task_events(task_id, created_at);
 
--- 6) 步骤校验：支付/账号/登录/交易/发布类强制 C，数据库层拒绝 A/B（不只靠应用层）
+-- 6) 步骤校验：敏感类强制 C + A 白名单（整理/写文案/提醒），数据库层拒绝（不只靠应用层）
 create or replace function hub.validate_task_steps(p_steps jsonb)
 returns void language plpgsql immutable set search_path = hub, pg_catalog as $$
 declare s jsonb;
@@ -188,6 +189,10 @@ begin
     if coalesce(s->>'action','') ~* '(支付|付款|充值|提现|下单|购买|账号|注册|登录|登陆|交易|发布|发帖|转账|授权|验证码|密码|pay|login|register|trade|publish|checkout)'
        and s->>'automation'<>'C' then
       raise exception 'sensitive step must be automation C: %', s->>'action' using errcode='23514';
+    end if;
+    -- A 白名单：只有整理/写文案/提醒可标 A，其余至少 B（绑卡/自动续费/扫码抢购等黑名单漏项兜住）
+    if s->>'automation'='A' and coalesce(s->>'action','') !~ '(整理|写文案|提醒)' then
+      raise exception 'automation A whitelist only (整理/写文案/提醒): %', s->>'action' using errcode='23514';
     end if;
   end loop;
 end $$;
@@ -204,7 +209,7 @@ create or replace function hub.is_legal_task_transition(p_from text, p_to text, 
 returns boolean language sql immutable set search_path = hub, pg_catalog as $$
   select case
     when p_from='draft'   and p_to in ('ready','cancelled') then true
-    when p_from='ready'   and p_to in ('running','cancelled') then true
+    when p_from='ready'   and p_to='cancelled' then true  -- ready->running 只走 claim_task（计 attempts）
     when p_from='running' and p_to in ('blocked','done','failed','cancelled') then true
     when p_from='blocked' and p_to in ('running','cancelled','failed') then true
     when p_from='failed'  and p_to='ready' and coalesce(p_attempts,0)<3 then true
@@ -225,8 +230,11 @@ begin
   if not hub.is_legal_task_transition(v.status, p_to, v.attempts) then
     raise exception 'illegal task transition % -> % (attempts %)', v.status, p_to, v.attempts
       using errcode='23514'; end if;
+  if v.review_needed and p_to in ('ready','running') then
+    raise exception 'review_needed task cannot go % before review', p_to using errcode='23514'; end if;
   if p_to='blocked' and coalesce(p_blocked_reason,'') not in ('待授权','待审批','待确认','待手工') then
     raise exception 'blocked_reason required (待授权/待审批/待确认/待手工)' using errcode='23514'; end if;
+  perform set_config('hub.allow_status_change','1',true);
   update hub.tasks set status=p_to,
     blocked_reason=case when p_to='blocked' then p_blocked_reason else null end,
     version=version+1, updated_at=now() where id=p_id returning * into v;
@@ -240,14 +248,39 @@ create or replace function hub.claim_task(p_id bigint, p_claimed_by text)
 returns jsonb language plpgsql set search_path = hub, pg_catalog as $$
 declare v hub.tasks%rowtype;
 begin
+  perform set_config('hub.allow_status_change','1',true);
   update hub.tasks set status='running', claimed_by=p_claimed_by, claimed_at=now(),
     attempts=attempts+1, version=version+1, updated_at=now()
-   where id=p_id and status='ready' and attempts<3 returning * into v;
+   where id=p_id and status='ready' and attempts<3 and not review_needed returning * into v;
   if not found then return null; end if;  -- 已被领/状态不对/重试耗尽，调用方据此处理
   insert into hub.task_events(task_id,from_status,to_status,actor,note)
   values (p_id,'ready','running',coalesce(p_claimed_by,'system'),'claim');
   return to_jsonb(v);
 end $$;
+
+-- 8b) 直接改 status 拦截：新任务只能以 draft 入库；status 变更只许 transition_task/claim_task
+--     （函数内 set_config hub.allow_status_change=1，事务级），绕过函数直改一律拒绝。
+create or replace function hub.tasks_status_guard() returns trigger
+language plpgsql set search_path = hub, pg_catalog as $$
+begin
+  if tg_op='INSERT' then
+    if new.status<>'draft' then
+      raise exception 'new task must start as draft, got %', new.status using errcode='23514'; end if;
+    return new;
+  end if;
+  if new.status is distinct from old.status
+     and coalesce(current_setting('hub.allow_status_change',true),'')<>'1' then
+    raise exception 'direct status change % -> % forbidden, use transition_task/claim_task',
+      old.status, new.status using errcode='23514';
+  end if;
+  if new.review_needed and new.status in ('ready','running') and old.status='draft' then
+    raise exception 'review_needed task cannot leave draft to %', new.status using errcode='23514';
+  end if;
+  return new;
+end $$;
+drop trigger if exists trg_hub_tasks_status on hub.tasks;
+create trigger trg_hub_tasks_status before insert or update of status on hub.tasks
+  for each row execute function hub.tasks_status_guard();
 
 -- 9) 只服务端：新表 RLS 无 policy，anon/authenticated 全 revoke，service_role 全权。
 alter table hub.tasks enable row level security;
