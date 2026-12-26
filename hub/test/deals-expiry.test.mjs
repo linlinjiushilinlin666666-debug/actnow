@@ -30,3 +30,11 @@ test("版本号不误认+补充写法", () => {
     assert.equal(bj(extractExpiry(s, NOW)), "2026-12-31T23:59", s);
   assert.equal(extractExpiry("v12.4.1截止", NOW), null);
 });
+
+test("关键词后无年份数字紧跟单位不认(价格/规格)", () => {
+  for (const t of ["到期日:2.5折", "到期日2.5折", "到期日:3.9折", "到期日:5.9元",
+    "到期日:1.5米", "有效期至5.9元", "截止:2.5折", "截止时间:2.5折"])
+    assert.equal(extractExpiry(t, NOW), null, t);
+  for (const t of ["到期日:12.31", "到期日:2026.12.31", "到期日:12月31日"])
+    assert.equal(bj(extractExpiry(t, NOW)), "2026-12-31T23:59", t);
+});
