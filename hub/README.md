@@ -81,7 +81,9 @@ node --check functions/api/_hub-lib.js functions/api/hub-ingest.js functions/api
 
 ## S2（分支 s2-hub-tasks，S1 验收通过前不上线）
 - 站长接口（Bearer AGENT_TASK_TOKEN）：GET /api/hub-items?status=&priority= 筛选列表；
-  POST /api/hub-items-review {id,action:confirm|merge|discard,mergeIntoId} 待复核处理；
+  POST /api/hub-items-review {id,action:confirm|merge|discard,mergeIntoId} 待复核处理，
+  支持批量 {items:[{id,action,mergeIntoId?}]} 或 {ids:[...],action}（上限 100，逐条顺序执行、
+  逐条回报 results，部分失败不回滚已成功条目，失败条留 needs_review 可重试）；
   GET/POST /api/hub-tasks 任务单（生成草稿/transition/claim）。
 - 人工结果锁定：items.manual_status 非空后采集只更新 last_seen，确认/合并/丢弃不被改回。
 - tasks/task_events + DB 状态机校验（非法跳转拒绝、原子领单、failed 重试≤3、支付/账号/登录/交易/发布步骤 DB 强制 C）。

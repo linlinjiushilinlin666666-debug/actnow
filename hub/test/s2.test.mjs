@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { planIngest, parseItemFilters, validateTaskDraft, templateTaskDraft,
-  forceSensitiveSteps, isLegalTaskTransition } from "../../functions/api/_hub-lib.js";
+  forceSensitiveSteps, isLegalTaskTransition, parseReviewBatch } from "../../functions/api/_hub-lib.js";
 import { onRequestGet as itemsGet } from "../../functions/api/hub-items.js";
 import { onRequestPost as reviewPost } from "../../functions/api/hub-items-review.js";
 import { onRequestPost as tasksPost } from "../../functions/api/hub-tasks.js";
@@ -68,4 +68,60 @@ test("S2 接口鉴权：未配置 503 / 无 token 401 / 参数非法 400", async
     "https://x/api/hub-items-review", "POST", { id: 1, action: "confirm" }))).status, 401);
   assert.equal((await tasksPost(ctx({ AGENT_TASK_TOKEN: "t" },
     "https://x/api/hub-tasks", "POST", { itemId: 1 }))).status, 401);
+});
+
+test("待复核批量入参：items/ids 两形态 + 逐条非法占位 + 整批上限", () => {
+  const a = parseReviewBatch({ items: [
+    { id: 1, action: "confirm" }, { id: 2, action: "merge", mergeIntoId: 1 },
+    { id: 3, action: "discard", note: "过期" }] });
+  assert.equal(a.batch, true); assert.equal(a.entries.length, 3);
+  assert.ok(a.entries.every((e) => !e.error));
+  const b = parseReviewBatch({ ids: [4, 5], action: "discard" });
+  assert.deepEqual(b.entries.map((e) => [e.id, e.action]), [[4, "discard"], [5, "discard"]]);
+  const c = parseReviewBatch({ items: [
+    { id: 6, action: "confirm" }, { id: 6, action: "discard" },
+    { id: 7, action: "merge" }, { id: 8, action: "merge", mergeIntoId: 8 },
+    { id: -1, action: "confirm" }, { id: 9, action: "bogus" }] });
+  assert.deepEqual(c.entries.map((e) => e.error),
+    [null, "duplicate_id_in_batch", "merge_target_required", "merge_into_self", "bad_id", "bad_action"]);
+  assert.equal(parseReviewBatch({ items: [] }).error, "empty_batch");
+  assert.equal(parseReviewBatch({ ids: Array.from({ length: 101 }, (_, i) => i + 1),
+    action: "confirm" }).error, "batch_too_large");
+  assert.equal(parseReviewBatch({}).error, "bad_body");
+  const single = parseReviewBatch({ id: 1, action: "confirm" });
+  assert.equal(single.batch, false); assert.equal(single.entries.length, 1);
+});
+
+test("待复核批量执行：逐条结果、部分失败不回滚已成功条目", async () => {
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const args = JSON.parse(opts.body); calls.push(args.p_id);
+    if (args.p_id === 2) return new Response(JSON.stringify(
+      { code: "23514", message: "already reviewed" }), { status: 400,
+      headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ id: args.p_id, manual_status: args.p_action }),
+      { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = { AGENT_TASK_TOKEN: "t", SUPABASE_URL: "https://db.example.com",
+      SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const req = (body) => ({ env, request: new Request("https://x/api/hub-items-review",
+      { method: "POST", headers: { "content-type": "application/json",
+        authorization: "Bearer t" }, body: JSON.stringify(body) }) });
+    const res = await reviewPost(req({ items: [
+      { id: 1, action: "confirm" }, { id: 2, action: "discard" },
+      { id: 3, action: "merge", mergeIntoId: 1 }, { id: 4, action: "bogus" }] }));
+    assert.equal(res.status, 200);
+    const out = await res.json();
+    assert.equal(out.batch, true); assert.equal(out.total, 4);
+    assert.equal(out.succeeded, 2); assert.equal(out.failed, 2); assert.equal(out.ok, false);
+    assert.deepEqual(out.results.map((r) => [r.id, r.ok]),
+      [[1, true], [2, false], [3, true], [4, false]]);
+    assert.equal(out.results[1].pgCode, "23514");
+    assert.equal(out.results[3].error, "bad_action");
+    assert.deepEqual(calls, [1, 2, 3], "非法条不打 DB，其余逐条执行不因失败中断");
+    const one = await reviewPost(req({ id: 1, action: "confirm" }));
+    assert.deepEqual(Object.keys(await one.json()).sort(), ["item", "ok"], "单条旧形状不变");
+  } finally { globalThis.fetch = origFetch; }
 });

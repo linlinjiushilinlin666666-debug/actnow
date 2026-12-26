@@ -485,6 +485,44 @@ export function templateTaskDraft(item) {
     skip_if: "原文已下线、已过期或门槛不满足时直接跳过",
     artifacts: [], resume_step: 1 };
 }
+export const REVIEW_ACTIONS = ["confirm", "merge", "discard"];
+export const REVIEW_BATCH_MAX = 100;
+/**
+ * 待复核批量入参归一化。两种形态：
+ *  {items:[{id,action,mergeIntoId?,note?,force?}]} 逐条可不同动作；
+ *  {ids:[1,2],action,mergeIntoId?,note?,force?} 同动作套用到全部 id（merge 时共用目标）。
+ * 返回 {batch:true, entries:[{id,action,mergeInto,note,force}]} 或 {error}；
+ * 单条形态返回 {batch:false, entries:[一条]}，调用方共用同一执行路径。
+ * 逐条参数非法不整批拒绝：该条带 error 占位，执行时记失败、其余照常（部分失败不回滚）。
+ */
+export function parseReviewBatch(body) {
+  const b = body || {};
+  let raw;
+  if (Array.isArray(b.items)) raw = b.items;
+  else if (Array.isArray(b.ids)) raw = b.ids.map((id) => ({ id, action: b.action,
+    mergeIntoId: b.mergeIntoId, note: b.note, force: b.force }));
+  else if (b.id != null) raw = [b];
+  else return { error: "bad_body" };
+  if (!raw.length) return { error: "empty_batch" };
+  if (raw.length > REVIEW_BATCH_MAX) return { error: "batch_too_large", max: REVIEW_BATCH_MAX };
+  const seen = new Set();
+  const entries = raw.map((r) => {
+    const id = Number(r && r.id);
+    const action = String((r && r.action) || "");
+    const mergeInto = r && r.mergeIntoId != null ? Number(r.mergeIntoId) : null;
+    let error = null;
+    if (!Number.isInteger(id) || id <= 0) error = "bad_id";
+    else if (!REVIEW_ACTIONS.includes(action)) error = "bad_action";
+    else if (action === "merge" && (!Number.isInteger(mergeInto) || mergeInto <= 0))
+      error = "merge_target_required";
+    else if (action === "merge" && mergeInto === id) error = "merge_into_self";
+    else if (seen.has(id)) error = "duplicate_id_in_batch";
+    if (Number.isInteger(id) && id > 0) seen.add(id);
+    return { id: Number.isInteger(id) ? id : null, action, mergeInto,
+      note: String((r && r.note) || "").slice(0, 500), force: !!(r && r.force), error };
+  });
+  return { batch: Array.isArray(b.items) || Array.isArray(b.ids), entries };
+}
 export const TASK_TRANSITIONS = {
   draft: ["ready","cancelled"], ready: ["running","cancelled"],
   running: ["blocked","done","failed","cancelled"],
