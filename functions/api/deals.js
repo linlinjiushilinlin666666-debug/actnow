@@ -840,7 +840,6 @@ const SOURCES = [
 { key: "smzdm-post", name: "什么值得买·原创", run: rssSource("什么值得买·原创", "https://post.smzdm.com/feed/", "utf-8", true)},
 { key: "ithome", name: "IT之家(羊毛过滤)", run: rssSource("IT之家", "https://www.ithome.com/rss/", "utf-8", true)},
 { key: "sspai", name: "少数派(羊毛过滤)", run: rssSource("少数派", "https://sspai.com/feed", "utf-8", true)},
-{ key: "52pojie", name: "吾爱破解(限免过滤)", run: rssSource("吾爱破解", "https://www.52pojie.cn/forum.php?mod=rss", "gbk", true, "软件限免")},
 { key: "v2ex-free", name: "V2EX免费赠送", run: srcV2ex},
 { key: "epic", name: "Epic免费游戏", run: srcEpic, game: true},
 { key: "steam", name: "Steam中国区特惠", run: srcSteam, game: true},
@@ -888,6 +887,24 @@ const priceSig = (raw.priceText && /\d/.test(raw.priceText)) || DEAL_PRICE_SIGNA
 return !priceSig;
 }
 
+// 公开情报流过滤币圈打新/合约地址类(S0,2026-12-26 站长拍板):公开流只留
+// 国内羊毛/活动,币圈内容不进公开流(源抓取保留,条目服务端过滤,过滤数进源状态 note)。
+// 口径防误杀:①类目命中(空投任务/交易所活动/新项目扫描/铸造-Mint)直接过滤;
+// ②带合约字段或标题/摘要含合约地址形态(EVM 0x+40hex、Solana base58 32-44位且带
+// 合约/CA 语境)过滤;③强币圈打新词(launchpool/megadrop/hodler/airdrop/空投/TGE/
+// launchpad/free mint/免费铸造)过滤。单独「打新/上新/积分/抽奖」不算(股票打新、
+// 电商上新、会员积分抽奖等正常羊毛不受影响)。
+const CRYPTO_CATEGORY = new Set(["空投任务", "交易所活动", "新项目扫描", "铸造/Mint"]);
+const CONTRACT_ADDR = /\b0x[0-9a-fA-F]{40}\b/;
+const SOL_ADDR_CTX = /(合约|contract|\bCA\b)\s*[:：]?\s*[1-9A-HJ-NP-Za-km-z]{32,44}\b/i;
+const CRYPTO_LAUNCH_KW = /launchpool|megadrop|hodler|airdrop|空投|\btge\b|launchpad|free\s*mint|免费铸造|币安\s*alpha|alpha\s*空投/i;
+export function isCryptoLaunchItem(raw) {
+if (CRYPTO_CATEGORY.has(raw.category)) return true;
+if (raw.contract && String(raw.contract).trim()) return true;
+const text = [raw.title, raw.summary, raw.note].filter(Boolean).join(" ");
+return CONTRACT_ADDR.test(text) || SOL_ADDR_CTX.test(text) || CRYPTO_LAUNCH_KW.test(text);
+}
+
 export async function collectDeals(now = Date.now()) {
 const results = await Promise.allSettled(SOURCES.map((s) => s.run(now)));
 const sources = [];
@@ -904,14 +921,17 @@ return;
 }
 // 账号交易/收购类条目服务端过滤不进流,过滤数写进源状态 note 如实展示
 const keptTrade = r.value.filter((raw) => !isAccountTradeTitle(raw.title));
-const kept = keptTrade.filter((raw) => !isGuideArticle(raw));
+const keptGuide = keptTrade.filter((raw) => !isGuideArticle(raw));
+const kept = keptGuide.filter((raw) => !isCryptoLaunchItem(raw));
 const tradeFiltered = r.value.length - keptTrade.length;
-const guideFiltered = keptTrade.length - kept.length;
+const guideFiltered = keptTrade.length - keptGuide.length;
+const cryptoFiltered = keptGuide.length - kept.length;
 // 三态区分:ok=正常出条,empty=源通但0条命中(无新鲜活动),failed=抓取失败;不混标
 sources.push({ key: s.key, name: s.name, status: "正常",
 state: kept.length ? "ok" : "empty", count: kept.length, error: "",
 note: [r.value._note || "", tradeFiltered ? "账号交易类已过滤 " + tradeFiltered + " 条" : "",
-guideFiltered ? "导购科普类已过滤 " + guideFiltered + " 条" : ""].filter(Boolean).join("；")});
+guideFiltered ? "导购科普类已过滤 " + guideFiltered + " 条" : "",
+cryptoFiltered ? "币圈打新/合约类已过滤 " + cryptoFiltered + " 条" : ""].filter(Boolean).join("；")});
 deals.push(...kept.map((raw) => normalize(raw, now)));
 } else {
 const rawErr = String(r.reason && r.reason.message || r.reason || "抓取失败");
