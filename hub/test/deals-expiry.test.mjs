@@ -23,3 +23,10 @@ test("混合文案:价格区间不抢截止日期", () => {
     assert.equal(bj(extractExpiry(t, NOW)), "2026-12-31T23:59", t);
   assert.equal(bj(extractExpiry("有效期12.27-12.31", NOW)), "2026-12-31T23:59");
 });
+
+test("版本号不误认+补充写法", () => {
+  for (const s of ["版本12.4.1 截止12月31日", "客户端12.4.1 截止12月31日", "版本号12.4.1截止12月31日", "Android 12.4.1 截止12月31日",
+    "截止日期:2026-12-31", "截止时间12月31日", "截止到12月31日"])
+    assert.equal(bj(extractExpiry(s, NOW)), "2026-12-31T23:59", s);
+  assert.equal(extractExpiry("v12.4.1截止", NOW), null);
+});
