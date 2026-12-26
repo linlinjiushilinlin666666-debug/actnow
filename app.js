@@ -8,6 +8,7 @@ function markDataUpdated(ts) {
   const el = document.getElementById("topbarUpdated");
   if (!el || !ts || !isFinite(ts)) return;
   el.textContent = "更新 " + bjTime(ts);
+  el.hidden = false;
 }
 function applyRoute() {
   let r = location.hash.replace("#", "") || "home";
@@ -23,6 +24,12 @@ function applyRoute() {
   });
   const tp = document.getElementById("topbarPage");
   if (tp) tp.textContent = ROUTE_NAMES[r] || "总览";
+  /* 切页重置右侧状态：静态页写「静态页」，数据页等本页真实抓取时间再显示，不留空胶囊、不串上一页时间 */
+  const tu = document.getElementById("topbarUpdated");
+  if (tu) {
+    if (r === "tutorials" || r === "models") { tu.textContent = "静态页"; tu.hidden = false; }
+    else { tu.textContent = ""; tu.hidden = true; }
+  }
   window.scrollTo({ top: 0 });
 }
 window.addEventListener("hashchange", applyRoute);
@@ -1668,7 +1675,7 @@ async function sqScan(auto) {
     j = await res.json();
     if (!j.ok) throw new Error(j.message || "扫描接口异常");
   } catch (e) {
-    status.textContent = "扫描失败：" + e.message + "。不会用假数据填充。";
+    status.textContent = "扫描失败：数据源暂时不可用，稍后重试。不会用假数据填充。";
     return;
   }
   // 未平仓量变化：与本地快照比（间隔≥30分钟才算）
@@ -1876,7 +1883,7 @@ async function sqPublish(i) {
       st.textContent = "发布失败：" + (j.message || JSON.stringify(j.raw || j).slice(0, 200));
     }
   } catch (e) {
-    st.textContent = "发布失败：" + e.message;
+    st.textContent = "发布失败：请检查网络与 Key 后重试。";
   }
 }
 async function sqCopy(i) {
@@ -1935,7 +1942,7 @@ $("pushTest").addEventListener("click", async () => {
     const t = await r.text();
     $("pushStatus").textContent = "Qmsg 返回 HTTP " + r.status + "：" + t.slice(0, 160) + "。去 QQ 看收到没；没收到先查机器人好友是否已加、Qmsg 控制台投递状态。";
   } catch (e) {
-    $("pushStatus").textContent = "浏览器直发失败（" + e.message + "），可能是跨域限制。改用 Worker 网址加 /?test=1 验证（WxPusher/ntfy 全文）。";
+    $("pushStatus").textContent = "浏览器直发失败，可能是跨域限制。改用 Worker 网址加 /?test=1 验证（WxPusher/ntfy 全文）。";
   }
 });
 sqPushStatus();
@@ -4482,9 +4489,7 @@ function radarRenderStrategy() {
     '<span class="sig-sub">记录日期 ' + escHtml(x.date) + '</span></div>' +
     '<p class="sig-meta">下单方式：' + escHtml(x.how) + '<br>适用活动类型：' + escHtml(x.fit) +
     '<br>要点：' + escHtml(x.points) + '<br>风险点：' + escHtml(x.risk) + '</p></div>').join("");
-  html += '<div class="sig-card"><div class="sig-head"><span class="sig-name">待补录条目位</span>' +
-    '<span class="sig-sub">待核实后补录</span></div>' +
-    '<p class="sig-meta">分批小额挂单、盘口跟随刷新等其它稳健组合先留空位，核实后再补，不写未验证玩法。</p></div>';
+  /* 未核实的玩法不留空卡，核实后再新增条目 */
   return html;
 }
 
@@ -6160,7 +6165,7 @@ woolRenderLedger();
   const axisDot = $("lg3AxisDot"), axisL = $("lg3AxisL"), axisR = $("lg3AxisR");
   let cur = "predict";
   const META = {
-    predict: { title: "平台预测 · BTC 5分钟局", href: "#predict", go: "进入预测 →" },
+    predict: { title: "平台预测 · BTC 5分钟局", href: "#predict", go: "进入 →" },
     dogs: { title: "打狗 · 链上信号", href: "#radar", tab: "dogs", go: "进入打狗 →" },
     launch: { title: "币安打新", href: "#radar", tab: "launch", go: "进入打新 →" },
     deals: { title: "今日羊毛", href: "#deals", go: "进入羊毛 →" },
@@ -6173,15 +6178,10 @@ woolRenderLedger();
     go.setAttribute("href", m.href);
     axisDot.hidden = true; axisL.textContent = "—"; axisR.textContent = "—";
     if (cur === "predict") {
-      const cd = ($("countdown") || {}).textContent || "";
-      const label = ($("countdownLabel") || {}).textContent || "";
-      const range = ($("roundRange") || {}).textContent || "";
-      big.textContent = cd && cd !== "--:--" ? cd : "—";
-      sub.textContent = [label, range].filter(Boolean).join(" · ") || "—";
-      const now = Date.now(), start = Math.floor(now / ROUND_MS) * ROUND_MS;
-      axisDot.hidden = false;
-      axisDot.style.left = Math.min(100, Math.max(0, (now - start) / ROUND_MS * 100)) + "%";
-      axisL.textContent = bjTime(start); axisR.textContent = bjTime(start + ROUND_MS);
+      /* 倒计时与本局时段只在上方倒计时主卡显示，lg3 退为不带重复数字的轻量入口 */
+      big.textContent = "2分半决策";
+      sub.textContent = "开盘后 2 分半出方向，距 4 分钟截止留 1 分半";
+      axisL.textContent = "决策 2:30"; axisR.textContent = "截止 4:00";
     } else if (cur === "dogs") {
       const n = radarDogs && radarDogs.ok && Array.isArray(radarDogs.signals) ? radarDogs.signals.length : null;
       big.textContent = n == null ? "—" : String(n);
