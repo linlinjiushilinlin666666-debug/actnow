@@ -54,8 +54,10 @@
 
 ## 站长一次性配置
 
-1. Supabase SQL Editor 跑 `hub/db/migrations/0001_init.sql`，再跑
-   `hub/db/tests/0001_hub_tests.sql`（单事务 rollback，看到 4 条 PASS 即过）。
+1. Supabase SQL Editor 跑 `hub/db/migrations/0001_init.sql`；已跑过旧版 0001 的库
+   再跑 `hub/db/migrations/0002_fix_apply_ingest.sql`（修 apply_ingest 临时表无 WHERE
+   DELETE 被 pg_safeupdate 拒绝 21000 致 hub-ingest 502；幂等可重跑）。然后跑
+   `hub/db/tests/0001_hub_tests.sql`（单事务 rollback，看到 5 条 PASS 即过）。
 2. Supabase API 设置把 `hub` 加入 Exposed schemas（同 launchpad/agent_queue 经验）。
 3. Cloudflare Pages 环境变量确认已有 `SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY`、
    `AGENT_TASK_TOKEN`（Production）。

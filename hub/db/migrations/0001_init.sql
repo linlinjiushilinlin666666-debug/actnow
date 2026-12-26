@@ -97,18 +97,14 @@ declare
   v_now timestamptz := coalesce((p_payload->>'now')::timestamptz, now());
   v_row jsonb; v_id bigint; v_dup bigint;
   v_inserted int := 0; v_updated int := 0; v_runs int := 0;
+  v_refs jsonb := '{}'::jsonb;  -- client_ref -> item_id（同批 duplicate_of_ref 解析；不用临时表，避免无 WHERE 的 DELETE 被 pg_safeupdate 拒绝 pgCode 21000）
   v_refresh jsonb;
 begin
-  create temp table if not exists hub_ingest_refs (client_ref text primary key, item_id bigint)
-    on commit drop;
-  delete from hub_ingest_refs;
-
   for v_row in select * from jsonb_array_elements(coalesce(p_payload->'inserts', '[]'::jsonb))
   loop
     v_dup := nullif(v_row->>'duplicate_of', '')::bigint;
     if v_dup is null and coalesce(v_row->>'duplicate_of_ref', '') <> '' then
-      select item_id into v_dup from hub_ingest_refs
-       where client_ref = v_row->>'duplicate_of_ref';
+      v_dup := nullif(v_refs->>(v_row->>'duplicate_of_ref'), '')::bigint;
     end if;
     insert into hub.items (
       source, source_url, normalized_url, domain, title, title_key, category, audience,
@@ -130,8 +126,7 @@ begin
     if v_id is not null then
       v_inserted := v_inserted + 1;
       if coalesce(v_row->>'client_ref', '') <> '' then
-        insert into hub_ingest_refs values (v_row->>'client_ref', v_id)
-        on conflict (client_ref) do update set item_id = excluded.item_id;
+        v_refs := v_refs || jsonb_build_object(v_row->>'client_ref', v_id);
       end if;
     end if;
     v_id := null;

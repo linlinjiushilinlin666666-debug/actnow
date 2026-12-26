@@ -1,4 +1,4 @@
--- 信息调度层 S1 DB 测试：站长在 Supabase SQL Editor 先跑 migrations/0001_init.sql，再整段跑本文件。
+-- 信息调度层 S1 DB 测试：站长在 Supabase SQL Editor 先跑 migrations/0001_init.sql（已跑过 0001 的库再跑 0002_fix_apply_ingest.sql），再整段跑本文件。
 -- 单事务 + 结尾 ROLLBACK，不留测试数据。每项通过打印 PASS，失败抛异常中止。
 -- RLS 以元数据断言（SQL Editor 身份 bypassrls，策略不拦截本连接）。
 begin;
@@ -114,6 +114,30 @@ begin
     'FAIL 4d authenticated can select source_runs';
   assert has_table_privilege('service_role', 'hub.items', 'insert'), 'FAIL 4e service_role cannot insert';
   raise notice 'PASS 4 RLS server-only';
+end $$;
+
+-- 5) 0002 修复回归：apply_ingest 函数定义不得含临时表/无 WHERE 的 DELETE（pg_safeupdate 21000）；
+--    且 client_ref 映射不跨调用残留（本批无父行时 duplicate_of_ref 解析为 null，不串上一批）
+do $$
+declare v_def text; v_res jsonb;
+begin
+  select pg_get_functiondef(oid) into v_def from pg_proc
+   where pronamespace = 'hub'::regnamespace and proname = 'apply_ingest';
+  assert v_def is not null, 'FAIL 5a apply_ingest missing';
+  assert position('hub_ingest_refs' in v_def) = 0, 'FAIL 5b temp table still in apply_ingest (run 0002)';
+  assert position('delete from' in lower(v_def)) = 0, 'FAIL 5c DELETE still in apply_ingest (run 0002)';
+  v_res := apply_ingest(jsonb_build_object('now', now(),
+    'inserts', jsonb_build_array(jsonb_build_object(
+      'client_ref','ins-9','source','测试源','source_url','https://example.com/z9',
+      'normalized_url','https://example.com/z9','domain','example.com','title','无父行引用条目',
+      'title_key','无父行引用条目','category','其他','audience','国内','status','needs_review',
+      'priority','低','priority_reason','常规跟进','content_hash','hash-z9',
+      'duplicate_of_ref','ins-1','note','')),
+    'updates','[]'::jsonb,'source_runs','[]'::jsonb));
+  assert (v_res->>'inserted')::int = 1, 'FAIL 5d inserted=' || v_res::text;
+  assert (select duplicate_of from items where content_hash='hash-z9') is null,
+    'FAIL 5e client_ref leaked across apply_ingest calls';
+  raise notice 'PASS 5 apply_ingest no temp-table DELETE + refs not leaked';
 end $$;
 
 rollback;
