@@ -6035,3 +6035,24 @@ woolRenderLedger();
   moreBtn.addEventListener("click", () => { expanded = true; render(); });
   if (token) load({ token });
 })();
+
+/* Liquid Glass 第4批：桌面指针高光（仅精细指针，rAF 节流，只写 --mx/--my，不动业务逻辑） */
+(() => {
+  if (!window.matchMedia || !window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+  let ticking = false, lastEvent = null;
+  document.addEventListener("pointermove", (e) => {
+    lastEvent = e;
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      const ev = lastEvent;
+      if (!ev || !ev.target || !ev.target.closest) return;
+      const el = ev.target.closest(".panel, .card, .sig-card, .deal, .wool-card, .mr-card");
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      el.style.setProperty("--mx", (ev.clientX - r.left) + "px");
+      el.style.setProperty("--my", (ev.clientY - r.top) + "px");
+    });
+  }, { passive: true });
+})();

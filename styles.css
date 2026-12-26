@@ -1168,3 +1168,32 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 .ls-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
 .ls-trend-card{background:var(--glass-3);border:1px solid rgba(255,255,255,.06);border-radius:16px;padding:12px;min-width:0}
 .ls-trend-card .kline-note{margin-top:0}
+
+/* ===== Liquid Glass v2 第4批：Gemini 新版交互合入（仅视觉层，不动业务逻辑） ===== */
+/* 1) 绿光慢漂移：在现有 body::before 上加关键帧；inset 拉大防漂移露边，body 防横滚 */
+body{overflow-x:hidden}
+body::before{inset:-24px;animation:lg-aura-drift 22s ease-in-out infinite}
+@keyframes lg-aura-drift{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(0,14px,0) scale(1.04)}}
+/* 2) 页面切换淡入：已有 lgFade 仅 opacity，升级为 Gemini 的 opacity+translateY(4px) */
+section.page:not([hidden]){animation:lg-page-in .18s cubic-bezier(.22,1,.36,1)}
+@keyframes lg-page-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+/* 3) 桌面指针高光+hover 微抬：仅精细指针。已核对 .panel/.card/.sig-card/.deal/.wool-card/.mr-card
+   自身无 ::after（.deal 左缘发光条是 ::before，保留）；不强制 overflow:hidden（会裁卡内绝对定位元素），
+   高光层自身 border-radius:inherit+pointer-events:none。position:relative 仅在该媒体内补齐。 */
+@media (hover:hover) and (pointer:fine){
+  .panel,.card,.sig-card,.deal,.wool-card,.mr-card{position:relative}
+  .sig-card,.deal,.wool-card,.mr-card{transition:transform .24s ease,border-color .24s ease}
+  .panel::after,.card::after,.sig-card::after,.deal::after,.wool-card::after,.mr-card::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;background:radial-gradient(240px circle at var(--mx,50%) var(--my,0%),rgba(255,255,255,.14),transparent 65%);transition:opacity .24s ease}
+  .panel:hover::after,.card:hover::after,.sig-card:hover::after,.deal:hover::after,.wool-card:hover::after,.mr-card:hover::after{opacity:1}
+  .sig-card:hover,.deal:hover,.wool-card:hover,.mr-card:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.18)}
+}
+/* 4) body letter-spacing:-0.01em 线上已有（见上方 body 规则），不重复 */
+/* 5) ≤560：.deal-go 线上已隐藏（≤560 与 ≤760 两处）；K线容器真实类名 .kline-chart，
+   线上 ≤760 为 240px 覆盖了旧 ≤560 的 232px，此处按 Gemini clamp 只收 ≤560，不动桌面 264px */
+@media(max-width:560px){.kline-chart{height:clamp(190px,52vw,232px)}}
+/* 6) reduced-motion 补齐：漂移/页面/骨架动画全关，卡片 transition/transform 关，高光层隐藏 */
+@media(prefers-reduced-motion:reduce){
+  body::before,section.page,.page,.sk{animation:none}
+  .glass,.glass-green,.panel,.card,.sig-card,.deal,.wool-card,.mr-card{transition:none;transform:none}
+  .panel::after,.card::after,.sig-card::after,.deal::after,.wool-card::after,.mr-card::after{display:none}
+}
