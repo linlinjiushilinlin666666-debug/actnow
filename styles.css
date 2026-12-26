@@ -1136,3 +1136,35 @@ input:focus,select:focus,textarea:focus,.radar-input:focus,.auto-input:focus{out
 #page-longshort .stat-grid{grid-template-columns:repeat(4,1fr)}
 @media(max-width:760px){#page-longshort .stat-grid{grid-template-columns:repeat(4,1fr)}#page-longshort .stat-grid .stat{grid-column:span 1;padding:10px 8px}#page-longshort .stat strong{font-size:15px;word-break:break-all}}
 #page-longshort .source-line{font-size:11.5px;color:var(--ink-3)}
+
+/* ===== Liquid Glass v2 第3批：对齐 Gemini 补丁逐条比对后只补缺口（仅视觉层） ===== */
+/* 小字下限 11.5px：Gemini 的 max(11.5px,1em) 中 1em=父级字号，会把 chip/source-line 放大到正文大小，
+   故按真实 DOM 用等效下限写法——只抬升低于 11.5 的覆盖（≤560 的 chip 10.5、deal-meta badge 11），
+   已 ≥11.5 的（stat-note 12/source-line 13/fineprint 12）保持原设计值。 */
+.badge,.sig-chip,.risk-chip,.tier-chip,.deal-meta .badge{font-size:11.5px}
+.stat-note{font-size:12px}.source-line{font-size:13px}.fineprint{font-size:12px}
+#page-longshort .source-line{font-size:11.5px}
+/* focus 显式清单：全局 :focus-visible 已有，但 input:focus{outline:none} 特异性更高会盖掉键盘焦点圈，补显式规则 */
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* 决策卡三态：up/down 第2批已命中真实 DOM（renderPredict 给 #decisionBox 加 up/down/skip）；
+   skip 此前只有旧层琥珀底、等待/不可用为无状态类默认玻璃——统一石墨底+琥珀边 .40，down 玫瑰 tint 提到 .28 */
+.decision{border-color:rgba(251,191,36,.40)}
+.decision.skip,.decision:not(.up):not(.down):not(.skip){background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.02)),rgba(16,20,23,.72);border-color:rgba(251,191,36,.40)}
+.decision.down{background:radial-gradient(120% 150% at 0% 0%,rgba(251,113,133,.28),rgba(80,20,32,.45) 45%,rgba(28,10,14,.8) 80%),rgba(20,12,14,.6);border-color:rgba(251,113,133,.45)}
+/* 总览预测卡跨列写死到 data-sec（原靠 :first-child，顺序变了会失效） */
+@media(max-width:760px){.cards .card[data-sec="predict"]{grid-column:1/-1;min-height:104px}}
+/* 预测 3+2 与多空 4 列：1fr 改 minmax(0,1fr) 防长数字挤出格子，手机内边距收到 10px */
+@media(max-width:760px){
+  #page-predict .stat-grid,.records-stats{grid-template-columns:repeat(6,minmax(0,1fr))}
+  #page-predict .stat-grid .stat,.records-stats .stat{padding:10px}
+  #page-longshort .stat-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+/* 雷达二级折叠嵌套：深内凹 --glass-3，不叠 blur */
+.radar-subfold .radar-subfold{background:var(--glass-3);backdrop-filter:none;-webkit-backdrop-filter:none;border:1px solid rgba(255,255,255,.05);border-radius:16px;padding:4px 10px;margin-top:8px}
+/* 羊毛：圆形钮内三字收字号防溢出；手机弹层高度对齐 86vh */
+.wool-did-btn{font-size:12.5px;line-height:1.15;text-align:center}
+@media(max-width:760px){.wool-modal-card{max-height:86vh}}
+/* 多空趋势 2×2 卡（原四条单列堆叠；id 不变，渲染逻辑不动） */
+.ls-trend-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.ls-trend-card{background:var(--glass-3);border:1px solid rgba(255,255,255,.06);border-radius:16px;padding:12px;min-width:0}
+.ls-trend-card .kline-note{margin-top:0}
