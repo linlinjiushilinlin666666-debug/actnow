@@ -414,7 +414,7 @@ async function runAgentTasks(env) {
   if (env.AGENT_TASK_TOKEN) headers.authorization = "Bearer " + env.AGENT_TASK_TOKEN;
   const logs = [];
   try {
-    const r = await fetch(base + "?status=pending");
+    const r = await fetch(base + "?status=pending", { headers });
     const d = await r.json();
     if (!d.ok || !d.tasks.length) { logs.push("agent队列：无pending"); return logs; }
     const task = d.tasks[0];
