@@ -6056,3 +6056,72 @@ woolRenderLedger();
     });
   }, { passive: true });
 })();
+
+/* Liquid Glass v3 第5批：首页扇形入口联动磨砂主卡（只读现有真实状态/DOM，取不到显示 —，不造数） */
+(() => {
+  const fan = document.querySelector(".lg3-fan");
+  if (!fan) return;
+  const title = $("lg3Title"), sub = $("lg3Sub"), big = $("lg3Big"), go = $("lg3Go");
+  const axisDot = $("lg3AxisDot"), axisL = $("lg3AxisL"), axisR = $("lg3AxisR");
+  let cur = "predict";
+  const META = {
+    predict: { title: "平台预测 · BTC 5分钟局", href: "#predict", go: "进入预测 →" },
+    dogs: { title: "打狗 · 链上信号", href: "#radar", tab: "dogs", go: "进入打狗 →" },
+    launch: { title: "币安打新", href: "#radar", tab: "launch", go: "进入打新 →" },
+    deals: { title: "今日羊毛", href: "#deals", go: "进入羊毛 →" },
+    arbitrage: { title: "股票套利", href: "#radar", tab: "arbitrage", go: "进入套利 →" },
+  };
+  function render() {
+    const m = META[cur];
+    title.textContent = m.title;
+    go.textContent = m.go;
+    go.setAttribute("href", m.href);
+    axisDot.hidden = true; axisL.textContent = "—"; axisR.textContent = "—";
+    if (cur === "predict") {
+      const cd = ($("countdown") || {}).textContent || "";
+      const label = ($("countdownLabel") || {}).textContent || "";
+      const range = ($("roundRange") || {}).textContent || "";
+      big.textContent = cd && cd !== "--:--" ? cd : "—";
+      sub.textContent = [label, range].filter(Boolean).join(" · ") || "—";
+      const now = Date.now(), start = Math.floor(now / ROUND_MS) * ROUND_MS;
+      axisDot.hidden = false;
+      axisDot.style.left = Math.min(100, Math.max(0, (now - start) / ROUND_MS * 100)) + "%";
+      axisL.textContent = bjTime(start); axisR.textContent = bjTime(start + ROUND_MS);
+    } else if (cur === "dogs") {
+      const n = radarDogs && radarDogs.ok && Array.isArray(radarDogs.signals) ? radarDogs.signals.length : null;
+      big.textContent = n == null ? "—" : String(n);
+      sub.textContent = n == null ? "雷达信号加载中，取不到不造数" : "条链上信号（雷达实时计数）";
+    } else if (cur === "launch") {
+      const n = radarLaunch && radarLaunch.ok && Array.isArray(radarLaunch.items) ? radarLaunch.items.length : null;
+      big.textContent = n == null ? "—" : String(n);
+      sub.textContent = n == null ? "进入后拉取币安公告项目" : "个公告项目（币安公告）";
+    } else if (cur === "deals") {
+      const n = dealsData && Array.isArray(dealsData.deals) ? dealsData.deals.length : null;
+      big.textContent = n == null ? "—" : String(n);
+      sub.textContent = n == null ? "情报加载中，取不到不造数" : "条今日情报（去重评分后）";
+    } else if (cur === "arbitrage") {
+      const n = radarEdgar && radarEdgar.ok && Array.isArray(radarEdgar.items) ? radarEdgar.items.length : null;
+      big.textContent = n == null ? "—" : String(n);
+      sub.textContent = n == null ? "进入后拉取 SEC EDGAR 申报" : "条 SEC EDGAR 申报（事件队列）";
+    }
+  }
+  fan.querySelectorAll("[data-lg3]").forEach((b) => b.addEventListener("click", () => {
+    cur = b.dataset.lg3;
+    fan.querySelectorAll("[data-lg3]").forEach((x) => {
+      const on = x === b;
+      x.classList.toggle("is-active", on);
+      x.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    render();
+  }));
+  go.addEventListener("click", () => {
+    const tab = META[cur].tab;
+    if (!tab) return;
+    setTimeout(() => {
+      const b = document.querySelector('#radarTabs button[data-radar-tab="' + tab + '"]');
+      if (b) b.click();
+    }, 0);
+  });
+  render();
+  setInterval(render, 1000);
+})();
