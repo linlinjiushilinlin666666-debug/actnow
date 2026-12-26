@@ -1340,3 +1340,27 @@ section.page:not([hidden]){animation:lg-page-in .18s cubic-bezier(.22,1,.36,1)}
 /* 排版整改第6批收尾审计：雷达 tabs 副标题改同行不裁切（36px seg 高内单行） */
 .radar-tabs button small{display:inline;margin:0 0 0 6px;font-size:12px}
 @media(max-width:767px){.radar-tabs button small{display:none}}
+
+/* 第7批真机视觉验收修复（360/393/980 实测）：长价格行 nowrap 把移动布局视口撑到 596-801px，
+   卡头副行裁切与 FDV 重叠，羊毛数据源状态行 360 溢出，预测数据源 summary 撑宽至 392。
+   只改换行/收缩，不动配色、阈值与业务逻辑。 */
+html,body{overflow-x:clip}
+.dog-subrow{min-width:0}
+.dog-subrow>span{white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}
+.dog-gate-sub{white-space:normal;overflow-wrap:anywhere;min-width:0}
+.sig-card{min-width:0}
+.data-status{min-width:0;max-width:100%}
+.data-status>summary{max-width:100%}
+.source-row{min-width:0}
+.source-name{flex:1 1 130px;min-width:0}
+.source-state{min-width:0;max-width:100%}
+.source-state>*{min-width:0;overflow-wrap:anywhere}
+.plan-inputs{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+@media(min-width:560px){.plan-inputs{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.plan-inputs label{min-width:0}
+.plan-inputs input,.plan-inputs select{min-width:0;width:100%;box-sizing:border-box}
+.dog-gate-left .sig-name{max-width:100%}
+#page-predict .p1-three{grid-template-columns:repeat(6,minmax(0,1fr))}
+#page-predict .p1-three .stat{grid-column:span 2;min-width:0}
+#page-predict .p1-three .stat:nth-child(4),#page-predict .p1-three .stat:nth-child(5){grid-column:span 3}
+.bark-toggle{font-size:0}
