@@ -42,7 +42,7 @@ test("敏感步骤强制 C + 草稿校验（依据同源/截止取条目）", ()
     deadline_at: "2027-01-01T00:00:00.000Z", note: "" };
   const { steps, forced } = forceSensitiveSteps([
     { seq: 1, action: "登录账号支付下单", automation: "A", evidence_url: item.source_url },
-    { seq: 2, action: "整理记录", automation: "A", evidence_url: item.source_url }]);
+    { seq: 2, action: "整理记录", action_type: "organize", automation: "A", evidence_url: item.source_url }]);
   assert.equal(steps[0].automation, "C"); assert.deepEqual(forced, [1]);
   assert.equal(steps[1].automation, "A");
   const bad = validateTaskDraft({ goal: "g", skip_if: "s", deadline_at: "2099-01-01",
@@ -130,16 +130,20 @@ test("待复核批量执行：逐条结果、部分失败不回滚已成功条�
   } finally { globalThis.fetch = origFetch; }
 });
 
-test("漏洞2 A白名单：绑卡实名/自动续费/扫码抢购不得标A", () => {
+test("漏洞2 A白名单按action_type：绑卡/续费/抢购/子串借名不得标A", () => {
   const { steps, forced } = forceSensitiveSteps([
     { seq: 1, action: "绑定银行卡并实名认证", automation: "A" },
     { seq: 2, action: "开通会员自动续费", automation: "A" },
     { seq: 3, action: "扫码抢购", automation: "A" },
-    { seq: 4, action: "整理记录", automation: "A" },
-    { seq: 5, action: "写文案并提醒站长", automation: "A" },
-    { seq: 6, action: "打开原文核对", automation: "A" }]);
-  assert.deepEqual(steps.map((x) => x.automation), ["B", "B", "B", "A", "A", "B"]);
-  assert.deepEqual(forced, [1, 2, 3, 6]);
+    { seq: 4, action: "整理记录", action_type: "organize", automation: "A" },
+    { seq: 5, action: "写文案并提醒站长", action_type: "copywriting", automation: "A" },
+    { seq: 6, action: "打开原文核对", automation: "A" },
+    { seq: 7, action: "整理资料后绑卡并开通自动续费", automation: "A" },
+    { seq: 8, action: "整理资料后绑卡并开通自动续费", action_type: "organize", automation: "A" }]);
+  // 7 无类型降B；8 借 organize 类型夹带绑卡/续费降B
+  assert.deepEqual(steps.map((x) => x.automation), ["B", "B", "B", "A", "A", "B", "B", "B"]);
+  assert.deepEqual(forced, [1, 2, 3, 6, 7, 8]);
+  assert.equal(steps[6].action_type, "other");
 });
 test("漏洞3 ready直转running非法（只走claim）", () => {
   assert.ok(!isLegalTaskTransition("ready", "running"));
@@ -183,5 +187,32 @@ test("漏洞5 模型草稿缺goal进待复核不报错；模型失败记录原�
     res = await tasksPost(req()); assert.equal(res.status, 202);
     assert.equal(inserted[1].review_needed, true);
     assert.match(inserted[1].validation_errors.join(), /model_http_500/);
+  } finally { globalThis.fetch = origFetch; }
+});
+
+test("草稿编辑与复核通过入口（edit/approve 走 RPC，编辑步骤强制降级）", async () => {
+  const origFetch = globalThis.fetch; const calls = [];
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url: String(url), body: JSON.parse(opts.body) });
+    return new Response(JSON.stringify({ id: 9, status: "draft" }),
+      { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = { AGENT_TASK_TOKEN: "t", SUPABASE_URL: "https://x.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const req = (body) => ({ env, request: new Request("https://site/api/hub-tasks",
+      { method: "POST", headers: { authorization: "Bearer t", "content-type": "application/json" },
+        body: JSON.stringify(body) }) });
+    let res = await tasksPost(req({ action: "edit", id: 9, expectedVersion: 2,
+      patch: { goal: "新目标", status: "ready", deadline_at: "2099-01-01",
+        steps: [{ seq: 1, action: "整理资料后绑卡", automation: "A" }] } }));
+    assert.equal(res.status, 200);
+    assert.match(calls[0].url, /rpc\/update_task_draft/);
+    assert.equal(calls[0].body.p_patch.steps[0].automation, "B", "编辑步骤同样强制降级");
+    assert.equal(calls[0].body.p_patch.status, undefined, "编辑不许改 status");
+    assert.equal(calls[0].body.p_patch.deadline_at, undefined, "编辑不许改截止");
+    res = await tasksPost(req({ action: "approve", id: 9, note: "已核对" }));
+    assert.equal(res.status, 200);
+    assert.match(calls[1].url, /rpc\/approve_task_review/);
   } finally { globalThis.fetch = origFetch; }
 });

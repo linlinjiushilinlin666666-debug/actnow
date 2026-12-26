@@ -404,6 +404,14 @@ export function hubRest(env, fetchImpl) {
       const { data } = await request("POST", "rpc/claim_task", { body: args });
       return data;
     },
+    async updateTaskDraft(args) {
+      const { data } = await request("POST", "rpc/update_task_draft", { body: args });
+      return data;
+    },
+    async approveTaskReview(args) {
+      const { data } = await request("POST", "rpc/approve_task_review", { body: args });
+      return data;
+    },
   };
 }
 
@@ -435,19 +443,26 @@ export function parseItemFilters(params) {
 }
 
 export const SENSITIVE_STEP_RE = /(支付|付款|充值|提现|下单|购买|账号|注册|登录|登陆|交易|发布|发帖|转账|授权|验证码|密码|pay|login|register|trade|publish|checkout)/i;
-/** A 白名单：只有整理/写文案/提醒可自动，其余至少 B 需确认（黑名单漏项如绑卡/续费/抢购由此兜住）。 */
-export const AUTO_A_WHITELIST_RE = /(整理|写文案|提醒)/;
-/** 代码强制：敏感步骤一律 C；非白名单 A 降 B。改动记录 forced，与 DB 触发器同口径。 */
+/** A 白名单按固定动作类型字段判定，不按 action 子串（防“整理资料后绑卡…”借子串标 A）。
+ *  action_type 枚举：organize 整理 / copywriting 写文案 / remind 提醒 / other 其他。
+ *  只有前三类可标 A；缺失/非法类型一律 other。敏感词仍强制 C 兜底。 */
+export const STEP_ACTION_TYPES = ["organize", "copywriting", "remind", "other"];
+export const AUTO_A_ACTION_TYPES = ["organize", "copywriting", "remind"];
+/** 借白名单类型夹带危险动作（绑卡/续费/抢购等）时 A 降 B 兜底。 */
+export const AUTO_A_DANGER_RE = /(绑卡|银行卡|实名|自动续费|续费|扫码|抢购|充值|下单)/;
+/** 代码强制：敏感步骤一律 C；非白名单类型 A 降 B。改动记录 forced，与 DB 触发器同口径。 */
 export function forceSensitiveSteps(steps) {
   const forced = [];
   const out = (steps || []).map((s, i) => {
     const step = { seq: Number(s.seq) || i + 1, action: String(s.action || ""),
+      action_type: STEP_ACTION_TYPES.includes(s.action_type) ? s.action_type : "other",
       automation: ["A","B","C"].includes(s.automation) ? s.automation : "C",
       evidence_url: String(s.evidence_url || s.evidenceUrl || ""),
       artifact: String(s.artifact || ""), blocker: String(s.blocker || "") };
     if (SENSITIVE_STEP_RE.test(step.action) && step.automation !== "C") {
       forced.push(step.seq); step.automation = "C";
-    } else if (step.automation === "A" && !AUTO_A_WHITELIST_RE.test(step.action)) {
+    } else if (step.automation === "A" && (!AUTO_A_ACTION_TYPES.includes(step.action_type)
+        || AUTO_A_DANGER_RE.test(step.action))) {
       forced.push(step.seq); step.automation = "B";
     }
     return step;
@@ -487,9 +502,9 @@ export function templateTaskDraft(item) {
   return { goal: "处理情报：" + (item.title || ""),
     prerequisites: ["打开原文确认活动规则与截止时间"],
     steps: [
-      { seq: 1, action: "打开原文核对规则、门槛与截止", automation: "B", evidence_url: url, artifact: "", blocker: "" },
-      { seq: 2, action: "按原文要求完成参与（涉及账号/登录/支付时人工操作）", automation: "C", evidence_url: url, artifact: "", blocker: "" },
-      { seq: 3, action: "记录结果与产物，归档为 SOP", automation: "B", evidence_url: url, artifact: "", blocker: "" },
+      { seq: 1, action: "打开原文核对规则、门槛与截止", action_type: "other", automation: "B", evidence_url: url, artifact: "", blocker: "" },
+      { seq: 2, action: "按原文要求完成参与（涉及账号/登录/支付时人工操作）", action_type: "other", automation: "C", evidence_url: url, artifact: "", blocker: "" },
+      { seq: 3, action: "记录结果与产物，归档为 SOP", action_type: "organize", automation: "B", evidence_url: url, artifact: "", blocker: "" },
     ],
     risks: item.note || "规则以原文为准，未核实细节不假设",
     skip_if: "原文已下线、已过期或门槛不满足时直接跳过",

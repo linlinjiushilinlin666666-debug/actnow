@@ -238,6 +238,7 @@ begin
   update hub.tasks set status=p_to,
     blocked_reason=case when p_to='blocked' then p_blocked_reason else null end,
     version=version+1, updated_at=now() where id=p_id returning * into v;
+  perform set_config('hub.allow_status_change','0',true);  -- 复位：同事务后续直改 status 仍被拦
   insert into hub.task_events(task_id,from_status,to_status,actor,note)
   values (p_id, v_from, p_to, coalesce(p_actor,'system'), coalesce(p_note,''));
   return to_jsonb(v);
@@ -252,7 +253,8 @@ begin
   update hub.tasks set status='running', claimed_by=p_claimed_by, claimed_at=now(),
     attempts=attempts+1, version=version+1, updated_at=now()
    where id=p_id and status='ready' and attempts<3 and not review_needed returning * into v;
-  if not found then return null; end if;  -- 已被领/状态不对/重试耗尽，调用方据此处理
+  perform set_config('hub.allow_status_change','0',true);  -- 复位（perform 会改写 FOUND，故下面判 v.id）
+  if v.id is null then return null; end if;  -- 已被领/状态不对/重试耗尽，调用方据此处理
   insert into hub.task_events(task_id,from_status,to_status,actor,note)
   values (p_id,'ready','running',coalesce(p_claimed_by,'system'),'claim');
   return to_jsonb(v);
@@ -282,6 +284,54 @@ drop trigger if exists trg_hub_tasks_status on hub.tasks;
 create trigger trg_hub_tasks_status before insert or update of status on hub.tasks
   for each row execute function hub.tasks_status_guard();
 
+-- 8c) 草稿编辑与复核通过：待复核任务的解除入口（模型没配好生成的任务不永久卡住）。
+--     edit 仅 draft 可改 goal/prerequisites/steps/risks/skip_if/artifacts/resume_step，
+--     steps 过触发器校验（敏感 C / A 白名单类型）；不许改 status/deadline_at/review_needed。
+--     approve 仅 draft+review_needed：复核通过清 review_needed 与 validation_errors，留事件账，
+--     之后才可 transition 到 ready。两者乐观锁 version。
+create or replace function hub.update_task_draft(p_id bigint, p_patch jsonb,
+  p_expected_version int default null)
+returns jsonb language plpgsql set search_path = hub, pg_catalog as $$
+declare v hub.tasks%rowtype;
+begin
+  select * into v from hub.tasks where id=p_id for update;
+  if v.id is null then raise exception 'task % not found', p_id using errcode='P0002'; end if;
+  if v.status<>'draft' then
+    raise exception 'only draft task can be edited, got %', v.status using errcode='23514'; end if;
+  if p_expected_version is not null and v.version<>p_expected_version then
+    raise exception 'version conflict: expected %, actual %', p_expected_version, v.version
+      using errcode='40001'; end if;
+  update hub.tasks set
+    goal=coalesce(nullif(btrim(p_patch->>'goal'),''), goal),
+    prerequisites=coalesce(p_patch->'prerequisites', prerequisites),
+    steps=coalesce(p_patch->'steps', steps),
+    risks=coalesce(p_patch->>'risks', risks),
+    skip_if=coalesce(p_patch->>'skip_if', skip_if),
+    artifacts=coalesce(p_patch->'artifacts', artifacts),
+    resume_step=coalesce((p_patch->>'resume_step')::int, resume_step),
+    version=version+1, updated_at=now()
+   where id=p_id returning * into v;
+  return to_jsonb(v);
+end $$;
+create or replace function hub.approve_task_review(p_id bigint,
+  p_actor text default 'owner', p_note text default '')
+returns jsonb language plpgsql set search_path = hub, pg_catalog as $$
+declare v hub.tasks%rowtype;
+begin
+  select * into v from hub.tasks where id=p_id for update;
+  if v.id is null then raise exception 'task % not found', p_id using errcode='P0002'; end if;
+  if v.status<>'draft' or not v.review_needed then
+    raise exception 'only draft review_needed task can be approved (status %, review_needed %)',
+      v.status, v.review_needed using errcode='23514'; end if;
+  perform hub.validate_task_steps(v.steps);
+  update hub.tasks set review_needed=false, validation_errors='[]'::jsonb,
+    version=version+1, updated_at=now() where id=p_id returning * into v;
+  insert into hub.task_events(task_id,from_status,to_status,actor,note)
+  values (p_id,'draft','draft',coalesce(p_actor,'owner'),
+          'review_approved' || case when coalesce(p_note,'')='' then '' else ': '||p_note end);
+  return to_jsonb(v);
+end $$;
+
 -- 9) 只服务端：新表 RLS 无 policy，anon/authenticated 全 revoke，service_role 全权。
 alter table hub.tasks enable row level security;
 alter table hub.task_events enable row level security;
@@ -292,6 +342,8 @@ revoke all on function hub.transition_task(bigint,text,text,text,text,int) from 
 revoke all on function hub.claim_task(bigint,text) from public, anon, authenticated;
 revoke all on function hub.validate_task_steps(jsonb) from public, anon, authenticated;
 revoke all on function hub.is_legal_task_transition(text,text,int) from public, anon, authenticated;
+revoke all on function hub.update_task_draft(bigint,jsonb,int) from public, anon, authenticated;
+revoke all on function hub.approve_task_review(bigint,text,text) from public, anon, authenticated;
 grant usage on schema hub to service_role;
 grant select, insert, update, delete on all tables in schema hub to service_role;
 grant usage, select on all sequences in schema hub to service_role;
@@ -300,6 +352,8 @@ grant execute on function hub.transition_task(bigint,text,text,text,text,int) to
 grant execute on function hub.claim_task(bigint,text) to service_role;
 grant execute on function hub.validate_task_steps(jsonb) to service_role;
 grant execute on function hub.is_legal_task_transition(text,text,int) to service_role;
+grant execute on function hub.update_task_draft(bigint,jsonb,int) to service_role;
+grant execute on function hub.approve_task_review(bigint,text,text) to service_role;
 grant execute on function hub.refresh_item_statuses(timestamptz) to service_role;
 grant execute on function hub.apply_ingest(jsonb) to service_role;
 
