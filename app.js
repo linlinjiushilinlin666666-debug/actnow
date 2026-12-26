@@ -916,6 +916,8 @@ function renderTutorials() {
 
 /* ---------- 撸毛情报 ---------- */
 let dealsData = null;
+let hubStatusData = null; // 信息调度层 S1 状态（/api/hub-status），失败也如实展示
+let hubStatusError = "";
 let dealCat = "全部";
 let dealRegion = "全部"; // 全部 / 国内 / 海外
 function dealRegionOf(d) {
@@ -1038,6 +1040,7 @@ function dealBadges(d) {
     if (d.free) eb.push('<span class="badge free-badge">免费 / 0元</span>');
     else if (d.priceText) eb.push('<span class="badge price">' + esc(d.priceText) + "</span>");
     if (d.discountText) eb.push('<span class="badge warn">' + esc(d.discountText) + "</span>");
+    if (!d.expiresAt) eb.push('<span class="badge grey">时效未知</span>');
     if (d.promo) eb.push('<span class="badge promo-badge">疑似推广</span>');
     return eb.join("");
   }
@@ -1056,6 +1059,7 @@ function dealBadges(d) {
   if (d.promo) b.push('<span class="badge promo-badge">疑似推广</span>');
   if (d.statusText) b.push('<span class="badge grey">' + esc(d.statusText) + "</span>");
   if (d.expiresAt && d.expiresAt <= Date.now()) b.push('<span class="badge warn">已截止</span>');
+  if (!d.expiresAt) b.push('<span class="badge grey">时效未知</span>');
   return b.join("");
 }
 function dealSub(d) {
@@ -1095,7 +1099,7 @@ function dealFold(d) {
     "实名:" + (/实名/.test(th) ? "需实名" : "原文未提及"),
     "绑卡:" + (/绑卡/.test(th) ? "需绑卡" : "原文未提及"),
     "地区:" + (/限地区/.test(th) ? "限地区" : dealRegionOf(d)),
-    "有效期:" + (d.expiresAt ? expiryText(d.expiresAt) : "原文未提及")];
+    "有效期:" + (d.expiresAt ? expiryText(d.expiresAt) : "时效未知（原文未提及截止）")];
   if (dealRiskHigh(d)) risk.push("高风险:新池/未审计,波动与跑路风险高");
   rows.push("风险项:" + risk.map(esc).join(" · "));
   // 背书:只在已接 X 账号进流条目内按拉丁词/平台匹配,标覆盖边界
@@ -1237,13 +1241,14 @@ function renderDeals() {
   const srcState2 = srcState;
   if ($("dealSourcesSummary")) $("dealSourcesSummary").textContent =
     "数据源状态：" + okCount + " 正常" + (emptyCount ? " · " + emptyCount + " 零命中" : "") +
-    (filteredCount ? " · " + filteredCount + " 游戏源已过滤不进流" : "") +
+    (filteredCount ? " · " + filteredCount + " 源已过滤不进流" : "") +
     (failSrc.length ? " · " + failSrc.length + " 失败（点开看原因/重试）" : "（点开看）");
   /* 数据状态只留一行，失败明细点开看（不再自动展开占屏） */
   $("dealSources").innerHTML =
     '<details class="fold p1-official-fold"><summary>官方渠道指引（外链跳转）</summary><div class="fold-body">' +
     officialChannelsHtml("deals") + "</div></details>" +
-    '<p class="source-legend"><span class="source-ok">● 正常出条</span> <span class="source-empty">○ 零命中（源通，无新鲜活动）</span> <span class="source-filtered">◌ 已过滤不进流（游戏类不推）</span> <span class="source-bad">✕ 失败（限流/被拦/超时）</span></p>' +
+    '<p class="source-legend"><span class="source-ok">● 正常出条</span> <span class="source-empty">○ 零命中（源通，无新鲜活动）</span> <span class="source-filtered">◌ 已过滤不进流（游戏/币圈类不推）</span> <span class="source-bad">✕ 失败（限流/被拦/超时）</span></p>' +
+    hubStatusLineHtml() +
     dealsData.sources.map((s) => {
       const st = srcState2(s);
       const right = st === "filtered"
@@ -1327,6 +1332,37 @@ function renderDealList() {
   });
   $("dealsMore").hidden = list.length <= dealShown;
 }
+function hubStatusLineHtml() {
+  if (hubStatusError) {
+    return '<p class="source-bad">信息调度层（落库）：未就绪——' + esc(hubStatusError) +
+      "。公开流不受影响，落库恢复后这里会显示最近一轮源状态。</p>";
+  }
+  if (!hubStatusData) return '<p>信息调度层（落库）：状态加载中…</p>';
+  const c = hubStatusData.counts || {};
+  const failed = hubStatusData.failedSources || [];
+  const last = hubStatusData.lastRunAt
+    ? new Date(Date.parse(hubStatusData.lastRunAt) + 8 * 3600 * 1000).toISOString().slice(5, 16).replace("T", " ")
+    : "尚无落库记录";
+  return "<p>信息调度层（落库）：进行中 " + (c.active || 0) + " · 48小时内截止 " + (c.expiring || 0) +
+    " · 已过期 " + (c.expired || 0) + " · 待确认 " + (c.needs_review || 0) +
+    " · 最近落库（北京时间）" + esc(last) +
+    (failed.length
+      ? ' · <span class="source-bad">最近一轮失败源：' +
+        failed.map((x) => esc(x.name) + "（" + esc(x.error || "抓取失败") + "）").join("、") + "</span>"
+      : " · 最近一轮无失败源") + "</p>";
+}
+async function fetchHubStatus() {
+  try {
+    const res = await fetch("/api/hub-status");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ("HTTP " + res.status));
+    hubStatusData = data; hubStatusError = "";
+  } catch (e) {
+    hubStatusData = null;
+    hubStatusError = String(e && e.message || e).slice(0, 120);
+  }
+  if (dealsData) renderDeals();
+}
 async function fetchDeals(fresh) {
   if (!dealsData) { $("dealsStatus").textContent = "情报加载中…正在扫描公开数据源"; $("dealsStatus").classList.remove("err"); }
   try {
@@ -1337,6 +1373,7 @@ async function fetchDeals(fresh) {
     dealsData = data;
     if (fresh) woolScanFallbackDone = false;
     renderDeals();
+    fetchHubStatus();
     woolBrowserScanFallback();
   } catch (e) {
     if (!dealsData) {

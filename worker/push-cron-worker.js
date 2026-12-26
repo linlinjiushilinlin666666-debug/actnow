@@ -405,10 +405,32 @@ async function runScan(env) {
   return logs;
 }
 
+// === 信息调度层 S1 落库触发（hub-ingest）===
+// 每轮 scheduled 调一次 POST /api/hub-ingest，Bearer env.AGENT_TASK_TOKEN（Worker Secret，
+// 与 Pages 侧同值）。未配 token 时如实记日志跳过，不假装落库。
+async function runHubIngest(env) {
+  if (!env.AGENT_TASK_TOKEN) return ["hub落库：未配置 AGENT_TASK_TOKEN secret，跳过（未落库）"];
+  try {
+    const r = await fetch(SITE + "/api/hub-ingest", {
+      method: "POST",
+      headers: { authorization: "Bearer " + env.AGENT_TASK_TOKEN, "content-type": "application/json" },
+      body: "{}",
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) return ["hub落库失败 http " + r.status + " " + (d.error || "")];
+    const failed = (d.failedSources || []).map((x) => x.name + "(" + x.error + ")").join("、");
+    return ["hub落库：采集 " + d.collected + " 条，新增 " + d.inserted + "，更新 " + d.updated +
+      "，重复跳过 " + d.skippedDuplicates + (failed ? "；失败源：" + failed : "；无失败源")];
+  } catch (e) { return ["hub落库失败：" + e.message]; }
+}
+
 // === Agent 任务队列领单（豆包投递 → 队列 → 领单执行 → 结果回写）===
 // Worker 只能执行白名单内的简单任务（echo/测试）；其余领单后标 pending_approval
 // 挂起等 Muse/人工处理，不自动放行、不替用户点审批。
+// 默认关（S1）：env.AGENT_TASKS_ENABLED=1 才跑，防站长粘贴新版 Worker 时误恢复领单。
+function agentTasksEnabled(env) { return env.AGENT_TASKS_ENABLED === "1" || env.AGENT_TASKS_ENABLED === "true"; }
 async function runAgentTasks(env) {
+  if (!agentTasksEnabled(env)) return ["agent队列：默认关闭（AGENT_TASKS_ENABLED 未开启），本轮不领单"];
   const base = "https://actnow-cwi.pages.dev/api/agent-tasks";
   const headers = { "content-type": "application/json" };
   if (env.AGENT_TASK_TOKEN) headers.authorization = "Bearer " + env.AGENT_TASK_TOKEN;
@@ -438,6 +460,7 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       console.log((await runScan(env)).join("\n"));
+      console.log((await runHubIngest(env)).join("\n"));
       console.log((await runAgentTasks(env)).join("\n"));
     })().catch((e) => console.error(e)));
   },

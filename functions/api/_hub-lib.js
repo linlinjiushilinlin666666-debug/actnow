@@ -1,0 +1,360 @@
+// 信息调度层 S1 纯函数库（2026-12-26）：归一化 / 时效 / 优先级 / 去重计划。
+// 无 IO、无密钥，可单测（hub/test/*.test.mjs）。落库口径与公开流一致：
+// 输入是 deals.js collectDeals() 已过滤（币圈/游戏/账号交易/导购）后的 deals + sources。
+// 优先级只给高/中/低 + 必填理由，不合成总分（价值分/可信度/风险仍是各自的轴）。
+
+export const HUB_SCHEMA = "hub";
+export const EXPIRING_WINDOW_MS = 48 * 3600 * 1000;
+export const NO_DEADLINE_REVIEW_MS = 7 * 86400 * 1000;
+export const SIMILAR_THRESHOLD = 0.82;
+
+const TRACKING_PARAMS = /^(utm_|spm|from|ref|referrer|source|share_|_ga|gclid|fbclid|mc_|yclid|igshid)/i;
+
+/** 归一化链接：协议统一 https、host 小写去 www、去跟踪参数/片段、参数排序、去尾斜杠。非法返回 ""。 */
+export function normalizeUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  let u;
+  try { u = new URL(s); } catch { return ""; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+  u.protocol = "https:";
+  u.hostname = u.hostname.toLowerCase().replace(/^www\./, "");
+  u.hash = "";
+  const params = [...u.searchParams.entries()]
+    .filter(([k]) => !TRACKING_PARAMS.test(k))
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1));
+  u.search = "";
+  for (const [k, v] of params) u.searchParams.append(k, v);
+  if (u.pathname.length > 1 && u.pathname.endsWith("/")) u.pathname = u.pathname.slice(0, -1);
+  return u.toString();
+}
+
+export function urlDomain(raw) {
+  const n = normalizeUrl(raw);
+  if (!n) return "";
+  try { return new URL(n).hostname; } catch { return ""; }
+}
+
+/** 标题键：小写、去空白与标点符号，只留汉字/字母/数字，供精确比对与相似度计算。 */
+export function titleKey(title) {
+  return String(title || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "")
+    .trim();
+}
+
+function bigrams(s) {
+  const set = new Map();
+  for (let i = 0; i + 2 <= s.length; i++) {
+    const g = s.slice(i, i + 2);
+    set.set(g, (set.get(g) || 0) + 1);
+  }
+  return set;
+}
+
+/** 标题相似度：标题键的二元组 Dice 系数，0..1。完全相同=1。 */
+export function titleSimilarity(a, b) {
+  const ka = titleKey(a), kb = titleKey(b);
+  if (!ka || !kb) return 0;
+  if (ka === kb) return 1;
+  if (ka.length < 2 || kb.length < 2) return 0;
+  const ga = bigrams(ka), gb = bigrams(kb);
+  let inter = 0;
+  for (const [g, n] of ga) inter += Math.min(n, gb.get(g) || 0);
+  return (2 * inter) / ((ka.length - 1) + (kb.length - 1));
+}
+
+const toMs = (v) => {
+  if (v == null || v === "") return null;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+};
+export const toIso = (ms) => (ms == null ? null : new Date(ms).toISOString());
+
+/**
+ * 时效状态：截止已过=expired；截止在 48h 内=expiring；
+ * 无截止且 first_seen 满 7 天=needs_review（时效未知、待人工确认是否还有效）；其余 active。
+ * duplicate=true（标题相似疑似重复）时除 expired 外一律 needs_review，不自动合并。
+ */
+export function computeStatus({ deadlineAt, firstSeenAt, duplicate } = {}, now = Date.now()) {
+  const deadline = toMs(deadlineAt);
+  const firstSeen = toMs(firstSeenAt) ?? now;
+  if (deadline != null && deadline <= now) return "expired";
+  if (duplicate) return "needs_review";
+  if (deadline != null && deadline - now < EXPIRING_WINDOW_MS) return "expiring";
+  if (deadline == null && now - firstSeen >= NO_DEADLINE_REVIEW_MS) return "needs_review";
+  return "active";
+}
+
+/** 时效展示文案：无截止如实标「时效未知」，不编截止时间。 */
+export function deadlineLabel(deadlineAt, now = Date.now()) {
+  const deadline = toMs(deadlineAt);
+  if (deadline == null) return "时效未知";
+  if (deadline <= now) return "已截止";
+  if (deadline - now < EXPIRING_WINDOW_MS) return "48小时内截止";
+  return "有明确截止";
+}
+
+/**
+ * 优先级高/中/低 + 必填理由（规则命中即写明依据，不算总分、不引用价值分合成）。
+ * deal 为 collectDeals 归一化条目（free/expiresAt/sourceTier/sourceCount/threshold 等）。
+ */
+export function computePriority(deal, now = Date.now()) {
+  const deadline = toMs(deal && (deal.expiresAt ?? deal.deadlineAt ?? deal.deadline_at));
+  const reasons = [];
+  let level = "低";
+  if (deadline != null && deadline > now && deadline - now < EXPIRING_WINDOW_MS) {
+    level = "高";
+    reasons.push("48小时内截止，错过即失效");
+  }
+  if (deal && deal.free && deal.sourceTier === "official") {
+    level = "高";
+    reasons.push("免费/0元且为官方来源");
+  }
+  if (level !== "高") {
+    if (deal && deal.free) { level = "中"; reasons.push("免费/0元"); }
+    if (deadline != null && deadline > now && deadline - now < 7 * 86400 * 1000) {
+      level = "中"; reasons.push("7天内截止");
+    }
+    if (deal && deal.sourceCount >= 2) { level = "中"; reasons.push("多源印证（" + deal.sourceCount + "个来源）"); }
+    if (deal && /立减|满\d+减|红包|返现|免单/.test(deal.discountText || "")) {
+      level = "中"; reasons.push("有明确立减/红包/返现信号");
+    }
+  } else {
+    if (deal && deal.free && !reasons.some((r) => r.includes("免费"))) reasons.push("免费/0元");
+    if (deal && deal.sourceCount >= 2) reasons.push("多源印证（" + deal.sourceCount + "个来源）");
+  }
+  if (!reasons.length) {
+    reasons.push(deadline == null
+      ? "无明确截止时间（时效未知）且无免费/立减强信号，常规跟进"
+      : "截止尚远且无免费/立减强信号，常规跟进");
+  }
+  return { priority: level, priorityReason: reasons.join("；") };
+}
+
+/** content_hash：sha256(归一化链接|标题键|分类)，同内容重跑恒定。 */
+export async function contentHash(deal) {
+  const payload = [normalizeUrl(deal && deal.url), titleKey(deal && deal.title),
+    String((deal && deal.category) || "")].join("|");
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** collectDeals 条目 -> hub.items 行（不含 id/first_seen_at 由计划决定）。 */
+export async function dealToItem(deal, now = Date.now()) {
+  const deadline = toMs(deal.expiresAt);
+  const { priority, priorityReason } = computePriority(deal, now);
+  return {
+    source: String(deal.source || "未知来源"),
+    source_url: String(deal.url || ""),
+    normalized_url: normalizeUrl(deal.url) || null,
+    domain: urlDomain(deal.url),
+    title: String(deal.title || "").trim(),
+    title_key: titleKey(deal.title),
+    category: String(deal.category || "其他"),
+    audience: deal.region === "海外" ? "海外" : "国内",
+    published_at: toIso(toMs(deal.publishedAt)),
+    deadline_at: toIso(deadline),
+    status: computeStatus({ deadlineAt: deadline, firstSeenAt: now }, now),
+    priority,
+    priority_reason: priorityReason,
+    content_hash: await contentHash(deal),
+    duplicate_of: null,
+    note: String(deal.note || ""),
+  };
+}
+
+const rowField = (row, snake, camel) => (row[snake] !== undefined ? row[snake] : row[camel]);
+
+/**
+ * 去重计划（三级）：
+ *  1) 归一化链接相同 -> 已有条目，只更新 last_seen 等，不新增；
+ *  2) 标题键+域名相同 -> 同上；
+ *  3) 标题相似度 >= 阈值（且非 1/2 级）-> 新增但 status=needs_review、duplicate_of 指向疑似原条目，不自动合并。
+ * existing 为 DB 现有行（snake_case）或同批已计划插入的行；同批重跑（existing 含上批全部）不新增。
+ * 返回 { inserts, updates, skipped }：inserts 带 client_ref，duplicate_of_ref 指向同批先插入的 client_ref
+ * （DB 函数 apply_ingest 解析为真实 id）；updates 为 {id, patch}（同批内重复命中只更新一次）。
+ */
+export async function planIngest(existing, deals, now = Date.now()) {
+  const pool = (existing || []).map((r) => ({
+    id: r.id ?? null,
+    clientRef: r.client_ref ?? null,
+    normalizedUrl: rowField(r, "normalized_url", "normalizedUrl") || normalizeUrl(rowField(r, "source_url", "sourceUrl")) || null,
+    titleKey: rowField(r, "title_key", "titleKey") || titleKey(r.title),
+    domain: r.domain || urlDomain(rowField(r, "source_url", "sourceUrl")),
+    title: r.title || "",
+    firstSeenAt: toMs(rowField(r, "first_seen_at", "firstSeenAt")) ?? now,
+    deadlineAt: toMs(rowField(r, "deadline_at", "deadlineAt")),
+    status: r.status || "active",
+    duplicateOf: rowField(r, "duplicate_of", "duplicateOf") ?? null,
+  }));
+  const inserts = [];
+  const updates = [];
+  const updatedIds = new Set();
+  let skipped = 0;
+  let refSeq = 0;
+
+  for (const deal of deals || []) {
+    if (!deal || !String(deal.title || "").trim() || !String(deal.url || "").trim()) { skipped++; continue; }
+    const item = await dealToItem(deal, now);
+    const exact = pool.find((p) =>
+      (item.normalized_url && p.normalizedUrl && p.normalizedUrl === item.normalized_url) ||
+      (item.title_key && p.titleKey === item.title_key && p.domain && p.domain === item.domain));
+    if (exact) {
+      skipped++;
+      if (exact.id != null && !updatedIds.has(exact.id)) {
+        updatedIds.add(exact.id);
+        const deadline = toMs(item.deadline_at) ?? exact.deadlineAt;
+        updates.push({
+          id: exact.id,
+          patch: {
+            last_seen_at: toIso(now),
+            deadline_at: toIso(deadline),
+            status: computeStatus(
+              { deadlineAt: deadline, firstSeenAt: exact.firstSeenAt, duplicate: exact.duplicateOf != null }, now),
+            priority: item.priority,
+            priority_reason: item.priority_reason,
+            note: item.note || null,
+          },
+        });
+      }
+      continue;
+    }
+    // 三级：标题相似（只比标题键长度接近的，省算力且防短标题误判）
+    let similar = null, bestSim = 0;
+    if (item.title_key.length >= 8) {
+      for (const p of pool) {
+        if (!p.titleKey || p.titleKey.length < 8) continue;
+        const ratio = Math.min(p.titleKey.length, item.title_key.length) /
+          Math.max(p.titleKey.length, item.title_key.length);
+        if (ratio < 0.6) continue;
+        const sim = titleSimilarity(p.title, item.title);
+        if (sim >= SIMILAR_THRESHOLD && sim > bestSim) { bestSim = sim; similar = p; }
+      }
+    }
+    const clientRef = "ins-" + (++refSeq);
+    const row = {
+      ...item,
+      client_ref: clientRef,
+      first_seen_at: toIso(now),
+      last_seen_at: toIso(now),
+      duplicate_of: similar && similar.id != null ? similar.id : null,
+      duplicate_of_ref: similar && similar.id == null ? similar.clientRef : null,
+      status: computeStatus(
+        { deadlineAt: item.deadline_at, firstSeenAt: now, duplicate: !!similar }, now),
+      note: similar
+        ? [item.note, "疑似与已有条目重复（标题相似度 " + bestSim.toFixed(2) + "），待人工确认，未自动合并"]
+            .filter(Boolean).join("；")
+        : item.note,
+    };
+    inserts.push(row);
+    pool.push({
+      id: null, clientRef, normalizedUrl: item.normalized_url, titleKey: item.title_key,
+      domain: item.domain, title: item.title, firstSeenAt: now,
+      deadlineAt: toMs(item.deadline_at), status: row.status, duplicateOf: row.duplicate_of,
+    });
+  }
+  return { inserts, updates, skipped };
+}
+
+/** collectDeals sources -> source_runs 行（失败源名/原因原样保留，页面可见）。 */
+export function sourceRunsFrom(sources, now = Date.now()) {
+  return (sources || []).map((s) => ({
+    run_at: toIso(now),
+    source_key: String(s.key || ""),
+    source_name: String(s.name || s.key || "未知来源"),
+    state: ["ok", "empty", "failed", "filtered"].includes(s.state)
+      ? s.state
+      : (s.status === "正常" ? (s.count ? "ok" : "empty") : s.status === "已过滤" ? "filtered" : "failed"),
+    item_count: Number.isFinite(s.count) ? s.count : 0,
+    error: String(s.error || ""),
+    note: String(s.note || ""),
+  }));
+}
+
+/** 最近 source_runs（已按 run_at desc）-> 每源最新一条 + 失败源清单。 */
+export function summarizeSourceRuns(runs) {
+  const latest = new Map();
+  for (const r of runs || []) {
+    if (!latest.has(r.source_key)) latest.set(r.source_key, r);
+  }
+  const latestRuns = [...latest.values()];
+  return {
+    latestRuns,
+    failedSources: latestRuns.filter((r) => r.state === "failed")
+      .map((r) => ({ key: r.source_key, name: r.source_name, error: r.error || "抓取失败", runAt: r.run_at })),
+    lastRunAt: latestRuns.length
+      ? latestRuns.map((r) => r.run_at).sort().slice(-1)[0] : null,
+  };
+}
+
+/* ---------- Supabase REST（只服务端，service_role；密钥只走 env） ---------- */
+export function hubConfigured(env) {
+  return !!(env && typeof env.SUPABASE_URL === "string" && env.SUPABASE_URL.trim() &&
+    typeof env.SUPABASE_SERVICE_ROLE_KEY === "string" && env.SUPABASE_SERVICE_ROLE_KEY.trim());
+}
+export class HubStoreError extends Error {
+  constructor(status, pgCode, message) {
+    super(message || "hub store error");
+    this.status = status ?? null; this.pgCode = pgCode || null;
+  }
+}
+export function hubRest(env, fetchImpl) {
+  const base = String(env.SUPABASE_URL).trim().replace(/\/+$/, "");
+  const key = String(env.SUPABASE_SERVICE_ROLE_KEY).trim();
+  const doFetch = fetchImpl || globalThis.fetch;
+  async function request(method, path, { body, prefer } = {}) {
+    let res;
+    try {
+      res = await doFetch(base + "/rest/v1/" + path, {
+        method,
+        headers: { apikey: key, Authorization: "Bearer " + key,
+          "Accept-Profile": HUB_SCHEMA, "Content-Profile": HUB_SCHEMA,
+          "Content-Type": "application/json", ...(prefer ? { Prefer: prefer } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch (e) {
+      throw new HubStoreError(null, null,
+        "hub store unreachable: " + String(e && e.message || e).slice(0, 160));
+    }
+    const text = await res.text();
+    let data = null;
+    if (text) { try { data = JSON.parse(text); } catch { data = null; } }
+    if (!res.ok) {
+      // schema 未暴露（PGRST106）/表未建（42P01 等）如实抛，不假成功
+      throw new HubStoreError(res.status, data && data.code ? String(data.code) : null,
+        ("hub store " + res.status + ": " +
+          String((data && (data.message || data.hint)) || text || "").slice(0, 200)).trim());
+    }
+    return { data, headers: res.headers };
+  }
+  return {
+    async listExisting(limit = 1000) {
+      const { data } = await request("GET",
+        "items?select=id,normalized_url,title_key,domain,title,first_seen_at,deadline_at,status,duplicate_of,content_hash" +
+        "&order=last_seen_at.desc&limit=" + limit);
+      return Array.isArray(data) ? data : [];
+    },
+    async applyIngest(payload) {
+      const { data } = await request("POST", "rpc/apply_ingest", { body: { p_payload: payload } });
+      return data || {};
+    },
+    async latestSourceRuns(limit = 300) {
+      const { data } = await request("GET",
+        "source_runs?select=run_at,source_key,source_name,state,item_count,error,note" +
+        "&order=run_at.desc,id.desc&limit=" + limit);
+      return Array.isArray(data) ? data : [];
+    },
+    async countByStatus(status) {
+      const { headers } = await request("GET",
+        "items?select=id&limit=1&status=eq." + encodeURIComponent(status),
+        { prefer: "count=exact" });
+      const range = headers && typeof headers.get === "function"
+        ? headers.get("content-range") : null;
+      const total = range && range.includes("/") ? Number(range.split("/")[1]) : NaN;
+      if (!Number.isFinite(total)) throw new HubStoreError(null, null, "hub store count missing");
+      return total;
+    },
+  };
+}

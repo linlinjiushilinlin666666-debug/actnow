@@ -306,7 +306,7 @@ fetchText("https://cu.manmanbuy.com/cx_0_0_0_jx_New_3.aspx", "gbk"),
 fetchText("https://cu.manmanbuy.com/cx_0_0_kqbd_jx_New_1.aspx", "gbk"),
 ]);
 const html = pages.filter((p) => p.status === "fulfilled").map((p) => p.value).join("\n");
-if (!html) throw new Error("慢慢买抓取失败");
+// cu 子域 https 在 CF 出口抓不到时不直接失败,下面依次试 http 与 www 备用入口(S1)
 const items = [];
 const blocks = html.match(/<li class="item">[\s\S]*?<\/li>/g) || [];
 for (const b of blocks) {
@@ -335,13 +335,13 @@ image: imgM? imgM[1]: "", category: "电商好价",
 });
 }
 if (!items.length) {
- // 备用入口:www 主站同一批 discuxiao 条目,通用锚点解析(cu 子域在云端出口被拦时兜底)
- try {
-  const www = await fetchText("https://www.manmanbuy.com/", "gbk");
-  const seen = new Set();
+ // 备用入口(S1):cu http -> www https -> www http,通用 discuxiao 锚点解析。
+ // 线上实测慢慢买 CF 出口抓不到、本地解析正常;三入口都失败则如实报错标失败,不编条目。
+ const seen = new Set();
+ const parseAnchors = (pageHtml) => {
   const re = /<a[^>]+href="[^"]*discuxiao_(\d+)\.aspx"[^>]*>([\s\S]*?)<\/a>/g;
   let m;
-  while ((m = re.exec(www))) {
+  while ((m = re.exec(pageHtml)) && items.length < 40) {
    if (seen.has(m[1])) continue;
    const tagM = m[0].match(/title="([^"]*)"/);
    const title = stripTags(tagM ? tagM[1] : m[2]);
@@ -351,9 +351,12 @@ if (!items.length) {
    items.push({ title, url: "https://cu.manmanbuy.com/discuxiao_" + m[1] + ".aspx", source: "慢慢买",
     publishedAt: null, platform: "", priceText: pv2 ? pv2[1] + "元" : "",
     priceValue: pv2 ? parseFloat(pv2[1]) : null, image: "", category: "电商好价" });
-   if (items.length >= 40) break;
   }
- } catch (e) { /* 备用入口也失败则走下面如实报错 */ }
+ };
+ for (const alt of ["http://cu.manmanbuy.com/", "https://www.manmanbuy.com/", "http://www.manmanbuy.com/"]) {
+  if (items.length) break;
+  try { parseAnchors(await fetchText(alt, "gbk")); } catch (e) { /* 试下一入口 */ }
+ }
 }
 if (!items.length) throw new Error("未解析到条目(源站可能拦截云端出口)");
 return items;
@@ -378,6 +381,21 @@ publishedAt: t.created? t.created * 1000: null,
 summary: stripTags(t.content || "").slice(0, 200),
 hot: t.replies || 0, category: "免费领", categoryStrong: true,
 }));
+}
+async function srcV2exDeals() {
+// V2EX 优惠信息(deals)节点(S1 国内源补充):标题须带优惠/福利信号,防推广帖灌流;
+// 账号交易类仍由 collectDeals 统一过滤。
+const data = await fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=deals");
+const KW = /免费|优惠|福利|活动|红包|立减|满减|返现|补贴|抽奖|赠送|0元|零元|券|折扣|特价|秒杀|领取|羊毛/;
+return (Array.isArray(data) ? data : []).filter((t) => t && t.title && KW.test(t.title))
+.slice(0, 20).map((t) => {
+const tp = extractPrice(t.title);
+return { title: t.title, url: t.url, source: "V2EX优惠信息",
+publishedAt: t.created ? t.created * 1000 : null,
+summary: stripTags(t.content || "").slice(0, 200),
+hot: t.replies || 0, category: "其他",
+priceText: tp.priceText, priceValue: tp.priceValue };
+});
 }
 async function srcEpic() {
 const data = await fetchJson(
@@ -604,13 +622,14 @@ const add = (x, kind) => {
 if (!x || !CHAINS.includes(x.chainId) || !x.tokenAddress) return;
 if (!byChain.has(x.chainId)) byChain.set(x.chainId, new Map());
 const m = byChain.get(x.chainId);
-if (!m.has(x.tokenAddress)) m.set(x.tokenAddress, { kind, icon: x.icon || "" });
+const addrKey = String(x.tokenAddress).toLowerCase();
+if (!m.has(addrKey)) m.set(addrKey, { addr: x.tokenAddress, kind, icon: x.icon || "" });
 };
 (Array.isArray(profiles) ? profiles : []).forEach((x) => add(x, "最新代币资料"));
 (Array.isArray(boosts) ? boosts : []).forEach((x) => add(x, "Boost 推广位(付费曝光)"));
 const items = [];
 for (const [chain, m] of byChain) {
-const addrs = [...m.keys()].slice(0, 10);
+const addrs = [...m.values()].map((v) => v.addr).slice(0, 10);
 if (!addrs.length) continue;
 let pairs = [];
 try { pairs = await fetchJson("https://api.dexscreener.com/tokens/v1/" + chain + "/" + addrs.join(",")); }
@@ -618,19 +637,22 @@ catch (e) { continue; }
 const best = new Map();
 for (const p of Array.isArray(pairs) ? pairs : []) {
 if (!p.baseToken || !p.baseToken.address) continue;
-const cur = best.get(p.baseToken.address);
-if (!cur || ((p.liquidity && p.liquidity.usd) || 0) > ((cur.liquidity && cur.liquidity.usd) || 0)) best.set(p.baseToken.address, p);
+const bk = String(p.baseToken.address).toLowerCase();
+const cur = best.get(bk);
+if (!cur || ((p.liquidity && p.liquidity.usd) || 0) > ((cur.liquidity && cur.liquidity.usd) || 0)) best.set(bk, p);
 }
-for (const [addr, p] of best) {
+for (const [addrKey, p] of best) {
+const addr = p.baseToken.address;
+const meta = m.get(addrKey) || { kind: "最新代币资料", icon: "" };
 const liq = p.liquidity && typeof p.liquidity.usd === "number" ? p.liquidity.usd : null;
 items.push({ title: "新项目扫描：" + (p.baseToken.symbol || "?") + "（" + chain + "）",
 url: p.url || "https://dexscreener.com/" + chain + "/" + addr,
-source: "DexScreener " + m.get(addr).kind, platform: "DexScreener", region: "海外",
+source: "DexScreener " + meta.kind, platform: "DexScreener", region: "海外",
 category: "新项目扫描", categoryStrong: true,
 publishedAt: p.pairCreatedAt || null,
 summary: [poolAge(p.pairCreatedAt, now), liq != null ? "流动性 " + fmtUsd(liq) : "流动性未知",
 "合约 " + addr.slice(0, 6) + "…" + addr.slice(-4)].filter(Boolean).join(" · "),
-image: (p.info && p.info.imageUrl) || m.get(addr).icon || "",
+image: (p.info && p.info.imageUrl) || meta.icon || "",
 joinWay: "观察/去交易(高风险)", statusText: "新池进流·高风险",
 note: "新池波动与跑路风险高,不构成投资建议;详情看机会雷达打狗",
 chain, contract: addr, risk: "high", scoreBoost: liq != null && liq >= 50000 ? 4 : -6 });
@@ -841,19 +863,20 @@ const SOURCES = [
 { key: "ithome", name: "IT之家(羊毛过滤)", run: rssSource("IT之家", "https://www.ithome.com/rss/", "utf-8", true)},
 { key: "sspai", name: "少数派(羊毛过滤)", run: rssSource("少数派", "https://sspai.com/feed", "utf-8", true)},
 { key: "v2ex-free", name: "V2EX免费赠送", run: srcV2ex},
+{ key: "v2ex-deals", name: "V2EX优惠信息", run: srcV2exDeals},
 { key: "epic", name: "Epic免费游戏", run: srcEpic, game: true},
 { key: "steam", name: "Steam中国区特惠", run: srcSteam, game: true},
 { key: "gamerpower", name: "GamerPower", run: srcGamerPower, game: true},
 { key: "nodeseek", name: "NodeSeek(福利过滤)", run: rssSource("NodeSeek", "https://www.nodeseek.com/rss.xml", "utf-8", true)},
-{ key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn},
-{ key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn},
-{ key: "x-wool", name: "X官方/KOL活动线索(镜像)", run: srcXWool},
-{ key: "dex-new", name: "DexScreener新项目", run: srcDexNew},
-{ key: "gecko-new", name: "GeckoTerminal新池", run: srcGeckoNew},
-{ key: "cg-trending", name: "CoinGecko趋势", run: srcCgTrending},
-{ key: "panews-wool", name: "PANews(活动过滤)", run: srcPanewsWool},
-{ key: "tg-binance", name: "TG 频道(币安官方+Rocky社区线索)", run: srcTgChannels},
-{ key: "airdrop-99", name: "99airdrops 空投聚合", run: srcAirdrop99},
+{ key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn, crypto: true},
+{ key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn, crypto: true},
+{ key: "x-wool", name: "X官方/KOL活动线索(镜像)", run: srcXWool, crypto: true},
+{ key: "dex-new", name: "DexScreener新项目", run: srcDexNew, crypto: true},
+{ key: "gecko-new", name: "GeckoTerminal新池", run: srcGeckoNew, crypto: true},
+{ key: "cg-trending", name: "CoinGecko趋势", run: srcCgTrending, crypto: true},
+{ key: "panews-wool", name: "PANews(活动过滤)", run: srcPanewsWool, crypto: true},
+{ key: "tg-binance", name: "TG 频道(币安官方+Rocky社区线索)", run: srcTgChannels, crypto: true},
+{ key: "airdrop-99", name: "99airdrops 空投聚合", run: srcAirdrop99, crypto: true},
 ];
 
 // 账号交易/收购类不进流(2026-12-24 用户拍板):账号买卖灰区,既不是活动也不是可薅任务。
@@ -905,12 +928,21 @@ const text = [raw.title, raw.summary, raw.note].filter(Boolean).join(" ");
 return CONTRACT_ADDR.test(text) || SOL_ADDR_CTX.test(text) || CRYPTO_LAUNCH_KW.test(text);
 }
 
-export async function collectDeals(now = Date.now()) {
-const results = await Promise.allSettled(SOURCES.map((s) => s.run(now)));
+// options.skipCrypto:公开流/hub 落库口径已过滤币圈条目,纯币圈源可整源跳过省子请求
+// (panews 等曾触发 Too many subrequests);源状态仍逐源展示为「已过滤·本轮未抓取」,不假装正常/失败。
+export async function collectDeals(now = Date.now(), options = {}) {
+const skipCrypto = !!(options && options.skipCrypto);
+const results = await Promise.allSettled(SOURCES.map((s) =>
+skipCrypto && s.crypto ? Promise.resolve(null) : s.run(now)));
 const sources = [];
 let deals = [];
 results.forEach((r, i) => {
 const s = SOURCES[i];
+if (skipCrypto && s.crypto) {
+sources.push({ key: s.key, name: s.name, status: "已过滤", state: "filtered",
+count: 0, error: "", note: "币圈源·公开流已过滤,本轮未抓取(省子请求)"});
+return;
+}
 if (r.status === "fulfilled") {
 if (s.game) {
 // 游戏类不推(2026-12-24 用户拍板):源保留抓取展示状态,条目服务端过滤不进流,
@@ -966,7 +998,7 @@ if (hit) return hit;
 }
 let payload;
 try {
-const data = await collectDeals();
+const data = await collectDeals(Date.now(), { skipCrypto: true });
 payload = { ok: true,...data};
 } catch (e) {
 payload = { ok: false, updatedAt: Date.now(), sources: [], deals: [], error: "情报抓取失败，请稍后重试"};
