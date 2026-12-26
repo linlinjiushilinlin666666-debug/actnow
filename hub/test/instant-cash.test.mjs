@@ -1,0 +1,23 @@
+// 即时现金任务识别单测: node --test hub/test/instant-cash.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { classifyInstantCash } from "../../functions/api/deals.js";
+test("confirmed:现金+秒到+金额+无卡点",()=>{
+ assert.equal(classifyInstantCash({title:"答问卷奖励5元 提现秒到"}).level,"confirmed");
+ assert.equal(classifyInstantCash({title:"悬赏10元 当日到账"}).level,"confirmed");});
+test("possible:有现金信号但时效/卡点未明",()=>{
+ assert.equal(classifyInstantCash({title:"外包兼职 报酬面议"}).level,"possible");
+ assert.equal(classifyInstantCash({title:"现金红包5元秒到 需扫码实名"}).level,"possible");});
+test("no:消费券/好价不误标",()=>{
+ assert.equal(classifyInstantCash({title:"满100减20消费券 红包"}).level,"no");
+ assert.equal(classifyInstantCash({title:"耳机券后99元"}).level,"no");
+ assert.equal(classifyInstantCash({title:"充值100得10元现金奖励秒到"}).level,"no");});
+test("5字段+T分级+告警",()=>{
+ const a=classifyInstantCash({title:"答问卷奖励5元 微信提现1元起提 秒到",sourceTier:"official"});
+ assert.equal(a.level,"confirmed"); assert.equal(a.tier,"T1"); assert.equal(a.alert.level,"push");
+ assert.equal(a.profile.withdrawChannel,"微信"); assert.equal(a.profile.thresholdAmount,1);
+ assert.equal(a.profile.settlementCycle,"秒到"); assert.equal(a.profile.realName,"原文未提");
+ const b=classifyInstantCash({title:"任务奖励10元秒到 需垫资押金 实名认证"});
+ assert.equal(b.tier,"T5"); assert.equal(b.alert.level,"red");
+ const c=classifyInstantCash({title:"外包报酬面议",expiresAt:Date.now()+3600000});
+ assert.equal(c.tier,"T3"); assert.equal(c.alert.level,"warn");});
