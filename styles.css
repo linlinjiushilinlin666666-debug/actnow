@@ -1336,3 +1336,7 @@ section.page:not([hidden]){animation:lg-page-in .18s cubic-bezier(.22,1,.36,1)}
   .top-deals{grid-template-columns:1fr}
   .section-head{margin-bottom:12px}
 }
+
+/* 排版整改第6批收尾审计：雷达 tabs 副标题改同行不裁切（36px seg 高内单行） */
+.radar-tabs button small{display:inline;margin:0 0 0 6px;font-size:12px}
+@media(max-width:767px){.radar-tabs button small{display:none}}
