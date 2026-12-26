@@ -2,6 +2,13 @@
 
 /* ---------- 路由 ---------- */
 const routes = ["home", "radar", "predict", "longshort", "deals", "automation", "tutorials", "models"];
+const ROUTE_NAMES = { home: "总览", radar: "机会雷达", predict: "平台预测", longshort: "多空拥挤度", deals: "羊毛", automation: "内容工厂", tutorials: "搞懂再押", models: "模型资源" };
+/* 顶栏右侧数据更新时间：只用各页真实抓取/更新时间，取不到保持 —，不编时间 */
+function markDataUpdated(ts) {
+  const el = document.getElementById("topbarUpdated");
+  if (!el || !ts || !isFinite(ts)) return;
+  el.textContent = "更新 " + bjTime(ts);
+}
 function applyRoute() {
   let r = location.hash.replace("#", "") || "home";
   if (!routes.includes(r)) r = "home";
@@ -14,6 +21,8 @@ function applyRoute() {
   document.querySelectorAll(".dock a[data-route]").forEach((a) => {
     a.classList.toggle("active", a.dataset.route === r);
   });
+  const tp = document.getElementById("topbarPage");
+  if (tp) tp.textContent = ROUTE_NAMES[r] || "总览";
   window.scrollTo({ top: 0 });
 }
 window.addEventListener("hashchange", applyRoute);
@@ -418,6 +427,7 @@ function renderPredict() {
       : "数据源：" + priceSourceName + "（实时价）" +
         (openSourceName ? " · " + openSourceName + "（开盘价）" : "") +
         " · 更新于北京时间 " + bjTime(now) + " · " + bjDateStr(now);
+  if (livePrice != null) markDataUpdated(livePriceAt || now);
   const refreshEl = $("decisionRefresh");
   if (refreshEl) refreshEl.textContent = "自动刷新中（只刷新本版块）" +
     (livePriceAt ? " · 价格更新 " + bjTime(livePriceAt) + ":" + String(new Date(livePriceAt).getSeconds()).padStart(2, "0") : "");
@@ -820,6 +830,7 @@ async function fetchLongShort() {
     pEl.textContent = fmtPct(premium * 100, 4);
     pEl.className = premium >= 0 ? "pos" : "neg";
     $("lsVolume").textContent = isFinite(vol) ? "$" + (vol / 1e6).toFixed(1) + "M" : "—";
+    markDataUpdated(Date.now());
     $("lsSource").textContent =
       "数据源：Hyperliquid BTC-PERP 公开接口 · 更新于北京时间 " + bjTime(Date.now());
   } catch (e) {
@@ -1159,11 +1170,13 @@ function renderDeals() {
   const okCount = dealsData.sources.filter((s) => srcState(s) === "ok").length;
   const emptyCount = dealsData.sources.filter((s) => srcState(s) === "empty").length;
   const failSrc = dealsData.sources.filter((s) => srcState(s) === "failed");
+  markDataUpdated(dealsData.updatedAt);
   $("dealsStatus").textContent =
-    "共 " + allDeals.length + " 条情报" + (dealRegion === "全部" ? "" : " · " + dealRegion + "羊毛 " + deals.length + " 条") + " · 数据源 " + okCount + " 正常" +
-    (emptyCount ? " / " + emptyCount + " 零命中" : "") +
-    (failSrc.length ? " / " + failSrc.length + " 失败（" + failSrc.map((s) => s.name).join("、") + "，见下方数据源状态可重试）" : "") +
-    (filteredCount ? " / " + filteredCount + " 游戏源已过滤" : "") +
+    (failSrc.length ? "部分数据源异常" : "数据源") + " " + okCount + " 正常" +
+    (emptyCount ? " · " + emptyCount + " 零命中" : "") +
+    (failSrc.length ? " · " + failSrc.length + " 失败" : "") +
+    (filteredCount ? " · " + filteredCount + " 已过滤" : "") +
+    " · 共 " + allDeals.length + " 条" +
     " · 更新于北京时间 " + p(upd.getUTCHours()) + ":" + p(upd.getUTCMinutes());
   $("dealsStatus").classList.remove("err");
   $("dealsMain").hidden = false;
@@ -1203,8 +1216,7 @@ function renderDeals() {
     "数据源状态：" + okCount + " 正常" + (emptyCount ? " · " + emptyCount + " 零命中" : "") +
     (filteredCount ? " · " + filteredCount + " 游戏源已过滤不进流" : "") +
     (failSrc.length ? " · " + failSrc.length + " 失败（点开看原因/重试）" : "（点开看）");
-  const srcFold = document.querySelector(".deals-sources");
-  if (srcFold && failSrc.length) srcFold.open = true;
+  /* 数据状态只留一行，失败明细点开看（不再自动展开占屏） */
   $("dealSources").innerHTML =
     '<p class="source-legend"><span class="source-ok">● 正常出条</span> <span class="source-empty">○ 零命中（源通，无新鲜活动）</span> <span class="source-filtered">◌ 已过滤不进流（游戏类不推）</span> <span class="source-bad">✕ 失败（限流/被拦/超时）</span></p>' +
     dealsData.sources.map((s) => {
@@ -1230,10 +1242,17 @@ function renderDeals() {
   const home = topPicks(allDeals, 3);
   if (home.length) {
     $("homeDeals").hidden = false;
+    /* 三条「如何做」合并成区块顶部一句（去重），卡内不再重复 */
+    const howEl = $("homeDealsHow");
+    if (howEl) {
+      const ways = [...new Set(home.map((d) => (d.joinWay || "").trim()).filter(Boolean))];
+      howEl.hidden = !ways.length;
+      howEl.textContent = ways.length ? "如何做：" + ways.join("；") : "";
+    }
     $("homeDealsList").innerHTML = home.map((d) =>
       '<article class="' + dealCardClass("top-deal", d) + '">' +
       dealAuthor(d) + '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(dealTitleText(d)) + "</a></div>" +
-      '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealCountdown(d) + dealFold(d) +
+      '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealFold(d) +
       '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
     ).join("");
   }
@@ -3517,9 +3536,19 @@ function radarScanLabel(s) {
 /* 极简走势条兜底（GT+OKX 都失败时）：DexScreener 真实 m5/h1/h24 涨跌三段
    发散色条 + 1h 买卖笔数比条，与蜡烛区明确分区、标「区间涨跌·非K线」，
    不画蜡烛不冒充 K 线；源恢复后退避重试自动出真图。 */
+/* 池龄短于统计周期时只显「开盘至今」，不把同一涨幅冒充 5m/1h/24h 三个周期；
+   池龄未知时无法判定，保留源站给的周期值。返回 [标签, 值] 列表。 */
+function radarChangeRows(s) {
+  const age = s.pairCreatedAt ? Date.now() - s.pairCreatedAt : null;
+  const all = [["5m", s.changeM5, 5 * 60e3], ["1h", s.changeH1, 3600e3], ["24h", s.changeH24, 86400e3]];
+  if (age == null || age >= 86400e3) return all.filter((r) => r[1] != null && isFinite(r[1])).map((r) => [r[0], r[1]]);
+  const rows = all.filter((r) => age >= r[2] && r[1] != null && isFinite(r[1])).map((r) => [r[0], r[1]]);
+  const sinceOpen = all.find((r) => age < r[2] && r[1] != null && isFinite(r[1]));
+  if (sinceOpen) rows.push(["开盘至今", sinceOpen[1]]);
+  return rows;
+}
 function radarIntervalChangeHtml(s) {
-  const rows = [["5m", s.changeM5], ["1h", s.changeH1], ["24h", s.changeH24]]
-    .filter((r) => r[1] != null && isFinite(r[1]));
+  const rows = radarChangeRows(s);
   const hasTx = s.buysH1 != null && s.sellsH1 != null && (s.buysH1 + s.sellsH1) > 0;
   if (!rows.length && !hasTx) return "";
   const scale = Math.max(20, Math.max.apply(null, rows.map((r) => Math.abs(r[1])).concat([0])));
@@ -3616,10 +3645,11 @@ function radarDogDetail(s) {
   const hasK = k && k.candles && k.candles.length;
   const lastPrice = hasK ? k.candles[k.candles.length - 1].c : s.priceUsd;
   // 参数条正面只留最新价/涨跌/成交额，其余收折叠
+  const kIsAgg = hasK && /OKX/.test(k.source || "");
   let statHtml = '<div class="kline-statbar kline-statbar-slim">' +
-    "<div><span>最新价</span><strong>" + fmtPrice(lastPrice) + "</strong></div>" +
-    "<div><span>5m / 1h涨跌</span><strong>" + chg(s.changeM5) + " / " + chg(s.changeH1) + "</strong></div>" +
-    "<div><span>1h成交额</span><strong>" + fmtMoney(s.volumeH1) + "</strong></div></div>";
+    "<div><span>" + (hasK ? (kIsAgg ? "聚合价（OKX）" : "单池价（K线）") : "单池价（卡面）") + "</span><strong>" + fmtPrice(lastPrice) + "</strong></div>" +
+    "<div><span>涨跌（单池）</span><strong>" + (radarChangeRows(s).map((r) => r[0] + " " + chg(r[1])).join(" / ") || "--") + "</strong></div>" +
+    "<div><span>" + (s.pairCreatedAt && Date.now() - s.pairCreatedAt < 3600e3 ? "成交额·开盘至今（单池）" : "1h成交额（单池）") + "</span><strong>" + fmtMoney(s.volumeH1) + "</strong></div></div>";
   let klineHtml = radarTfBarHtml("kline", RADAR_DOG_TFS, tf) + statHtml;
   // 卡面价与 K 线最新价同 pairAddress 对齐；偏差 >5% 明示，不调和成单一价
   if (hasK && s.priceUsd != null && lastPrice) {
@@ -3632,7 +3662,8 @@ function radarDogDetail(s) {
     escHtml(s.pairAddress ? String(s.pairAddress).slice(0, 10) + "…" : "待接入") +
     "；卡面价源 " + escHtml(s.priceSource || "待接入") + "，抓取于北京时间 " +
     bjDateTime(Date.parse(s.fetchedAt || (radarDogs && radarDogs.fetchedAt) || "")) +
-    "；K 线 GT 单池优先，OKX 聚合兜底时 note 明示、聚合价不当单池价。</p>";
+    "；K 线 GT 单池优先，OKX 聚合兜底时标「聚合价（OKX）」、不当单池价" +
+    (k && (k.fetchedAtMs || k.fetchedAt) ? "，K 线抓取于北京时间 " + bjDateTime(k.fetchedAtMs || Date.parse(k.fetchedAt)) : "，K 线抓取时间待接入") + "。</p>";
   if (!s.pairAddress) klineHtml += '<div class="radar-empty">K线待接入（无交易池地址）</div>' + radarIntervalChangeHtml(s);
   else if (hasK) klineHtml += radarChartBoxHtml('data-radar-kline="' + escHtml(key) + '"') +
     '<p class="kline-note">K线 · ' + tf + ' · ' + escHtml(k.source || "GeckoTerminal·单池口径") + ' 真实 OHLCV（' + k.candles.length + ' 根）· 绿涨红跌' +
@@ -3800,7 +3831,7 @@ function radarDogMiniHtml(s, pos) {
       '<span class="dog-mini-tag">15m 近' + cs.length + '根 · ' + escHtml(/OKX/.test(k.source || "") ? "OKX DEX 聚合" : "GT 单池") + '</span></div>';
   }
   if (k && !k.ok && !k.loading) {
-    const wins = [["5m", s.changeM5], ["1h", s.changeH1], ["24h", s.changeH24]].filter((r) => r[1] != null);
+    const wins = radarChangeRows(s);
     return '<div class="dog-mini dog-mini-empty">K线待接入·退避重试' +
       (wins.length ? '<br><small>区间涨跌·非K线' + wins.map((r) => " " + r[0] + " " + fmtPct(r[1], 1)).join(" ·") + "</small>" : "") + "</div>";
   }
@@ -3837,10 +3868,11 @@ function radarDogCard(s, idx, pos) {
       (s.firstSeenSource === "kv" ? "" : "（会话内·待接入）") : "") +
     " · 抓取 " + radarHm(Date.parse(s.fetchedAt || "")) + "</span></span>" +
     '<span class="dog-gate-right"><span class="dog-gate-mcap">' + fmtMoney(s.marketCap) + '</span>' +
-    '<span class="dog-gate-chg">1h ' + chg(s.changeH1) + "</span></span></div>" +
-    '<div class="dog-subrow"><span>1h量 ' + fmtMoney(s.volumeH1) + " · 流动性 " + fmtMoney(s.liquidityUsd) + "</span><span>" + escHtml(holders.text) + "</span>" +
-    "<span>最新价 " + fmtPrice(s.priceUsd) + " · 5m " + chg(s.changeM5) + " · 24h " + chg(s.changeH24) +
-    " · 价源 " + escHtml((s.priceSource || "待接入").replace("（pairAddress）", "")) + "</span></div>" +
+    '<span class="dog-gate-chg">' + (() => { const rows = radarChangeRows(s); const g = rows.find((r) => r[0] === "1h") || rows.find((r) => r[0] === "开盘至今"); return g ? g[0] + " " + chg(g[1]) : "涨跌 --"; })() + "</span></span></div>" +
+    '<div class="dog-subrow"><span>' + (s.pairCreatedAt && Date.now() - s.pairCreatedAt < 3600e3 ? "量·开盘至今（单池）" : "1h量（单池）") + " " + fmtMoney(s.volumeH1) + " · 流动性 " + fmtMoney(s.liquidityUsd) + "</span><span>" + escHtml(holders.text) + "</span>" +
+    "<span>单池价 " + fmtPrice(s.priceUsd) + radarChangeRows(s).map((r) => ' · <span class="dog-chg">' + r[0] + " " + chg(r[1]) + "</span>").join("") +
+    " · 价源 " + escHtml((s.priceSource || "待接入").replace("（pairAddress）", "")) +
+    " · 抓取 " + radarHm(Date.parse(s.fetchedAt || "")) + "</span></div>" +
     '<div class="dog-pills">' +
     (s.promoted ? '<span class="badge promo-badge dog-promo-badge">付费推广</span>' : "") +
     '<span class="risk-chip' + riskCls + '">' + s.risk + "风险</span>" +
@@ -3913,7 +3945,14 @@ function radarRenderKeepFocus(id) {
    不与新数据混排。聪明钱/KOL 无免费源保持待接入说明，不编条目。 */
 function radarSourcesStatusHtml() {
   if (!radarDogs || !radarDogs.ok) return "";
-  let html = "";
+  markDataUpdated(Date.parse(radarDogs.fetchedAt || ""));
+  const ssAll = radarDogs.sourcesStatus || [];
+  const okN = ssAll.filter((x) => x.ok).length, failN = ssAll.length - okN;
+  let html = '<details class="data-status"><summary>' +
+    (failN ? "部分数据源异常" : "数据源") + " " + okN + " 正常" +
+    (failN ? " · " + failN + " 失败" : "") +
+    (radarDogs.stale ? " · stale 缓存" : "") +
+    " · 更新于北京时间 " + bjDateTime(Date.parse(radarDogs.fetchedAt || "")) + "</summary>";
   if (radarDogs.stale)
     html += '<p class="source-line">⚠ stale 缓存信号（缓存于北京时间 ' +
       bjDateTime(Date.parse(radarDogs.cachedAt || radarDogs.fetchedAt || "")) +
@@ -3941,7 +3980,7 @@ function radarSourcesStatusHtml() {
     "；同名跨地址另标「同名 N 个地址」不合并合约" +
     (sigAll.some((s) => s.stale) ? "；stale 缓存 " + sigAll.filter((s) => s.stale).length + " 条沉底不混排" : "") +
     "；付费推广位已降权不进首屏 A/B）。</p>";
-  return html;
+  return html + "</details>";
 }
 function radarRenderDogs() {
   const accountEntry = radarAccountEntryHtml();

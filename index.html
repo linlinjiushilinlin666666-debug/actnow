@@ -18,6 +18,8 @@
 <body>
 <header class="topbar">
   <a class="brand" href="#home" aria-label="ActNow 首页"><svg class="brand-logo" viewBox="0 0 360 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ActNow"><path fill="#eceff1" d="M60 6 L114 114 H88 L60 52 L32 114 H6 Z"/><path fill="#0e1113" d="M22 78 H98 L104 90 H16 Z"/><path fill="#0e1113" d="M36 52 H84 L89 62 H31 Z"/><path fill="#2ebd85" d="M60 26 L82 56 H69 V96 H51 V56 H38 Z"/><text x="132" y="82" font-family="Arial,Helvetica,sans-serif" font-size="54" font-weight="800" letter-spacing="-1"><tspan fill="#eceff1">Act</tspan><tspan fill="#2ebd85">Now</tspan></text></svg></a>
+  <span class="topbar-page" id="topbarPage">总览</span>
+  <span class="topbar-updated" id="topbarUpdated">—</span>
   <nav class="nav" id="nav">
     <a href="#home" data-route="home">总览</a>
     <a href="#radar" data-route="radar">机会雷达</a>
@@ -87,6 +89,7 @@
     </div>
     <div class="home-deals" id="homeDeals" hidden>
       <div class="home-deals-head"><h2>今日必薅</h2><a href="#deals">全部情报 →</a></div>
+      <p class="home-deals-how" id="homeDealsHow" hidden></p>
       <div class="home-deals-list" id="homeDealsList"></div>
     </div>
     <div class="land-sec">
@@ -122,7 +125,7 @@
 
   <!-- 预测 -->
   <section class="page" id="page-predict" hidden>
-    <div class="pf-tabs">
+    <div class="pf-tabs seg">
       <button type="button" class="pf-tab on">TopNod<small>BTC 5-MIN · LIVE</small></button>
       <button type="button" class="pf-tab soon" disabled>新平台<small>COMING SOON</small></button>
       <button type="button" class="pf-tab soon" disabled>算分工具<small>COMING SOON</small></button>
@@ -191,7 +194,7 @@
         <div class="meter-scale"><span>-0.30%</span><span>-0.05%</span><span>0</span><span>+0.05%</span><span>+0.30%</span></div>
       </div>
 
-      <p class="source-line" id="priceSource">行情连接中…</p>
+      <details class="data-status"><summary id="priceSource">行情连接中…</summary><p class="source-line">实时价与开盘价来源见上行；抓不到时如实显示不可用，不编造价格。</p></details>
     </div>
 
     <details class="panel fold" id="recordsFold">
@@ -236,8 +239,7 @@
         <div class="stat"><span class="label">合约溢价</span><strong id="lsPremium">—</strong></div>
         <div class="stat"><span class="label">24h 成交额 (USD)</span><strong id="lsVolume">—</strong></div>
       </div>
-      <p class="source-line" id="lsSource">指标连接中…</p>
-      <p class="source-line">多空账户比：<span id="lsRatio2">待接入</span></p>
+      <details class="data-status"><summary id="lsSource">指标连接中…</summary><p class="source-line">多空账户比：<span id="lsRatio2">待接入</span>（OKX 口径，≠币安；抓不到标待接入）</p></details>
     </div>
     <div class="panel">
       <h3 style="margin:0 0 8px">趋势（真实历史序列）</h3>
@@ -268,7 +270,7 @@
       <h1>今日羊毛</h1>
       <p>快人一步的信息差：公开数据源实时抓取 · 去重评分 · 标注来源与截止</p>
     </div>
-    <div class="wool-tabs" id="woolTabs">
+    <div class="wool-tabs seg" id="woolTabs">
       <button type="button" class="wool-tab active" data-wool-view="feed" data-wool-region="全部">全部情报 <span id="dealCountAll"></span></button>
       <button type="button" class="wool-tab" data-wool-view="feed" data-wool-region="国内">国内羊毛 · 生活好价 <span id="dealCountCn"></span></button>
       <button type="button" class="wool-tab" data-wool-view="feed" data-wool-region="海外">海外羊毛 · 币圈活动/新项目 <span id="dealCountOs"></span></button>
@@ -289,7 +291,7 @@
       </div>
       <p class="wool-note">一期账本只存在这台设备的浏览器本地（localStorage），不登录、不上云，换设备不同步；二期再做账号登录加云端同步。重要记录请定期导出 JSON 备份。账本只记录你做过的痕迹与到账情况，不承诺任何收益。</p>
       <div class="wool-stats" id="woolStats"></div>
-      <div class="chip-row wool-view-tabs" id="woolViewTabs">
+      <div class="chip-row wool-view-tabs seg" id="woolViewTabs">
         <button type="button" class="chip active" data-wool-list="today">今日待办</button>
         <button type="button" class="chip" data-wool-list="pending">待到账</button>
         <button type="button" class="chip" data-wool-list="stats">已到账统计</button>
@@ -426,7 +428,7 @@
     </details>
 
     <div id="dealsFeed">
-    <p class="deals-status" id="dealsStatus">情报加载中…</p>
+    <details class="data-status" id="dealsStatusWrap"><summary class="deals-status" id="dealsStatus">情报加载中…</summary><div class="fold-body" id="dealSources"></div></details>
 
     <div id="dealsMain" hidden>
       <h2 class="deals-h2">今日必薅</h2>
@@ -455,10 +457,6 @@
       <div class="deal-list" id="dealList"></div>
       <button class="btn btn-ghost deals-more" id="dealsMore" hidden>加载更多</button>
 
-      <details class="panel fold deals-sources">
-        <summary id="dealSourcesSummary">数据源状态（点开看）</summary>
-        <div class="fold-body" id="dealSources"></div>
-      </details>
       <p class="fineprint">情报来自公开数据源自动抓取，价格与活动可能随时变化或售罄，下单前请以平台实际页面为准。银行/外卖等定向券多在 APP 内发放，公开渠道抓不到的部分不会编造。</p>
     </div>
     </div>
@@ -716,7 +714,7 @@
     </div>
     <div class="radar-ticker-bar"><button type="button" class="radar-ticker-toggle" id="radarTickerToggle" aria-expanded="false">展开行情条（股指/大盘）</button></div>
     <div class="radar-ticker" id="radarTicker" hidden><span class="rt-item">行情条拉取中…</span></div>
-    <div class="radar-tabs" id="radarTabs">
+    <div class="radar-tabs seg" id="radarTabs">
       <button type="button" data-radar-tab="dogs" class="on">打狗<small>分钟级 · 高危</small></button>
       <button type="button" data-radar-tab="arbitrage">股票套利<small>事件级</small></button>
       <button type="button" data-radar-tab="dip">主流股抄底<small>天—周级</small></button>
