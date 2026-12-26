@@ -1,0 +1,39 @@
+# Alpha Radar（第一阶段：架构/ER/状态机/数据源）
+
+Web3 早期机会情报系统：A 打新情报 + B 链上异动雷达，共用情报引擎。
+V1 优先 BNB Chain。第一阶段只做设计与可校验骨架，不写监听/采集业务工程。
+
+## 目录
+
+```
+alpha-radar/
+  README.md                  本文件
+  .env.example               环境变量清单（无真实值）
+  docs/01-architecture.md    架构/部署拓扑/通知/AI钱包联动/冲突与建议/8阶段路线图
+  docs/02-data-sources.md    六类数据源清单（待核验标注）
+  docs/03-state-machine.md   11 状态进入/退出条件与 ER 关系
+  docs/04-acceptance.md      验收清单/失败情况/阶段二建议
+  db/migrations/0001_init.sql  PostgreSQL DDL（alpha_radar schema，十表+支撑表）
+  src/state-machine.js       事件状态机纯函数
+  src/scoring.js             双评分/硬否决/风险归类纯函数
+  src/merge.js               归并判定/确认等级纯函数
+  test/alpha-radar.test.mjs  单测
+  scripts/check.mjs          自检（文件/表/状态齐全）
+```
+
+## 依赖与命令
+
+无第三方依赖（纯 Node ESM，Node ≥18）。在仓库根目录执行：
+
+```bash
+node --test alpha-radar/test/alpha-radar.test.mjs   # 单测
+node alpha-radar/scripts/check.mjs                  # 自检
+```
+
+预期输出：单测全部 pass；自检打印 `CHECK OK: files/tables/states complete`。
+
+## 红线
+
+不伪造 API/合约 ABI/事件签名/官方接口/运行结果；沙箱无法核验的第三方接口
+标「待核验」并给核验方法。不碰私钥/助记词/签名权限；AI 钱包只生成操作单
+供人工确认。安全检测不得因第三方 API 无异常就标安全。缺失数据 null，不虚构。
