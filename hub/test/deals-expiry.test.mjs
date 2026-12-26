@@ -5,13 +5,14 @@ import { extractExpiry } from "../../functions/api/deals.js";
 const NOW = Date.parse("2026-12-27T12:00:00+08:00");
 const bj = (ts) => ts && new Date(ts + 8 * 3600e3).toISOString().slice(0, 16);
 test("截止日期各种原文明写写法", () => {
-  for (const t of ["截止12月31日", "12月31日截止", "12月31日前领取", "活动12.27-12.31",
+  for (const t of ["截止12月31日", "12月31日截止", "12月31日前领取", "活动12.27-12.31截止",
     "12月27日至12月31日", "有效期至2026-12-31", "12.31截止", "截至2026年12月31日"])
     assert.equal(bj(extractExpiry(t, NOW)), "2026-12-31T23:59", t);
   assert.equal(bj(extractExpiry("12月31日20:00截止", NOW)), "2026-12-31T20:00");
   assert.equal(bj(extractExpiry("今日截止", NOW)), "2026-12-27T23:59");
 });
 test("不推断：价格/月份范围/非法日期不认", () => {
-  for (const t of ["花椒250g6.39元", "临期品27年2-3月到期", "2月30日截止", "限时优惠先到先得"])
+  for (const t of ["花椒250g6.39元", "临期品27年2-3月到期", "2月30日截止", "限时优惠先到先得",
+    "券后低至5.9元", "3.9-6.9元", "1.5-2.5米", "iOS 12.4前", "活动12.27-12.31", "至12.31"])
     assert.equal(extractExpiry(t, NOW), null, t);
 });
