@@ -186,13 +186,17 @@ begin
   for s in select * from jsonb_array_elements(coalesce(p_steps,'[]'::jsonb)) loop
     if coalesce(s->>'automation','') not in ('A','B','C') then
       raise exception 'step automation must be A/B/C' using errcode='23514'; end if;
-    if coalesce(s->>'action','') ~* '(支付|付款|充值|提现|下单|购买|账号|注册|登录|登陆|交易|发布|发帖|转账|授权|验证码|密码|pay|login|register|trade|publish|checkout)'
+    if coalesce(s->>'action','') ~* '(支付|付款|充值|提现|下单|购买|账号|注册|登录|登陆|交易|发布|发帖|转账|授权|验证码|密码|绑卡|银行卡|实名|自动续费|续费|扫码|抢购|pay|login|register|trade|publish|checkout)'
        and s->>'automation'<>'C' then
       raise exception 'sensitive step must be automation C: %', s->>'action' using errcode='23514';
     end if;
-    -- A 白名单：只有整理/写文案/提醒可标 A，其余至少 B（绑卡/自动续费/扫码抢购等黑名单漏项兜住）
-    if s->>'automation'='A' and coalesce(s->>'action','') !~ '(整理|写文案|提醒)' then
-      raise exception 'automation A whitelist only (整理/写文案/提醒): %', s->>'action' using errcode='23514';
+    -- A 白名单按固定字段 action_type，不看 action 子串（防"整理资料后绑卡…"借名）：
+    -- organize/copywriting/remind 才可 A；other/缺失标 A 拒绝；非法值任何等级拒绝。
+    if s ? 'action_type' and coalesce(s->>'action_type','') not in ('organize','copywriting','remind','other') then
+      raise exception 'invalid action_type: %', s->>'action_type' using errcode='23514';
+    end if;
+    if s->>'automation'='A' and coalesce(s->>'action_type','') not in ('organize','copywriting','remind') then
+      raise exception 'automation A whitelist by action_type only: %', coalesce(s->>'action_type','(missing)') using errcode='23514';
     end if;
   end loop;
 end $$;

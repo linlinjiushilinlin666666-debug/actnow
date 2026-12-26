@@ -123,6 +123,10 @@ begin
   begin insert into hub.tasks(goal,steps) values ('x','[{"seq":1,"action":"整理","action_type":"bogus","automation":"B"}]'::jsonb);
     assert false,'bogus action_type accepted'; exception when sqlstate '23514' then null; end;
   insert into hub.tasks(goal,steps) values ('x','[{"seq":1,"action":"提醒站长","action_type":"remind","automation":"A"}]'::jsonb);
+  begin insert into hub.tasks(goal,steps) values ('x','[{"seq":1,"action":"整理","action_type":"other","automation":"A"}]'::jsonb);
+    assert false,'other action_type A accepted'; exception when sqlstate '23514' then null; end;
+  begin insert into hub.tasks(goal,steps) values ('x','[{"seq":1,"action":"整理后绑卡","action_type":"organize","automation":"A"}]'::jsonb);
+    assert false,'sensitive with whitelist type A accepted'; exception when sqlstate '23514' then null; end;
 
   -- PASS13 草稿编辑+复核通过解除 review_needed，之后可转 ready；非 draft 编辑拒绝
   insert into hub.tasks(goal,steps,review_needed,validation_errors)
