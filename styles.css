@@ -1252,3 +1252,86 @@ section.page:not([hidden]){animation:lg-page-in .18s cubic-bezier(.22,1,.36,1)}
   .lg3-fan3{transition:none}
   .lg3-fan3,.lg3-fan3.is-active{transform:none}
 }
+
+/* ===== 排版整改 P1：四页首屏重构（只改布局呈现，配色/玻璃/绿主色不变） ===== */
+/* 总览：kicker 一行 + 倒计时主卡置顶 */
+.p1-kicker{margin:4px 0 10px}
+.p1-count-card{padding:14px;margin-bottom:12px}
+.p1-count-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.p1-count-head h1{font-size:18px;font-weight:900;margin:0}
+.p1-count-range{font-size:14px;color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.p1-count-main{display:flex;align-items:baseline;gap:12px;margin:8px 0 12px}
+.p1-count-main strong{font-size:44px;font-weight:900;line-height:1.05;font-variant-numeric:tabular-nums;color:var(--accent2)}
+.p1-count-actions{display:flex;align-items:center;gap:16px}
+.p1-text-link{color:var(--accent2);font-weight:700;font-size:14px}
+/* v3 扇片+磨砂主卡：手机整组不显示；宽屏 5 张全露不裁切 */
+@media(max-width:767px){.lg3-wrap{display:none}}
+@media(min-width:768px){
+  .lg3-fan{overflow-x:visible;flex-wrap:nowrap}
+  .lg3-fan3{margin-left:-14px}
+  .lg3-fan3:first-child{margin-left:0}
+}
+/* 统计条：三格单行，分隔线无白色残角 */
+.fact-grid{grid-template-columns:repeat(3,1fr);gap:0;margin:0 0 24px;border:1px solid var(--glass-line);border-radius:16px;overflow:hidden;background:var(--glass-3)}
+.fact{border:0;border-radius:0;box-shadow:none;background:transparent;padding:12px;text-align:center}
+.fact+.fact{border-left:1px solid var(--glass-line)}
+.fact strong{display:block;font-size:18px}
+.fact span{font-size:12px;color:var(--ink-2)}
+/* 主要板块 2x2（手机）/ 四卡统一 */
+@media(max-width:767px){.cards{grid-template-columns:1fr 1fr}}
+.card .card-go{font-weight:700;color:var(--accent2)}
+/* 今日必薅手机竖排：标题/来源/时间/标签分行 */
+@media(max-width:767px){
+  .home-deals-list{grid-template-columns:1fr}
+  #homeDealsList .top-deal{display:flex;flex-direction:column;align-items:stretch;gap:6px}
+  #homeDealsList .deal-title,#homeDealsList .deal-meta,#homeDealsList .deal-sub{display:block}
+}
+/* 预测：卡头一行、三数并列不折行、决策 22px balance、次级压小 */
+.p1-predict-head{margin-bottom:12px}
+.p1-predict-head h1{font-size:18px;font-weight:900;margin:0}
+.p1-three{grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.p1-three .stat{min-width:0;padding:10px}
+.p1-three .stat strong{font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.p1-three .stat .label{font-size:12px;white-space:normal}
+.p1-three .stat:nth-child(4),.p1-three .stat:nth-child(5){grid-column:span 1}
+.decision-main{font-size:22px;text-wrap:balance}
+.decision{margin-top:12px}
+.p1-rules-fold{margin-top:10px}
+.bark-toggle{font-size:12px;padding:6px 10px}
+/* 雷达：主标签单行横滑不裁切选中项、风险一行折叠、工具行、已选标签单行 */
+.radar-tabs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity}
+.radar-tabs button{flex:0 0 auto;white-space:nowrap;scroll-snap-align:start}
+@media(max-width:767px){.radar-tabs button small{display:none}}
+.radar-risk-fold{margin:0 0 10px;border:1px solid rgba(251,191,36,.45);background:rgba(251,191,36,.08);border-radius:12px;padding:8px 12px}
+.radar-risk-fold>summary{cursor:pointer;list-style:none;font-size:13px;font-weight:700;color:#f5d98b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.radar-risk-fold>summary::-webkit-details-marker{display:none}
+.radar-risk-fold .radar-risk{border:0;background:transparent;padding:8px 0 2px;margin:0}
+.p1-tool-row{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.p1-tool-row .radar-search{flex:1 1 auto;min-width:0;display:flex;gap:6px}
+.p1-tool-row .radar-search .radar-input{flex:1 1 auto;min-width:0}
+.p1-tool-btn{flex:0 0 auto;min-height:40px;padding:0 16px;border-radius:12px;border:1px solid var(--glass-line);background:var(--glass-3);color:var(--text);font-size:14px;font-weight:700;cursor:pointer}
+.p1-sel-chips{display:flex;gap:6px;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;margin-bottom:10px}
+.p1-sel-chips::-webkit-scrollbar{display:none}
+.p1-sel-chips .sig-chip{flex:0 0 auto;white-space:nowrap}
+.p1-sheet-label{font-size:13px;font-weight:700;color:var(--ink-2);margin:12px 0 6px}
+.sheet .radar-filter{margin-bottom:4px}
+.dog-mcap-kind{font-size:12px;color:var(--ink-2);font-weight:600}
+/* 羊毛：顶栏我的、分类三单行、说明收ⓘ、两线索入口一行 48px */
+.p1-deals-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.p1-deals-head h1{margin:0}
+.p1-my-btn{min-height:40px;padding:0 18px}
+.wool-tabs{flex-wrap:nowrap;overflow-x:auto}
+.wool-tab{flex:0 0 auto;white-space:nowrap}
+.p1-note-fold{margin:0 0 10px}
+.p1-note-fold>summary{cursor:pointer;list-style:none;font-size:13px;color:var(--ink-2);padding:4px 0}
+.p1-note-fold>summary::-webkit-details-marker{display:none}
+.p1-clue-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 12px}
+.p1-clue-row .qqmail-group{margin:0;min-width:0}
+.p1-clue-row .qqmail-group>summary{min-height:48px;display:flex;align-items:center;padding:0 12px;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p1-clue-row .qqmail-group[open]{grid-column:1/-1}
+.p1-sheet-btn{width:100%;text-align:left;font:inherit;color:var(--text);cursor:pointer}
+.p1-official-fold{margin-bottom:10px}
+@media(max-width:767px){
+  .top-deals{grid-template-columns:1fr}
+  .section-head{margin-bottom:12px}
+}

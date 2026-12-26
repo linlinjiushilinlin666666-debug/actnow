@@ -315,6 +315,10 @@ function renderPredict() {
   const rs = Math.ceil(remain / 1000);
   cd.textContent = Math.floor(rs / 60) + ":" + String(rs % 60).padStart(2, "0");
   cdLabel.textContent = label;
+  const homeCd = $("homeCountdown"), homeCdLabel = $("homeCountdownLabel"), homeRange = $("homeRoundRange");
+  if (homeCd) homeCd.textContent = cd.textContent;
+  if (homeCdLabel) homeCdLabel.textContent = label;
+  if (homeRange) homeRange.textContent = $("roundRange").textContent;
   cdBox.classList.toggle("urgent", elapsed >= DECIDE_AT && elapsed < CUTOFF_AT);
 
   $("livePrice").textContent = fmtUSD(livePrice);
@@ -1118,10 +1122,19 @@ function dealSortTierTime(a, b) {
   return dealTierRank(b) - dealTierRank(a) ||
     (b.publishedAt || 0) - (a.publishedAt || 0) || (b.score || 0) - (a.score || 0);
 }
+function dealMustPick(d) {
+  // 今日必薅收录(P1):只有「明确奖励 + 参与方式」才进;投票/问话/周边讨论类留在普通情报
+  const t = (d.title || "") + " " + (d.summary || "");
+  if (/投票|你觉得|你认为|怎么看|大家觉得|选哪个|支持谁|问一下|求助|讨论/.test(t)) return false;
+  const reward = d.free || d.priceText || d.discountText ||
+    /奖励|红包|空投|返现|补贴|积分|免费|0元|券|赠|抽奖|瓜分|奖池|立减|满减|折扣|好价|秒杀|领取/.test(t);
+  const join = d.joinWay || /参与|领取|注册|下载|下单|报名|做任务|签到|兑换|申请|开通|购买|抢|领/.test(t);
+  return !!(reward && join);
+}
 function topPicks(deals, n) {
-  // 今日必薅:官方提权排序取,同一分类最多 2 条保证多样性
+  // 今日必薅:先过收录条件,再官方提权排序取,同一分类最多 2 条保证多样性
   const picks = [], perCat = {};
-  for (const d of [...deals].sort(dealSortTierTime)) {
+  for (const d of deals.filter(dealMustPick).sort(dealSortTierTime)) {
     const g = dealGroup(d);
     if ((perCat[g] || 0) >= 2) continue;
     picks.push(d); perCat[g] = (perCat[g] || 0) + 1;
@@ -1181,7 +1194,10 @@ function renderDeals() {
   $("dealsStatus").classList.remove("err");
   $("dealsMain").hidden = false;
 
-  $("topDeals").innerHTML = officialChannelsHtml("deals") + topPicks(deals, 6).map((d) =>
+  const mustPicks = topPicks(deals, 6);
+  $("topDeals").innerHTML = (mustPicks.length ? "" :
+    '<div class="deals-empty">当前无同时满足「明确奖励 + 参与方式」的必薅条目，普通情报见下方全部列表。</div>') +
+    mustPicks.map((d) =>
     '<article class="' + dealCardClass("top-deal", d) + '">' +
     dealAuthor(d) + '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(dealTitleText(d)) + "</a></div>" +
     '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealCountdown(d) + dealFold(d) +
@@ -1218,6 +1234,8 @@ function renderDeals() {
     (failSrc.length ? " · " + failSrc.length + " 失败（点开看原因/重试）" : "（点开看）");
   /* 数据状态只留一行，失败明细点开看（不再自动展开占屏） */
   $("dealSources").innerHTML =
+    '<details class="fold p1-official-fold"><summary>官方渠道指引（外链跳转）</summary><div class="fold-body">' +
+    officialChannelsHtml("deals") + "</div></details>" +
     '<p class="source-legend"><span class="source-ok">● 正常出条</span> <span class="source-empty">○ 零命中（源通，无新鲜活动）</span> <span class="source-filtered">◌ 已过滤不进流（游戏类不推）</span> <span class="source-bad">✕ 失败（限流/被拦/超时）</span></p>' +
     dealsData.sources.map((s) => {
       const st = srcState2(s);
@@ -3136,6 +3154,7 @@ async function radarFetchDogsDirect() {
         priceUsd: p.priceUsd != null ? Number(p.priceUsd) : null,
         liquidityUsd: g.liq,
         marketCap: p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null),
+        marketCapKind: p.marketCap != null ? "市值" : (p.fdv != null ? "FDV" : null),
         volumeH1: g.volH1,
         volumeH24: p.volume && typeof p.volume.h24 === "number" ? p.volume.h24 : null,
         changeH1: p.priceChange && typeof p.priceChange.h1 === "number" ? p.priceChange.h1 : null,
@@ -3200,6 +3219,7 @@ async function radarFetchDogsDirect() {
           name: bt.name || "", icon: bt.image_url || null, socials: [],
           priceUsd: num(a.base_token_price_usd), liquidityUsd: g.liq,
           marketCap: num(a.market_cap_usd) != null ? num(a.market_cap_usd) : num(a.fdv_usd),
+          marketCapKind: num(a.market_cap_usd) != null ? "市值" : (num(a.fdv_usd) != null ? "FDV" : null),
           volumeH1: g.volH1, volumeH24: num(a.volume_usd && a.volume_usd.h24),
           changeH1: num(a.price_change_percentage && a.price_change_percentage.h1),
           changeH24: num(a.price_change_percentage && a.price_change_percentage.h24),
@@ -3665,6 +3685,7 @@ function radarDogDetail(s) {
     "；K 线 GT 单池优先，OKX 聚合兜底时标「聚合价（OKX）」、不当单池价" +
     (k && (k.fetchedAtMs || k.fetchedAt) ? "，K 线抓取于北京时间 " + bjDateTime(k.fetchedAtMs || Date.parse(k.fetchedAt)) : "，K 线抓取时间待接入") + "。</p>";
   if (!s.pairAddress) klineHtml += '<div class="radar-empty">K线待接入（无交易池地址）</div>' + radarIntervalChangeHtml(s);
+  else if (hasK && k.candles.length < 3) klineHtml += '<div class="radar-empty">K 线数据不足（仅 ' + k.candles.length + ' 根），不画空图。</div>' + radarIntervalChangeHtml(s);
   else if (hasK) klineHtml += radarChartBoxHtml('data-radar-kline="' + escHtml(key) + '"') +
     '<p class="kline-note">K线 · ' + tf + ' · ' + escHtml(k.source || "GeckoTerminal·单池口径") + ' 真实 OHLCV（' + k.candles.length + ' 根）· 绿涨红跌' +
     (k.loading ? " · 更新中，保留上一版图" : "") +
@@ -3690,11 +3711,13 @@ function radarDogDetail(s) {
   const model = s.grade === "C" ? "规则版结论：风险检查未过，只记录不推送，不进执行队列。"
     : s.grade === "A" ? "规则版结论：单源异动达标，重点盯；S 需聪明钱/博主独立来源共振，模型研判待接入。"
     : "规则版结论：观察池，等量能或共振确认；模型研判待接入。";
-  return '<div class="kline-wrap">' + klineHtml + radarDogAiHtml(s) +
+  return '<div class="kline-wrap">' + klineHtml +
+    '<div class="sig-brief p1-ai-strategy">' + radarAiStrategyHtml(s, radarDogBrief(s)) + "</div>" +
+    radarDogAiHtml(s) +
     '<div class="sig-detail">' + radarSecHtml(s) + "</div>" + radarRiskStructHtml(s) + radarSameNameHtml(s) +
     '<details class="radar-subfold"><summary>参数与依据（流动性/市值/实例/背书/来源/触发/失效）</summary><div class="sig-detail">' +
     rangeHtml +
-    "<div><span>流动性 / 市值</span><div>" + fmtMoney(s.liquidityUsd) + " / " + fmtMoney(s.marketCap) + "</div></div>" +
+    "<div><span>流动性 / " + escHtml(s.marketCapKind || "市值") + "</span><div>" + fmtMoney(s.liquidityUsd) + " / " + fmtMoney(s.marketCap) + "</div></div>" +
     "<div><span>买卖盘比</span><div>" + escHtml(dir) + "</div></div>" +
     "<div><span>24h量 / 成交笔数</span><div>" + fmtMoney(s.volumeH24) + " / " +
     (s.buysH1 != null && s.sellsH1 != null ? "1h " + (s.buysH1 + s.sellsH1) + (s.buysH24 != null && s.sellsH24 != null ? " · 24h " + (s.buysH24 + s.sellsH24) : "") : "待接入") + "</div></div>" +
@@ -3867,9 +3890,10 @@ function radarDogCard(s, idx, pos) {
     (s.firstSeenAt ? " · 雷达首次捕获 " + radarHm(s.firstSeenAt) +
       (s.firstSeenSource === "kv" ? "" : "（会话内·待接入）") : "") +
     " · 抓取 " + radarHm(Date.parse(s.fetchedAt || "")) + "</span></span>" +
-    '<span class="dog-gate-right"><span class="dog-gate-mcap">' + fmtMoney(s.marketCap) + '</span>' +
+    '<span class="dog-gate-right">' + (s.marketCap != null ?
+      '<span class="dog-gate-mcap"><small class="dog-mcap-kind">' + escHtml(s.marketCapKind || "市值") + "</small> " + fmtMoney(s.marketCap) + "</span>" : "") +
     '<span class="dog-gate-chg">' + (() => { const rows = radarChangeRows(s); const g = rows.find((r) => r[0] === "1h") || rows.find((r) => r[0] === "开盘至今"); return g ? g[0] + " " + chg(g[1]) : "涨跌 --"; })() + "</span></span></div>" +
-    '<div class="dog-subrow"><span>' + (s.pairCreatedAt && Date.now() - s.pairCreatedAt < 3600e3 ? "量·开盘至今（单池）" : "1h量（单池）") + " " + fmtMoney(s.volumeH1) + " · 流动性 " + fmtMoney(s.liquidityUsd) + "</span><span>" + escHtml(holders.text) + "</span>" +
+    '<div class="dog-subrow"><span>' + (s.pairCreatedAt && Date.now() - s.pairCreatedAt < 3600e3 ? "量·开盘至今（单池）" : "1h量（单池）") + " " + fmtMoney(s.volumeH1) + " · 流动性 " + fmtMoney(s.liquidityUsd) + "</span>" + (holders.n != null ? "<span>" + escHtml(holders.text) + "</span>" : "") +
     "<span>单池价 " + fmtPrice(s.priceUsd) + radarChangeRows(s).map((r) => ' · <span class="dog-chg">' + r[0] + " " + chg(r[1]) + "</span>").join("") +
     " · 价源 " + escHtml((s.priceSource || "待接入").replace("（pairAddress）", "")) +
     " · 抓取 " + radarHm(Date.parse(s.fetchedAt || "")) + "</span></div>" +
@@ -3888,10 +3912,9 @@ function radarDogCard(s, idx, pos) {
     radarDogMiniHtml(s, pos) +
     '<div class="sig-brief">' +
     '<p><b class="brief-risk">风险</b>' + escHtml(brief.risk) + "</p>" +
-    '<p><b class="brief-next">下一步</b>' + escHtml(brief.next) + "</p>" +
-    radarAiStrategyHtml(s, brief) + "</div>" +
+    '<p><b class="brief-next">下一步</b>' + escHtml(brief.next) + "</p></div>" +
     (open ? radarDogDetail(s) : "") +
-    '<div class="sig-actions"><button type="button" data-radar-open="' + idx + '">' + (open ? "收起 K线" : "展开 K线") + "</button>" +
+    '<div class="sig-actions"><button type="button" data-radar-open="' + idx + '">' + (open ? "收起 K 线 ⌃" : "展开 K 线 ⌄") + "</button>" +
     '<button type="button" data-radar-record="' + idx + '"' + (recorded ? " disabled" : "") + ">" +
     (recorded ? "已记入账本" : "记入复盘账本（模拟）") + "</button></div>" + radarTradeLinks(s.chain, s.address, s.pairAddress, false) + "</div>";
 }
@@ -3952,7 +3975,7 @@ function radarSourcesStatusHtml() {
     (failN ? "部分数据源异常" : "数据源") + " " + okN + " 正常" +
     (failN ? " · " + failN + " 失败" : "") +
     (radarDogs.stale ? " · stale 缓存" : "") +
-    " · 更新于北京时间 " + bjDateTime(Date.parse(radarDogs.fetchedAt || "")) + "</summary>";
+    " · " + radarDogsUpdatedText() + " ⌄</summary>";
   if (radarDogs.stale)
     html += '<p class="source-line">⚠ stale 缓存信号（缓存于北京时间 ' +
       bjDateTime(Date.parse(radarDogs.cachedAt || radarDogs.fetchedAt || "")) +
@@ -3968,7 +3991,8 @@ function radarSourcesStatusHtml() {
   const cs = radarDogs.chainStatus || [];
   if (cs.length)
     html += '<p class="source-line">链状态：' + cs.map((x) =>
-      escHtml(radarChainLabel(x.chain)) + " " + x.count + " 条" +
+      escHtml(radarChainLabel(x.chain)) + " " +
+      (x.count ? x.count + " 条" : (x.error || !x.ok) ? "源异常" : "无数据") +
       (x.staleNote ? "（" + escHtml(x.staleNote) + (x.error ? "；" + escHtml(x.error) : "") + "）"
         : x.error ? "（部分源失败：" + escHtml(x.error) + "）" : x.ok ? " 正常" : " 待接入")).join("；") +
       "。单链/单源失败不拖垮其他链，缺席如实标注。</p>";
@@ -3992,21 +4016,37 @@ function radarRenderDogs() {
     : sigs.filter((x) => radarDogStage(x).stage === k).length) : "";
   const filters = [["all", "信号队列"], ["A", "A级"], ["B", "B级观察"], ["C", "C级记录"]];
   const sorts = [["grade", "按等级"], ["volume", "成交额"], ["change", "涨跌1h"], ["age", "池龄新"], ["mcap", "市值"]];
-  let html = accountEntry + '<div class="radar-search"><input class="radar-input" id="radarDogsSearch" type="search" autocomplete="off" ' +
-    'placeholder="搜币种 / 名称 / 合约地址（已加载信号内过滤）" value="' + escHtml(radarDogsQuery) + '">' +
-    (radarDogsQuery ? '<button type="button" data-radar-dogs-search-clear="1">清除</button>' : "") + "</div>";
-  html += '<div class="radar-filter">' + chains.map(([k, label]) =>
-    '<button type="button" data-radar-dog-chain="' + k + '"' + (radarDogsChainFilter === k ? ' class="on"' : "") + ">" + label + chainCount(k) + "</button>").join("") + "</div>";
-  html += '<div class="radar-filter">' + stages.map(([k, label]) =>
-    '<button type="button" data-radar-dog-stage="' + k + '"' + (radarDogsStageFilter === k ? ' class="on"' : "") + ">" + label + stageCount(k) + "</button>").join("") + "</div>";
-  html += '<div class="radar-filter">' + filters.map(([k, label]) =>
-    '<button type="button" data-radar-dog-filter="' + k + '"' + (radarDogsFilter === k ? ' class="on"' : "") + ">" + label + "</button>").join("") +
-    '<span class="sig-sub" style="align-self:center">排序</span>' + sorts.map(([k, label]) =>
-    '<button type="button" data-radar-dog-sort="' + k + '"' + (radarDogsSort === k ? ' class="on"' : "") + ">" + label + "</button>").join("") + "</div>";
-  html += '<h2 class="radar-sec-title">信号队列<small>DexScreener 真实数据 · 每60秒局部刷新</small></h2>' +
-    '<p class="dog-live" id="radarDogsUpdated">' + radarDogsUpdatedText() +
-    ' · 火标=1h量≥$100k或1h涨≥50% · 聪明钱持有无免费源标待接入</p>';
-  if (!radarDogs) html += '<div class="radar-empty">正在拉取 DexScreener 信号…</div>';
+  const selChips = [];
+  if (radarDogsChainFilter !== "all") selChips.push(radarChainLabel(radarDogsChainFilter));
+  const stageSel = stages.find(([k]) => k === radarDogsStageFilter);
+  if (radarDogsStageFilter !== "all" && stageSel) selChips.push(stageSel[1]);
+  const gradeSel = filters.find(([k]) => k === radarDogsFilter);
+  if (radarDogsFilter !== "all" && gradeSel) selChips.push(gradeSel[1]);
+  const sortSel = sorts.find(([k]) => k === radarDogsSort);
+  if (radarDogsSort !== "grade" && sortSel) selChips.push("排序·" + sortSel[1]);
+  let html = '<div class="p1-tool-row"><div class="radar-search"><input class="radar-input" id="radarDogsSearch" type="search" autocomplete="off" ' +
+    'placeholder="搜索…" value="' + escHtml(radarDogsQuery) + '">' +
+    (radarDogsQuery ? '<button type="button" data-radar-dogs-search-clear="1">清除</button>' : "") + "</div>" +
+    '<button type="button" class="p1-tool-btn" data-p1-sheet="radarFilterSheet">筛选</button>' +
+    '<button type="button" class="p1-tool-btn" data-p1-sheet="radarAccountSheet">账号</button></div>';
+  if (selChips.length)
+    html += '<div class="p1-sel-chips">' + selChips.map((c) => '<span class="sig-chip">' + escHtml(c) + "</span>").join("") + "</div>";
+  html += '<div class="sheet-wrap" id="radarFilterSheet" hidden><div class="sheet-mask" data-p1-sheet-close></div>' +
+    '<div class="sheet" role="dialog" aria-modal="true" aria-label="筛选"><div class="sheet-grab" aria-hidden="true"></div>' +
+    '<div class="sheet-head"><strong>筛选</strong><button class="sheet-close" type="button" data-p1-sheet-close aria-label="关闭">×</button></div>' +
+    '<p class="p1-sheet-label">链</p><div class="radar-filter">' + chains.map(([k, label]) =>
+    '<button type="button" data-radar-dog-chain="' + k + '"' + (radarDogsChainFilter === k ? ' class="on"' : "") + ">" + label + chainCount(k) + "</button>").join("") + "</div>" +
+    '<p class="p1-sheet-label">状态</p><div class="radar-filter">' + stages.map(([k, label]) =>
+    '<button type="button" data-radar-dog-stage="' + k + '"' + (radarDogsStageFilter === k ? ' class="on"' : "") + ">" + label + stageCount(k) + "</button>").join("") + "</div>" +
+    '<p class="p1-sheet-label">等级</p><div class="radar-filter">' + filters.map(([k, label]) =>
+    '<button type="button" data-radar-dog-filter="' + k + '"' + (radarDogsFilter === k ? ' class="on"' : "") + ">" + label + "</button>").join("") + "</div>" +
+    '<p class="p1-sheet-label">排序</p><div class="radar-filter">' + sorts.map(([k, label]) =>
+    '<button type="button" data-radar-dog-sort="' + k + '"' + (radarDogsSort === k ? ' class="on"' : "") + ">" + label + "</button>").join("") + "</div></div></div>";
+  html += '<div class="sheet-wrap" id="radarAccountSheet" hidden><div class="sheet-mask" data-p1-sheet-close></div>' +
+    '<div class="sheet" role="dialog" aria-modal="true" aria-label="实战账号"><div class="sheet-grab" aria-hidden="true"></div>' +
+    '<div class="sheet-head"><strong>账号</strong><button class="sheet-close" type="button" data-p1-sheet-close aria-label="关闭">×</button></div>' +
+    accountEntry + "</div></div>";
+  if (!radarDogs) html += '<p class="dog-live" id="radarDogsUpdated">' + radarDogsUpdatedText() + '</p><div class="radar-empty">正在拉取 DexScreener 信号…</div>';
   else if (!radarDogs.ok) html += '<div class="radar-empty">DexScreener 接口暂不可达（' + escHtml(radarDogs.error || "") + '），如实标待接入，不编信号。' +
     '<br><button type="button" data-radar-dogs-retry="1">重试拉取信号</button></div>';
   else {
@@ -4025,11 +4065,7 @@ function radarRenderDogs() {
       : radarDogCmp(a, b));
     // 展开状态跨刷新保留：仅首次(undefined)自动展开第一张；用户收起(null)不重开；
     // 已展开信号本轮未再出现时用快照置顶保留，K 线/周期/视图都不消失
-    if (radarOpenDog === undefined) {
-      const first = list.find((x) => !x.promoted && !x.stale && (x.grade === "A" || x.grade === "B")) ||
-        list.find((x) => !x.promoted && !x.stale) || list[0];
-      radarOpenDog = first ? first.chain + ":" + first.address : null;
-    }
+    if (radarOpenDog === undefined) radarOpenDog = null; // P1:K线默认收起,不自动展开第一张
     const openNow = radarOpenDog ? (radarDogs.signals || []).find((x) => x.chain + ":" + x.address === radarOpenDog) : null;
     if (openNow) radarOpenDogSnapshot = openNow;
     const chainLabel = radarDogsChainFilter === "all" ? "全部链" : radarChainLabel(radarDogsChainFilter);
@@ -5062,6 +5098,10 @@ function radarRender() {
   }
 }
 function radarBind() {
+  document.querySelectorAll("[data-p1-sheet]").forEach((b) =>
+    b.addEventListener("click", () => { const sh = $(b.dataset.p1Sheet); if (sh) sh.hidden = false; }));
+  document.querySelectorAll("[data-p1-sheet-close]").forEach((b) =>
+    b.addEventListener("click", () => { const w = b.closest(".sheet-wrap"); if (w) w.hidden = true; }));
   const dogSearch = $("radarDogsSearch");
   if (dogSearch) {
     let dogSearchTimer = null;
@@ -5182,7 +5222,10 @@ function radarBind() {
       if (!sig) return;
       const key = sig.chain + ":" + sig.address;
       radarOpenDog = radarOpenDog === key ? null : key;
-      if (radarOpenDog) radarOpenDogSnapshot = sig; else radarOpenDogSnapshot = null;
+      if (radarOpenDog) {
+        radarOpenDogSnapshot = sig;
+        if (sig.pairCreatedAt && Date.now() - sig.pairCreatedAt < 15 * 60e3) radarKlineTf = "1m";
+      } else radarOpenDogSnapshot = null;
       radarRender();
       if (radarOpenDog && sig.pairAddress) { radarFetchKline(sig.chain, sig.pairAddress, false, radarKlineTf, false, sig.address || (sig.contract && sig.contract.address)); radarFetchTrades(sig.chain, sig.pairAddress, sig.address); }
     }));
@@ -5459,11 +5502,24 @@ function woolShowView(view) {
 
   if (view === "accounts") woolRenderAccounts();
 }
-document.querySelectorAll("#woolTabs [data-wool-view]").forEach((b) =>
+document.querySelectorAll("#page-deals [data-wool-view]").forEach((b) =>
   b.addEventListener("click", () => {
     if (b.dataset.woolRegion) { dealRegion = b.dataset.woolRegion; dealCat = "全部"; dealShown = 30; }
     woolShowView(b.dataset.woolView);
+    const sheet = $("woolMySheet"); if (sheet) sheet.hidden = true;
+    const myBtn = $("woolMyBtn"); if (myBtn) myBtn.setAttribute("aria-expanded", "false");
     if (b.dataset.woolRegion && dealsData) renderDeals();
+  }));
+const woolMyBtn = $("woolMyBtn");
+if (woolMyBtn) woolMyBtn.addEventListener("click", () => {
+  const sheet = $("woolMySheet");
+  sheet.hidden = !sheet.hidden;
+  woolMyBtn.setAttribute("aria-expanded", String(!sheet.hidden));
+});
+document.querySelectorAll("[data-wool-sheet-close]").forEach((b) =>
+  b.addEventListener("click", () => {
+    $("woolMySheet").hidden = true;
+    if (woolMyBtn) woolMyBtn.setAttribute("aria-expanded", "false");
   }));
 
 /* --- 情报卡「我做了」按钮（卡片链接内按钮不触发跳转，靠委托时 preventDefault） --- */

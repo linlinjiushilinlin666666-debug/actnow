@@ -35,14 +35,11 @@
 <main>
   <!-- 首页 -->
   <section class="page" id="page-home">
-    <div class="hero">
-      <p class="hero-kicker">先看清，再行动</p>
-      <h1>Act<em>Now</em></h1>
-      <p class="hero-sub">预测、多空、撸毛情报、教程——把决策需要的信号放在一个地方。规则写在明处，数据来自公开接口，每一局都可复盘。</p>
-      <div class="hero-cta">
-        <a class="btn btn-primary" href="#predict">看本局预测</a>
-        <a class="btn btn-ghost" href="#tutorials">先学规则</a>
-      </div>
+    <p class="hero-kicker p1-kicker">先看清，再行动</p>
+    <div class="panel p1-count-card">
+      <div class="p1-count-head"><h1>BTC 5分钟局</h1><span class="p1-count-range" id="homeRoundRange">--:-- – --:--</span></div>
+      <div class="p1-count-main"><span class="label" id="homeCountdownLabel">距决策（2分半）</span><strong id="homeCountdown">--:--</strong></div>
+      <div class="p1-count-actions"><a class="btn btn-primary" href="#predict">进入预测 →</a><a class="p1-text-link" href="#tutorials">先学规则</a></div>
     </div>
     <div class="lg3-wrap">
       <div class="lg3-fan" role="group" aria-label="板块扇形入口">
@@ -66,31 +63,20 @@
       <div class="fact"><strong>≥0.08%</strong><span>偏离达主押档才出手</span></div>
       <div class="fact"><strong>全记录</strong><span>逐局结算与胜率公开</span></div>
     </div>
-    <div class="land-sec">
-      <h2>信号流程</h2>
-      <p class="sec-sub">从开盘到结算，四步走完一局，中间不换口径。</p>
-      <div class="flow">
-        <div class="flow-step"><b>1</b><h3>开盘价定格</h3></div>
-        <div class="flow-step"><b>2</b><h3>偏离测算</h3></div>
-        <div class="flow-step"><b>3</b><h3>2分半决策</h3></div>
-        <div class="flow-step"><b>4</b><h3>结算复盘</h3></div>
-      </div>
+    <div class="home-deals" id="homeDeals" hidden>
+      <div class="home-deals-head"><h2>今日必薅</h2><a href="#deals">全部 →</a></div>
+      <p class="home-deals-how" id="homeDealsHow" hidden></p>
+      <div class="home-deals-list" id="homeDealsList"></div>
     </div>
-    <details class="panel fold" style="margin-top:14px"><summary>流程解释（点开看）</summary><div class="fold-body"><p>基准取起始1分钟K线收盘价，与平台结算口径对齐；2分半顺偏离给方向与分档押分；按结束K线收盘结算，逐局入账复盘。</p></div></details>
     <div class="land-sec">
       <h2>主要板块</h2>
       <p class="sec-sub">雷达扫机会，预测看方向，情报薅羊毛，教程补认知。</p>
       <div class="cards">
-        <a class="card glass-green" data-sec="predict" href="#predict"><span class="card-icon">◎</span><h2>平台预测</h2><p>TopNod · BTC 5分钟局</p><span class="card-go">进入 →</span></a>
+        <a class="card glass-green" data-sec="predict" href="#predict"><span class="card-icon">▲</span><h2>平台预测</h2><p>TopNod · BTC 5分钟局</p><span class="card-go">进入 →</span></a>
         <a class="card" data-sec="radar" href="#radar"><span class="card-icon">◎</span><h2>机会雷达</h2><p>打狗 · 套利 · 抄底 · 打新，信号分级与复盘账本</p><span class="card-go">进入 →</span></a>
         <a class="card" data-sec="deals" href="#deals"><span class="card-icon">✦</span><h2>今日羊毛</h2><p>好价与免费领，去重评分</p><span class="card-go">进入 →</span></a>
         <a class="card" data-sec="tutorials" href="#tutorials"><span class="card-icon">▤</span><h2>搞懂再押</h2><p>把术语讲成人话</p><span class="card-go">进入 →</span></a>
       </div>
-    </div>
-    <div class="home-deals" id="homeDeals" hidden>
-      <div class="home-deals-head"><h2>今日必薅</h2><a href="#deals">全部情报 →</a></div>
-      <p class="home-deals-how" id="homeDealsHow" hidden></p>
-      <div class="home-deals-list" id="homeDealsList"></div>
     </div>
     <div class="land-sec">
       <h2>机制要点</h2>
@@ -125,15 +111,7 @@
 
   <!-- 预测 -->
   <section class="page" id="page-predict" hidden>
-    <div class="pf-tabs seg">
-      <button type="button" class="pf-tab on">TopNod<small>BTC 5-MIN · LIVE</small></button>
-      <button type="button" class="pf-tab soon" disabled>新平台<small>COMING SOON</small></button>
-      <button type="button" class="pf-tab soon" disabled>算分工具<small>COMING SOON</small></button>
-    </div>
-    <div class="section-head">
-      <h1>平台预测</h1>
-      <p>Top Win 积分局 · 2 分半决策轨 · 北京时间</p>
-    </div>
+    <div class="p1-predict-head"><h1>平台预测 · TopNod BTC 5分钟</h1></div>
 
     <div class="panel predict-panel">
       <div class="round-row">
@@ -148,6 +126,14 @@
         </div>
       </div>
 
+      <div class="stat-grid p1-three">
+        <div class="stat"><span class="label">本局开盘价（起始K线收盘）</span><strong id="openPrice">—</strong></div>
+        <div class="stat"><span class="label">实时价 (USD)</span><strong id="livePrice">—</strong></div>
+        <div class="stat"><span class="label">偏离</span><strong id="deviation">—</strong></div>
+        <div class="stat"><span class="label">模拟押分</span><strong id="stake">—</strong></div>
+        <div class="stat"><span class="label">本局 EV（估算）</span><strong id="evValue">—</strong><span class="stat-note" id="evNote">期望值，非已证实收益</span></div>
+      </div>
+
       <div class="decision" id="decisionBox">
         <span class="decision-tag" id="decisionTag">等待决策时点</span>
         <div class="decision-main" id="decisionMain">开盘后 2 分半出方向</div>
@@ -155,13 +141,7 @@
         <div class="decision-refresh" id="decisionRefresh">自动刷新中（只刷新本版块）</div>
       </div>
 
-      <div class="stat-grid">
-        <div class="stat"><span class="label">实时价 (USD)</span><strong id="livePrice">—</strong></div>
-        <div class="stat"><span class="label">本局开盘价（起始K线收盘）</span><strong id="openPrice">—</strong></div>
-        <div class="stat"><span class="label">偏离</span><strong id="deviation">—</strong></div>
-        <div class="stat"><span class="label">模拟押分</span><strong id="stake">—</strong></div>
-        <div class="stat"><span class="label">本局 EV（估算）</span><strong id="evValue">—</strong><span class="stat-note" id="evNote">期望值，非已证实收益</span></div>
-      </div>
+      <details class="fold p1-rules-fold"><summary>押注规则（点开看）</summary><div class="fold-body"><p>偏离 ≥0.08% 主押 5 分（50 分日口径，200 分日主押 20 分）</p><p>0.05%–0.08% 小押 2 分（200 分日小押 8 分）</p><p>&lt;0.05% 不押；开盘后 2 分半决策、4 分钟截止下注。</p></div></details>
 
       <div class="plan-box" id="planBox">
         <div class="plan-head"><strong>我的押分</strong><span>输入你自己的分数，自动算本局押几分；分数只存在你自己的浏览器里，每个人独立，互不影响。</span></div>
@@ -220,6 +200,17 @@
         <p><strong>声明：</strong>积分模拟建议，非投资建议。积分无货币价值、不可交易提现。</p>
       </div>
     </details>
+    <div class="land-sec">
+      <h2>信号流程</h2>
+      <p class="sec-sub">从开盘到结算，四步走完一局，中间不换口径。</p>
+      <div class="flow">
+        <div class="flow-step"><b>1</b><h3>开盘价定格</h3></div>
+        <div class="flow-step"><b>2</b><h3>偏离测算</h3></div>
+        <div class="flow-step"><b>3</b><h3>2分半决策</h3></div>
+        <div class="flow-step"><b>4</b><h3>结算复盘</h3></div>
+      </div>
+    </div>
+    <details class="panel fold" style="margin-top:14px"><summary>流程解释（点开看）</summary><div class="fold-body"><p>基准取起始1分钟K线收盘价，与平台结算口径对齐；2分半顺偏离给方向与分档押分；按结束K线收盘结算，逐局入账复盘。</p></div></details>
   </section>
 
   <!-- 多空 -->
@@ -266,18 +257,25 @@
 
   <!-- 撸毛情报 -->
   <section class="page" id="page-deals" hidden>
-    <div class="section-head">
+    <div class="section-head p1-deals-head">
       <h1>今日羊毛</h1>
-      <p>快人一步的信息差：公开数据源实时抓取 · 去重评分 · 标注来源与截止</p>
+      <button type="button" class="btn btn-ghost p1-my-btn" id="woolMyBtn" aria-haspopup="dialog" aria-expanded="false">我的</button>
     </div>
     <div class="wool-tabs seg" id="woolTabs">
-      <button type="button" class="wool-tab active" data-wool-view="feed" data-wool-region="全部">全部情报 <span id="dealCountAll"></span></button>
-      <button type="button" class="wool-tab" data-wool-view="feed" data-wool-region="国内">国内羊毛 · 生活好价 <span id="dealCountCn"></span></button>
-      <button type="button" class="wool-tab" data-wool-view="feed" data-wool-region="海外">海外羊毛 · 币圈活动/新项目 <span id="dealCountOs"></span></button>
-      <button type="button" class="wool-tab" data-wool-view="ledger">我的羊毛账本</button>
-      <button type="button" class="wool-tab" data-wool-view="accounts">账号档案</button>
+      <button type="button" class="wool-tab active" data-wool-view="feed" data-wool-region="全部">全部 <span id="dealCountAll"></span></button>
+      <button type="button" class="wool-tab" data-wool-view="feed" data-wool-region="国内">国内 <span id="dealCountCn"></span></button>
+      <button type="button" class="wool-tab" data-wool-view="feed" data-wool-region="海外">海外 <span id="dealCountOs"></span></button>
     </div>
-    <p class="wool-note">国内羊毛为电商好价、外卖银行等国内公开源；海外羊毛接币安/OKX 官方公告、X 活动账号与博主线索（标注以官方为准）、DexScreener/GeckoTerminal 新池扫描（高风险标注）、CoinGecko 趋势、PANews 活动过滤；只接公开真实活动，不承诺收益，门槛以官方为准。</p>
+    <details class="fold p1-note-fold"><summary>ⓘ 数据来源说明</summary><div class="fold-body"><p class="wool-note">国内羊毛为电商好价、外卖银行等国内公开源；海外羊毛接币安/OKX 官方公告、X 活动账号与博主线索（标注以官方为准）、DexScreener/GeckoTerminal 新池扫描（高风险标注）、CoinGecko 趋势、PANews 活动过滤；只接公开真实活动，不承诺收益，门槛以官方为准。</p></div></details>
+    <div class="sheet-wrap" id="woolMySheet" hidden>
+      <div class="sheet-mask" data-wool-sheet-close></div>
+      <div class="sheet" role="dialog" aria-modal="true" aria-label="我的羊毛">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <div class="sheet-head"><strong>我的</strong><button class="sheet-close" type="button" data-wool-sheet-close aria-label="关闭">×</button></div>
+        <button type="button" class="sheet-row p1-sheet-btn" data-wool-view="ledger"><span>我的羊毛账本（含导出/导入）</span><span aria-hidden="true">›</span></button>
+        <button type="button" class="sheet-row p1-sheet-btn" data-wool-view="accounts"><span>账号档案</span><span aria-hidden="true">›</span></button>
+      </div>
+    </div>
 
     <section id="woolLedger" hidden>
       <div class="wool-head">
@@ -399,6 +397,7 @@
       </div>
     </div>
 
+    <div class="p1-clue-row">
     <details class="panel fold qqmail-group" id="qqmailGroup">
       <summary>邮箱线索（口令可见）</summary>
       <div class="fold-body">
@@ -426,6 +425,7 @@
         <button type="button" class="btn btn-ghost deals-more" id="tgmonMore" hidden>展开全部</button>
       </div>
     </details>
+    </div>
 
     <div id="dealsFeed">
     <details class="data-status" id="dealsStatusWrap"><summary class="deals-status" id="dealsStatus">情报加载中…</summary><div class="fold-body" id="dealSources"></div></details>
@@ -708,12 +708,6 @@
 
   <!-- AI 机会雷达 -->
   <section class="page" id="page-radar" hidden>
-    <div class="section-head">
-      <h1>AI 机会雷达</h1>
-      <p>雷达扫描 → 模型研判分级 S/A/B/C → 执行 → 复盘账本。机会等级与风险标签分开标，永不合并成一个分。</p>
-    </div>
-    <div class="radar-ticker-bar"><button type="button" class="radar-ticker-toggle" id="radarTickerToggle" aria-expanded="false">展开行情条（股指/大盘）</button></div>
-    <div class="radar-ticker" id="radarTicker" hidden><span class="rt-item">行情条拉取中…</span></div>
     <div class="radar-tabs seg" id="radarTabs">
       <button type="button" data-radar-tab="dogs" class="on">打狗<small>分钟级 · 高危</small></button>
       <button type="button" data-radar-tab="arbitrage">股票套利<small>事件级</small></button>
@@ -722,8 +716,10 @@
       <button type="button" data-radar-tab="strategy">活动策略<small>策略笔记</small></button>
       <button type="button" data-radar-tab="ledger">复盘账本<small>壁垒层</small></button>
     </div>
-    <p class="radar-risk" tabindex="0" title="点开看全文">风险披露：打狗可能归零，套利价差可能扩大，抄底可能继续跌；本站只做信息与记录，不代客理财、不承诺收益、不构成投资建议。C 级信号只记录不推送。</p>
+    <details class="radar-risk-fold"><summary>⚠ 高危：打狗可能归零 ⌄</summary><p class="radar-risk">风险披露：打狗可能归零，套利价差可能扩大，抄底可能继续跌；本站只做信息与记录，不代客理财、不承诺收益、不构成投资建议。C 级信号只记录不推送。雷达扫描 → 模型研判分级 S/A/B/C → 执行 → 复盘账本。机会等级与风险标签分开标，永不合并成一个分。</p></details>
     <div id="radarBody"></div>
+    <div class="radar-ticker-bar"><button type="button" class="radar-ticker-toggle" id="radarTickerToggle" aria-expanded="false">展开行情条（股指/大盘）</button></div>
+    <div class="radar-ticker" id="radarTicker" hidden><span class="rt-item">行情条拉取中…</span></div>
     <p class="source-line">多空拥挤度已并入雷达数据信号：<a href="#longshort" style="color:var(--accent2)">打开多空拥挤度 →</a></p>
   </section>
 
