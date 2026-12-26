@@ -146,20 +146,38 @@ function bjNowParts(now) {
 const d = new Date(now + 8 * 3600 * 1000);
 return { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, day: d.getUTCDate()};
 }
-function extractExpiry(text, now) {
-// 只提取文本里明确写出的截止日期，不猜测
-let m = text.match(/(?:截止|截至|至|到)\s*(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2})[:：](\d{2}))?/);
-if (m) {
+export function extractExpiry(text, now) {
+// 只提取文本里明确写出的截止日期，不猜测。支持写法（原文明写才认）：
+// 截止/截至/至/到12月31日、12月31日截止、12月31日前、12.31截止、
+// 活动区间 12.27-12.31 / 12月27日至12月31日（取区间结束日）、有效期至2026-12-31。
+const t = String(text || "");
 const { y} = bjNowParts(now);
-let year = m[1]? +m[1]: y;
-const hh = m[4]? +m[4]: 23, mm = m[5]? +m[5]: 59;
-let ts = Date.UTC(year, +m[2] - 1, +m[3], hh - 8, mm);
-if (!m[1] && ts < now - 86400000) ts = Date.UTC(year + 1, +m[2] - 1, +m[3], hh - 8, mm);
+const mk = (year, mo, day, hh, mm) => {
+mo = +mo; day = +day;
+if (mo < 1 || mo > 12 || day < 1 || day > 31) return null;
+const explicitYear = year != null && year !== "";
+let yr = explicitYear? +year: y;
+let ts = Date.UTC(yr, mo - 1, day, (hh == null? 23: +hh) - 8, mm == null? 59: +mm);
+const chk = new Date(ts + 8 * 3600 * 1000);
+if (chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== day) return null; // 2月30日等非法日期不认
+if (!explicitYear && ts < now - 86400000) ts = Date.UTC(yr + 1, mo - 1, day, (hh == null? 23: +hh) - 8, mm == null? 59: +mm);
 return ts;
-}
-if (/今日截止|今天截止|今晚截止|今日最后|仅限今日|仅限今天/.test(text)) {
-const { y, mo, day} = bjNowParts(now);
-return Date.UTC(y, mo - 1, day, 23 - 8, 59);
+};
+let m;
+// 区间：12.27-12.31 / 12月27日-12月31日 / 2026.12.27~2027.1.3，取结束
+m = t.match(/(?:(\d{4})\s*[年.\/-])?\s*(\d{1,2})\s*(?:月|[.\/-])\s*(\d{1,2})\s*日?\s*(?:-|~|—|–|至|到)\s*(?:(\d{4})\s*[年.\/-])?\s*(\d{1,2})\s*(?:月|[.\/-])\s*(\d{1,2})\s*日?(?:\s*(\d{1,2})[:：](\d{2}))?/);
+if (m) { const ts = mk(m[4] || m[1], m[5], m[6], m[7], m[8]); if (ts) return ts; }
+// 日期在前：12月31日截止 / 12月31日前 / 12.31截止 / 2026年12月31日24点前
+m = t.match(/(?:(\d{4})\s*年)?\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(?:(\d{1,2})\s*(?:[:：](\d{2})|点(?:(\d{1,2})分?)?))?\s*(?:截止|截至|之前|前)/);
+if (m) { const ts = mk(m[1], m[2], m[3], m[4] === "24"? 23: m[4], m[4] === "24"? 59: (m[5] ?? m[6])); if (ts) return ts; }
+m = t.match(/(?:(\d{4})\s*[.\/-])?\s*(\d{1,2})\s*[.\/-]\s*(\d{1,2})\s*(?:日)?\s*(?:截止|截至|之前|前)/);
+if (m) { const ts = mk(m[1], m[2], m[3]); if (ts) return ts; }
+// 截止词在前：截止12月31日 / 有效期至2026-12-31 / 至12.31
+m = t.match(/(?:截止|截至|有效期至|到期日?|至|到)\s*(?:(\d{4})\s*[年.\/-])?\s*(\d{1,2})\s*(?:月|[.\/-])\s*(\d{1,2})\s*日?(?:\s*(\d{1,2})[:：](\d{2}))?/);
+if (m) { const ts = mk(m[1], m[2], m[3], m[4], m[5]); if (ts) return ts; }
+if (/今日截止|今天截止|今晚截止|今日最后|仅限今日|仅限今天/.test(t)) {
+const { y: yy, mo, day} = bjNowParts(now);
+return Date.UTC(yy, mo - 1, day, 23 - 8, 59);
 }
 return null;
 }
