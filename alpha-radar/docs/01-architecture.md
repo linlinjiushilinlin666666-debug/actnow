@@ -53,11 +53,10 @@ service_role 授权）。两条路写同一库，靠唯一约束与乐观锁防�
 
 ## 通知设计（第十一节）
 
-通道：Telegram Bot（主）+ WxPusher（备，复用现有）+ 站内看板。机会通知与
+通道（2026-12-26 用户拍板）：紧急通知双通道同发——Telegram + WxPusher 同时发，不分主备；任一通道失败独立重试并写 system_health，另一通道不等待。站内看板为第三呈现面。机会通知与
 系统告警分离（不同模板、不同冷却）。触发：事件进 ACTIONABLE、截止前提醒
 （T-24h/T-1h 可配）、风险升级（WARNING/DANGEROUS）、重大规则变化（新版本）。
-防刷：notifications.dedup_key = event_id+template+version 唯一；同事件同模板
-同版本只推一次。通知字段（payload）：标题、模块/类型、可信度分、价值分、
+防刷：notifications.dedup_key = event_id:template:channel:alert_reason:event_version:score_version 唯一；同一次触发同通道只推一次；重评分/风险升级/规则新版本 alert_reason 或版本不同，可再次告警，不永久沉默。双通道各一行记录、各带 channel 去重。通知字段（payload）：标题、模块/类型、可信度分、价值分、
 风险状态、参与成本摘要（充值/锁仓/KYC/gas）、截止时间、官方链接（域名校验后）、
 证据链接（原始来源）、状态。禁止字段：收益承诺、目标价、保底表述。
 
@@ -80,8 +79,8 @@ tx_hash 与结果。确认令牌只存哈希、一次性消费、过期作废。
    且 launchpad 已验证此路线。
 2. 需求书 Redis 队列 vs 低成本起步：V1 用 Postgres 表+进程内队列，
    阶段4 采集量上来再启用 Redis，接口先按队列语义设计不返工。
-3. 需求书 Telegram 主通知 vs 现有 WxPusher：双通道并存，Telegram 为主、
-   WxPusher 为备，模板共用 notifications 表。
+3. 需求书 Telegram 主通知 vs 现有 WxPusher：用户已拍板紧急通知双通道同发
+   （Telegram + WxPusher 同时发，不分主备），模板共用 notifications 表。
 4. 评分权重与 launchpad 五维权重不同：Alpha Radar 双评分（可信度/价值）
    独立实现（src/scoring.js），不改 launchpad 口径；两边分数不可直接比较，
    文档与 UI 须标注来源。

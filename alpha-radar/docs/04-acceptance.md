@@ -37,3 +37,12 @@
 2. 数据访问层（直连+REST 双路）与归并落库，先接已复用源（币安/OKX 公告、
    TG 频道）验证 Raw→Event→Project 全链路，再碰链上监听。
 3. 常驻主机与 BNB RPC 选型核验（主管落地资源，MS-A 出核验清单与实测脚本）。
+
+## DDL 数据库测试（整改三，主管在 Supabase 跑）
+
+1. SQL Editor 跑 `db/migrations/0001_init.sql`（建 alpha_radar schema 全表/函数/RLS）。
+2. API 设置把 `alpha_radar` 加入 Exposed schemas。
+3. SQL Editor 整段跑 `db/tests/0001_ddl_tests.sql`：预期依次打印 PASS 1..6，
+   结尾 ROLLBACK 无测试数据残留；任一 FAIL 抛错中止，先修 DDL 再重跑。
+4. 覆盖：函数 search_path+合法流转、raw_items 禁改删与版本唯一、归并唯一性、
+   重评分与再告警、RLS 全表、BNB 确认块数 3/15。
