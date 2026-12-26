@@ -353,9 +353,9 @@ if (!items.length) {
     priceValue: pv2 ? parseFloat(pv2[1]) : null, image: "", category: "电商好价" });
   }
  };
- for (const alt of ["http://cu.manmanbuy.com/", "https://www.manmanbuy.com/", "http://www.manmanbuy.com/"]) {
+ for (const alt of ["https://www.manmanbuy.com/", "http://cu.manmanbuy.com/", "http://www.manmanbuy.com/"]) {
   if (items.length) break;
-  try { parseAnchors(await fetchText(alt, "gbk")); } catch (e) { /* 试下一入口 */ }
+  try { parseAnchors(await fetchText(alt, "gbk", 4000)); } catch (e) { /* 试下一入口,单入口4秒封顶防拖慢整流 */ }
  }
 }
 if (!items.length) throw new Error("未解析到条目(源站可能拦截云端出口)");
