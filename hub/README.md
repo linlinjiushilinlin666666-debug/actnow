@@ -78,3 +78,12 @@ node --check functions/api/_hub-lib.js functions/api/hub-ingest.js functions/api
 - 现有条目比对上限最近 1000 条（`last_seen_at` 倒序）；超量后老条目重现可能重复插入，
   由唯一约束兜底（链接/哈希相同不新增）。
 - S1 不做：条目分发/推送、人工确认台（needs_review 处理界面）、过期条目清理归档。
+
+## S2（分支 s2-hub-tasks，S1 验收通过前不上线）
+- 站长接口（Bearer AGENT_TASK_TOKEN）：GET /api/hub-items?status=&priority= 筛选列表；
+  POST /api/hub-items-review {id,action:confirm|merge|discard,mergeIntoId} 待复核处理；
+  GET/POST /api/hub-tasks 任务单（生成草稿/transition/claim）。
+- 人工结果锁定：items.manual_status 非空后采集只更新 last_seen，确认/合并/丢弃不被改回。
+- tasks/task_events + DB 状态机校验（非法跳转拒绝、原子领单、failed 重试≤3、支付/账号/登录/交易/发布步骤 DB 强制 C）。
+- 百炼只出草稿，代码校验字段/依据同源/截止取条目，不过落 draft+review_needed；无模型走确定性模板。
+- 上线顺序：S1 验收→合并分支→SQL Editor 跑 hub/db/migrations/0003_s2_tasks_review.sql→跑 hub/db/tests/0002_s2_tests.sql。
