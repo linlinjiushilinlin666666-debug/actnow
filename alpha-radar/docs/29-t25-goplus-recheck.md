@@ -2,7 +2,7 @@
 
 - 日期: 2026-12-27
 - 状态: PASS（batchKey 复检+单测+真实干跑通过；真库复检待主管）。暂停等验收。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- Git Commit: b2c1aee（主管已核对，T25 验收通过）
 
 ## 主管定口径
 
@@ -60,3 +60,15 @@
 - owner_percent 量子猫 0.406112 但 owner_address 为零地址；T19 当时
   owner_address 曾为 TokenManager2，字段随时间变化，复检版本化有实际意义。
 - trust_list 仅主流币有值，新币缺失记 null 不当安全。
+
+## 主管真库验证（2026-12-27，T25 验收通过）
+
+- Windows 注入 env 跑 scripts/security-check.mjs --run，event 57
+  地址 0x793d…4444：batch t25-20261227-a 首次 written id7
+  （flags 31 键含 batchKey=t25-20261227-a），同批二次 duplicate id7；
+  batch t25-20261227-b written id8（batchKey=t25-20261227-b）；
+  无 batch 旧用法走 duplicate id2，旧行 id2 原样保留
+  （30 键无 batchKey，checked_at 11:56:16 未变）。
+- risk_checks 现 8 行（manual id1 + goplus id2-8）。
+- 云主机 Node 22/24 均 139/139 pass；--batch='bad key' BLOCKED 且
+  EXIT=1；dry-run t25dry PASS。
