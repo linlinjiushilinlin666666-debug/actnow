@@ -329,6 +329,19 @@ export async function onRequest(context) {
       if (s.sameNameNoSource && !(s.reasons || []).includes(nn)) s.reasons = s.reasons.concat([nn]);
     });
 
+    // Round4 GMGN式三列+聪明钱榜占位+信号验证:无免费源字段标null待接入不编
+    signals.forEach((s) => {
+      const ageH = s.pairCreatedAt ? (Date.now() - s.pairCreatedAt) / 3600000 : null;
+      s.trench = s.stale ? "stale" : ageH != null && ageH < 1 ? "new_created"
+        : (s.liquidityUsd || 0) >= 50000 ? "migrated_or_established" : "near_graduation_unknown";
+      s.trenchNote = "毕业进度无免费源,按池龄/流动性近似分列,非GMGN内盘进度";
+      s.smartMoney = null; s.smartMoneyNote = "聪明钱/KOL榜无免费源待接入,不编条目";
+      s.validation = { grade: s.grade, risk: s.risk, thinPool: !!s.thinPool,
+        chase: !!s.chase, promoted: !!s.promoted,
+        entryEligible: !s.stale && !s.chase && !s.promoted &&
+          (s.liquidityUsd || 0) >= 50000 && (s.volumeH1 || 0) >= 20000,
+        note: "entryEligible仅模拟盘确认档初筛,非买入建议" };
+    });
     // 排序：stale 沉底不混排；推广位降权（自然 A/B 之后、C 之前），不进首屏 A/B
     const rank = (s) => (s.stale ? 100 : 0) +
       (s.promoted ? (s.grade === "C" ? 5 : 4) : { S: 0, A: 1, B: 2, C: 3 }[s.grade]);

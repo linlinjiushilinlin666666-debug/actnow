@@ -204,7 +204,8 @@ function isFree(d) {
 // 免费只认:价格为0,或标题明确写免费领/限免/0元(摘要提及不算,防资讯文误标)
 if (d.priceValue!= null && d.priceValue > 0) return false;
 if (d.priceValue === 0) return true;
-return /免费领|免费领取|限免|0元|零元|白嫖|免费送|喜加一/.test(d.title);
+if (/怎么|为什么|讨论|求助|请教|闲聊|吐槽/.test(d.title)) return false; // 讨论帖含白嫖≠免费单(Round4实测NodeSeek误标)
+return /免费领|免费领取|限免|0元|零元|免费送|喜加一/.test(d.title);
 }
 
 // 即时现金任务识别(2026-12-27):与价值分/风险/可信度分开的独立轴,不合成总分。
@@ -321,6 +322,11 @@ mintMonitor: !!raw.mintMonitor,
 };
 d.instantCash = classifyInstantCash(d);
 d.free = isFree(d);
+// Round4 时间线/0撸轴(值得买式):年龄/倒计时/垫资风险明示,不合成总分
+d.ageHours = d.publishedAt ? Math.max(0, Math.round((now - d.publishedAt) / 360000) / 10) : null;
+d.countdownHours = d.expiresAt ? Math.round((d.expiresAt - now) / 360000) / 10 : null;
+d.zeroCost = d.free && d.instantCash?.alert?.level !== "red";
+d.advanceRisk = /垫资|押金|代付|先付|充值.*返|凑单/.test(text) ? "疑似垫资/凑单,0撸红线慎入" : null;
 if (d.free &&!d.priceText) d.priceText = "免费";
 if (!d.free && d.category === "免费领") d.category = "电商好价";
 return d;
