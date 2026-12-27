@@ -59,13 +59,15 @@ test("launch 合并 Alpha 日历 20 条 + 公告，字段/双区/counts/sources 
   assert.equal(body.counts.announcement, 1);
   assert.equal(body.counts.listed, 10);
   assert.equal(body.counts.expired, 10);
-  assert.deepEqual(body.counts.zones, { active: 11, expired: 10 });
-  assert.equal(body.zones.active.count, 11);
+  assert.deepEqual(body.counts.zones, { participable: 0, listed_info: 11, expired: 10 });
+  assert.equal(body.zones.participable.count, 0);
+  assert.equal(body.zones.listed_info.count, 11);
+  assert.equal(body.counts.participable, 0);
   assert.equal(body.zones.expired.count, 10);
   assert.equal(body.zones.expired.label, "已过期·不可参与");
   assert.ok(body.zones.expired.items.every((i) => i.zone === "expired" && i.canParticipate === false));
-  assert.ok(body.zones.active.items.every((i) => i.zone === "active"));
-  // listed 在 active 区但不等于可领取
+  assert.ok(body.zones.listed_info.items.every((i) => i.zone === "listed_info" && i.canParticipate === false));
+  // listed 只进资讯区，不算机会
   const listed = body.items.find((i) => i.status === "listed");
   assert.equal(listed.canParticipate, false);
   assert.match(listed.participationLabel, /不等于可领取/);
@@ -130,12 +132,22 @@ test("launch claimable 可参与 + calendarDate 北京时间 + 公告解析原�
   });
   assert.equal(it.calendarDate, "2026-12-24");
   assert.equal(it.canParticipate, true);
-  assert.equal(it.zone, "active");
+  assert.equal(it.zone, "participable");
   assert.equal(it.estimatedValue, 12.5); // 上游有才透传
   assert.match(it.announcementUrl, /binance\.com/);
   const ann = parseAnnouncementItems(cmsPayload(), NOW);
   assert.equal(ann.items.length, 1);
   assert.equal(ann.staleCount, 1);
+});
+
+test("launch 下线公告/旧交易赛只进资讯区不进可参与", () => {
+  for (const title of ["币安 Alpha 下线公告 XYZ", "Binance Alpha Trading Competition 旧赛"]) {
+    const it = mapAlphaCalendarItem({ title, line: "alpha", status: "listed",
+      statusLabel: "已上线", publishedAt: NOW, link: "https://example.com/x", extracted: {} });
+    assert.equal(it.zone, "listed_info");
+    assert.equal(it.canParticipate, false);
+    assert.match(it.participationLabel, /不算机会/);
+  }
 });
 
 // ---- agentmint ----
@@ -183,6 +195,8 @@ test("Devpost 黑客松解析：奖金 HTML 提取、相关性与 open 过滤、
       themes: [{ name: "Machine Learning/AI" }],
       prize_amount: "$<span data-currency-value>10,000</span>",
       registrations_count: 9866, organization_name: "Cognizant", invite_only: false },
+    { title: "Twilio AI Challenge", organization_name: "Twilio", open_state: "open", url: "https://twilio.devpost.com/", themes: [{ name: "Machine Learning/AI" }] },
+    { title: "Code for Humanity", open_state: "open", url: "https://cfh.devpost.com/", themes: [{ name: "Blockchain" }] },
     { title: "Baking Contest", open_state: "open", url: "https://bake.devpost.com/",
       themes: [{ name: "Food" }], prize_amount: "$<span data-currency-value>500</span>" },
     { title: "Old AI Hack", open_state: "ended", url: "https://old.devpost.com/",

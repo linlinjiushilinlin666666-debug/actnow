@@ -113,3 +113,14 @@ test("结果跟踪C/推广不触发由调用方过滤,lib只认A/B且价格为�
   const sm=summarizeOutcomes({},Date.now());
   assert.equal(sm.horizons.h1.complete,0); assert.equal(sm.horizons.h1.hit20Rate,null);
 });
+test("crossVerified后anomaly缺口文案改市值流动性>100x人工复核",()=>{
+  for(const f of [gradeSignal,radarGradeDog]){
+    const g=f(fcr,{crossVerified:true});
+    assert.equal(g.grade,"C"); assert.equal(g.watch.near,true);
+    assert.ok(g.watch.nearLabel.includes("市值/流动性>100x需人工复核"),g.watch.nearLabel);
+    assert.ok(!g.watch.nearLabel.includes("待Dex主池值"));
+    assert.ok(g.watch.missing.some((x)=>x.includes("需人工复核")));
+  }
+  const u=gradeSignal(fcr,{gtNewPool:true});
+  assert.ok(u.watch.nearLabel.includes("待Dex主池值")); // 未核实才提示待主池
+});

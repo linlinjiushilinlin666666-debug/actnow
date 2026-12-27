@@ -114,7 +114,8 @@ function gradeSignal(p, opts) {
     { key: "noChase", ok: !chase, label: "不追高" },
     { key: "noHighRisk", ok: !highRisk, label: "无高危（流动性≥$100k且池龄≥1h）" },
     { key: "crossSource", ok: !anomaly && !unverified,
-      label: anomaly ? "跨源复核（数据异常·市值/流动性>100x）" : "跨源复核（Dex主池）" },
+      label: anomaly && opts && opts.crossVerified ? "市值/流动性>100x需人工复核（已Dex主池复核）"
+        : anomaly ? "跨源复核（数据异常·市值/流动性>100x）" : "跨源复核（Dex主池）" },
   ];
   const missing = gates.filter((x) => !x.ok);
   const bMissing = missing.filter((x) => x.key !== "noHighRisk");
@@ -125,7 +126,8 @@ function gradeSignal(p, opts) {
     bMissing[0].key === "liquidity" ? "流动性（$" + Math.round(liq) + "/$30k）"
     : bMissing[0].key === "volume" ? "1h量（$" + Math.round(volH1) + "/$10k）"
     : bMissing[0].key === "noChase" ? "不追高（等急涨窗口过去再复核）"
-    : "跨源复核（待Dex主池值）");
+    : anomaly && opts && opts.crossVerified ? "市值/流动性>100x需人工复核（已Dex主池复核）"
+    : anomaly ? "跨源复核（数据异常·市值/流动性>100x，待Dex主池值）" : "跨源复核（待Dex主池值）");
   const watch = { gates, missing: missing.map((x) => x.label),
     bMissing: bMissing.map((x) => x.key), near, nearLabel };
   const primaryReason = thin ? thinLabel : anomaly ? "数据异常·待复核"
@@ -184,8 +186,8 @@ function maskUnverifiedMetrics(signal) {
 }
 
 // Dex 主池信号构造（profiles/boosts 队列与 GT 跨源复核共用同一口径）
-function dexDogSignal(chain, p, meta, fetchedAt, extraSources) {
-  const g = gradeSignal(p);
+function dexDogSignal(chain, p, meta, fetchedAt, extraSources, opts) {
+  const g = gradeSignal(p, opts);
   const sources = Array.from((meta && meta.sources) || []).concat(extraSources || []);
   return {
     chain, address: p.baseToken.address,
@@ -401,7 +403,7 @@ export async function onRequest(context) {
           if (pair) {
             const replaced = dexDogSignal(cand.chain, pair,
               { sources: new Set(["GeckoTerminal new_pools 新池流"]), icon: cand.icon, links: [] },
-              fetchedAt, ["DexScreener 主池复核"]);
+              fetchedAt, ["DexScreener 主池复核"], { crossVerified: true });
             replaced.fromNewPools = true; replaced.crossVerified = true;
             gtCandidates[i] = replaced;
           } else {

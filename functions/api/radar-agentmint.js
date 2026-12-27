@@ -307,9 +307,10 @@ export function parseBinanceAnnouncements(payload, now) {
   return { mintItems, hackathons, scanned };
 }
 
-// Devpost 公开 JSON 解析：只留 open/upcoming + AI/Web3 相关，奖金字段是
+// Devpost 公开 JSON 解析：只留 open/upcoming + agent/agentic/BNB/Binance 相关，奖金字段是
 // HTML（$<span data-currency-value>10,000</span>）须正则提取，提取不到 null。
-const DEVPOST_RELEVANT_RE = /machine learning|artificial intelligence|\bai\b|blockchain|crypto|web3|agent|binance|bnb|ethereum|solana/i;
+// 严格过滤：只留 agent/agentic/BNB/Binance 相关，Twilio/Code for Humanity 等无关 Devpost 不凑数
+const DEVPOST_RELEVANT_RE = /\bagentic?\b|binance|\bbnb\b/i;
 export function parseDevpostHackathons(payload) {
   const list = (payload && payload.hackathons) || [];
   const out = [];

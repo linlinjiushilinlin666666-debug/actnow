@@ -8,10 +8,10 @@
 //    补上公告目录里没有的 Alpha 空投/钱包 TGE 日历条目，避免 items 全空。
 // 链接安全：公告链接只由接口返回的 code 拼 binance.com 官方域名并校验
 // hostname；Alpha 日历条目保留其原文 link 并标注 source，不冒充官方公告。
-// 双区展示：zone=active（进行中/未过期）与 zone=expired（已过期）分区，
-// 过期条目 canParticipate=false 明示不可参与、不冒充可参与；active 区内
-// 也只有 status=claimable 的 canParticipate=true，listed/announced 只表示
-// 已上线/已发布、无申领窗口信息。顶层 zones 给两区数组，items 为合并全量。
+// 三区展示：zone=participable（可参与/即将开始，仅 claimable/upcoming）、
+// zone=listed_info（已上线·仅资讯：listed/announced/下线公告/旧交易赛等
+// canParticipate=false，不叫进行中、不算机会数）、zone=expired（已过期）。
+// 顶层 zones 给三区数组，items 为合并全量；active 仅作兼容别名=participable。
 // 字段口径：pointsThreshold/pointsCost/amount/deadlineText 为原文提取，
 // 提取不到为 null 并列入 unverifiedFields；estimatedValue 无可靠数据源时
 // 一律 null + 「待核实」标注，不编估值。calendarDate 为北京时间日期。
@@ -102,8 +102,8 @@ export function parseAnnouncementItems(payload, now) {
         // 公告只证明已发布，参与窗口未知，不冒充进行中
         status: "announced",
         statusLabel: "公告已发布·窗口待核实",
-        zone: "active",
-        zoneLabel: "进行中/未过期",
+        zone: "listed_info",
+        zoneLabel: "已上线·仅资讯",
         canParticipate: false,
         participationLabel: "窗口待核实·不等于可参与",
         symbol: null,
@@ -150,16 +150,23 @@ export function mapAlphaCalendarItem(it) {
       : it.deadlineText != null ? it.deadlineText : null,
     estimatedValue: pickEstimatedValue(it),
   };
+  // 下线/移除公告与交易大赛即使未过期也只是资讯，绝不进可参与区
+  const infoOnly = /下线|移除|delist|will remove|交易大赛|trading competition/i.test(it.title);
+  const zone = it.status === "expired" ? "expired"
+    : !infoOnly && (it.status === "claimable" || it.status === "upcoming") ? "participable"
+    : "listed_info";
   return {
     line,
     lineLabel: it.kind === "announcement" ? "官方公告" : LINE_LABEL[line],
     kind: it.kind || null,
     status: it.status || "unknown",
     statusLabel: it.statusLabel || it.status || "状态待核实",
-    zone: it.status === "expired" ? "expired" : "active",
-    zoneLabel: it.status === "expired" ? "已过期·不可参与" : "进行中/未过期",
-    canParticipate: it.status === "claimable",
-    participationLabel: it.status === "claimable" ? "可领取窗口内（推算）"
+    zone,
+    zoneLabel: zone === "expired" ? "已过期·不可参与"
+      : zone === "participable" ? "可参与/即将开始" : "已上线·仅资讯",
+    canParticipate: zone === "participable" && it.status === "claimable",
+    participationLabel: infoOnly ? "下线/比赛资讯·不可参与，不算机会"
+      : it.status === "claimable" ? "可领取窗口内（推算）"
       : it.status === "upcoming" ? "即将开放·尚未可参与"
       : it.status === "expired" ? "已过期·不可参与"
       : it.status === "listed" ? "已上线·无申领窗口信息，不等于可领取"
@@ -217,17 +224,19 @@ export function mergeLaunchItems(alphaItems, announcementItems) {
 }
 
 export function buildLaunchCounts(items, staleCount, alphaCount, announcementCount) {
-  const byLine = {}, byStatus = {}, zones = { active: 0, expired: 0 };
+  const byLine = {}, byStatus = {}, zones = { participable: 0, listed_info: 0, expired: 0 };
   for (const it of items) {
     byLine[it.line] = (byLine[it.line] || 0) + 1;
     byStatus[it.status] = (byStatus[it.status] || 0) + 1;
-    zones[it.zone === "expired" ? "expired" : "active"]++;
+    zones[zones[it.zone] != null ? it.zone : "listed_info"]++;
   }
   return {
     total: items.length,
     alphaCalendar: alphaCount,
     announcement: announcementCount,
     stale: staleCount || 0,
+    participable: zones.participable,
+    listedInfo: zones.listed_info,
     claimable: byStatus.claimable || 0,
     upcoming: byStatus.upcoming || 0,
     listed: byStatus.listed || 0,
@@ -318,8 +327,10 @@ export async function collectLaunch({ origin, fetchImpl, now } = {}) {
     },
   ];
 
-  const activeItems = merged.items.filter((i) => i.zone !== "expired");
+  const participableItems = merged.items.filter((i) => i.zone === "participable");
+  const listedInfoItems = merged.items.filter((i) => i.zone === "listed_info");
   const expiredItems = merged.items.filter((i) => i.zone === "expired");
+  const activeItems = participableItems; // 兼容别名：只含可参与/即将开始，不含资讯
   const anyOk = sources.some((s) => s.ok);
   return {
     ok: anyOk,
@@ -330,14 +341,16 @@ export async function collectLaunch({ origin, fetchImpl, now } = {}) {
     sources,
     staleCount,
     items: merged.items,
-    // 双区：进行中/未过期与已过期分开给前端分区展示，过期不冒充可参与
+    // 三区：可参与/即将开始、已上线·仅资讯、已过期；资讯不算机会数
     zones: {
-      active: { label: "进行中/未过期", count: activeItems.length, items: activeItems },
+      participable: { label: "可参与/即将开始", count: participableItems.length, items: participableItems },
+      listed_info: { label: "已上线·仅资讯", count: listedInfoItems.length, items: listedInfoItems },
       expired: { label: "已过期·不可参与", count: expiredItems.length, items: expiredItems },
+      active: { label: "可参与/即将开始", count: participableItems.length, items: participableItems },
     },
-    activeItems, expiredItems,
-    note: "合并 Alpha 日历与币安公告目录并分双区（zones.active 进行中/未过期、zones.expired 已过期·不可参与，"
-      + "过期条目 canParticipate=false 不冒充可参与；active 区也只有 claimable 可领取）：Alpha 空投/钱包 TGE 以日历条目为准"
+    participableItems, listedInfoItems, activeItems, expiredItems,
+    note: "合并 Alpha 日历与币安公告目录并分三区（zones.participable 可参与/即将开始、zones.listed_info 已上线·仅资讯、zones.expired 已过期；"
+      + "资讯/过期条目 canParticipate=false，下线公告与旧交易赛不进可参与区、不算机会数，只有 claimable 可领取）：Alpha 空投/钱包 TGE 以日历条目为准"
       + "（门槛/扣分/数量原文提取、提取不到标待核实，estimatedValue 无数据为 null 不编），"
       + "Launchpool/Megadrop/HODLer 看公告条目；任一源失败见 sources 状态、另一源照常出数，"
       + "源失败或本轮 0 条不等于没有项目。Alpha 积分确认须在币安 App 本人点，"

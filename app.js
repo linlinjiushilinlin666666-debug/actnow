@@ -2853,7 +2853,8 @@ function radarGradeDog(p, opts) {
     { key: "noChase", ok: !chase, label: "不追高" },
     { key: "noHighRisk", ok: !highRisk, label: "无高危（流动性≥$100k且池龄≥1h）" },
     { key: "crossSource", ok: !anomaly && !unverified,
-      label: anomaly ? "跨源复核（数据异常·市值/流动性>100x）" : "跨源复核（Dex主池）" },
+      label: anomaly && opts && opts.crossVerified ? "市值/流动性>100x需人工复核（已Dex主池复核）"
+        : anomaly ? "跨源复核（数据异常·市值/流动性>100x）" : "跨源复核（Dex主池）" },
   ];
   const missing = gates.filter((x) => !x.ok);
   const bMissing = missing.filter((x) => x.key !== "noHighRisk");
@@ -2864,7 +2865,8 @@ function radarGradeDog(p, opts) {
     bMissing[0].key === "liquidity" ? "流动性（" + fmtMoney(liq) + "/$30k）"
     : bMissing[0].key === "volume" ? "1h量（" + fmtMoney(volH1) + "/$10k）"
     : bMissing[0].key === "noChase" ? "不追高（等急涨窗口过去再复核）"
-    : "跨源复核（待Dex主池值）");
+    : anomaly && opts && opts.crossVerified ? "市值/流动性>100x需人工复核（已Dex主池复核）"
+    : anomaly ? "跨源复核（数据异常·市值/流动性>100x，待Dex主池值）" : "跨源复核（待Dex主池值）");
   const watch = { gates, missing: missing.map((x) => x.label),
     bMissing: bMissing.map((x) => x.key), near, nearLabel };
   const primaryReason = thin ? thinLabel : anomaly ? "数据异常·待复核"
@@ -2917,8 +2919,8 @@ function radarMaskUnverifiedMetrics(signal) {
   return signal;
 }
 /* Dex 主池信号构造（直连队列与 GT 跨源复核共用） */
-function radarDexDogSignal(chain, p, meta, fetchedAt, extraSources) {
-  const g = radarGradeDog(p);
+function radarDexDogSignal(chain, p, meta, fetchedAt, extraSources, opts) {
+  const g = radarGradeDog(p, opts);
   const sources = Array.from((meta && meta.sources) || []).concat(extraSources || []);
   const socials = [];
   ((p.info && p.info.websites) || []).forEach((w) => socials.push(["官网", w.url || w]));
@@ -3736,7 +3738,7 @@ async function radarFetchDogsDirect() {
           if (pair) {
             const replaced = radarDexDogSignal(chain, pair,
               { sources: new Set(["GeckoTerminal new_pools 新池流"]), icon: cand.icon, links: [] },
-              fetchedAt, ["DexScreener 主池复核"]);
+              fetchedAt, ["DexScreener 主池复核"], { crossVerified: true });
             replaced.fromNewPools = true; replaced.crossVerified = true;
             gtCandidates[i] = replaced;
           } else radarMaskUnverifiedMetrics(cand);
@@ -5017,9 +5019,11 @@ function radarRenderLaunch() {
     '<div><span>预估价值</span><strong>'+(it.estimatedValue==null?"待核实":escHtml(String(it.estimatedValue)))+"</strong></div></div>"+
     '<div class="sig-actions">'+((it.announcementUrl||it.link)?'<a class="radar-trade-link" href="'+escHtml(it.announcementUrl||it.link)+'" target="_blank" rel="noopener">原文 →</a>':"")+
     radarLibSaveBtn(it.title,it.lineLabel||"打新",it.announcementUrl||it.link||"")+"</div></div>";
-    const act=radarLaunch.activeItems||radarLaunch.items.filter(i=>i.zone!=="expired");
+    const part=radarLaunch.participableItems||radarLaunch.items.filter(i=>i.zone==="participable");
+    const info=radarLaunch.listedInfoItems||radarLaunch.items.filter(i=>i.zone==="listed_info");
     const exp=radarLaunch.expiredItems||radarLaunch.items.filter(i=>i.zone==="expired");
-    html+='<h3 class="radar-sec-title" style="font-size:15px">进行中/未过期<small>'+act.length+' 条</small></h3>'+(act.length?act.map(card).join(""):'<div class="radar-empty">进行中区暂无条目（市场空窗或源未覆盖），不编项目。</div>');
+    html+='<h3 class="radar-sec-title" style="font-size:15px">可参与/即将开始<small>'+part.length+' 条</small></h3>'+(part.length?part.map(card).join(""):'<div class="radar-empty">可参与区暂无条目（市场空窗或源未覆盖），不编项目。</div>');
+    html+='<h3 class="radar-sec-title" style="font-size:15px">已上线·仅资讯<small>'+info.length+' 条 · 不算机会</small></h3>'+(info.length?info.map(card).join(""):'<div class="radar-empty">资讯区暂无条目。</div>');
     html+='<h3 class="radar-sec-title" style="font-size:15px">已过期·不可参与<small>'+exp.length+' 条 · 日历留痕</small></h3>'+(exp.length?exp.map(card).join(""):'<div class="radar-empty">过期区暂无条目。</div>');
   }
   if (radarLaunch && radarLaunch.ok)
