@@ -46,6 +46,9 @@ jobs:
       - name: Ethereum Uniswap V3 pools
         continue-on-error: true
         run: node alpha-radar/scripts/collect-v3-pools.mjs --run --chain=eth --lookback=2500 --limit=100
+      - name: Collect Clanker v5 (Base)
+        continue-on-error: true
+        run: node alpha-radar/scripts/collect-clanker.mjs --run --lookback=2000 --chunk=100 --limit=100
       - name: GoPlus security checks bnb base eth
         continue-on-error: true
         run: node alpha-radar/scripts/security-check.mjs --run --chain=all --limit=10 --pace-ms=1500 --retries=3
