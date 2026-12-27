@@ -31,6 +31,7 @@ alpha-radar/
   src/launchpad.js           four.meme TokenCreate 新代币采集 eth_getLogs->ingest（T16）
   src/launchpad-grad.js      four.meme LiquidityAdded 毕业迁移采集 eth_getLogs->ingest（T17）
   src/testnet.js             BSC/opBNB 测试网 RPC 只读探针（T18）
+  src/goplus.js              GoPlus 代币安全检测映射->classifyRisk（T19）
   scripts/db-smoke.mjs       真库联调冒烟（主管注入 env 后 --run，默认 dry-run）
   test/alpha-radar.test.mjs  单测
   scripts/check.mjs          自检（文件/表/状态齐全）
@@ -55,6 +56,7 @@ node alpha-radar/scripts/collect-v3-pools.mjs       # T15 V3 PoolCreated 采集 
 node alpha-radar/scripts/collect-launchpad.mjs      # T16 four.meme TokenCreate 采集 dry-run（--lookback=N；--run 真库）
 node alpha-radar/scripts/collect-launchpad-grad.mjs # T17 four.meme 毕业迁移采集 dry-run（--lookback=N；--run 真库）
 node alpha-radar/scripts/testnet-probe.mjs          # T18 测试网探针 dry-run（--run 真库）
+node alpha-radar/scripts/security-check.mjs         # T19 GoPlus 安全检测 dry-run（--address=0x..；--run 真库）
 node alpha-radar/scripts/check.mjs                  # 自检
 ```
 

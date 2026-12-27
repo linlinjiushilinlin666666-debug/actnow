@@ -134,6 +134,11 @@ export function createMemoryRepository() {
       return true;
     },
     async getEvent(id) { return events.get(id) ?? null; },
+    async listRecentContractEvents(limit = 5) {
+      return [...events.values()]
+        .filter((e) => e.contract_address && (e.chain === "bnb" || !e.chain))
+        .sort((a, b) => b.id - a.id).slice(0, limit);
+    },
     async listEventSources(eventId) {
       return sources.filter((x) => x.event_id === eventId)
         .map((x) => ({ ...x, raw: rawById.get(x.raw_item_id) ?? null }));
@@ -316,6 +321,10 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
     },
     async getEvent(id) {
       return first(await req("GET", `events?id=eq.${enc(id)}&select=*&limit=1`));
+    },
+    async listRecentContractEvents(limit = 5) {
+      return await req("GET",
+        `events?contract_address=not.is.null&chain=eq.bnb&select=id,contract_address,chain,title&order=id.desc&limit=${Number(limit) || 5}`);
     },
     async listEventSources(eventId) {
       const links = await req("GET",

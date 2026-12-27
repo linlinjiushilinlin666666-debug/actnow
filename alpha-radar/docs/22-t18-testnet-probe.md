@@ -22,10 +22,10 @@ Task Name: 阶段2 测试网源补齐（公开 RPC 免密钥）
 预期结果: 单测全绿；真实干跑双网均有真实块高且 status ok；CHECK OK；守卫 EXIT:0
 实际结果: tests 107 / pass 107 / fail 0（新增 5 + 既有 102）；真实干跑 PASS：bsc ok chainId 97 head 150912612 块龄 0s finalizedLag 0 延迟 chainId283/blockNumber412/latestBlock52/getLogs52ms getLogs ok；opbnb ok chainId 5611 head 238250177 块龄 0s finalizedLag 138 延迟 608/193/135/130ms getLogs ok；内存 health 两条 ok、cursor testnet-bsc/testnet-opbnb 已推进、raw/events/projects 0/0/0。CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 见推送记录（随下个任务回填）
-状态: PASS（核验+探针+单测+真实干跑通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T19。
+Git Commit: ffd7462
+状态: PASS（主管真库联调 PASS、验收通过，2026-12-27）：云主机核对远端 ffd7462、单测 107/107，Windows 解压 ffd7462 从仓库根复跑 107/107；真库 run1 默认 publicnode 端点：bsc chainId=97 head=150913230 块龄 0s health ok，opbnb 首次 eth_chainId 8s 超时 status=blocked、health down 如实落行不冒充成功（health id 35 bsc ok、id 36 opbnb down）；run2：bsc head=150913270 ok，opbnb chainId=5611 head=238251365 ok，finalized 延迟与 getLogs 单块均通过，status PASS/ok；Supabase system_health 34→38（id 35–38，最终两条 ok checked_at 11:49:24Z），source_cursors 新增 testnet-bsc last_block=150913270、testnet-opbnb last_block=238251365；raw_items 50、events 49、projects 49 完全不变。偶发超时后置加重试，不作为本关失败。
 
-## 主管真库联调清单（代跑后回结果）
+## 主管真库联调清单（已执行，结果见状态段）
 
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY；测试网端点 env 可空走默认 publicnode，值不回聊天。
 
