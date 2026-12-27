@@ -199,9 +199,8 @@ async function edgeSpeak(text) {
   });
 }
 function voiceSentence(dec, stake) {
-  const devTxt = Math.abs(dec.dev || 0).toFixed(2) + "%";
-  if (dec.dir === "skip") return "偏离" + devTxt + "，未达门槛，这局放过，不押。";
-  return "本局建议" + (dec.dir === "up" ? "押涨" : "押跌") + "，模拟押" + Math.round(stake) + "分，偏离" + devTxt + "，" + (Math.abs(dec.dev) >= 0.08 ? "主押档" : "小押档") + "。模拟操作，非投资建议。";
+  if (dec.dir === "skip") return "这局不押。";
+  return "本局建议" + (dec.dir === "up" ? "押涨" : "押跌") + Math.round(stake) + "分。";
 }
 function voiceAnnounceDecision(dec, stake) {
   if (!dec || barkMuted()) return;
@@ -209,13 +208,8 @@ function voiceAnnounceDecision(dec, stake) {
   edgeSpeak(voiceSentence(dec, stake)).catch(() => { if (token === voicePlayToken) voiceAnnounceClips(dec, stake); });
 }
 function voiceAnnounceClips(dec, stake) {
-  if (dec.dir === "skip") {
-    voicePlaySeq(["偏离"].concat(voiceDevClips(dec.dev || 0), ["未达门槛这局放过不押"]));
-    return;
-  }
-  const tier = Math.abs(dec.dev) >= 0.08 ? "主押档" : "小押档";
-  voicePlaySeq([dec.dir === "up" ? "本局建议押涨" : "本局建议押跌", "模拟押"]
-    .concat(voiceNumClips(stake), ["分偏离"], voiceDevClips(dec.dev || 0), [tier, "模拟操作非投资建议"]));
+  if (dec.dir === "skip") { voicePlaySeq(["未达门槛这局放过不押"]); return; }
+  voicePlaySeq([dec.dir === "up" ? "本局建议押涨" : "本局建议押跌", "模拟押"].concat(voiceNumClips(stake)));
 }
 function voiceSyncToggle() {
   const b = $("barkToggle"); if (!b) return;
