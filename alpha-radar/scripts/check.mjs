@@ -6,8 +6,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const files = ["README.md", ".env.example", "docs/01-architecture.md", "docs/02-data-sources.md",
   "docs/03-state-machine.md", "docs/04-acceptance.md", "db/migrations/0001_init.sql",
   "src/state-machine.js", "src/scoring.js", "src/merge.js", "src/repository.js",
-  "src/ingest.js", "src/lifecycle.js", "src/notify.js", "src/decide.js", "src/health.js", "src/pipeline.js", "src/sources.js", "scripts/db-smoke.mjs", "scripts/lifecycle-smoke.mjs", "scripts/notify-smoke.mjs", "scripts/decide-smoke.mjs", "scripts/health-smoke.mjs", "scripts/pipeline-smoke.mjs", "scripts/collect-sources.mjs",
-  "test/alpha-radar.test.mjs", "test/ingest.test.mjs", "test/lifecycle.test.mjs", "test/notify.test.mjs", "test/decide.test.mjs", "test/health.test.mjs", "test/pipeline.test.mjs", "test/sources.test.mjs"];
+  "src/ingest.js", "src/lifecycle.js", "src/notify.js", "src/decide.js", "src/health.js", "src/pipeline.js", "src/sources.js", "src/chain.js", "scripts/db-smoke.mjs", "scripts/lifecycle-smoke.mjs", "scripts/notify-smoke.mjs", "scripts/decide-smoke.mjs", "scripts/health-smoke.mjs", "scripts/pipeline-smoke.mjs", "scripts/collect-sources.mjs", "scripts/chain-probe.mjs",
+  "test/alpha-radar.test.mjs", "test/ingest.test.mjs", "test/lifecycle.test.mjs", "test/notify.test.mjs", "test/decide.test.mjs", "test/health.test.mjs", "test/pipeline.test.mjs", "test/sources.test.mjs", "test/chain.test.mjs"];
 let fail = 0;
 for (const f of files) if (!existsSync(join(root, f))) { console.error("MISSING", f); fail++; }
 const ddl = readFileSync(join(root, "db/migrations/0001_init.sql"), "utf8").toLowerCase();

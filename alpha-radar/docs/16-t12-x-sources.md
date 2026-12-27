@@ -16,10 +16,10 @@ Task Name: 阶段2 第二批真实数据源（X 官方优先 + 现有博主/KOL 
 预期结果: 单测全绿；X 真实干跑 kept>0、官方条目在前、重跑全 duplicate、空镜像账号如实列入 error；--run 无真实 env 如实 BLOCKED；CHECK OK；守卫 EXIT:0
 实际结果: tests 81 / pass 81 / fail 0（新增 3 + 既有 78）；X 单源真实干跑 PASS（degraded）：accountsOk 13/17，fetched 527 / kept 10 / created 10 / failed 0，重跑 duplicate_raw 10 / created 0，官方样本 x-binance Alpha Trading Competition 两条在前（grade A）；四源全量干跑 PASS：fetched 760 / kept 25 / created 25 / failed 0，重跑 duplicate_raw 25，cursors 四源齐。镜像波动如实记录：先行逐账号实测 12/17 有条目（binancezh/Bybit_Official/BitgetWallet/DefiLlama/yupaopao0 返回 200 但 0 条目），两次干跑空镜像账号在 4–5 个间变动、kept 8–10 条，属 xcopy.uk 镜像间歇空返回，非接口编造；--run 本机无 env BLOCKED（缺 SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY，未伪造真库结果）；CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1；17 账号逐个实测 HTTP 均 200，有条目账号 items 15–119 不等）
-Git Commit: 见推送记录（随下个任务回填）
-状态: PASS（适配器+单测+真实源干跑通过，X 源 degraded 原因已说明；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T13。
+Git Commit: fabf259
+状态: PASS（主管真库联调验收通过，2026-12-27）：真库实跑两轮均 PASS/degraded——run1 fetched 227 / kept 5 / created 5 / failed 0，run2 fetched 224 / kept 3 / created 3 / failed 0（公共只读 relay 波动，两轮成功账号不同，新增为不同帖子非重复）；共入 8 条（x-binance 2、x-okx 1、x-binancewallet 1、x-zf_lab 2、x-0xxiaoc 2），URL 8/8 唯一；Supabase 实查 raw_items 24→32、events 23→31、projects 23→31、system_health 20→22（新增两条 collector-x=degraded，error 如实列 502/空镜像账号）；另以同一响应缓存回放两次验幂等：两次均 fetched 29 / kept 1 / duplicate_raw 1 / created 0 / failed 0，PASS；单测 81/81，fabf259 已核对。
 
-## 主管真库联调清单（代跑后回结果）
+## 主管真库联调清单（已执行，结果见状态段）
 
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY，值不回聊天。
 

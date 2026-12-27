@@ -25,6 +25,7 @@ alpha-radar/
   src/health.js              系统健康/采集游标引擎 过期判down/游标只进/补扫规划（T09）
   src/pipeline.js            端到端管线 ingest->evaluate->notify->health，人工决策不自动化（T10）
   src/sources.js             真实数据源适配器 币安/OKX公告+TG频道+X账号->ingest（T11/T12）
+  src/chain.js               BNB Chain RPC 只读探针 chainId/head/getLogs/WSS重连->health/cursor（T13）
   scripts/db-smoke.mjs       真库联调冒烟（主管注入 env 后 --run，默认 dry-run）
   test/alpha-radar.test.mjs  单测
   scripts/check.mjs          自检（文件/表/状态齐全）
@@ -43,6 +44,7 @@ node alpha-radar/scripts/decide-smoke.mjs           # T08 决策/操作单真库
 node alpha-radar/scripts/health-smoke.mjs           # T09 健康/游标真库冒烟 dry-run
 node alpha-radar/scripts/pipeline-smoke.mjs         # T10 端到端真库冒烟 dry-run
 node alpha-radar/scripts/collect-sources.mjs        # T11/T12 真实源采集 dry-run（真抓取+内存入库；--run 真库）
+node alpha-radar/scripts/chain-probe.mjs            # T13 BNB RPC 只读探针 dry-run（--run 写真库 health/cursor）
 node alpha-radar/scripts/check.mjs                  # 自检
 ```
 
