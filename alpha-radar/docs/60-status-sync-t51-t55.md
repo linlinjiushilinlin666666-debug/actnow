@@ -9,7 +9,8 @@
 - T52 通知降噪与队列排空：onchain-only 新事件只进 site，不双推、不触发 ntfy；2026-12-27 17:00 UTC 真库 notifications 共 168 行，site queued 56（按设计不发送）、telegram sent 29 + suppressed 27、wxpusher sent 29 + suppressed 27，外部通道 queued=0。
 - T53 Base Clanker v5：workflow 步骤提交 ec59379；run 52140360328 completed successfully，自动新增 events 662/667/670/673/674，cursor base-clanker 75995359→76001320，system_health id=95 ok（16:57:19 UTC）。详见 docs/57。
 - T54 Solana PumpPortal WS：提交 5e0a6e7，workflow f017707；run 52140980102 completed successfully，窗口 16:55:24–17:00:00 UTC 共 276 秒，raw_items 80（80 个不同 mint），system_health id=96 ok（17:00:01.803 UTC）；全量单测 215/215 pass。详见 docs/58。
-- T55 同名误拦修复：提交 f30b600；唯一 chain_contract 强键且前面强键查重未命中时，同名不再 manual_review，直接新建 event；纯社交同名仍 manual_review。新增测试后 216/216 pass，CHECK OK。待下一轮 Actions 复验 raw→event 覆盖率。
+- T55 同名误拦修复：提交 f30b600；唯一 chain_contract 强键且前面强键查重未命中时，同名不再 manual_review，直接新建 event；纯社交同名仍 manual_review。新增测试后 216/216 pass，CHECK OK。
+- T55 真库复验（2026-12-27 UTC）：手动触发 run 52142978496 completed successfully；窗口 17:11:18.472–17:15:54.663，新 raw_items 109 条（id 936–1044），event_sources 关联 109 条，unlinked=0，raw→event 自动转化 109/109=100%；system_health id=97 ok，checked_at 17:15:55.565 UTC。
 - 免费平替量化：docs/59 记录 Redis→Supabase、通知→ntfy、主机→Actions、Solana→PumpPortal、EVM WSS→公共 RPC 轮询、X API→免费镜像、GoPlus 商业→免费 API 的实测与诚实边界。
 
 ## 仍未完成 / 只能等待真实数据的项
