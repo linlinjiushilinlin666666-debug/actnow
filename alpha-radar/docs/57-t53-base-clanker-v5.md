@@ -1,8 +1,9 @@
 # T53 Base Clanker v5 Launched 采集
 
 - 日期: 2026-12-28
-- 状态: 代码+真实 dry-run PASS；真库小样与 workflow
-  步骤待主管。
+- 状态: PASS（主管真库验收 event id=504、cursor
+  base-clanker=75995359、health id=80 ok、复跑
+  duplicate=1；workflow 步骤已接入 alpha-collect）。
 - Git Commit: 待下一任务回填
 
 官方来源（主管核验 2026-12-27）：docs.clanker.world
@@ -42,5 +43,4 @@ workflow 待主管网页新增步骤：
 （env 沿用该 job 现有 SUPABASE_*；可选
 BASE_RPC_HTTPS=https://base.drpc.org）
 
-未验证：真库入库 event id（本机无 env）、Actions
-触发后 cursor/增量。
+未验证：Actions 定时触发后增量（主管触发验收）。
