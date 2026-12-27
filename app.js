@@ -374,7 +374,7 @@ function renderPredict() {
     lockedDecision = null;
     voiceAnnouncedRound = null;
     const savedLock = loadLocked()[roundStart];
-    if (savedLock) { lockedDecision = { roundStart, deviation: savedLock.deviation, dir: savedLock.dir, stake: savedLock.stake }; voiceAnnouncedRound = roundStart; }
+    if (savedLock) { lockedDecision = { roundStart, deviation: savedLock.deviation, dir: savedLock.dir, stake: savedLock.stake }; if (savedLock.announced) voiceAnnouncedRound = roundStart; }
   }
   // 开盘价要等起始K线收盘（开盘后1分钟）才定格，之前不取、之后重试直到拿到
   if (openPrice == null && now - roundStart >= 60000 && now - openFetchAt > 3000) {
@@ -454,18 +454,19 @@ function renderPredict() {
       stake: stakeForDeviation(initial, Math.abs(dev)),
     };
     saveLocked(lockedDecision);
-    if (elapsed < CUTOFF_AT && voiceAnnouncedRound !== roundStart) {
-      voiceAnnouncedRound = roundStart;
-      let vs = lockedDecision.stake;
-      try {
-        const plan = loadPlan();
-        if (plan && parseFloat(plan.balance) > 0) {
-          const ps = planStakeFor(plan, Math.abs(dev));
-          if (ps.stake > 0) vs = ps.stake;
-        }
-      } catch (e) {}
-      voiceAnnounceDecision(lockedDecision, vs);
-    }
+  }
+  if (lockedDecision && voiceAnnouncedRound !== roundStart && elapsed < ROUND_MS) {
+    voiceAnnouncedRound = roundStart;
+    let vs = lockedDecision.stake;
+    try {
+      const plan = loadPlan();
+      if (plan && parseFloat(plan.balance) > 0) {
+        const ps = planStakeFor(plan, Math.abs(lockedDecision.deviation));
+        if (ps.stake > 0) vs = ps.stake;
+      }
+    } catch (e) {}
+    voiceAnnounceDecision(lockedDecision, vs);
+    try { const all = loadLocked(); if (all[roundStart]) { all[roundStart].announced = true; localStorage.setItem(LOCKED_KEY, JSON.stringify(all)); } } catch (e) {}
   }
 
   const box = $("decisionBox");
