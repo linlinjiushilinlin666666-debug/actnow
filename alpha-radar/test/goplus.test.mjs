@@ -1,7 +1,7 @@
 // T19 GoPlus tests: local mock fetch, no network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createMemoryRepository } from "../src/repository.js";
+import { createMemoryRepository, createPostgrestRepository } from "../src/repository.js";
 import { mapGoPlusResult, fetchGoPlus, runSecurityChecks } from "../src/goplus.js";
 
 const ADDR = "0x793d2051dd1fa3399ae07e949e72cd0814bb4444";
@@ -223,4 +223,39 @@ test("T36 runSecurityChecks entry carries concentration (dry-run)", async () => 
   assert.equal(out[0].concentration.ownerPercent, null);
   assert.equal(out[0].concentration.creatorPercent, 0.032029);
   assert.equal(out[0].concentration.top10UnlockedPercent, null);
+});
+
+test("T39 candidates: only token_create/migration, liquidity/ido excluded", async () => {
+  const repo = createMemoryRepository();
+  const addr = ADDR;
+  for (const event_type of ["token_create", "migration", "liquidity",
+      "ido", "listing"])
+    await repo.createEvent({ event_type, chain: "bnb",
+      contract_address: addr, title: event_type });
+  await repo.createEvent({ event_type: "token_create", chain: "eth",
+    contract_address: addr, title: "wrong chain" });
+  const got = await repo.listRecentContractEvents(20);
+  assert.deepEqual(got.map((e) => e.event_type).sort(),
+    ["migration", "token_create"]);
+  // security-check candidate source regression: runSecurityChecks over
+  // these candidates touches only the two token events.
+  const out = await runSecurityChecks(repo, got.map((e) =>
+    ({ eventId: e.id, contractAddress: e.contract_address })),
+    { fetchImpl: mockFetch(clean) });
+  assert.equal(out.length, 2);
+  assert.ok(out.every((x) => x.status === "checked"));
+});
+
+test("T39 postgrest candidates query filters event_type and chain", async () => {
+  let seenUrl = "";
+  const repo = createPostgrestRepository({
+    url: "https://example.supabase.co", serviceRoleKey: "test-key",
+    schema: "alpha_radar",
+    fetchImpl: async (url) => { seenUrl = String(url);
+      return { ok: true, status: 200, text: async () => "[]" }; },
+  });
+  await repo.listRecentContractEvents(20);
+  assert.ok(seenUrl.includes("event_type=in.(token_create,migration)"),
+    seenUrl);
+  assert.ok(seenUrl.includes("chain=eq.bnb"), seenUrl);
 });

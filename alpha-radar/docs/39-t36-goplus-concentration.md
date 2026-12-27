@@ -1,10 +1,7 @@
 # T36 GoPlus 集中度阈值映射（缺口12 后半）
 
 - 日期: 2026-12-27
-- 状态: PASS（主管验收通过 b8f457f）。真库批次复检本机实测
-  BLOCKED：--run --batch=t36conc20261227 --limit=20 缺
-  SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY（本机无 secrets），
-  未写库、written/duplicate 无从核对，等主管带 env 复跑回填。
+- 状态: PASS（主管验收通过 b8f457f，真库批次复检已实跑）。
 - Git Commit: 待下一任务回填（本轮提交号见回报）
 
 ## 真样本观察（10 个，2026-12-27）
@@ -49,3 +46,16 @@ USDT owner 非零但占比 0；trust_list 仅主流币有值。
   top10 null；WBNB UNKNOWN（核心字段缺失），owner 缺失
   percent null、top10 unlocked 34.59% 不报。
   四地址均无集中度 warning，符合预期。
+
+## 主管真库批次复检（2026-12-27，写入审计）
+
+batch=t36conc20261227，--run --limit=20，20 候选：8 written
+（risk_checks id9-16，events 57,56,55,54,53,52,51,47），
+12 failed 未写库（9 个 goplus no result：50,49,48,46,45,44,
+43,42,41；3 个 rate limit 4029：40,14,13；重试一次后 47
+写入、仍失败 12）。12 failed 未写入，不冒充全量。
+warning 实测：event53（token_create 量印）top10=1.0 触发
+top10_unlocked_gt_80pct；event47（liquidity V2 pair）
+creator=1.0 触发 creator_holds_gt_10pct（候选污染，T39 已修
+只查 token_create/migration）；event57 creator=0.032029
+不触发，owner 零地址 percent=null。

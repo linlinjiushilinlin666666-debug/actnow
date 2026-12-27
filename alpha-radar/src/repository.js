@@ -136,7 +136,8 @@ export function createMemoryRepository() {
     async getEvent(id) { return events.get(id) ?? null; },
     async listRecentContractEvents(limit = 5) {
       return [...events.values()]
-        .filter((e) => e.contract_address && (e.chain === "bnb" || !e.chain))
+        .filter((e) => e.contract_address && (e.chain === "bnb" || !e.chain) &&
+          ["token_create", "migration"].includes(e.event_type))
         .sort((a, b) => b.id - a.id).slice(0, limit);
     },
     async listPendingEvents({ limit = 20, source = null } = {}) {
@@ -365,7 +366,7 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
     },
     async listRecentContractEvents(limit = 5) {
       return await req("GET",
-        `events?contract_address=not.is.null&chain=eq.bnb&select=id,contract_address,chain,title&order=id.desc&limit=${Number(limit) || 5}`);
+        `events?contract_address=not.is.null&chain=eq.bnb&event_type=in.(token_create,migration)&select=id,contract_address,chain,event_type,title&order=id.desc&limit=${Number(limit) || 5}`);
     },
     async listPendingEvents({ limit = 20, source = null } = {}) {
       const lim = Math.max(1, Math.min(200, Number(limit) || 20));
