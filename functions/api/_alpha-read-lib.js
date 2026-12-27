@@ -169,17 +169,35 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
       if (!entry.lastOk && r.status === "ok") entry.lastOk = r.checked_at;
     }
     const at = now ? new Date(now).getTime() : Date.now();
-    const items = [...byComponent.values()].map(({ latest, lastOk }) => ({
-      component: latest.component, status: latest.status,
-      last_ok_at: lastOk,
-      last_error: errorCategory(latest.error),
-      stale: at - new Date(latest.checked_at).getTime() > staleSec * 1000,
-    })).sort((a, b) => a.component.localeCompare(b.component));
+    // Round4 per-component期望表:统一600s与30/60m调度脱节致结构性恒stale。
+    // expected=调度周期,grace=容忍迟到;探针/冒烟不进prod summary分母;
+    // 无定时源(ann/tg/x/github手动)标manual不判stale,如实明示非常驻。
+    const expectOf = (c) => {
+      const n = String(c).toLowerCase();
+      if (/probe|smoke|test|t0\d|selfcheck/.test(n)) return { kind: "probe", expected_sec: null };
+      if (/snapshot/.test(n)) return { kind: "prod", expected_sec: 3600 };
+      if (/pump/.test(n)) return { kind: "prod", expected_sec: 1800 };
+      if (/ann|telegram|tg-|twitter|^x[-_]|github/.test(n)) return { kind: "manual", expected_sec: null };
+      return { kind: "prod", expected_sec: 1800 };
+    };
+    const items = [...byComponent.values()].map(({ latest, lastOk }) => {
+      const exp = expectOf(latest.component);
+      const ageSec = Math.max(0, Math.round((at - new Date(latest.checked_at).getTime()) / 1000));
+      const stale = exp.kind === "prod" && ageSec > exp.expected_sec + 900;
+      return { component: latest.component, status: latest.status,
+        last_ok_at: lastOk, last_error: errorCategory(latest.error),
+        kind: exp.kind, expected_sec: exp.expected_sec, age_sec: ageSec, stale };
+    }).sort((a, b) => a.component.localeCompare(b.component));
+    const prod = items.filter((i) => i.kind === "prod");
     const summary = { total: items.length,
-      fresh_ok: items.filter((i) => !i.stale && i.status === "ok").length,
-      stale: items.filter((i) => i.stale).length,
-      degraded: items.filter((i) => i.status !== "ok").length,
-      stale_threshold_sec: staleSec };
+      prod_total: prod.length,
+      manual: items.filter((i) => i.kind === "manual").length,
+      probe: items.filter((i) => i.kind === "probe").length,
+      fresh_ok: prod.filter((i) => !i.stale && i.status === "ok").length,
+      stale: prod.filter((i) => i.stale).length,
+      degraded: prod.filter((i) => i.status !== "ok").length,
+      stale_threshold_sec: staleSec,
+      note: "stale按per-component期望周期+900s grace判定;manual=无定时非常驻源不判stale;probe不进分母" };
     return json({ generated_at: new Date(at).toISOString(), summary, items }, 200, 30);
   } catch { return blocked("db_unreachable"); }
 }

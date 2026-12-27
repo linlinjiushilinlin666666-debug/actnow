@@ -18,7 +18,7 @@
 // 回传 sourcesStatus / chainStatus（每源/每链 ok、HTTP、条目数、错误、抓取时间），
 // 缓存兜底标 stale/cachedAt 不与新数据混排。绝不输出合并分数（无「机会分」）。
 
-import { annotateFirstSeen } from "./_radar-firstseen-lib.js";
+import { annotateFirstSeen, saveDogsSnapshot, readDogsSnapshot } from "./_radar-firstseen-lib.js";
 
 const CHAINS = ["solana", "bsc", "base", "ethereum"];
 const GT_NET = { solana: "solana", bsc: "bsc", base: "base", ethereum: "eth" };
@@ -340,7 +340,7 @@ export async function onRequest(context) {
     const freshSignals = signals.filter((s) => !s.stale);
     const body = { ok: true,
       source: "DexScreener 公开 API + GeckoTerminal new_pools（SOL/BSC/Base/ETH，站内代理兜底）",
-      fetchedAt, sourcesStatus, chainStatus, stale: false,
+      fetchedAt, sourcesStatus, chainStatus, stale: freshSignals.length === 0 && signals.length > 0,
       note: "流动性不足（<$30k）/成交量不足·防假流动性（1h量<$10k）/双低才标薄池双低，与追高（24h≥+200% 或池龄<1h 且 1h≥+50%）降 C 只记录、不进首屏 A/B；A 须无高危标签。DexScreener Boost 为付费推广（promoted），卡面明示、排序降权、不作背书。单源最高 A，S 需独立来源共振。聪明钱/KOL 无免费源待接入，不编条目。",
       firstSeen: { ok: fsRes.ok, added: fsRes.added, error: fsRes.error,
         source: "kvdb radar-dogs-firstseen-v1" },
@@ -357,6 +357,7 @@ export async function onRequest(context) {
     const cacheBody = Object.assign({}, body, { signals });
     const toCache = new Response(JSON.stringify(cacheBody), { headers: { "content-type": "application/json; charset=utf-8", "x-cached-at": String(Date.now()) } });
     if (cache) context.waitUntil(cache.put(cacheKey, toCache).catch(() => {}));
+    if (freshSignals.length) context.waitUntil(saveDogsSnapshot(body).catch(() => {}));
     return resp;
   } catch (e) {
     if (hit && Date.now() - prevCachedAt <= 3600000) {
@@ -371,6 +372,17 @@ export async function onRequest(context) {
         return json(stale);
       }
     }
-    return json({ ok: false, error: String((e && e.message) || e), signals: [], sourcesStatus, chainStatus, fetchedAt }, 502);
+    const snap = await readDogsSnapshot(6 * 3600000);
+    if (snap) {
+      const sigs = snap.signals.map((x) => Object.assign({}, x, { stale: true,
+        cachedAt: new Date(snap.cachedAt).toISOString() }));
+      return json({ ok: true, degraded: true, stale: true,
+        cachedAt: new Date(snap.cachedAt).toISOString(), fetchedAt,
+        error: String((e && e.message) || e), sourcesStatus, chainStatus,
+        independentCount: 0, staleCount: sigs.length, signals: sigs,
+        note: "三源本轮限流/不可达,显示kvdb持久快照(标stale与缓存时间,不与新数据混排,不作入场信号)" });
+    }
+    return json({ ok: false, degraded: true, retryAfterSec: 120,
+      error: String((e && e.message) || e), signals: [], sourcesStatus, chainStatus, fetchedAt }, 200);
   }
 }

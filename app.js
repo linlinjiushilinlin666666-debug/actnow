@@ -5291,6 +5291,8 @@ async function radarAlphaDashFetch() {
     radarAlphaDash.events = Array.isArray(ev.items) ? ev.items : [];
     radarAlphaDash.nextCursor = ev.next_cursor != null ? ev.next_cursor : null;
     radarAlphaDash.generatedAt = ev.generated_at || null;
+    radarAlphaDash.evStale = !!ev.stale;
+    radarAlphaDash.evAgeSec = ev.latest_age_sec != null ? ev.latest_age_sec : null;
     radarAlphaDash.health = Array.isArray(he.items) ? he.items : [];
     radarAlphaDash.cursors = Array.isArray(cu.items) ? cu.items : [];
     radarAlphaDash.loaded = true;
@@ -5369,6 +5371,9 @@ function radarAlphaDashRender() {
       '<button type="button" data-alpha-retry="1">重试</button></div>' : "") +
     '<div class="alpha-dash-head"><strong>事件 ' + d.events.length + " 条</strong>" +
     '<span class="alpha-dash-muted">生成 ' + escHtml(radarAlphaDashBJ(d.generatedAt)) + "</span>" +
+    (d.evStale ? '<span class="alpha-dash-badge alpha-dash-stale">事件流已 stale' +
+      (d.evAgeSec != null ? " · 最新事件 " + Math.round(d.evAgeSec / 60) + " 分钟前" : "") +
+      "，采集非常驻，勿当实时</span>" : "") +
     '<button type="button" data-alpha-refresh="1"' + (d.loading ? " disabled" : "") + ">" +
     (d.loading ? "刷新中…" : "刷新") + "</button></div>" +
     '<div class="alpha-dash-events">' +

@@ -491,6 +491,22 @@ hot: t.replies || 0, category: "免费领", categoryStrong: true,
 priceText: "免费", priceValue: 0,
 }));
 }
+
+async function srcV2exCreateFree(now) {
+// Round4: V2EX create(分享创造)节点常有免费额度/试用帖,作免费权益线索源;
+// 只认标题明写免费/0元/额度/试用,标待核实,不承诺0撸落地(多需注册/实名)。
+const data = await fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=create");
+const KW = /免费|0元|零元|免费额度|免费试用|限免|白嫖|赠送/;
+return (Array.isArray(data) ? data : [])
+.filter((t) => v2exFresh(t, now) && t.title && KW.test(t.title) && !/求助|请教|怎么|讨论/.test(t.title))
+.slice(0, 20).map((t) => ({
+title: t.title, url: t.url, source: "V2EX创造·免费权益线索",
+publishedAt: t.created ? t.created * 1000 : null,
+summary: stripTags(t.content || "").slice(0, 200),
+hot: t.replies || 0, category: "免费领", categoryStrong: true,
+priceText: "免费(待核实门槛)", priceValue: 0,
+}));
+}
 async function srcV2exDeals(now) {
 // V2EX 优惠信息(deals)节点(S1 国内源补充):标题须带优惠/福利信号,防推广帖灌流;
 // 账号交易类仍由 collectDeals 统一过滤。
@@ -985,6 +1001,7 @@ const SOURCES = [
 { key: "sspai", name: "少数派(羊毛过滤)", run: rssSource("少数派", "https://sspai.com/feed", "utf-8", true)},
 { key: "v2ex-free", name: "V2EX免费赠送", run: srcV2ex},
 { key: "v2ex-latest-free", name: "V2EX最新免费", run: srcV2exLatestFree},
+{ key: "v2ex-create-free", name: "V2EX创造·免费权益线索", run: srcV2exCreateFree},
 { key: "v2ex-deals", name: "V2EX优惠信息", run: srcV2exDeals},
 { key: "v2ex-jobs", name: "V2EX外包(现金任务线索)", run: srcV2exJobs},
 { key: "epic", name: "Epic免费游戏", run: srcEpic, game: true},
@@ -1109,7 +1126,14 @@ deals.forEach((d) => { d.score = scoreDeal(d, now);});
 deals = dedupe(deals);
 deals.forEach((d) => { d.score = scoreDeal(d, now); annotateTrust(d); });
 deals.sort((a, b) => ((b.instantCash?.level==='confirmed')-(a.instantCash?.level==='confirmed')) || ((b.free?1:0)-(a.free?1:0)) || b.score - a.score || (b.publishedAt || 0) - (a.publishedAt || 0));
-return { updatedAt: now, sources, deals: deals.slice(0, 300)};
+const out = deals.slice(0, 300);
+// Round4 真0撸计数:首屏明示,不拿付费好价凑产出。trueZero=free且即时现金非垫资红线
+const summary = { total: out.length,
+free: out.filter((d) => d.free).length,
+instantConfirmed: out.filter((d) => d.instantCash?.level === "confirmed").length,
+instantPossible: out.filter((d) => d.instantCash?.level === "possible").length,
+note: "free=标题/源标0元待核实门槛;instantConfirmed=原文写明当天结算且无垫资/实名红线,possible须人工核,不承诺到账" };
+return { updatedAt: now, sources, summary, deals: out};
 }
 
 export async function onRequestGet(context) {

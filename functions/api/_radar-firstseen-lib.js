@@ -104,3 +104,29 @@ export async function annotateFirstSeen(signals) {
   }
   return { ok: res.ok, added: res.added, error: res.error };
 }
+
+// Round4: 打狗 last-good 快照持久化(kvdb跨机房),Cache API按colo失效致429时502空返回。
+const SNAP_URL = KV_BASE + "/radar-dogs-snapshot-v1";
+let snapSavedAt = 0;
+export async function saveDogsSnapshot(body) {
+  if (Date.now() - snapSavedAt < 300000) return { ok: true, skipped: true };
+  try {
+    const slim = { cachedAt: Date.now(), fetchedAt: body.fetchedAt,
+      sourcesStatus: body.sourcesStatus, chainStatus: body.chainStatus,
+      signals: (body.signals || []).slice(0, 80) };
+    const w = await kvFetch(SNAP_URL + "?ttl=" + 7 * 24 * 3600,
+      { method: "PUT", body: JSON.stringify(slim) });
+    if (!w.ok) throw new Error("kvdb-put-http-" + w.status);
+    snapSavedAt = Date.now(); return { ok: true };
+  } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+}
+export async function readDogsSnapshot(maxAgeMs) {
+  try {
+    const r = await kvFetch(SNAP_URL + "?t=" + Date.now());
+    if (!r.ok) return null;
+    const d = JSON.parse(await r.text());
+    if (!d || !Array.isArray(d.signals) || !d.signals.length) return null;
+    if (Date.now() - Number(d.cachedAt || 0) > (maxAgeMs || 6 * 3600000)) return null;
+    return d;
+  } catch { return null; }
+}
