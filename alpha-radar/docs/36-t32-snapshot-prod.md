@@ -1,8 +1,8 @@
 # T32 snapshot 生产化后半（缺口3：变更入 raw + health + 定时）
 
 - 日期: 2026-12-27
-- 状态: PASS（代码+单测+workflow；真抓由主管验收时跑）。暂停等验收。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- 状态: PASS（主管验收：secrets 已配、workflow e7ead6b 手动 dispatch 成功、真库 id7/8/9 unchanged、3 组件 ok；T33 修 ingest 语义）。
+- Git Commit: 4df3d3d（代码）+ e7ead6b（主管网页建 workflow）
 
 ## 流程
 
@@ -27,7 +27,7 @@ ingest_error 时 CLI exit 1（workflow 红灯可见，不静默）。
 仅 status ok 且 changed 且 changed_counts.total>0 时 ingest：
 sourceType=official_api、sourceName=snapshot:<target.id>、
 externalId=<target.id>:<hash>、sourceUrl/officialUrl=target.url、
-projectName=target.name、module=launch、eventType=other、
+module=launch、eventType=other（不传 projectName：name_only 归并会让第二次变更落 manual_review；ingest 以 officialDomain 复用同一 Project、title 生成事件标题，每次真实变更新建 Event，按 domain_round 幂等）、
 roundId=snapshot-<hash前16位>（每次真实变更新事件、同 hash 幂等）、
 title=<target.name> 官方页面变更 (+added/~modified/-removed)、
 confirmation=PENDING。

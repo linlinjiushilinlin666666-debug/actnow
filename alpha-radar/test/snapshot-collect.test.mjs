@@ -100,6 +100,7 @@ test("T32 changed over threshold ingests once, payload summary only", async () =
   assert.equal(input.sourceName, `snapshot:${target.id}`);
   assert.equal(input.externalId, `${target.id}:${r.hash}`);
   assert.equal(input.roundId, `snapshot-${r.hash.slice(0, 16)}`);
+  assert.equal(input.projectName, undefined);
   assert.equal(input.module, "launch");
   assert.equal(input.eventType, "other");
   assert.deepEqual(Object.keys(input.payload).sort(),
@@ -162,4 +163,30 @@ test("T32 ingest error: degraded health, result returned not thrown", async () =
   const health = await repo.listHealth(`collector-snapshot-${target.id}`);
   assert.equal(health[health.length - 1].status, "degraded");
   assert.ok(!health[health.length - 1].error.includes("exploded"));
+});
+
+test("T33 real ingest: two consecutive changes both created, project reused", async () => {
+  const repo = createMemoryRepository(); // default ingestFn = real ingest
+  const pages = [
+    "Alpha launch announcement paragraph one is here.",
+    "Beta launch announcement paragraph changed now.",
+    "Gamma launch announcement paragraph changed again.",
+  ];
+  const base = await collectTarget(repo, target, { fetchFn: fetchOk(pages[0]) });
+  assert.equal(base.baseline, true);
+  const c1 = await collectTarget(repo, target, { fetchFn: fetchOk(pages[1]) });
+  assert.equal(c1.ingest.status, "created");
+  const c2 = await collectTarget(repo, target, { fetchFn: fetchOk(pages[2]) });
+  assert.equal(c2.ingest.status, "created");
+  assert.ok(c2.ingest.eventId > c1.ingest.eventId);
+  const dump = repo._dump();
+  assert.equal(dump.events.length, 2);
+  assert.equal(dump.raw.length, 2);
+  assert.equal(dump.projects.length, 1);
+  const again = await collectTarget(repo, target,
+    { fetchFn: fetchOk(pages[2]) });
+  assert.equal(again.changed, false);
+  assert.equal(again.ingest, null);
+  assert.equal(repo._dump().events.length, 2);
+  assert.equal(repo._dump().raw.length, 2);
 });

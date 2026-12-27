@@ -71,3 +71,4 @@
 - 全量 167/167 pass。Four.meme Docs 云主机补跑 --run：
   snapshot_runs id5 baseline、id6 unchanged，hash 5a0d064c 一致，
   三目标基线齐。
+- workflow alpha-snapshot.yml 已由主管网页新建上线（e7ead6b），手动 dispatch 跑通：snapshot_runs id7/8/9 三目标 ok unchanged、3 个 collector-snapshot-* 组件 ok、raw/events 未增。

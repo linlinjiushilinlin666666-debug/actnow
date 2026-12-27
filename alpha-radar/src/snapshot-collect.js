@@ -127,7 +127,7 @@ export async function collectTarget(repo, target,
         sourceName: `snapshot:${target.id}`,
         externalId: `${target.id}:${snap.hash}`,
         sourceUrl: target.url, officialUrl: target.url,
-        projectName: target.name, module: "launch", eventType: "other",
+        module: "launch", eventType: "other", // no projectName: name_only would manual_review on 2nd change
         roundId: `snapshot-${snap.hash.slice(0, 16)}`,
         title: `${target.name} 官方页面变更 ` +
           `(+${counts.added}/~${counts.modified}/-${counts.removed})`,
