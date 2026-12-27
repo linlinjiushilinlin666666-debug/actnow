@@ -11,7 +11,7 @@ Task Name: 开发环境检查
 预期结果: 明确可用/不可用与延迟
 实际结果: 见下
 证据: 原始输出摘要如下
-Git Commit: 待推 main 后回填
+Git Commit: f0e93b2
 状态: PASS（环境可开发；Docker/PG 本地无，WSS 常驻需常驻主机，标条件）
 
 ## 1 环境
