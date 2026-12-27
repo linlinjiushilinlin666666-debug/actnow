@@ -2,7 +2,7 @@
 
 - 日期: 2026-12-27
 - 状态: 设计文档。所有地址/凭据/归属未核验者一律标待核验，严禁猜测。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- Git Commit: eceb0d4（主管已核对，T29 验收通过）
 - 前置已完成：T21 sender 契约、T22 编排入队、T24 GitHub、T25 GoPlus
   复检、T27 操作单 CLI+审计、T28 snapshot-diff 引擎（39f0e0c）。
 
