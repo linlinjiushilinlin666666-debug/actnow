@@ -1,0 +1,269 @@
+// T11: first real data-source adapters (stage 2). Only sources already
+// running on this site without new keys (functions/api/deals.js):
+//  - Binance official announcements public CMS catalog (49/93/128)
+//  - OKX official announcements public API (+ new-listings)
+//  - Telegram public channels via t.me/s static HTML (no bot token):
+//    binance_announcements / binance_cn (official), ROCKYSCRYPTO (kol clue)
+// Keyword/exclude gates and host validation are reused from deals.js.
+// External payloads are untrusted: titles/text are stored as data, links
+// are only kept on the official host, missing fields stay null, project
+// names are NOT invented from titles (title is used verbatim), and a
+// source that fails / returns a bad shape is BLOCKED, never "no news".
+// Collection writes raw_items -> Event -> Project via src/ingest.js only;
+// evaluate/notify stay out of T11 (no alert spam from backfill).
+import { ingest } from "./ingest.js";
+import { recordHealth, advanceCursor } from "./health.js";
+
+export const EXCLUDE_RE = /will remove|delist|has completed|distribution.*concluded|program has now concluded|maintenance|migration/i;
+const BINANCE_KW = /launchpool|megadrop|hodler|airdrop|空投|\balpha\b|\btge\b|trading competition|tournament|奖池|prize pool|share (?:up to )?[\d$]/i;
+const OKX_KW = /airdrop|空投|reward|奖励|活动|jumpstart|launchpad|earn|new listing|now available|will launch|to list|上线|上新/i;
+const TG_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|minting|free\s*mint|免费铸造|铸造|\bnft\b|\bnfd\b|铭文|打新|\bvote\b|投票|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|奖池|抽奖|交易赛|积分活动|reward|奖励/i;
+const TG_PRODUCT_RE = /年化收益率|年化收益|储蓄|定期理财|活期理财|存款利息|理财计划|理财产品|savings product|earn up to|hold .{0,20}to earn|stake to earn yield/i;
+
+export const TG_CHANNELS = [
+  { chan: "binance_announcements", name: "币安公告·英文", tier: "official" },
+  { chan: "binance_cn", name: "币安公告·中文", tier: "official" },
+  { chan: "ROCKYSCRYPTO", name: "Rocky社区通知", tier: "kol" },
+];
+
+export const SOURCE_DEFS = [
+  { id: "binance", sourceName: "binance-announcements", component: "collector-binance-ann",
+    urls: ["https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&pageNo=1&pageSize=50"] },
+  { id: "okx", sourceName: "okx-announcements", component: "collector-okx-ann",
+    urls: ["https://www.okx.com/api/v5/support/announcements",
+           "https://www.okx.com/api/v5/support/announcements?annType=announcements-new-listings"] },
+  { id: "tg", sourceName: "tg-channels", component: "collector-tg",
+    urls: TG_CHANNELS.map((c) => `https://t.me/s/${c.chan}`) },
+];
+
+export function classifyEventType(title) {
+  const t = String(title || "");
+  if (/launchpool/i.test(t)) return "launchpool";
+  if (/\bmint\b|minting|铸造|\bnft\b|\bnfd\b|铭文/i.test(t)) return "nft_mint";
+  if (/testnet|测试网/i.test(t)) return "testnet";
+  if (/points|积分/i.test(t) && !/trading competition|tournament|交易赛/i.test(t)) return "points";
+  if (/new listing|now available|will launch|to list|上线|上新|\blisting\b/i.test(t)) return "listing";
+  if (/jumpstart|launchpad|\bido\b/i.test(t)) return "ido";
+  return "other"; // airdrop/megadrop/hodler/competition: no dedicated enum yet
+}
+
+const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null);
+function fresh(ts, now, maxAgeMs) {
+  if (!ts) return false;
+  return now - ts <= maxAgeMs && ts - now <= 3600000;
+}
+function baseInput({ sourceType, sourceName, sourceGrade, externalId, sourceUrl,
+                     title, sourceTimeMs, payload }) {
+  return {
+    sourceType, sourceName, sourceGrade, externalId, sourceUrl,
+    payload, sourceTime: iso(sourceTimeMs), confirmation: "CONFIRMED",
+    module: "launch", eventType: classifyEventType(title),
+    title, projectName: title, // verbatim; no invented project extraction
+  };
+}
+
+export function parseBinanceAnnouncements(json, { now = Date.now(),
+  maxAgeMs = 14 * 86400000, limit = 20 } = {}) {
+  const catalogs = json?.data?.catalogs;
+  if (!Array.isArray(catalogs)) throw new Error("binance_bad_shape");
+  const seen = new Set(), items = [];
+  let fetched = 0;
+  for (const cat of catalogs) {
+    if (![49, 93, 128].includes(cat.catalogId)) continue;
+    for (const a of cat.articles || []) {
+      fetched++;
+      if (!a?.title || !a.code || seen.has(a.code)) continue;
+      if (EXCLUDE_RE.test(a.title) || !BINANCE_KW.test(a.title)) continue;
+      if (!/^[a-z0-9]+$/i.test(String(a.code))) continue;
+      if (!fresh(Number(a.releaseDate), now, maxAgeMs)) continue;
+      const url = `https://www.binance.com/en/support/announcement/detail/${a.code}`;
+      if (new URL(url).hostname !== "www.binance.com") continue;
+      seen.add(a.code);
+      items.push(baseInput({
+        sourceType: "exchange", sourceName: "binance-announcements", sourceGrade: "S",
+        externalId: String(a.code), sourceUrl: url, title: a.title,
+        sourceTimeMs: Number(a.releaseDate),
+        payload: { title: a.title, code: String(a.code), catalogId: cat.catalogId,
+                   catalogName: cat.catalogName ?? null, releaseDate: a.releaseDate ?? null, url },
+      }));
+    }
+  }
+  items.sort((x, y) => String(y.sourceTime).localeCompare(String(x.sourceTime)));
+  return { fetched, items: items.slice(0, limit) };
+}
+
+export function parseOkxAnnouncements(jsonList, { now = Date.now(),
+  maxAgeMs = 14 * 86400000, limit = 20 } = {}) {
+  if (!Array.isArray(jsonList) || !jsonList.length ||
+      jsonList.some((j) => !Array.isArray(j?.data?.[0]?.details)))
+    throw new Error("okx_bad_shape");
+  const seen = new Set(), items = [];
+  let fetched = 0;
+  for (const json of jsonList) {
+    for (const d of json.data[0].details) {
+      fetched++;
+      if (!d?.title || !d.url || seen.has(d.url)) continue;
+      if (d.annType === "announcements-delistings") continue;
+      if (EXCLUDE_RE.test(d.title) || !OKX_KW.test(d.title)) continue;
+      const ts = Number(d.pTime);
+      if (!fresh(ts, now, maxAgeMs)) continue;
+      let host = "";
+      try { host = new URL(d.url).hostname; } catch { continue; }
+      if (!/(^|\.)okx\.com$/.test(host)) continue;
+      seen.add(d.url);
+      items.push(baseInput({
+        sourceType: "exchange", sourceName: "okx-announcements", sourceGrade: "S",
+        externalId: d.url, sourceUrl: d.url, title: d.title, sourceTimeMs: ts,
+        payload: { title: d.title, annType: d.annType ?? null, pTime: d.pTime ?? null, url: d.url },
+      }));
+    }
+  }
+  items.sort((x, y) => String(y.sourceTime).localeCompare(String(x.sourceTime)));
+  return { fetched, items: items.slice(0, limit) };
+}
+
+export function stripTags(html) {
+  return String(html || "")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ").trim();
+}
+
+export function parseTelegramChannel(html, channel, { now = Date.now(),
+  maxAgeMs = 72 * 3600000, limit = 10 } = {}) {
+  const blocks = String(html || "").match(
+    /<div class="tgme_widget_message[^"]*"[^>]*data-post="[^"]+"[\s\S]*?(?=<div class="tgme_widget_message[^"]*"[^>]*data-post=|$)/g) || [];
+  if (!blocks.length) throw new Error(`tg_no_message_blocks:${channel.chan}`);
+  const items = [];
+  for (const b of blocks) {
+    const pid = (b.match(/data-post="[^"/]+\/(\d+)"/) || [])[1];
+    if (!pid) continue;
+    const tStart = b.indexOf("tgme_widget_message_text");
+    if (tStart < 0) continue;
+    let seg = b.slice(tStart);
+    const tEnd = seg.search(/tgme_widget_message_(?:footer|date)/);
+    if (tEnd > 0) seg = seg.slice(0, tEnd);
+    const text = stripTags(seg.replace(/^[^>]*>/, ""));
+    const testText = text.replace(/《[^》]*》/g, "");
+    if (!text || !TG_KW.test(testText) || EXCLUDE_RE.test(text) ||
+        TG_PRODUCT_RE.test(testText)) continue;
+    const dt = (b.match(/tgme_widget_message_date[\s\S]*?<time[^>]*datetime="([^"]+)"/) || [])[1];
+    const ts = dt ? Date.parse(dt) : NaN;
+    if (!fresh(ts, now, maxAgeMs)) continue;
+    const official = channel.tier === "official";
+    const title = text.slice(0, 200);
+    items.push(baseInput({
+      sourceType: "social", sourceName: `tg-${channel.chan.toLowerCase()}`,
+      sourceGrade: official ? "A" : "C",
+      externalId: `${channel.chan}/${pid}`,
+      sourceUrl: `https://t.me/${channel.chan}/${pid}`,
+      title, sourceTimeMs: ts,
+      payload: { channel: channel.chan, channelName: channel.name, tier: channel.tier,
+                 postId: pid, text: text.slice(0, 2000), datetime: dt ?? null },
+    }));
+  }
+  items.sort((x, y) => String(y.sourceTime).localeCompare(String(x.sourceTime)));
+  return { fetched: blocks.length, items: items.slice(0, limit) };
+}
+
+async function fetchText(fetchImpl, url, timeoutMs) {
+  const res = await fetchImpl(url, {
+    headers: { "user-agent": "Mozilla/5.0" },
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`http_${res.status}`);
+  return text;
+}
+
+// Returns {id, status:"ok"|"blocked", fetched, items, error}.
+// A failed/bad-shape source is blocked with a reason, never ok-empty.
+export async function fetchSource(def, { fetchImpl = globalThis.fetch,
+  now = Date.now(), limit = 20, timeoutMs = 15000 } = {}) {
+  try {
+    if (def.id === "binance") {
+      const json = JSON.parse(await fetchText(fetchImpl, def.urls[0], timeoutMs));
+      const { fetched, items } = parseBinanceAnnouncements(json, { now, limit });
+      return { id: def.id, status: "ok", fetched, items, error: null };
+    }
+    if (def.id === "okx") {
+      const jsonList = [];
+      for (const u of def.urls) jsonList.push(JSON.parse(await fetchText(fetchImpl, u, timeoutMs)));
+      const { fetched, items } = parseOkxAnnouncements(jsonList, { now, limit });
+      return { id: def.id, status: "ok", fetched, items, error: null };
+    }
+    if (def.id === "tg") {
+      let fetched = 0; const items = [], errors = [];
+      for (let i = 0; i < TG_CHANNELS.length; i++) {
+        try {
+          const html = await fetchText(fetchImpl, def.urls[i], timeoutMs);
+          const r = parseTelegramChannel(html, TG_CHANNELS[i], { now, limit });
+          fetched += r.fetched; items.push(...r.items);
+        } catch (e) { errors.push(`${TG_CHANNELS[i].chan}:${e.message}`); }
+      }
+      if (errors.length === TG_CHANNELS.length)
+        return { id: def.id, status: "blocked", fetched, items: [], error: errors.join(";") };
+      items.sort((x, y) => String(y.sourceTime).localeCompare(String(x.sourceTime)));
+      return { id: def.id, status: errors.length ? "degraded" : "ok",
+               fetched, items: items.slice(0, limit),
+               error: errors.length ? errors.join(";") : null };
+    }
+    return { id: def.id, status: "blocked", fetched: 0, items: [], error: "unknown_source" };
+  } catch (e) {
+    return { id: def.id, status: "blocked", fetched: 0, items: [],
+             error: String(e?.message || e).slice(0, 300) };
+  }
+}
+
+// Collect selected sources into repo: ingest each kept item, record
+// per-source health, advance cursor to the newest kept item. One blocked
+// source never stops the others; ingest failures are counted, not hidden.
+export async function collectSources(repo, { fetchImpl = globalThis.fetch,
+  now = Date.now(), limit = 20, sourceIds = null, timeoutMs = 15000 } = {}) {
+  const defs = SOURCE_DEFS.filter((d) => !sourceIds || sourceIds.includes(d.id));
+  const results = [];
+  for (const def of defs) {
+    const t0 = Date.now();
+    const got = await fetchSource(def, { fetchImpl, now, limit, timeoutMs });
+    const counts = { created: 0, merged: 0, duplicate_raw: 0, manual_review: 0, failed: 0 };
+    const failures = [];
+    for (const item of got.items) {
+      try {
+        const r = await ingest(repo, item);
+        counts[r.status] = (counts[r.status] || 0) + 1;
+      } catch (e) {
+        counts.failed++;
+        failures.push({ externalId: item.externalId, error: String(e?.message || e).slice(0, 200) });
+      }
+    }
+    const healthStatus = got.status === "blocked" ? "down"
+      : (got.status === "degraded" || counts.failed) ? "degraded" : "ok";
+    await recordHealth(repo, {
+      component: def.component, status: healthStatus,
+      collectLatencyMs: Date.now() - t0,
+      ...(healthStatus === "ok" ? {} : { error: got.error || `ingest_failed_${counts.failed}` }),
+      now,
+    }).catch(() => null);
+    if (got.items.length) {
+      const newest = got.items[0];
+      await advanceCursor(repo, { sourceName: def.sourceName,
+        lastCursor: `${newest.sourceTime}|${newest.externalId}`, now }).catch(() => null);
+    }
+    results.push({ id: def.id, status: got.status, fetched: got.fetched,
+      kept: got.items.length, counts, failures, error: got.error,
+      sample: got.items.slice(0, 3).map((i) => ({ title: i.title.slice(0, 120),
+        sourceTime: i.sourceTime, url: i.sourceUrl, eventType: i.eventType })) });
+  }
+  return {
+    status: results.every((r) => r.status === "blocked") ? "blocked"
+      : results.some((r) => r.status !== "ok" || r.counts.failed) ? "degraded" : "ok",
+    sources: results,
+    totals: results.reduce((acc, r) => {
+      acc.fetched += r.fetched; acc.kept += r.kept;
+      for (const k of Object.keys(acc.counts)) acc.counts[k] += r.counts[k] || 0;
+      return acc;
+    }, { fetched: 0, kept: 0, counts: { created: 0, merged: 0, duplicate_raw: 0, manual_review: 0, failed: 0 } }),
+  };
+}

@@ -14,7 +14,7 @@ Task Name: 端到端管线编排（阶段1 第 6 项收尾；ingest→evaluate�
 预期结果: 单测全绿；pipeline-smoke 无真实 env dry-run 报 BLOCKED 列缺项不触网；CHECK OK；守卫 EXIT:0
 实际结果: tests 71 / pass 71 / fail 0（新增 4 + 既有 67）；pipeline-smoke dry-run 本机无 env BLOCKED；CHECK OK
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 见推送记录（随下个任务回填）
+Git Commit: 3a88627
 状态: PASS（管线与单测通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T11。
 
 ## 主管真库联调清单（代跑后回结果）
