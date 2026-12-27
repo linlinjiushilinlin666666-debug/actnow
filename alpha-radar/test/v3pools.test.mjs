@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryRepository } from "../src/repository.js";
 import { decodePoolCreatedLog, collectV3Pools,
-  PANCAKE_V3_FACTORY, POOL_CREATED_TOPIC } from "../src/v3pools.js";
+  PANCAKE_V3_FACTORY, POOL_CREATED_TOPIC, ETH_UNISWAP_V3_FACTORY,
+  V3_CHAINS } from "../src/v3pools.js";
 
 const NOW = Date.parse("2026-12-27T11:15:00Z");
 const HEAD = 141782000;
@@ -127,4 +128,45 @@ test("rate limit: backoff retry succeeds; exhausted blocked, no cursor", async (
   assert.equal(blocked.cursor, null);
   assert.equal(repo2._dump().raw.length, 0);
   assert.equal(repo2._dump().health.at(-1).status, "down");
+});
+
+test("T42 eth v3: chainId 1, cross-chain rejection, independent cursor", async () => {
+  assert.equal(V3_CHAINS.eth.chainId, 1);
+  assert.equal(V3_CHAINS.bnb.sourceName, "chain-v3-pools");
+  const ethLog = poolLog({ address: ETH_UNISWAP_V3_FACTORY });
+  assert.ok(decodePoolCreatedLog(ethLog, "eth"));
+  assert.equal(decodePoolCreatedLog(ethLog, "bnb"), null);
+  assert.equal(decodePoolCreatedLog(poolLog(), "eth"), null);
+  assert.ok(decodePoolCreatedLog(poolLog(), "bnb"));
+  const ethFetch = (chainIdHex) => async (url, opts) => {
+    const { method } = JSON.parse(opts.body);
+    const reply = (result) => ({ ok: true, status: 200,
+      json: async () => ({ jsonrpc: "2.0", id: 1, result }) });
+    if (method === "eth_chainId") return reply(chainIdHex);
+    if (method === "eth_blockNumber") return reply(hex(HEAD));
+    if (method === "eth_getBlockByNumber")
+      return reply({ number: hex(HEAD - 1) });
+    if (method === "eth_getLogs") return reply([ethLog]);
+    throw new Error(method);
+  };
+  const repo = createMemoryRepository();
+  const wrong = await collectV3Pools(repo, { chain: "eth",
+    fetchImpl: ethFetch("0x38"), lookbackBlocks: 10,
+    chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(wrong.status, "blocked");
+  assert.match(wrong.error, /chainId 0x38 != 0x1/);
+  const ok = await collectV3Pools(repo, { chain: "eth",
+    fetchImpl: ethFetch("0x1"), lookbackBlocks: 10,
+    chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(ok.status, "ok");
+  assert.equal(ok.counts.created, 1);
+  assert.equal(ok.cursor.source_name, "eth-v3-pools");
+  const again = await collectV3Pools(repo, { chain: "eth",
+    fetchImpl: ethFetch("0x1"), fromBlock: ok.fromBlock,
+    toBlock: ok.toBlock, chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(again.counts.duplicate_raw, 1);
+  const dump = repo._dump();
+  assert.equal(dump.events[0].chain, "eth");
+  assert.match(dump.events[0].title, /^Ethereum Uniswap V3 新池子/);
+  assert.ok(dump.health.some((h) => h.component === "collector-eth-v3-pools"));
 });

@@ -1,9 +1,8 @@
 # T41 多链第二步：Ethereum Uniswap V2 PairCreated（缺口8）
 
 - 日期: 2026-12-27
-- 状态: PASS（代码+单测+真实 dry-run；真库 --run 待主管）。
-  暂停等验收。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- 状态: PASS（主管验收通过，真库已验收）。
+- Git Commit: b992379（主管已核对，T41 验收通过）
 
 ## 主管已核验证据（非猜地址）
 
@@ -37,3 +36,13 @@ PairCreated 日志 38 条可抓。
   0xb3a4ede0…、0xcafeefd8…（均 WETH 对）；同范围复跑
   duplicate_raw 20 幂等；cursor eth-pairs=26719395
   （截断点，只推进连续完成区间）。未写真库。
+
+## 主管真库验收（2026-12-27）
+
+--run --chain=eth --from-block=26717396 --to-block=26722395
+--chunk=1000 --limit=100 PASS/ok：head 26722406，fetched 38 /
+kept 38 / created 38 / failed 0，events id 68–105 chain=eth，
+source eth-pairs；source_cursors eth-pairs/eth
+last_block=26722395；system_health id48/id49
+collector-eth-pairs ok；同范围复跑 duplicate_raw 38 /
+created 0 幂等。

@@ -7,22 +7,35 @@
 import { loadConfig, redactConfig } from "../src/config.js";
 import { createMemoryRepository, createPostgrestRepository } from "../src/repository.js";
 import { collectV3Pools } from "../src/v3pools.js";
-import { DEFAULT_PAIRS_HTTPS_URL } from "../src/pairs.js";
+import { DEFAULT_PAIRS_HTTPS_URL,
+  DEFAULT_ETH_PAIRS_HTTPS_URL } from "../src/pairs.js";
 
 const args = Object.fromEntries(process.argv.slice(2)
-  .filter((a) => a.startsWith("--") && a.includes("="))
+  .filter((a) => a.startsWith("--") && a.includes("=") && !a.startsWith("--chain="))
   .map((a) => { const [k, v] = a.slice(2).split("="); return [k, Number(v)]; }));
 const run = process.argv.includes("--run");
+const chainArg = (process.argv.find((a) => a.startsWith("--chain=")) || "")
+  .slice(8) || "bnb";
+if (!["bnb", "eth"].includes(chainArg)) {
+  console.log(JSON.stringify({ status: "BLOCKED",
+    error: `bad_chain ${chainArg}` }, null, 2));
+  process.exit(2);
+}
 const cfg = loadConfig(process.env);
-const httpsUrl = cfg.values.BNB_RPC_HTTPS || DEFAULT_PAIRS_HTTPS_URL;
-const opts = { httpsUrl,
+const httpsUrl = chainArg === "eth"
+  ? cfg.values.ETH_RPC_HTTPS || DEFAULT_ETH_PAIRS_HTTPS_URL
+  : cfg.values.BNB_RPC_HTTPS || DEFAULT_PAIRS_HTTPS_URL;
+const opts = { chain: chainArg, httpsUrl,
   ...(args.lookback ? { lookbackBlocks: args.lookback } : {}),
   ...(args["from-block"] ? { fromBlock: args["from-block"] } : {}),
   ...(args["to-block"] ? { toBlock: args["to-block"] } : {}),
   ...(args.limit ? { limit: args.limit } : {}),
   ...(args.chunk ? { chunkBlocks: args.chunk } : {}) };
-const endpointSource = cfg.values.BNB_RPC_HTTPS
-  ? "env BNB_RPC_HTTPS" : "fallback bsc-rpc.publicnode.com";
+const endpointSource = chainArg === "eth"
+  ? (cfg.values.ETH_RPC_HTTPS ? "env ETH_RPC_HTTPS"
+    : "fallback ethereum-rpc.publicnode.com")
+  : (cfg.values.BNB_RPC_HTTPS ? "env BNB_RPC_HTTPS"
+    : "fallback bsc-rpc.publicnode.com");
 
 if (!run) {
   const repo = createMemoryRepository();

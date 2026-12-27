@@ -11,7 +11,8 @@
 // addresses + fee/tickSpacing only; token names are never invented.
 // Collect only, no evaluate/notify.
 import { ChainProbeError, BNB_CHAIN_ID } from "./chain.js";
-import { rpcWithRetry, sleepDefault, DEFAULT_PAIRS_HTTPS_URL } from "./pairs.js";
+import { rpcWithRetry, sleepDefault, DEFAULT_PAIRS_HTTPS_URL,
+  DEFAULT_ETH_PAIRS_HTTPS_URL, ETH_CHAIN_ID } from "./pairs.js";
 import { ingest } from "./ingest.js";
 import { recordHealth, advanceCursor } from "./health.js";
 import { confirmationLevel } from "./merge.js";
@@ -20,6 +21,21 @@ export const PANCAKE_V3_FACTORY = "0x0bfbcf9fa4f9c56b0f40a671ad40e0805a091865";
 export const POOL_CREATED_SIGNATURE = "PoolCreated(address,address,uint24,int24,address)";
 export const POOL_CREATED_TOPIC =
   "0x783cca1c0412dd0d695e784568c96da2e9c22ff989357a2e8b1d9b2b4e6b7118";
+export const ETH_UNISWAP_V3_FACTORY =
+  "0x1f98431c8ad98523631ae4a59f267346ea31f984";
+// T42: per-chain V3 config; default bnb unchanged, ETH factory
+// supervisor-verified 2026-12-27 (docs/45), logs never cross chains.
+export const V3_CHAINS = {
+  bnb: { chain: "bnb", chainId: BNB_CHAIN_ID, factory: PANCAKE_V3_FACTORY,
+    sourceName: "chain-v3-pools", component: "collector-chain-v3-pools",
+    explorerTx: "https://bscscan.com/tx/",
+    titlePrefix: "PancakeSwap V3 新池子" },
+  eth: { chain: "eth", chainId: ETH_CHAIN_ID,
+    factory: ETH_UNISWAP_V3_FACTORY, sourceName: "eth-v3-pools",
+    component: "collector-eth-v3-pools",
+    explorerTx: "https://etherscan.io/tx/",
+    titlePrefix: "Ethereum Uniswap V3 新池子" },
+};
 
 const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const topicAddress = (t) => {
@@ -34,9 +50,10 @@ const hexInt = (v) => {
 };
 
 // Returns decoded pool or null for non-target/malformed logs.
-export function decodePoolCreatedLog(log) {
+export function decodePoolCreatedLog(log, chainKey = "bnb") {
   if (!log || typeof log !== "object" || log.removed) return null;
-  if (String(log.address || "").toLowerCase() !== PANCAKE_V3_FACTORY) return null;
+  if (String(log.address || "").toLowerCase() !==
+      (V3_CHAINS[chainKey] || V3_CHAINS.bnb).factory) return null;
   const topics = Array.isArray(log.topics) ? log.topics : [];
   if (topics.length !== 4) return null;
   if (String(topics[0]).toLowerCase() !== POOL_CREATED_TOPIC) return null;
@@ -76,14 +93,19 @@ export function decodePoolCreatedLog(log) {
 }
 
 export async function collectV3Pools(repo, {
-  httpsUrl = DEFAULT_PAIRS_HTTPS_URL, fetchImpl = globalThis.fetch,
+  chain = "bnb",
+  httpsUrl = null, fetchImpl = globalThis.fetch,
   lookbackBlocks = 100, fromBlock = null, toBlock = null,
   chunkBlocks = 100, chunkDelayMs = 1100, limit = 100,
   timeoutMs = 15000, retries = 2, backoffMs = 2000,
   sleep = sleepDefault, now = Date.now(),
 } = {}) {
+  const cfgChain = V3_CHAINS[chain] || V3_CHAINS.bnb;
+  httpsUrl = httpsUrl || (cfgChain.chain === "eth"
+    ? DEFAULT_ETH_PAIRS_HTTPS_URL : DEFAULT_PAIRS_HTTPS_URL);
   const host = (() => { try { return new URL(httpsUrl).host; } catch { return "invalid-url"; } })();
-  const base = { host, factory: PANCAKE_V3_FACTORY, topic: POOL_CREATED_TOPIC,
+  const base = { host, chain: cfgChain.chain, chainId: cfgChain.chainId,
+    factory: cfgChain.factory, topic: POOL_CREATED_TOPIC,
     fromBlock: null, toBlock: null, headBlock: null, fetched: 0, kept: 0,
     filtered: 0, counts: { created: 0, merged: 0, duplicate_raw: 0, manual_review: 0, failed: 0 },
     failures: [], sample: [], status: "blocked", error: null, cursor: null };
@@ -91,8 +113,9 @@ export async function collectV3Pools(repo, {
   let head, finalizedBlock = null;
   try {
     const cid = await rpcWithRetry(fetchImpl, httpsUrl, "eth_chainId", [], rpcOpts);
-    if (hexInt(cid.result) !== BNB_CHAIN_ID)
-      throw new ChainProbeError("wrong_chain", `chainId ${cid.result} != 0x38`);
+    if (hexInt(cid.result) !== cfgChain.chainId)
+      throw new ChainProbeError("wrong_chain",
+        `chainId ${cid.result} != 0x${cfgChain.chainId.toString(16)}`);
     const bn = await rpcWithRetry(fetchImpl, httpsUrl, "eth_blockNumber", [], rpcOpts);
     head = hexInt(bn.result);
     if (head == null) throw new ChainProbeError("bad_shape", `blockNumber ${bn.result}`);
@@ -103,7 +126,7 @@ export async function collectV3Pools(repo, {
     } catch { /* confirmation stays PENDING/CONFIRMED, not fatal */ }
   } catch (e) {
     base.error = String(e?.message || e).slice(0, 300);
-    await recordHealth(repo, { component: "collector-chain-v3-pools", status: "down",
+    await recordHealth(repo, { component: cfgChain.component, status: "down",
       error: base.error, now }).catch(() => null);
     return base;
   }
@@ -120,7 +143,7 @@ export async function collectV3Pools(repo, {
     try {
       const r = await rpcWithRetry(fetchImpl, httpsUrl, "eth_getLogs", [{
         fromBlock: `0x${start.toString(16)}`, toBlock: `0x${end.toString(16)}`,
-        address: [PANCAKE_V3_FACTORY], topics: [POOL_CREATED_TOPIC],
+        address: [cfgChain.factory], topics: [POOL_CREATED_TOPIC],
       }], rpcOpts);
       if (!Array.isArray(r.result))
         throw new ChainProbeError("bad_shape", "eth_getLogs non_array_result");
@@ -131,24 +154,24 @@ export async function collectV3Pools(repo, {
     }
     base.fetched += logs.length;
     for (const log of logs) {
-      const d = decodePoolCreatedLog(log);
+      const d = decodePoolCreatedLog(log, cfgChain.chain);
       if (!d) { base.filtered++; continue; }
       if (base.kept >= limit) { truncated = true; continue; }
       base.kept++;
       try {
         const r = await ingest(repo, {
-          sourceType: "onchain", sourceName: "chain-v3-pools", sourceGrade: "A",
+          sourceType: "onchain", sourceName: cfgChain.sourceName, sourceGrade: "A",
           externalId: `${d.txHash}:${d.logIndex}`,
-          sourceUrl: `https://bscscan.com/tx/${d.txHash}`,
-          chain: "bnb", contractAddress: d.pool,
+          sourceUrl: `${cfgChain.explorerTx}${d.txHash}`,
+          chain: cfgChain.chain, contractAddress: d.pool,
           blockNumber: d.blockNumber, blockHash: d.blockHash, logIndex: d.logIndex,
           blockTime: d.blockTime, sourceTime: d.blockTime,
           confirmation: confirmationLevel({ blockNumber: d.blockNumber,
             headBlock: head, finalizedBlock }),
           module: "onchain_radar", eventType: "liquidity",
           projectName: d.pool,
-          title: `PancakeSwap V3 新池子 token0=${d.token0} token1=${d.token1} fee=${d.fee} tickSpacing=${d.tickSpacing} pool=${d.pool}`,
-          payload: { factory: PANCAKE_V3_FACTORY, event: "PoolCreated",
+          title: `${cfgChain.titlePrefix} token0=${d.token0} token1=${d.token1} fee=${d.fee} tickSpacing=${d.tickSpacing} pool=${d.pool}`,
+          payload: { factory: cfgChain.factory, chain: cfgChain.chain, event: "PoolCreated",
             signature: POOL_CREATED_SIGNATURE, topic0: POOL_CREATED_TOPIC,
             token0: d.token0, token1: d.token1, fee: d.fee,
             tickSpacing: d.tickSpacing, pool: d.pool,
@@ -175,14 +198,14 @@ export async function collectV3Pools(repo, {
     : (truncated || base.counts.failed ? "degraded" : "ok");
   base.error = chunkError || (truncated ? `limit ${limit} reached, range truncated` : null);
   base.truncated = truncated;
-  await recordHealth(repo, { component: "collector-chain-v3-pools",
+  await recordHealth(repo, { component: cfgChain.component,
     status: base.status === "blocked" ? "down" : base.status,
     lastBlock: contiguousTo >= from ? contiguousTo : null,
     ...(base.status === "ok" ? {} : { error: base.error || base.status }),
     now }).catch(() => null);
   if (contiguousTo >= from) {
     try {
-      const c = await advanceCursor(repo, { sourceName: "chain-v3-pools", chain: "bnb",
+      const c = await advanceCursor(repo, { sourceName: cfgChain.sourceName, chain: cfgChain.chain,
         lastBlock: contiguousTo, now });
       base.cursor = { source_name: c.source_name, last_block: c.last_block };
     } catch (e) { base.cursorError = String(e.message).slice(0, 200); }
