@@ -22,3 +22,11 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node alpha-radar/scripts/snapshot-collect.mjs --run
+      - name: Evaluate and queue snapshot events
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node alpha-radar/scripts/orchestrate-pending.mjs --run --limit=20 --source=snapshot:bnb-chain-blog
+          node alpha-radar/scripts/orchestrate-pending.mjs --run --limit=20 --source=snapshot:venus-docs-v4
+          node alpha-radar/scripts/orchestrate-pending.mjs --run --limit=20 --source=snapshot:fourmeme-docs
