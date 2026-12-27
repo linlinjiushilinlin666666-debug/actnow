@@ -206,6 +206,51 @@ if (d.priceValue!= null && d.priceValue > 0) return false;
 if (d.priceValue === 0) return true;
 return /免费领|免费领取|限免|0元|零元|白嫖|免费送|喜加一/.test(d.title);
 }
+
+// 即时现金任务识别(2026-12-27):与价值分/风险/可信度分开的独立轴,不合成总分。
+// confirmed=原文同时明写现金报酬+秒到/立即/24h内到账,且无消费垫资与扫码/实名/KYC/下载APP卡点;
+// possible=有现金任务信号但到账时效/卡点未明写,须人工核;no=好价券类或需消费。宁可漏不可错标。
+const CASH_SIGNAL=/现金红包|现金奖励|任务奖励|问卷报酬|答题奖励|悬赏|报酬|佣金|提现|到账|秒到|(?<!\d)日结(?!束)|兼职|外包/;
+const INSTANT_SIGNAL=/秒到|立即到账|即时到账|马上到账|24\s*小时内到账|当日到账|当天到账|(?<!\d)日结(?!束)/;
+const SPEND_SIGNAL=/满\s*\d+\s*减|消费券|下单|购买|垫资|充值|消费满|到店.*付|碰一下/;
+const CASH_BLOCKER=/实名|KYC|身份认证|扫码|下载\s*APP|下载应用|手机验证|短信验证|邀请好友|拉新/;
+const ADVANCE_SIGNAL=/垫资|押金|代付|先付|充值|预付/;
+const NEW_REALNAME=/需(要)?(新)?实名|实名认证|KYC|身份认证|上传身份证/;
+export function cashProfile(raw){
+const text=[raw.title,raw.summary,raw.note,raw.joinWay,raw.threshold].filter(Boolean).join(" ");
+const channel=(text.match(/微信|支付宝|PayPal|USDT|USDC|银行卡|贝壳|QQ钱包/i)||["未明写"])[0];
+const thr=text.match(/(?:满|达到)?\s*(\d+(?:\.\d+)?)\s*元(?:起提|可提|提现|起)|起提\s*(\d+(?:\.\d+)?)\s*元/);
+const cycle=(text.match(/秒到|立即到账|即时到账|24\s*小时内到账|当日到账|当天到账|日结|周结|月结|审核后发放|审核后到账/)||["未明写"])[0];
+return{withdrawChannel:channel,threshold:thr?thr[0].trim():"未明写",thresholdAmount:thr?parseFloat(thr[1]||thr[2]):null,settlementCycle:cycle,
+realName:NEW_REALNAME.test(text)?"需实名/KYC(原文提及)":(/扫码|手机验证|短信验证|下载\s*APP/.test(text)?"需扫码/手机/下载(原文提及)":"原文未提"),
+advancePayment:ADVANCE_SIGNAL.test(text)?"需垫资/押金/代付/充值(原文提及)":(SPEND_SIGNAL.test(text)?"需消费/下单(原文提及)":"原文未提")};
+}
+export function sourceTierT(raw,level,profile){
+if(/需垫资|需实名/.test(profile.advancePayment+profile.realName))return"T5";
+if(level==="confirmed"&&raw.sourceTier==="official")return"T1";
+if(level==="confirmed")return"T2";
+if(level==="possible"&&(raw.sourceTier==="official"||raw.sourceTier==="kol"))return"T2";
+if(level==="possible")return"T3";
+return raw.sourceTier==="official"?"T3":"T4";
+}
+export function cashAlert(raw,level,profile,now=Date.now()){
+if(/需垫资|需实名/.test(profile.advancePayment+profile.realName))return{level:"red",reason:"垫资/押金/代付/需新实名,红色拦截"};
+if(level==="confirmed"&&(profile.thresholdAmount==null||profile.thresholdAmount<=5))return{level:"push",reason:"即时现金且提现门槛≤5元或未明写,5分钟内推(人工复核门槛)"};
+if(raw.expiresAt&&raw.expiresAt>now&&raw.expiresAt-now<=6*3600000)return{level:"warn",reason:"截止≤6h提前告警"};
+return{level:"none",reason:""};
+}
+export function classifyInstantCash(raw,now=Date.now()){
+const text=[raw.title,raw.summary,raw.note,raw.joinWay].filter(Boolean).join(" ");
+const blockers=[]; if(CASH_BLOCKER.test(text))blockers.push("需扫码/实名/下载等前置(原文提及)");
+if(SPEND_SIGNAL.test(text))blockers.push("需消费/下单,非零垫资");
+const amt=text.match(/(\d+(?:\.\d+)?)\s*(元|USDC|USDT|美元)/);
+const profile=cashProfile(raw);
+let level="possible";
+if(!CASH_SIGNAL.test(text)||SPEND_SIGNAL.test(text))level="no";
+else if(INSTANT_SIGNAL.test(text)&&amt&&!blockers.length)level="confirmed";
+return{level,amountText:amt?amt[0]:"",blockers,profile,tier:sourceTierT(raw,level,profile),alert:cashAlert(raw,level,profile,now)};
+}
+
 function scoreDeal(d, now) {
 let s = 40;
 const text = d.title + " " + (d.summary || "");
@@ -274,6 +319,7 @@ tags: Array.isArray(raw.tags) ? raw.tags : [],
 mint: !!raw.mint, mintType: raw.mintType || null, kolHandle: raw.kolHandle || null, kolName: raw.kolName || null,
 mintMonitor: !!raw.mintMonitor,
 };
+d.instantCash = classifyInstantCash(d);
 d.free = isFree(d);
 if (d.free &&!d.priceText) d.priceText = "免费";
 if (!d.free && d.category === "免费领") d.category = "电商好价";
@@ -413,21 +459,44 @@ return {...i, source: name, category, priceText: tp.priceText, priceValue: tp.pr
 });
 };
 }
-async function srcV2ex() {
+// V2EX 节点接口实测(2026-12-28):free/deals 节点最新帖已是 18 天前,整批被
+// 7 天时效过滤,源计数却显示 10 条造成「抓到不进流」假象。修法:源内先按
+// 7 天过滤使计数诚实;免费赠送节点条目明确标 priceValue=0(此前 isFree 只认
+// 标题关键词,free 恒为 0);另扫 latest 全站新帖补新鲜免费条目(见下)。
+const V2EX_FRESH_MS = 7 * 86400000;
+function v2exFresh(t, now) { return t && t.created && now - t.created * 1000 < V2EX_FRESH_MS; }
+async function srcV2ex(now) {
 const data = await fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=free");
-return data.slice(0, 20).map((t) => ({
+return (Array.isArray(data) ? data : []).filter((t) => v2exFresh(t, now)).slice(0, 20).map((t) => ({
 title: t.title, url: t.url, source: "V2EX免费赠送",
 publishedAt: t.created? t.created * 1000: null,
 summary: stripTags(t.content || "").slice(0, 200),
 hot: t.replies || 0, category: "免费领", categoryStrong: true,
+priceText: "免费", priceValue: 0,
 }));
 }
-async function srcV2exDeals() {
+// 全站最新帖免费扫描:节点源 stale 时的新鲜免费入口。只认标题明写免费/0元/
+// 白嫖/赠送且非推广/账号交易节点,标 0 元进免费领;宁可漏不可误标。
+async function srcV2exLatestFree(now) {
+const data = await fetchJson("https://www.v2ex.com/api/topics/latest.json");
+const KW = /免费领|免费领取|免费送|免费赠送|0元|零元|白嫖|限免|免费体验|免费额度|送.{0,6}(会员|额度|空间|流量)/;
+const BAD_NODE = /promotions|outsourcing|jobs|qna|programmer|create|share|life|world|openai|Muse|v2pal/i;
+return (Array.isArray(data) ? data : [])
+.filter((t) => v2exFresh(t, now) && t.title && KW.test(t.title) && !BAD_NODE.test(t.node?.name || "") && !/计算器|工具|请教|怎么|对不上|求助|讨论/.test(t.title))
+.slice(0, 20).map((t) => ({
+title: t.title, url: t.url, source: "V2EX最新免费",
+publishedAt: t.created * 1000,
+summary: stripTags(t.content || "").slice(0, 200),
+hot: t.replies || 0, category: "免费领", categoryStrong: true,
+priceText: "免费", priceValue: 0,
+}));
+}
+async function srcV2exDeals(now) {
 // V2EX 优惠信息(deals)节点(S1 国内源补充):标题须带优惠/福利信号,防推广帖灌流;
 // 账号交易类仍由 collectDeals 统一过滤。
 const data = await fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=deals");
 const KW = /免费|优惠|福利|活动|红包|立减|满减|返现|补贴|抽奖|赠送|0元|零元|券|折扣|特价|秒杀|领取|羊毛/;
-return (Array.isArray(data) ? data : []).filter((t) => t && t.title && KW.test(t.title))
+return (Array.isArray(data) ? data : []).filter((t) => v2exFresh(t, now) && t.title && KW.test(t.title))
 .slice(0, 20).map((t) => {
 const tp = extractPrice(t.title);
 return { title: t.title, url: t.url, source: "V2EX优惠信息",
@@ -437,6 +506,18 @@ hot: t.replies || 0, category: "其他",
 priceText: tp.priceText, priceValue: tp.priceValue };
 });
 }
+
+async function srcV2exJobs(now) {
+// V2EX 外包节点:现金任务线索源(2026-12-27 新增,API 实测 200);只收带报酬/悬赏信号标题,
+// 账号交易统一过滤,instantCash 分级在 normalize 标注,possible 须人工核不承诺到账。
+const data = await fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=outsourcing");
+const KW = /悬赏|报酬|付费|兼职|外包|日结|佣金|\d+\s*元|预算/;
+return (Array.isArray(data) ? data : []).filter((t) => v2exFresh(t, now) && t.title && KW.test(t.title))
+.slice(0, 20).map((t) => ({ title: t.title, url: t.url, source: "V2EX外包(现金任务线索)",
+publishedAt: t.created ? t.created * 1000 : null,
+summary: stripTags(t.content || "").slice(0, 200), hot: t.replies || 0, category: "其他" }));
+}
+
 async function srcEpic() {
 const data = await fetchJson(
 "https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions?locale=zh-CN&country=CN&allowCountries=CN"
@@ -903,7 +984,9 @@ const SOURCES = [
 { key: "ithome", name: "IT之家(羊毛过滤)", run: rssSource("IT之家", "https://www.ithome.com/rss/", "utf-8", true)},
 { key: "sspai", name: "少数派(羊毛过滤)", run: rssSource("少数派", "https://sspai.com/feed", "utf-8", true)},
 { key: "v2ex-free", name: "V2EX免费赠送", run: srcV2ex},
+{ key: "v2ex-latest-free", name: "V2EX最新免费", run: srcV2exLatestFree},
 { key: "v2ex-deals", name: "V2EX优惠信息", run: srcV2exDeals},
+{ key: "v2ex-jobs", name: "V2EX外包(现金任务线索)", run: srcV2exJobs},
 { key: "epic", name: "Epic免费游戏", run: srcEpic, game: true},
 { key: "steam", name: "Steam中国区特惠", run: srcSteam, game: true},
 { key: "gamerpower", name: "GamerPower", run: srcGamerPower, game: true},
@@ -939,11 +1022,13 @@ return ACCOUNT_TRADE_STRONG.test(t) || ACCOUNT_TRADE_CO.test(t) || IP_TRADE_CO.t
 // 混进电商好价。识别:标题导购信号 + 无明确价格/优惠信号,带实付价的真好价不误删。
 // 只作用于国内聚合源(raw 无 sourceTier 或 aggregator),KOL/官方攻略帖不受影响。
 const GUIDE_TITLE = /评测|测评|横评|选购指南|挑款|怎么选|如何选|选购|榜单|避坑指南|科普|入门指南|购买指南|选购攻略|攻略|指南|对比评测|值得买清单|好物清单/;
+const NEWS_TITLE = /立案|宰客|关门|倒闭|值不值|串通|被查|曝光|事故|纠纷|投诉/;
 const DEAL_PRICE_SIGNAL = /\d+(?:\.\d+)?\s*元|\d+(?:\.\d+)?\s*折(?!射)|满\s*\d+\s*减|立减|满减|优惠券|券后|到手价|实付|红包|返现|0元|零元|免费领/;
 export function isGuideArticle(raw) {
 const tier = raw.sourceTier || "aggregator";
 if (tier !== "aggregator") return false;
 const title = String(raw.title || "");
+if (NEWS_TITLE.test(title)) return true;
 if (!GUIDE_TITLE.test(title)) return false;
 const priceSig = (raw.priceText && /\d/.test(raw.priceText)) || DEAL_PRICE_SIGNAL.test(title) ||
 (raw.discountText && String(raw.discountText).trim());
@@ -1023,7 +1108,7 @@ d.category !== "游戏限免" &&
 deals.forEach((d) => { d.score = scoreDeal(d, now);});
 deals = dedupe(deals);
 deals.forEach((d) => { d.score = scoreDeal(d, now); annotateTrust(d); });
-deals.sort((a, b) => b.score - a.score || (b.publishedAt || 0) - (a.publishedAt || 0));
+deals.sort((a, b) => ((b.instantCash?.level==='confirmed')-(a.instantCash?.level==='confirmed')) || ((b.free?1:0)-(a.free?1:0)) || b.score - a.score || (b.publishedAt || 0) - (a.publishedAt || 0));
 return { updatedAt: now, sources, deals: deals.slice(0, 300)};
 }
 

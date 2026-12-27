@@ -108,8 +108,13 @@ export async function handleEvents({ request, env, fetchImpl }) {
     const rows = await db(q);
     const page = rows.slice(0, limit);
     const scores = await latestScores(db, page.map((r) => r.id));
+    // stale 按最新事件年龄算(2026-12-28攻坚:原写死false,采集停25分钟仍报新鲜)
+    const latestAt = page.length ? page[0].created_at : null;
+    const ageSec = latestAt ? Math.max(0, Math.round((Date.now() - Date.parse(latestAt)) / 1000)) : null;
     return json({
-      generated_at: new Date().toISOString(), stale: false,
+      generated_at: new Date().toISOString(),
+      stale: ageSec == null || ageSec > 900,
+      latest_event_at: latestAt, latest_age_sec: ageSec,
       items: page.map((r) => pickEvent(r, scores.get(r.id))),
       next_cursor: rows.length > limit ? page[page.length - 1].id : null,
     }, 200, 60);
@@ -170,7 +175,12 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
       last_error: errorCategory(latest.error),
       stale: at - new Date(latest.checked_at).getTime() > staleSec * 1000,
     })).sort((a, b) => a.component.localeCompare(b.component));
-    return json({ generated_at: new Date(at).toISOString(), items }, 200, 30);
+    const summary = { total: items.length,
+      fresh_ok: items.filter((i) => !i.stale && i.status === "ok").length,
+      stale: items.filter((i) => i.stale).length,
+      degraded: items.filter((i) => i.status !== "ok").length,
+      stale_threshold_sec: staleSec };
+    return json({ generated_at: new Date(at).toISOString(), summary, items }, 200, 30);
   } catch { return blocked("db_unreachable"); }
 }
 

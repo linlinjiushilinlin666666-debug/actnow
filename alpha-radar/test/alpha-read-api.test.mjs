@@ -133,3 +133,16 @@ test("cursors whitelist and non-GET 405 / OPTIONS", async () => {
     fetchImpl: stub(() => []) });
   assert.equal(opt.status, 204);
 });
+
+test("events stale按最新事件年龄算,不写死false", async () => {
+  const old = { ...dirtyEvent, created_at: new Date(Date.now() - 3600e3).toISOString() };
+  const res = await handleEvents({ request: req("/api/alpha/events"), env: ENV,
+    fetchImpl: stub((url) => url.includes("/scores?") ? [] : [old]) });
+  const body = await res.json();
+  assert.equal(body.stale, true);
+  assert.ok(body.latest_age_sec >= 3590);
+  const fresh = { ...dirtyEvent, created_at: new Date().toISOString() };
+  const res2 = await handleEvents({ request: req("/api/alpha/events"), env: ENV,
+    fetchImpl: stub((url) => url.includes("/scores?") ? [] : [fresh]) });
+  assert.equal((await res2.json()).stale, false);
+});

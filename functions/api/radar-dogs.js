@@ -41,11 +41,11 @@ async function fetchJsonStatus(url, retries, headers) {
       if (r.ok) return { ok: true, status: r.status, data: await r.json(), error: null };
       last = { ok: false, status: r.status, data: null,
         error: "http " + r.status + (r.status === 429 ? "（限流）" : "") };
-      if (r.status !== 429 && r.status !== 503) break;
+      if (r.status !== 503) break; // 429不重试:重试延长限流(2026-12-28攻坚)
     } catch (e) {
       last = { ok: false, status: null, data: null, error: String((e && e.message) || e) };
     }
-    if (i < (retries || 0)) await new Promise((res) => setTimeout(res, 500 * (i + 1)));
+    if (i < (retries || 0)) await new Promise((res) => setTimeout(res, 2000 * (i + 1) + Math.random() * 500));
   }
   return last;
 }
@@ -109,7 +109,7 @@ export async function onRequest(context) {
   if (hit) {
     prevCachedAt = Number(hit.headers.get("x-cached-at") || 0);
     prevBody = await hit.clone().json().catch(() => null);
-    if (prevBody && Date.now() - prevCachedAt < 90000) {
+    if (prevBody && Date.now() - prevCachedAt < 180000) {
       // 快路径直接返回旧 body（其 chainStatus 已带 count）；只按截断后队列
       // 在旧 chainStatus 上重算 count 对齐，不引用下方尚未声明的 chainStatus（TDZ）。
       prevBody.cached = true; prevBody.cachedAt = new Date(prevCachedAt).toISOString();
@@ -148,14 +148,14 @@ export async function onRequest(context) {
     boosts.forEach((x) => add(x, "DexScreener Boost 推广位（付费曝光，非信号背书）"));
 
     const signals = [];
-    // 按链独立容错 + tokens/v1 拆 15/批、单批失败重试 2 次
+    // 按链独立容错 + tokens/v1 拆 30/批(官方上限)、单批失败重试 2 次(429不重试)
     for (const chain of CHAINS) {
       const cs = csOf(chain);
       const addrs = Array.from(byChain[chain].keys()).slice(0, 30);
       const best = new Map();
       const batchErrors = [];
-      for (let i = 0; i < addrs.length; i += 15) {
-        const batch = addrs.slice(i, i + 15);
+      for (let i = 0; i < addrs.length; i += 30) {
+        const batch = addrs.slice(i, i + 30);
         const r = await fetchJsonStatus(
           "https://api.dexscreener.com/tokens/v1/" + chain + "/" + batch.join(","), 2);
         if (!r.ok) { batchErrors.push(r.error); continue; }
@@ -212,27 +212,28 @@ export async function onRequest(context) {
       if (!addrs.length) { cs.ok = profR.ok || boostR.ok; cs.source = "DexScreener（本链本轮无新地址）"; }
     }
 
-    // GeckoTerminal new_pools 四链（单链失败只记 chainStatus/sourcesStatus，不拖垮其他链）
+    // GeckoTerminal new_pools 全网 1 次调用(2026-12-28攻坚:原四链并行各重试1
+    // =8次/轮,GT免费限额30/min总量且与kline/trades/deals共用出口,自我维持429;
+    // 全网端点1次按pool id网络前缀分链,失败只记源状态不拖垮Dex信号)
     const seenKey = new Set(signals.map((s) => s.chain + ":" + String(s.address).toLowerCase()));
-    await Promise.all(CHAINS.map(async (chain) => {
-      const cs = csOf(chain);
-      const r = await fetchJsonStatus(
-        "https://api.geckoterminal.com/api/v2/networks/" + GT_NET[chain] + "/new_pools?include=base_token&page=1",
-        1, { "user-agent": "ActNow-Radar/1.0", accept: "application/json;version=20230302" });
-      const pools = r.ok && r.data && Array.isArray(r.data.data) ? r.data.data : [];
-      sourcesStatus.push({ source: "GeckoTerminal new_pools·" + chain, ok: r.ok, status: r.status,
-        count: pools.length, error: r.error, fetchedAt });
-      gtRawCount += pools.length;
-      if (!r.ok) {
-        cs.error = [cs.error, "GT new_pools " + r.error].filter(Boolean).join("；");
-        cs.ok = false;
-        failedChains.add(chain);
-        return;
-      }
+    const NET_CHAIN = { solana: "solana", bsc: "bsc", base: "base", eth: "ethereum" };
+    const gtR = await fetchJsonStatus(
+      "https://api.geckoterminal.com/api/v2/networks/new_pools?include=base_token&page=1",
+      0, { "user-agent": "ActNow-Radar/1.0", accept: "application/json;version=20230302" });
+    const gtPools = gtR.ok && gtR.data && Array.isArray(gtR.data.data) ? gtR.data.data : [];
+    sourcesStatus.push({ source: "GeckoTerminal new_pools·全网", ok: gtR.ok, status: gtR.status,
+      count: gtPools.length, error: gtR.error, fetchedAt });
+    gtRawCount += gtPools.length;
+    if (!gtR.ok) {
+      CHAINS.forEach((chain) => { const cs = csOf(chain);
+        cs.error = [cs.error, "GT new_pools " + gtR.error].filter(Boolean).join("；");
+        if (!cs.count) { cs.ok = false; failedChains.add(chain); } });
+    } else {
       const inc = {};
-      ((r.data && r.data.included) || []).forEach((x) => (inc[x.id] = x.attributes || {}));
-      let added = 0;
-      pools.slice(0, 20).forEach((pool) => {
+      ((gtR.data && gtR.data.included) || []).forEach((x) => (inc[x.id] = x.attributes || {}));
+      gtPools.slice(0, 40).forEach((pool) => {
+        const net = String(pool.id || "").split("_")[0];
+        const chain = NET_CHAIN[net]; if (!chain) return;
         const a = pool.attributes || {}, rel = pool.relationships || {};
         const btId = rel.base_token && rel.base_token.data && rel.base_token.data.id;
         const bt = inc[btId] || {};
@@ -271,17 +272,13 @@ export async function onRequest(context) {
           promoted: false,
           sources: ["GeckoTerminal new_pools 新池流"], grade: g.grade, risk: g.risk, reasons: g.reasons,
         });
-        added++;
+        const cs = csOf(chain); cs.count++;
+        if (!/GT new_pools/.test(cs.source || "")) cs.source = [cs.source, "GT new_pools"].filter(Boolean).join(" + ");
       });
-      cs.count += added;
-      cs.source = [cs.source, "GT new_pools"].filter(Boolean).join(" + ");
-      // cs.ok = Dex 段与 GT 段都正常；任一源失败即 false（旧版 cs.ok||true
-      // 恒真，base/eth 源失败时链状态仍显示正常、掩盖丢链）
-      cs.ok = cs.ok && true;
-    }));
+    }
 
-    // 丢链缓存兜底：失败链按链沿用上一轮信号（≤10 分钟），标 stale+cachedAt，
-    // 排序沉底不与新数据混排；无缓存/超 10 分钟则如实空缺，chainStatus 记 error。
+    // 丢链缓存兜底：失败链按链沿用上一轮信号（≤60 分钟），标 stale+cachedAt，
+    // 排序沉底不与新数据混排；无缓存/超 60 分钟则如实空缺，chainStatus 记 error。
     CHAINS.forEach((chain) => {
       const cs = csOf(chain);
       // 只对本链源失败的链兜底（Dex 批次/GT/profiles+boosts 双失败均已记
@@ -293,7 +290,7 @@ export async function onRequest(context) {
       let added = 0;
       prev.filter((s) => s.chain === chain).forEach((s) => {
         const origAt = s.cachedAt ? Date.parse(s.cachedAt) : prevCachedAt;
-        if (!origAt || Date.now() - origAt > 600000) return; // 缓存超约 10 分钟不再沿用
+        if (!origAt || Date.now() - origAt > 3600000) return; // 缓存超约 60 分钟不再沿用
         if (curKeys.has(chain + ":" + String(s.address).toLowerCase()) || added >= 20) return;
         signals.push(Object.assign({}, s, { stale: true,
           cachedAt: new Date(origAt).toISOString(),
@@ -303,8 +300,8 @@ export async function onRequest(context) {
       if (added) {
         cs.stale = true; cs.cachedAt = new Date(prevCachedAt).toISOString();
         cs.staleNote = "本轮缺席·沿用缓存 " + bjHm(prevCachedAt) + "（北京时间，stale " + added + " 条沉底）";
-      } else if (prev.length && Date.now() - prevCachedAt > 600000) {
-        cs.error = [cs.error, "缓存超 10 分钟不再沿用"].filter(Boolean).join("；");
+      } else if (prev.length && Date.now() - prevCachedAt > 3600000) {
+        cs.error = [cs.error, "缓存超 60 分钟不再沿用"].filter(Boolean).join("；");
       }
     });
 
@@ -362,7 +359,7 @@ export async function onRequest(context) {
     if (cache) context.waitUntil(cache.put(cacheKey, toCache).catch(() => {}));
     return resp;
   } catch (e) {
-    if (hit && Date.now() - prevCachedAt <= 600000) {
+    if (hit && Date.now() - prevCachedAt <= 3600000) {
       const stale = prevBody;
       if (stale) {
         const cachedAt = prevCachedAt;
