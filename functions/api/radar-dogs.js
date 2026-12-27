@@ -19,6 +19,7 @@
 // 缓存兜底标 stale/cachedAt 不与新数据混排。绝不输出合并分数（无「机会分」）。
 
 import { annotateFirstSeen, saveDogsSnapshot, readDogsSnapshot } from "./_radar-firstseen-lib.js";
+import { trackDogOutcomes } from "./_radar-dogs-outcomes-lib.js";
 
 const CHAINS = ["solana", "bsc", "base", "ethereum"];
 const GT_NET = { solana: "solana", bsc: "bsc", base: "base", ethereum: "eth" };
@@ -103,10 +104,121 @@ function gradeSignal(p, opts) {
   let risk = "低";
   if (liq == null || liq < 100000 || (ageMs != null && ageMs < 3600000)) risk = "高危";
   else if (liq < 300000) risk = "中";
-  return { grade, risk, reasons, liq, volH1, ageMs, chase, thin, thinLabel, liqLow, volLow, anomaly, unverified };
+  // 观察池接近达标（不降 A/B 硬门槛、等级不变）：五门逐条标差哪条。
+  // B 硬门=流动性≥$30k/1h量≥$10k/不追高/跨源复核；无高危是 A 门
+  // （B 本就允许高危观察，故不计入 B 差项，避免流动性<30k 与高危重复计数）。
+  // near=C 且只差一条 B 门，且量/流动性已达阈值 50%（追高/未复核差项本身即接近）。
+  const gates = [
+    { key: "liquidity", ok: !liqLow, label: "流动性≥$30k", current: liq, threshold: 30000 },
+    { key: "volume", ok: !volLow, label: "1h量≥$10k", current: volH1, threshold: 10000 },
+    { key: "noChase", ok: !chase, label: "不追高" },
+    { key: "noHighRisk", ok: !highRisk, label: "无高危（流动性≥$100k且池龄≥1h）" },
+    { key: "crossSource", ok: !anomaly && !unverified,
+      label: anomaly ? "跨源复核（数据异常·市值/流动性>100x）" : "跨源复核（Dex主池）" },
+  ];
+  const missing = gates.filter((x) => !x.ok);
+  const bMissing = missing.filter((x) => x.key !== "noHighRisk");
+  const near = grade === "C" && bMissing.length === 1 &&
+    (bMissing[0].key === "liquidity" ? liq != null && liq >= 15000
+      : bMissing[0].key === "volume" ? volH1 >= 5000 : true);
+  const nearLabel = !near ? null : "观察池·接近达标 差" + (
+    bMissing[0].key === "liquidity" ? "流动性（$" + Math.round(liq) + "/$30k）"
+    : bMissing[0].key === "volume" ? "1h量（$" + Math.round(volH1) + "/$10k）"
+    : bMissing[0].key === "noChase" ? "不追高（等急涨窗口过去再复核）"
+    : "跨源复核（待Dex主池值）");
+  const watch = { gates, missing: missing.map((x) => x.label),
+    bMissing: bMissing.map((x) => x.key), near, nearLabel };
+  const primaryReason = thin ? thinLabel : anomaly ? "数据异常·待复核"
+    : unverified ? "单源新池未跨源复核" : chase ? "追高" : grade === "A" ? "A达标" : "B观察";
+  const metricsMasked = !!(opts && opts.gtNewPool) && (anomaly || unverified);
+  return { grade, risk, reasons, liq, volH1, ageMs, chase, thin, thinLabel, liqLow, volLow,
+    anomaly, unverified, highRisk, watch, primaryReason, metricsMasked };
 }
 
 const num = (v) => (v != null && isFinite(Number(v)) ? Number(v) : null);
+
+// 漏斗审计：raw 原始拉取 → independent 去重后新鲜独立机会 → returned 返回队列。
+// primaryReasons 为主拦截原因（互斥、合计=independent）；interceptions 为
+// 各拦截条件命中数（可重叠，如追高+薄池双计），两口径分开不混。
+function dogsFunnel(signals, rawCount, returnedCount) {
+  const fresh = (signals || []).filter((x) => !x.stale);
+  const grades = { A: 0, B: 0, C: 0 };
+  const primaryReasons = {};
+  const interceptions = { liquidityLow: 0, liquidityMissing: 0, volumeLow: 0,
+    thinDoubleLow: 0, chase: 0, anomalyOrUnverified: 0, metricsMasked: 0,
+    promoted: 0, highRisk: 0 };
+  let nearWatch = 0, blockedFromAB = 0;
+  fresh.forEach((x) => {
+    if (grades[x.grade] != null) grades[x.grade]++;
+    const pr = x.primaryReason || (x.thinLabel || (x.chase ? "追高" : x.grade === "A" ? "A达标" : "B观察"));
+    primaryReasons[pr] = (primaryReasons[pr] || 0) + 1;
+    if (x.liquidityUsd == null && !x.metricsMasked) interceptions.liquidityMissing++;
+    if (x.liqLow || x.thinLabel === "流动性不足" || x.thinLabel === "薄池双低") interceptions.liquidityLow++;
+    if (x.volLow || x.thinLabel === "成交量不足·防假流动性" || x.thinLabel === "薄池双低") interceptions.volumeLow++;
+    if (x.thinLabel === "薄池双低") interceptions.thinDoubleLow++;
+    if (x.chase) interceptions.chase++;
+    if (x.anomaly || x.unverified) interceptions.anomalyOrUnverified++;
+    if (x.metricsMasked) interceptions.metricsMasked++;
+    if (x.promoted) interceptions.promoted++;
+    if (x.risk === "高危") interceptions.highRisk++;
+    if (x.watch && x.watch.near && !x.promoted) nearWatch++;
+    if (x.grade === "C" || x.promoted) blockedFromAB++;
+  });
+  return { raw: rawCount != null ? rawCount : null, independent: fresh.length,
+    returned: returnedCount != null ? returnedCount : (signals || []).length,
+    stale: (signals || []).length - fresh.length, grades, primaryReasons,
+    interceptions, nearWatch, blockedFromAB,
+    note: "primaryReasons互斥合计=independent；interceptions可重叠。接近达标只标注差哪条，不降A/B硬门槛、等级不变。" };
+}
+
+// GT 单池未跨源复核/数据异常：大数隐藏（流动性/市值/量/涨跌/价一律置空标
+// 待复核），不拿池内口径冒充主池值；查到 Dex 主池则整卡换主池值（见 GT 段）。
+function maskUnverifiedMetrics(signal) {
+  signal.metricsMasked = true;
+  signal.metricsNote = "单池大数待复核·已隐藏（GT池内口径不可复核，待DexScreener同代币主池值）";
+  signal.priceUsd = null; signal.liquidityUsd = null; signal.marketCap = null;
+  signal.volumeH1 = null; signal.volumeH24 = null;
+  signal.changeH1 = null; signal.changeH24 = null; signal.changeM5 = null;
+  signal.buysH1 = null; signal.sellsH1 = null; signal.buysH24 = null; signal.sellsH24 = null;
+  return signal;
+}
+
+// Dex 主池信号构造（profiles/boosts 队列与 GT 跨源复核共用同一口径）
+function dexDogSignal(chain, p, meta, fetchedAt, extraSources) {
+  const g = gradeSignal(p);
+  const sources = Array.from((meta && meta.sources) || []).concat(extraSources || []);
+  return {
+    chain, address: p.baseToken.address,
+    symbol: p.baseToken.symbol || "?", name: p.baseToken.name || "",
+    icon: (p.info && p.info.imageUrl) || (meta && meta.icon) || null,
+    socials: [].concat(
+      ((p.info && p.info.websites) || []).map((w) => ["官网", w.url || w]),
+      ((p.info && p.info.socials) || []).map((x) => [x.type === "twitter" ? "X" : x.type === "telegram" ? "Telegram" : x.type, x.url]),
+      ((meta && meta.links) || []).map((l) => [l.type === "twitter" ? "X" : l.type === "telegram" ? "Telegram" : l.type === "website" ? "官网" : l.type, l.url])),
+    priceUsd: num(p.priceUsd),
+    priceSource: "DexScreener 单池（pairAddress）",
+    liquidityUsd: g.liq,
+    marketCap: p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null),
+    volumeH1: g.volH1,
+    volumeH24: p.volume && typeof p.volume.h24 === "number" ? p.volume.h24 : null,
+    changeH1: p.priceChange && typeof p.priceChange.h1 === "number" ? p.priceChange.h1 : null,
+    changeM5: p.priceChange && typeof p.priceChange.m5 === "number" ? p.priceChange.m5 : null,
+    changeH24: p.priceChange && typeof p.priceChange.h24 === "number" ? p.priceChange.h24 : null,
+    buysH24: p.txns && p.txns.h24 ? p.txns.h24.buys : null,
+    sellsH24: p.txns && p.txns.h24 ? p.txns.h24.sells : null,
+    buysH1: p.txns && p.txns.h1 ? p.txns.h1.buys : null,
+    sellsH1: p.txns && p.txns.h1 ? p.txns.h1.sells : null,
+    pairCreatedAt: p.pairCreatedAt || null,
+    dexId: p.dexId || null, pairAddress: p.pairAddress || null, url: p.url || null,
+    holdersCount: null,
+    holdersNote: "持有人数据待接入（新池/无源）",
+    chase: g.chase, thinPool: g.thin, thinLabel: g.thinLabel, fetchedAt, stale: false,
+    liqLow: g.liqLow, volLow: g.volLow, anomaly: g.anomaly, unverified: g.unverified,
+    watch: g.watch, primaryReason: g.primaryReason, metricsMasked: false,
+    promoted: sources.some((x) => /Boost/.test(x)),
+    sources, grade: g.grade, risk: g.risk, reasons: g.reasons,
+  };
+}
 
 export async function onRequest(context) {
   // Cache API 兜底（对齐 deals.js）：不可用时 cache=null，跳过缓存读写，不抛错。
@@ -186,37 +298,8 @@ export async function onRequest(context) {
         failedChains.add(chain);
       }
       best.forEach((p, addr) => {
-        const meta = byChain[chain].get(addr) || { sources: new Set(), icon: null, links: [] };
-        const g = gradeSignal(p);
-        signals.push({
-          chain, address: addr,
-          symbol: p.baseToken.symbol || "?", name: p.baseToken.name || "",
-          icon: (p.info && p.info.imageUrl) || meta.icon || null,
-          socials: [].concat(
-            ((p.info && p.info.websites) || []).map((w) => ["官网", w.url || w]),
-            ((p.info && p.info.socials) || []).map((x) => [x.type === "twitter" ? "X" : x.type === "telegram" ? "Telegram" : x.type, x.url]),
-            (meta.links || []).map((l) => [l.type === "twitter" ? "X" : l.type === "telegram" ? "Telegram" : l.type === "website" ? "官网" : l.type, l.url])),
-          priceUsd: num(p.priceUsd),
-          priceSource: "DexScreener 单池（pairAddress）",
-          liquidityUsd: g.liq,
-          marketCap: p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null),
-          volumeH1: g.volH1,
-          volumeH24: p.volume && typeof p.volume.h24 === "number" ? p.volume.h24 : null,
-          changeH1: p.priceChange && typeof p.priceChange.h1 === "number" ? p.priceChange.h1 : null,
-          changeM5: p.priceChange && typeof p.priceChange.m5 === "number" ? p.priceChange.m5 : null,
-          changeH24: p.priceChange && typeof p.priceChange.h24 === "number" ? p.priceChange.h24 : null,
-          buysH24: p.txns && p.txns.h24 ? p.txns.h24.buys : null,
-          sellsH24: p.txns && p.txns.h24 ? p.txns.h24.sells : null,
-          buysH1: p.txns && p.txns.h1 ? p.txns.h1.buys : null,
-          sellsH1: p.txns && p.txns.h1 ? p.txns.h1.sells : null,
-          pairCreatedAt: p.pairCreatedAt || null,
-          dexId: p.dexId || null, pairAddress: p.pairAddress || null, url: p.url || null,
-          holdersCount: null, // DexScreener 免钥无持有人字段，如实待接入
-          holdersNote: "持有人数据待接入（新池/无源）",
-          chase: g.chase, thinPool: g.thin, thinLabel: g.thinLabel, fetchedAt, stale: false,
-          promoted: Array.from(meta.sources).some((x) => /Boost/.test(x)),
-          sources: Array.from(meta.sources), grade: g.grade, risk: g.risk, reasons: g.reasons,
-        });
+        signals.push(dexDogSignal(chain, p,
+          byChain[chain].get(addr) || { sources: new Set(), icon: null, links: [] }, fetchedAt));
       });
       cs.count = signals.filter((s) => s.chain === chain).length;
       if (!addrs.length) { cs.ok = profR.ok || boostR.ok; cs.source = "DexScreener（本链本轮无新地址）"; }
@@ -241,6 +324,7 @@ export async function onRequest(context) {
     } else {
       const inc = {};
       ((gtR.data && gtR.data.included) || []).forEach((x) => (inc[x.id] = x.attributes || {}));
+      const gtCandidates = [];
       gtPools.slice(0, 40).forEach((pool) => {
         const net = String(pool.id || "").split("_")[0];
         const chain = NET_CHAIN[net]; if (!chain) return;
@@ -263,7 +347,7 @@ export async function onRequest(context) {
           marketCap: num(a.market_cap_usd) != null ? num(a.market_cap_usd) : num(a.fdv_usd),
         };
         const g = gradeSignal(fakePair, { gtNewPool: true });
-        signals.push({
+        const cand = {
           chain, address: addr, symbol: bt.symbol || (a.name || "?").split(" / ")[0],
           name: bt.name || "", icon: bt.image_url || null, socials: [],
           priceUsd: num(a.base_token_price_usd), priceSource: "GeckoTerminal 单池（pairAddress）",
@@ -280,10 +364,54 @@ export async function onRequest(context) {
           pairAddress: a.address || null, url: null, fromNewPools: true,
           holdersCount: null, holdersNote: "持有人数据待接入（新池/无源）",
           chase: g.chase, thinPool: g.thin, thinLabel: g.thinLabel, fetchedAt, stale: false,
+          liqLow: g.liqLow, volLow: g.volLow, anomaly: g.anomaly, unverified: g.unverified,
+          watch: g.watch, primaryReason: g.primaryReason, metricsMasked: g.metricsMasked,
           promoted: false,
           sources: ["GeckoTerminal new_pools 新池流"], grade: g.grade, risk: g.risk, reasons: g.reasons,
-        });
-        const cs = csOf(chain); cs.count++;
+        };
+        gtCandidates.push(cand);
+      });
+      // 跨源复核：GT 未复核/异常候选查 Dex 同代币主池，查到整卡换主池值重分级
+      // （FCR 大数不再上屏）；查不到/源失败隐藏大数标待复核，等级保持 C。
+      const needCheck = gtCandidates.filter((x) => x.metricsMasked);
+      if (needCheck.length) {
+        const byChainCheck = {};
+        needCheck.forEach((x) => { (byChainCheck[x.chain] = byChainCheck[x.chain] || []).push(x.address); });
+        const dexBest = new Map();
+        for (const chain of Object.keys(byChainCheck)) {
+          const addrs = byChainCheck[chain].slice(0, 30);
+          const r = await fetchJsonStatus(
+            "https://api.dexscreener.com/tokens/v1/" + chain + "/" + addrs.join(","), 1);
+          sourcesStatus.push({ source: "DexScreener 主池复核·" + chain, ok: r.ok,
+            status: r.status, count: r.ok && Array.isArray(r.data) ? r.data.length : 0,
+            error: r.error, fetchedAt });
+          if (!r.ok) continue;
+          (Array.isArray(r.data) ? r.data : []).forEach((pair) => {
+            if (!pair.baseToken || !pair.baseToken.address) return;
+            const k = chain + ":" + String(pair.baseToken.address).toLowerCase();
+            const cur = dexBest.get(k);
+            const liq = (pair.liquidity && pair.liquidity.usd) || 0;
+            if (!cur || liq > ((cur.liquidity && cur.liquidity.usd) || 0)) dexBest.set(k, pair);
+          });
+        }
+        for (let i = 0; i < gtCandidates.length; i++) {
+          const cand = gtCandidates[i];
+          if (!cand.metricsMasked) continue;
+          const pair = dexBest.get(cand.chain + ":" + String(cand.address).toLowerCase());
+          if (pair) {
+            const replaced = dexDogSignal(cand.chain, pair,
+              { sources: new Set(["GeckoTerminal new_pools 新池流"]), icon: cand.icon, links: [] },
+              fetchedAt, ["DexScreener 主池复核"]);
+            replaced.fromNewPools = true; replaced.crossVerified = true;
+            gtCandidates[i] = replaced;
+          } else {
+            maskUnverifiedMetrics(cand);
+          }
+        }
+      }
+      gtCandidates.forEach((cand) => {
+        signals.push(cand);
+        const cs = csOf(cand.chain); cs.count++;
         if (!/GT new_pools/.test(cs.source || "")) cs.source = [cs.source, "GT new_pools"].filter(Boolean).join(" + ");
       });
     }
@@ -361,16 +489,31 @@ export async function onRequest(context) {
     // P6-1 firstSeenAt 跨会话落 KV（失败不阻断，信号无 firstSeenAt，
     // 前端回退会话内并标「首次捕获时间待接入」）
     const fsRes = await annotateFirstSeen(signals);
+    // A/B 结果跟踪回写（kvdb radar-dogs-outcomes-v1，失败不阻断队列）
+    const outcomeRes = await trackDogOutcomes(signals);
+    if (outcomeRes.ok && outcomeRes.summary) {
+      const recByKey = {};
+      (outcomeRes.summary.recent || []).forEach((r) => { recByKey[r.key] = r; });
+      signals.forEach((x) => {
+        const k = x.chain + ":" + (x.chain === "solana" ? x.address : String(x.address).toLowerCase());
+        if (recByKey[k]) x.outcome = recByKey[k];
+      });
+    }
     const freshSignals = signals.filter((s) => !s.stale);
+    const rawCount = profiles.length + boosts.length + gtRawCount;
     const body = { ok: true,
       source: "DexScreener 公开 API + GeckoTerminal new_pools（SOL/BSC/Base/ETH，站内代理兜底）",
       fetchedAt, sourcesStatus, chainStatus, stale: freshSignals.length === 0 && signals.length > 0,
-      note: "流动性不足（<$30k）/成交量不足·防假流动性（1h量<$10k）/双低才标薄池双低，与追高（24h≥+200% 或池龄<1h 且 1h≥+50%）降 C 只记录、不进首屏 A/B；A 须无高危标签。DexScreener Boost 为付费推广（promoted），卡面明示、排序降权、不作背书。单源最高 A，S 需独立来源共振。聪明钱/KOL 无免费源待接入，不编条目。",
+      note: "流动性不足（<$30k）/成交量不足·防假流动性（1h量<$10k）/双低才标薄池双低，与追高（24h≥+200% 或池龄<1h 且 1h≥+50%）降 C 只记录、不进首屏 A/B；A 须无高危标签。DexScreener Boost 为付费推广（promoted），卡面明示、排序降权、不作背书。单源最高 A，S 需独立来源共振。聪明钱/KOL 无免费源待接入，不编条目。观察池接近达标只标差哪条（流动性≥$30k/1h量≥$10k/不追高/无高危/跨源复核），不降硬门槛；GT单池未复核大数隐藏标待复核或换Dex主池值。A/B结果跟踪记触发价与1/6/24h采样最大涨/回撤（kvdb回写）。",
       firstSeen: { ok: fsRes.ok, added: fsRes.added, error: fsRes.error,
         source: "kvdb radar-dogs-firstseen-v1" },
       independentCount: freshSignals.length,
       staleCount: signals.length - freshSignals.length,
-      rawCount: profiles.length + boosts.length + gtRawCount,
+      rawCount,
+      funnel: dogsFunnel(signals, rawCount, Math.min(80, signals.length)),
+      outcomes: outcomeRes.ok
+        ? { ok: true, added: outcomeRes.added, source: outcomeRes.source, summary: outcomeRes.summary }
+        : { ok: false, error: outcomeRes.error, source: null, summary: null },
       signals: signals.slice(0, 80),
     };
     // 链状态条目数与实际返回队列对齐（截断前计数会与前端筛选计数对不上）
@@ -404,6 +547,8 @@ export async function onRequest(context) {
         cachedAt: new Date(snap.cachedAt).toISOString(), fetchedAt,
         error: String((e && e.message) || e), sourcesStatus, chainStatus,
         independentCount: 0, staleCount: sigs.length, signals: sigs,
+        funnel: dogsFunnel(sigs, null, sigs.length),
+        outcomes: { ok: false, error: "degraded-snapshot", summary: null },
         note: "三源本轮限流/不可达,显示kvdb持久快照(标stale与缓存时间,不与新数据混排,不作入场信号)" });
     }
     return json({ ok: false, degraded: true, retryAfterSec: 120,

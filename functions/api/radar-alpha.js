@@ -1,13 +1,26 @@
 // AI 机会雷达 · Alpha 空投 / 钱包 TGE 扫描（只读，不自动申购、不自动领取）
-// 数据源：复用 market-scan.js 的 NEWS_FEEDS 新闻 RSS（PANews 中文优先，
-// 另加 Cointelegraph / Decrypt / The Block / CryptoSlate）。
-// 口径：这是新闻媒体转述，不是币安官方公告；Alpha 空投/钱包 TGE 多由
-// Binance Wallet 在 X/币安广场发布，新闻源可能滞后或漏报，不能据此
-// 判断无项目。积分门槛/扣分/数量/截止为标题+摘要正则提取，提取不到
-// 为 null 并列入 unverifiedFields；领取资格与规则以币安 App 内
-// Alpha/钱包页面为准，确认领取须本人在 App 点。
-// 过滤：近 7 天、标题指纹去重、最多 20 条。边缘缓存 10 分钟，
-// 源站失败时回退 stale 缓存；无缓存环境（如本地 Node）降级直抓不崩。
+// 2026-12-28 排查：线上 items=0 不是源挂——5 个 RSS 全 ok（PANews 扫 100、
+// Cointelegraph 30、Decrypt 36、The Block 19、CryptoSlate 10）但 matched 全 0。
+// 根因是 RSS 深度不够：PANews 100 条只覆盖约 4 天（12-23 13:44Z~12-27 12:05Z），
+// 12-23 DGAI（10:02Z）/12-22 UB/12-18 O/12-17 GWEI 在抓取时已轮出 feed，
+// 英文源又基本不报 Alpha 空投，7 天窗口形同虚设。
+// 补源（2026-12-28 本机实测可达后接入）：
+// - AlphaCoinLab 聚合页 SSR（第三方聚合，带上架时间/门槛/可领取数量历史）
+// - Foresight「一览币安 Alpha 上线项目」时间线 SSR（媒体转述，带历史节点；
+//   本机可达但边缘出口可能 403，只作可选补充、失败如实标源状态，不依赖它出数）
+// - 火星财经 MarsBit 快讯页（复用 market-scan 解析口径，新鲜中文源）
+// - 币安官方公告 CMS（只含 Alpha 交易竞赛/下架类，空投申领公告不进目录，
+//   标 kind=announcement 与空投事件分开，不冒充可领取）
+// - 原 5 个新闻 RSS 保留抓新鲜 TGE/空投。
+// 实测未接：xcopy 镜像 @BinanceWallet/@binancezh 返回 200 但 0 条（空镜像）；
+// BlockBeats RSS 超时、Odaily /rss 404，均不接、不编。
+// 窗口放宽到近 30 天，按 status 展示最近事件不全空：upcoming 即将开放 /
+// claimable 可领取窗口内（开放后 24h 内推算，奖池可能提前领完）/ expired
+// 已过期 / listed 已上线（无申领窗口信息）。状态为发布时间+原文窗口推算，
+// 不是官方状态；领取资格与规则以币安 App Alpha/钱包页面为准，本人确认。
+// 积分门槛/扣分/数量/截止为原文提取，提取不到 null 并列 unverifiedFields。
+// 去重：代币符号+北京日期优先，其次标题指纹；同日已有正式空投事件时
+// 抑制无币种预告。边缘缓存 10 分钟，源站全失败回退 stale 缓存。
 
 const FEEDS = [
   { name: "PANews", url: "https://rss.panewslab.com/zh/gtimg/rss", zh: true },
@@ -16,9 +29,9 @@ const FEEDS = [
   { name: "The Block", url: "https://www.theblock.co/rss.xml" },
   { name: "CryptoSlate", url: "https://cryptoslate.com/feed/" },
 ];
-const WINDOW_MS = 7 * 86400000;
+const WINDOW_MS = 30 * 86400000;
 const CACHE_MS = 10 * 60 * 1000;
-const MAX_ITEMS = 20;
+const MAX_ITEMS = 30;
 
 // 命中规则（中英文）：裸 "alpha" 不算（Metalpha/Alpha 峰会/alpha 收益
 // 等误报太多），必须带币安语境或空投/积分/TGE 语境。
@@ -171,6 +184,172 @@ function fingerprint(title) {
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
 }
 
+// ---- 新增历史/聚合源解析（纯函数，单测覆盖）----
+const BJ = "+08:00";
+function bjDateKey(ms) {
+  const d = new Date(ms + 8 * 3600000);
+  return d.toISOString().slice(0, 10);
+}
+function stripTags(s) {
+  return clean(String(s || "").replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]+>/g, " "))
+    .replace(/\s+/g, " ").trim();
+}
+
+// AlphaCoinLab 首页 SSR 卡片：符号/名称/门槛积分/上架时间（北京）/来源/可领取数量。
+// 其页面「可领取」标签是静态文案（过期事件也挂着），不采信，状态由 deriveStatus 推算。
+export function parseAlphaCoinLab(html) {
+  const out = [];
+  const anchors = [...String(html || "").matchAll(/<a href="\/listings\/(\d+)"[^>]*>([^<]+)<\/a>/g)];
+  for (let i = 0; i < anchors.length; i++) {
+    const start = anchors[i].index;
+    const end = i + 1 < anchors.length ? anchors[i + 1].index : Math.min(html.length, start + 6000);
+    const chunk = html.slice(start, end);
+    const symbol = stripTags(anchors[i][2]);
+    const nameM = chunk.match(/<p class="text-sm text-white\/50[^"]*">([\s\S]*?)<\/p>/);
+    const name = nameM ? stripTags(nameM[1]) : "";
+    const ptsM = chunk.match(/>(\d[\d,]*)\s*Points</);
+    const timeM = chunk.match(/上架<\/span><span[^>]*>(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})<\/span>/);
+    if (!symbol || !timeM) continue;
+    const publishedAt = Date.parse(timeM[1] + "T" + timeM[2] + ":00" + BJ);
+    if (!Number.isFinite(publishedAt)) continue;
+    const srcM = chunk.match(/来源<\/span><span[^>]*>([\s\S]*?)<\/span>/);
+    const amtM = chunk.match(/可领取<\/span><span[^>]*>([\s\S]*?)<\/span>/);
+    const amount = amtM ? stripTags(amtM[1]) : null;
+    const pointsThreshold = ptsM ? toNum(ptsM[1]) : null;
+    const placeholder = /^(TBA|AIRDROP)_/i.test(symbol) || /待公布/.test(name);
+    out.push({
+      title: "币安 Alpha 上线 " + (name && !placeholder ? name + "（" + symbol + "）" : symbol) +
+        (amount ? " 空投" : "") + (pointsThreshold != null ? "，门槛 " + pointsThreshold + " 积分" : ""),
+      link: "https://alphacoinlab.com/listings/" + anchors[i][1],
+      source: "AlphaCoinLab 聚合（源头标注：" + (srcM ? stripTags(srcM[1]) : "未标注") + "）",
+      publishedAt, line: "alpha", symbol: placeholder ? null : symbol, placeholder,
+      summary: "第三方聚合页记录：上架 " + timeM[1] + " " + timeM[2] + "（北京时间）" +
+        (amount ? "，可领取 " + amount : "，聚合页未标注可领取数量") +
+        "。非币安官方公告，领取以币安 App Alpha 活动页为准。",
+      extracted: { pointsThreshold, pointsCost: null, amount, deadlineText: null },
+    });
+  }
+  return out;
+}
+
+// Foresight Alpha 时间线节点：MM-DD HH:mm（北京）+ 标题 + 摘要，年份按与 now 距离推断
+//（节点日期比 now 超前 2 天以上视为上一年，覆盖跨年查看 12 月节点）。
+export function parseForesight(html, now) {
+  const out = [];
+  const re = /<a href="\/news\/detail\/(\d+)" class="plain-node"[^>]*>[\s\S]*?<time>(\d{2})-(\d{2})\s+(\d{2}):(\d{2})<\/time>[\s\S]*?<span class="plain-title">([\s\S]*?)<\/span>(?:<p class="plain-brief">([\s\S]*?)<\/p>)?/g;
+  for (const m of String(html || "").matchAll(re)) {
+    const title = stripTags(m[6]);
+    if (!title) continue;
+    const summary = stripTags(m[7] || "");
+    let year = new Date(now + 8 * 3600000).getUTCFullYear();
+    let publishedAt = Date.parse(year + "-" + m[2] + "-" + m[3] + "T" + m[4] + ":" + m[5] + ":00" + BJ);
+    if (publishedAt - now > 2 * 86400000) {
+      year -= 1;
+      publishedAt = Date.parse(year + "-" + m[2] + "-" + m[3] + "T" + m[4] + ":" + m[5] + ":00" + BJ);
+    }
+    if (!Number.isFinite(publishedAt)) continue;
+    const line = classify(title, title + " " + summary) || "alpha";
+    out.push({
+      title, link: "https://foresightnews.pro/news/detail/" + m[1],
+      source: "Foresight News 时间线", publishedAt, line,
+      symbol: extractSymbol(title), summary: summary.slice(0, 240),
+      extracted: extractFields(title + " " + summary).extracted,
+    });
+  }
+  return out;
+}
+
+// 火星财经快讯页（同 market-scan.js 解析口径：id 前 14 位为北京时间戳）
+export function parseMarsBit(html) {
+  const out = [];
+  let scanned = 0;
+  const re = /<div class="time-left">[^<]+<\/div><\/div><a href="(https:\/\/news\.marsbit\.co\/flash\/(\d+)\.html)" class="item-title[^"]*"[^>]*>([^<]+)<\/a><h3 class="item-detail"><div>([\s\S]*?)<\/h3>/g;
+  for (const m of String(html || "").matchAll(re)) {
+    scanned++;
+    const ts = m[2].slice(0, 14);
+    if (!/^\d{14}$/.test(ts)) continue;
+    const publishedAt = Date.parse(ts.slice(0, 4) + "-" + ts.slice(4, 6) + "-" + ts.slice(6, 8) +
+      "T" + ts.slice(8, 10) + ":" + ts.slice(10, 12) + ":" + ts.slice(12, 14) + BJ);
+    const title = stripTags(m[3]);
+    const summary = stripTags(m[4]).slice(0, 240);
+    const line = classify(title, title + " " + summary);
+    if (!title || !line || !Number.isFinite(publishedAt)) continue;
+    out.push({ title, link: m[1], source: "火星财经 MarsBit", publishedAt, line,
+      symbol: extractSymbol(title), summary,
+      extracted: extractFields(title + " " + summary).extracted });
+  }
+  out.scanned = scanned;
+  return out;
+}
+
+// 币安官方公告 CMS：只取 Binance Alpha 相关（交易竞赛/下架等），空投申领公告
+// 不进公告目录；标 kind=announcement，状态 listed，不冒充可领取。
+export function parseBinanceCms(payload, now) {
+  const out = [];
+  const seen = new Set();
+  for (const cat of (payload && payload.data && payload.data.catalogs) || []) {
+    for (const a of cat.articles || []) {
+      if (!a || !a.title || seen.has(a.code)) continue;
+      if (!/\bBinance Alpha\b/i.test(a.title)) continue;
+      const publishedAt = Number(a.releaseDate) || null;
+      if (!publishedAt || now - publishedAt > WINDOW_MS || publishedAt - now > 3600000) continue;
+      seen.add(a.code);
+      out.push({
+        title: a.title,
+        link: /^[a-z0-9]+$/i.test(String(a.code || ""))
+          ? "https://www.binance.com/en/support/announcement/detail/" + a.code : null,
+        source: "币安官方公告", publishedAt, line: "alpha", kind: "announcement",
+        symbol: extractSymbol(a.title),
+        summary: "币安公告目录条目（" + (cat.catalogName || "") +
+          "）。Alpha 空投申领公告不进公告目录，此条为官方 Alpha 相关公告，非申领窗口。",
+        extracted: { pointsThreshold: null, pointsCost: null, amount: null, deadlineText: null },
+      });
+    }
+  }
+  return out.sort((x, y) => y.publishedAt - x.publishedAt).slice(0, 6);
+}
+
+export function extractSymbol(title) {
+  const m = String(title || "").match(/[（(]([A-Z][A-Z0-9]{0,9})[）)]/);
+  return m ? m[1] : null;
+}
+
+// 预告类文本推算开放时间：「将于 12 月 23 日 18:00」「今日 18:00 开放」等，
+// 须晚于发布时间才采信；推不出返回 null（用发布时间作起点）。
+export function parseClaimStart(title, summary, publishedAt) {
+  const text = String(title || "") + " " + String(summary || "");
+  if (!/将于|即将|今日|今天|明日|明天/.test(text)) return null;
+  const pubBJ = new Date(publishedAt + 8 * 3600000);
+  let y = pubBJ.getUTCFullYear(), mo = pubBJ.getUTCMonth() + 1, d = pubBJ.getUTCDate();
+  const dateM = text.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+  if (dateM) { mo = Number(dateM[1]); d = Number(dateM[2]); }
+  else if (/明日|明天/.test(text)) {
+    const t = new Date(publishedAt + 86400000 + 8 * 3600000);
+    y = t.getUTCFullYear(); mo = t.getUTCMonth() + 1; d = t.getUTCDate();
+  }
+  const timeM = text.match(/(\d{1,2}):(\d{2})/);
+  if (!timeM) return null;
+  const start = Date.parse(y + "-" + String(mo).padStart(2, "0") + "-" +
+    String(d).padStart(2, "0") + "T" + String(timeM[1]).padStart(2, "0") + ":" + timeM[2] + ":00" + BJ);
+  return Number.isFinite(start) && start > publishedAt ? start : null;
+}
+
+const STATUS_LABEL = { upcoming: "即将开放", claimable: "可领取窗口内", expired: "已过期", listed: "已上线" };
+// 状态推算（非官方状态）：有申领信息（数量或空投/领取字样）的事件，开放后
+// 24h 内记 claimable（Alpha 空投常见 24h 确认窗口，奖池可能提前领完），
+// 超过记 expired；无申领信息的上线/公告记 listed；开放时间在未来记 upcoming。
+export function deriveStatus(item, now) {
+  const start = item.claimStartAt || item.publishedAt;
+  if (start > now) return "upcoming";
+  if (item.kind === "announcement") return "listed";
+  const hasClaim = (item.extracted && item.extracted.amount) ||
+    /空投|领取|申领|airdrop|claim/i.test(item.title);
+  if (!hasClaim) return "listed";
+  return now - start <= 24 * 3600000 ? "claimable" : "expired";
+}
+export { classify, extractFields };
+
+
 function json(body, status) {
   return new Response(JSON.stringify(body), {
     status: status || 200,
@@ -183,7 +362,7 @@ async function fetchText(url, timeoutMs) {
   const timer = setTimeout(() => ctrl.abort(), timeoutMs || 8000);
   try {
     const r = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0 ActNow", accept: "application/rss+xml, application/xml, text/xml" },
+      headers: { "User-Agent": "Mozilla/5.0 ActNow", accept: "text/html, application/rss+xml, application/xml, text/xml, application/json" },
       signal: ctrl.signal,
     });
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -193,17 +372,28 @@ async function fetchText(url, timeoutMs) {
   }
 }
 
-const NOTE = "新闻媒体转述口径（PANews 等 RSS），非币安官方公告，新闻源可能滞后或漏报；" +
-  "积分门槛/扣分/数量/截止为标题+摘要正则提取，提取不到标 unverifiedFields，未经官方核实；" +
-  "领取资格、窗口与规则以币安 App 内 Alpha/钱包页面为准，确认领取须本人在 App 点；" +
+const NOTE = "近 30 天 Alpha 空投/钱包 TGE 事件聚合：AlphaCoinLab 第三方聚合页 + Foresight 时间线 + " +
+  "PANews/火星财经等新闻转述 + 币安官方公告（仅交易竞赛/下架类，空投申领公告不进公告目录）；" +
+  "状态（即将开放/可领取窗口内/已过期/已上线）按发布时间与原文窗口推算，非官方状态，" +
+  "可领取窗口按开放后 24 小时估算、奖池可能提前领完；积分门槛/扣分/数量/截止为原文提取，" +
+  "提取不到标 unverifiedFields；领取资格与规则以币安 App Alpha/钱包页面为准，确认领取须本人点；" +
   "本接口只扫描记录，不自动申购、不自动领取。";
+const SOURCE_LABEL = "AlphaCoinLab 聚合 + Foresight 时间线 + PANews/火星财经/Cointelegraph/Decrypt/The Block/CryptoSlate 新闻 + 币安官方公告";
+
+const EXTRA_SOURCES = [
+  { name: "AlphaCoinLab 聚合", url: "https://alphacoinlab.com/", parse: (html) => parseAlphaCoinLab(html) },
+  { name: "Foresight 时间线", url: "https://foresightnews.pro/timeline/detail/250",
+    parse: (html, now) => parseForesight(html, now) },
+  { name: "火星财经 MarsBit", url: "https://news.marsbit.co/flash", parse: (html) => parseMarsBit(html) },
+];
+const CMS_URL = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&pageNo=1&pageSize=50";
 
 export async function onRequest(context) {
   // 边缘缓存（radar-dogs.js 写法 + try/catch 降级：本地 Node 无 caches）
   let cache = null, cacheKey = null, hit = null;
   try {
     cache = caches.default;
-    cacheKey = new Request("https://actnow-cache.local/radar-alpha");
+    cacheKey = new Request("https://actnow-cache.local/radar-alpha-v2");
     hit = await cache.match(cacheKey);
     if (hit) {
       const age = Date.now() - Number(hit.headers.get("x-cached-at") || 0);
@@ -214,65 +404,103 @@ export async function onRequest(context) {
   const now = Date.now();
   let lastSources = null;
   try {
-    const results = await Promise.all(FEEDS.map(async (feed) => {
-      try {
-        const xml = await fetchText(feed.url);
-        const blocks = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 100);
-        return { feed, ok: true, scanned: blocks.length, blocks };
-      } catch (e) {
-        return { feed, ok: false, scanned: 0, blocks: [], error: String((e && e.message) || e) };
-      }
-    }));
-    lastSources = results.map((r) => ({ name: r.feed.name, ok: r.ok,
-      scanned: r.scanned, matched: 0, ...(r.ok ? {} : { error: r.error }) }));
-    const okFeeds = results.filter((r) => r.ok);
-    if (!okFeeds.length) throw new Error("全部新闻源抓取失败：" +
-      results.map((r) => r.feed.name + " " + (r.error || "?")).join("；"));
+    const jobs = [
+      ...EXTRA_SOURCES.map(async (src) => {
+        try {
+          const html = await fetchText(src.url, 10000);
+          const parsed = src.parse(html, now);
+          const scanned = parsed.scanned != null ? parsed.scanned : parsed.length;
+          if (!scanned) throw new Error("解析 0 条（页面结构可能已变）");
+          return { name: src.name, ok: true, scanned, items: parsed };
+        } catch (e) {
+          return { name: src.name, ok: false, scanned: 0, items: [], error: String((e && e.message) || e) };
+        }
+      }),
+      (async () => {
+        try {
+          const txt = await fetchText(CMS_URL, 10000);
+          const items = parseBinanceCms(JSON.parse(txt), now);
+          return { name: "币安官方公告", ok: true, scanned: items.length, items };
+        } catch (e) {
+          return { name: "币安官方公告", ok: false, scanned: 0, items: [], error: String((e && e.message) || e) };
+        }
+      })(),
+      ...FEEDS.map(async (feed) => {
+        try {
+          const xml = await fetchText(feed.url);
+          const blocks = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 100);
+          const items = [];
+          for (const [, block] of blocks) {
+            const title = clean(tag(block, "title"));
+            if (!title) continue;
+            const publishedAt = parsePub(block, feed.zh);
+            if (!publishedAt) continue;
+            const summary = clean(tag(block, "description")).replace(/<[^>]+>/g, " ")
+              .replace(/\s+/g, " ").trim().slice(0, 240);
+            const line = classify(title, title + " " + summary);
+            if (!line) continue;
+            const link = clean(tag(block, "link")) || clean(tag(block, "guid"));
+            items.push({ title, link: /^https?:\/\//.test(link) ? link : null,
+              source: feed.name, publishedAt, line, symbol: extractSymbol(title), summary,
+              extracted: extractFields(title + " " + summary).extracted });
+          }
+          return { name: feed.name, ok: true, scanned: blocks.length, items };
+        } catch (e) {
+          return { name: feed.name, ok: false, scanned: 0, items: [], error: String((e && e.message) || e) };
+        }
+      }),
+    ];
+    const results = await Promise.all(jobs);
+    lastSources = results.map((r) => ({ name: r.name, ok: r.ok, scanned: r.scanned,
+      matched: 0, ...(r.ok ? {} : { error: r.error }) }));
+    if (!results.some((r) => r.ok)) throw new Error("全部 Alpha 源抓取失败：" +
+      results.map((r) => r.name + " " + (r.error || "?")).join("；"));
 
-    const seen = new Set();
-    const items = [];
-    const sources = [];
+    // 时间门：近 30 天（预告类开放时间可在未来 2 天内）；占位币种只留 2 天内
+    const inWindow = (it) => {
+      const start = parseClaimStart(it.title, it.summary, it.publishedAt);
+      it.claimStartAt = start || it.publishedAt;
+      if (it.placeholder && Math.abs(now - it.publishedAt) > 2 * 86400000) return false;
+      return now - it.publishedAt <= WINDOW_MS && it.claimStartAt - now <= 2 * 86400000;
+    };
+    // 去重：符号+北京日期（正式事件）优先于同日无符号预告；其余标题指纹。
+    // 源优先级即 results 顺序：AlphaCoinLab > Foresight > MarsBit > 官方公告 > RSS。
+    const symbolDay = new Set();
+    for (const r of results) for (const it of r.items) {
+      if (it.symbol && inWindow(it)) symbolDay.add(it.symbol + "@" + bjDateKey(it.claimStartAt));
+    }
+    const seenFp = new Set(), seenSymDay = new Set();
+    const items = [], sources = [];
     for (const r of results) {
       let matched = 0;
-      for (const [, block] of r.blocks) {
-        const title = clean(tag(block, "title"));
-        if (!title) continue;
-        const publishedAt = parsePub(block, r.feed.zh);
-        // 时间硬门：须有明确时间戳、近 7 天、非未来（容 1 小时时钟差）
-        if (!publishedAt || now - publishedAt > WINDOW_MS || publishedAt - now > 3600000) continue;
-        const summary = clean(tag(block, "description")).replace(/<[^>]+>/g, " ")
-          .replace(/\s+/g, " ").trim();
-        const text = title + " " + summary;
-        const line = classify(title, text);
-        if (!line) continue;
-        const fp = fingerprint(title);
-        if (!fp || seen.has(fp)) continue;
-        seen.add(fp);
+      for (const it of r.items) {
+        if (!inWindow(it)) continue;
+        const symDay = it.symbol ? it.symbol + "@" + bjDateKey(it.claimStartAt) : null;
+        if (symDay && seenSymDay.has(symDay)) continue;
+        // 同日已有带符号正式事件时，抑制无符号预告（将于/待公布/具体币种另行公布）
+        if (!it.symbol && it.line === "alpha" && it.kind !== "announcement" &&
+            /将于|待公布|另行公布|具体.*币种/.test(it.title + " " + (it.summary || "")) &&
+            [...symbolDay].some((k) => k.endsWith("@" + bjDateKey(it.claimStartAt)))) continue;
+        const fp = fingerprint(it.title);
+        if (!fp || seenFp.has(fp)) continue;
+        seenFp.add(fp);
+        if (symDay) seenSymDay.add(symDay);
         matched++;
-        const link = clean(tag(block, "link")) || clean(tag(block, "guid"));
-        const { extracted, unverifiedFields } = extractFields(text);
-        items.push({
-          title,
-          link: /^https?:\/\//.test(link) ? link : null,
-          source: r.feed.name,
-          publishedAt,
-          line,
-          summary: summary.slice(0, 240),
-          extracted,
-          unverifiedFields,
-        });
+        const status = deriveStatus(it, now);
+        items.push({ ...it, placeholder: undefined, status, statusLabel: STATUS_LABEL[status],
+          unverifiedFields: Object.keys(it.extracted).filter((k) => it.extracted[k] == null) });
       }
-      sources.push({ name: r.feed.name, ok: r.ok, scanned: r.scanned, matched,
+      sources.push({ name: r.name, ok: r.ok, scanned: r.scanned, matched,
         ...(r.ok ? {} : { error: r.error }) });
     }
-    items.sort((a, b) => b.publishedAt - a.publishedAt);
+    const rank = { claimable: 0, upcoming: 1, listed: 2, expired: 2 };
+    items.sort((a, b) => rank[a.status] - rank[b.status] ||
+      (a.status === "upcoming" ? a.claimStartAt - b.claimStartAt : b.publishedAt - a.publishedAt));
+    const counts = { claimable: 0, upcoming: 0, listed: 0, expired: 0 };
+    for (const it of items) counts[it.status]++;
     const body = {
-      ok: true,
-      source: "PANews/Cointelegraph/Decrypt/The Block/CryptoSlate 新闻 RSS 转述",
-      fetchedAt: new Date().toISOString(),
-      items: items.slice(0, MAX_ITEMS),
-      sources,
-      note: NOTE,
+      ok: true, source: SOURCE_LABEL, fetchedAt: new Date().toISOString(),
+      windowDays: 30, counts, items: items.slice(0, MAX_ITEMS), sources, note: NOTE,
     };
     if (cache && cacheKey) {
       try {
@@ -290,18 +518,13 @@ export async function onRequest(context) {
       try {
         const stale = await hit.clone().json();
         stale.stale = true;
-        stale.note = (stale.note || NOTE) + "（新闻源抓取失败，显示缓存结果）";
+        stale.note = (stale.note || NOTE) + "（Alpha 源抓取失败，显示缓存结果）";
         return json(stale);
       } catch (e2) { /* 缓存损坏则走错误返回 */ }
     }
     return json({
-      ok: false,
-      source: "PANews/Cointelegraph/Decrypt/The Block/CryptoSlate 新闻 RSS 转述",
-      fetchedAt: new Date().toISOString(),
-      error: String((e && e.message) || e),
-      items: [],
-      sources: lastSources || [],
-      note: NOTE,
+      ok: false, source: SOURCE_LABEL, fetchedAt: new Date().toISOString(),
+      error: String((e && e.message) || e), items: [], sources: lastSources || [], note: NOTE,
     }, 502);
   }
 }
