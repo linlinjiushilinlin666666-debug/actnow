@@ -117,3 +117,4 @@ Git Commit: 见推送记录（随下个任务回填）
 - T44 缺口7：executions HTTP API 已做（owner Bearer 鉴权、白名单、token 一次），launchpad 联动仍后置，见 docs/47（本轮）。
 - T44 缺口7：executions HTTP API 线上验收通过（401/回退 token/create id4/confirm/result failed），launchpad 联动后置，见 docs/47。
 - T45 缺口4：Solana Pump.fun 新代币采集已做（solana-pump，真实 CreateV2 fixture，dry-run 如实 0 create），真库待主管，见 docs/48（本轮）。
+- T45-fix：真库 create 落库 400（ck_events_contract_lower 与 Solana base58 大小写冲突），迁移 0002_solana_contract_case.sql 已备待主管应用后重跑，见 docs/48。

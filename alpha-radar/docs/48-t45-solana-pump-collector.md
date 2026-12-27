@@ -1,8 +1,7 @@
 # T45 Solana Pump.fun 新代币采集（缺口4）
 
 - 日期: 2026-12-27
-- 状态: PASS（代码+单测+真实 dry-run；真库采集由主管执行）。
-  暂停等验收。
+- 状态: 代码 PASS，真库阻断已定位并备迁移，待主管应用后重跑。
 - Git Commit: 待下一任务回填（本轮提交号见回报）
 
 ## 探测依据（真实，非猜测）
@@ -56,3 +55,21 @@ PASS/ok fetched 50 / skippedErr 25 / nonCreate 25 / kept 0
 --limit=100 曾因 RPC 限流 degraded、cursor 未推进，
 加重试后 50 条 ok。未验证：真库 --run 由主管执行；
 create 命中率随窗口变化。
+
+## 主管真库验收进展与 T45-fix（2026-12-27）
+
+提交 a501106 代码 199/199；主库 --run 连续 4 批 100 条，
+前 3 批 0 create（正常），第 4 批首次命中 1 个 create 后
+落库失败 postgrest POST events 400：events 约束
+ck_events_contract_lower 要求 contract_address=
+lower(contract_address)，Solana mint 大小写敏感 base58
+原样写入违反约束，整笔 failed、cursor 未推进（行为正确，
+不丢数据）。修复：新增迁移
+db/migrations/0002_solana_contract_case.sql（幂等，DO block
+按定义查名 drop 旧约束，新约束 ck_events_contract_case
+允许 chain=solana base58 ^[1-9A-HJ-NP-Za-km-z]{32,44}$、
+其余保持 lowercase，现有数据不违反），主管在 Supabase
+SQL Editor 执行，Muse 不执行 DDL/真库。collector 保持
+mint 原大小写（不 lower 丢真地址），event_keys
+solana:<mint> 一致，测试已断言。应用迁移后重跑 --run
+验收。

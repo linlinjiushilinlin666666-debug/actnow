@@ -74,6 +74,14 @@ test("collector: err skip, cursor increment, duplicate, rpc fail", async () => {
   assert.equal(ev.contract_address,
     "46pDBas4nVRbdNB5NXEoXQLdggCUPDLZwhhQmywXpump");
   assert.match(ev.title, /Pump\.fun 新代币创建 name=Twitter symbol=TWTR/);
+  // T45-fix: mint case preserved end to end (never lowercased)
+  const raw = repo._dump().raw[0];
+  assert.equal(raw.payload.mint,
+    "46pDBas4nVRbdNB5NXEoXQLdggCUPDLZwhhQmywXpump");
+  assert.notEqual(ev.contract_address, ev.contract_address.toLowerCase());
+  const keys = repo._dump().keys || [];
+  assert.ok(keys.some((k) => k.key_value ===
+    "solana:46pDBas4nVRbdNB5NXEoXQLdggCUPDLZwhhQmywXpump"));
   // cursor at newest: no fresh signatures, PASS 0
   const r2 = await collectSolanaPump(repo, { fetchImpl });
   assert.equal(r2.status, "ok");
