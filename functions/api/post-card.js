@@ -6,6 +6,15 @@
 // 已部署 Worker 参数白名单固定（coin/headline/event/impact/action/stance/px/chg24/funding/bias），
 // 猫表情服务端按 stance+标题关键词推导不依赖新参数，?mood= 可覆盖（站内预览）。
 // ?format=svg 返回 SVG 源调试；PNG 绘制失败回退 SVG。
+// 双轨封面（2026-12-27）：基本面轨克制研究员风（冷静青色细强调、暗色信息面板、
+// 数字收敛）；盘面轨口播风（实色方向 pill、标题加阴影加粗强调线、大数字冲击）。
+// track 参数可覆盖；Worker 白名单无此参数时服务端按标题关键词推导，不需重粘 Worker。
+function pickTrack(o) {
+  if (o.track === "market" || o.track === "fundamental") return o.track;
+  const s = [o.headline, o.event, o.impact].join(" ");
+  return /急涨|急跌|突破|冲新高|破新低|新高|新低|太挤|拥挤|踩踏|轧空|爆仓|清算|异动|溢价|折价|假突破|飞刀|抄底|追高/.test(s)
+    ? "market" : "fundamental";
+}
 function esc(s) { return String(s ?? "").replace(/[<>&"']/g, c => ({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;","'":"&#39;"}[c])); }
 function num(v, d=2, suffix="") { const n = Number(v); return Number.isFinite(n) ? ((n>=0&&suffix==="%")?"+":"") + n.toFixed(d) + suffix : "--"; }
 function wrap(s, perLine, maxLines) {
@@ -114,6 +123,10 @@ export async function onRequest(context) {
   const theme = pickTheme({ theme: q.get("theme"), headline, event, impact, stance });
   const bgPick = pickBg({ theme, headline, event, impact, coin, variant: q.get("variant") === null ? null : Number(q.get("variant")) });
   const mood = pickMood({ mood: q.get("mood"), headline, event, impact, stance });
+  const track = pickTrack({ track: q.get("track"), headline, event, impact });
+  const mkt = track === "market";
+  const trackLabel = mkt ? "盘面异动" : "基本面";
+  const headSize = mkt ? 80 : 76, headLh = mkt ? 90 : 86, numSize = mkt ? 104 : 78;
   const coinColor = coin === "ETH" ? "#7b8cff" : coin === "SOL" ? "#9945ff" : "#f7931a";
   const dir = stance === "up" ? { arrow: "▲", color: "#1fbf6b", label: "偏多" }
     : stance === "down" ? { arrow: "▼", color: "#ff4d4f", label: "偏空/防守" }
@@ -129,14 +142,17 @@ export async function onRequest(context) {
 <circle cx="824" cy="292" r="148" fill="${coinColor}" fill-opacity="0.92"/>
 <circle cx="824" cy="292" r="126" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="4"/>
 <text x="824" y="352" font-family="sans-serif" font-size="150" font-weight="bold" fill="#ffffff" text-anchor="middle">${coin === "ETH" ? "Ξ" : coin === "SOL" ? "◎" : "₿"}</text>
-<rect x="56" y="40" width="204" height="50" rx="25" fill="${dir.color}"/>
-<text x="158" y="75" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="30" font-weight="bold" fill="#101216" text-anchor="middle">${dir.arrow} ${dir.label}</text>
-<text x="284" y="75" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="29" fill="#9aa3b2">$${esc(coin)} · 蒸蚌看盘</text>
-${textLines(headLines, 56, 182, 72, 84, "#f5f7fa", "bold")}
-<rect x="58" y="${182 + (headLines.length - 1) * 84 + 22}" width="120" height="5" rx="2.5" fill="${dir.color}"/>
-<text x="56" y="${182 + (headLines.length - 1) * 84 + 96}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="88" font-weight="bold" fill="${chgColor}">${esc(chgTxt)}</text>
-<text x="428" y="${182 + (headLines.length - 1) * 84 + 96}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="42" fill="#f5f7fa">现价 ${esc(pxTxt)}</text>
-<text x="56" y="${182 + (headLines.length - 1) * 84 + 144}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="29" fill="#9aa3b2">${esc(event)} → ${esc(impact)} · 费率年化 ${esc(num(q.get("funding"), 1, "%"))}</text>
+<rect x="36" y="28" width="640" height="452" rx="24" fill="#0a0d13" fill-opacity="${mkt ? 0.42 : 0.62}"/>
+<rect x="36" y="28" width="${mkt ? 8 : 4}" height="452" rx="4" fill="${mkt ? dir.color : "#22d3ee"}"/>
+<rect x="56" y="40" width="204" height="50" rx="25" fill="${mkt ? dir.color : "#101826"}" stroke="${dir.color}" stroke-width="${mkt ? 0 : 2}"/>
+<text x="158" y="75" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="30" font-weight="bold" fill="${mkt ? "#101216" : dir.color}" text-anchor="middle">${dir.arrow} ${dir.label}</text>
+<text x="284" y="75" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="29" fill="#c3cad6">$${esc(coin)} · 蒸蚌看盘 · ${trackLabel}</text>
+${textLines(headLines, 59, 185, headSize, headLh, "#000000", "bold")}
+${textLines(headLines, 56, 182, headSize, headLh, "#ffffff", "bold")}
+<rect x="58" y="${182 + (headLines.length - 1) * headLh + 20}" width="${mkt ? 190 : 120}" height="${mkt ? 10 : 5}" rx="5" fill="${mkt ? dir.color : "#22d3ee"}"/>
+<text x="56" y="${182 + (headLines.length - 1) * headLh + (mkt ? 118 : 96)}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="${numSize}" font-weight="bold" fill="${chgColor}">${esc(chgTxt)}</text>
+<text x="${mkt ? 470 : 428}" y="${182 + (headLines.length - 1) * headLh + (mkt ? 118 : 96)}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="${mkt ? 44 : 38}" fill="#f5f7fa">现价 ${esc(pxTxt)}</text>
+<text x="56" y="${182 + (headLines.length - 1) * headLh + (mkt ? 164 : 142)}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="${mkt ? 30 : 28}" fill="#c3cad6">${esc(event)} → ${esc(impact)} · 费率年化 ${esc(num(q.get("funding"), 1, "%"))}</text>
 <rect x="216" y="508" width="470" height="60" rx="16" fill="#1d212b"/>
 <path d="M232 508 h-0 a16 16 0 0 0 -16 16 v28 a16 16 0 0 0 16 16 h0 z" fill="${dir.color}"/>
 <text x="244" y="548" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="34" font-weight="bold" fill="#f5f7fa">应对 · ${esc(action)}</text>
@@ -146,8 +162,8 @@ ${textLines(headLines, 56, 182, 72, 84, "#f5f7fa", "bold")}
   if (q.get("format") === "svg") return svgResp();
   try {
     const png = await renderPng({ coin, headLines, dir, chgTxt, chgColor, pxTxt, event, impact, action,
-      fundingTxt: num(q.get("funding"), 1, "%"), theme: bgPick.bg, variant: bgPick.variant, mood, origin: u.origin });
-    return new Response(png, { headers: { "Content-Type": "image/png", "Content-Disposition": "inline; filename=actnow-card.png", "Cache-Control": "public, max-age=86400", "X-Card-Theme": theme, "X-Card-Bg": bgPick.bg + ":v" + bgPick.variant, "X-Card-Mood": mood } });
+      fundingTxt: num(q.get("funding"), 1, "%"), theme: bgPick.bg, variant: bgPick.variant, mood, track, origin: u.origin });
+    return new Response(png, { headers: { "Content-Type": "image/png", "Content-Disposition": "inline; filename=actnow-card.png", "Cache-Control": "public, max-age=86400", "X-Card-Theme": theme, "X-Card-Bg": bgPick.bg + ":v" + bgPick.variant, "X-Card-Mood": mood, "X-Card-Track": track } });
   } catch (e) {
     return svgResp("png-err-" + (e && e.message));
   }
@@ -9061,7 +9077,7 @@ async function renderPng(o) {
     }
     // 左侧半透明暗罩：x<760 渐隐，底部应对条区加深
     for (let y = 0; y < H; y++) for (let x = 0; x < 760; x++) {
-      const a = 0.62 * Math.pow(1 - x / 760, 1.4);
+      const a = (o.track === "market" ? 0.55 : 0.72) * Math.pow(1 - x / 760, 1.4);
       if (a > 0.01) blend(x, y, [5, 7, 11], a);
     }
     fillRect(0, 496, W, H - 496, [5, 7, 11], 0.35);
@@ -9179,17 +9195,22 @@ async function renderPng(o) {
       if (c[3] > 0.01) blend(CX0 + i, CY0 + j, c, c[3]);
     }
   }
-  // 左侧观点区
-  roundRect(56, 40, 204, 50, 25, dirRgb);
-  drawText(o.dir.arrow + " " + o.dir.label, 158, 75, 30, "#101216", "middle");
-  drawText("$" + o.coin + " · 蒸蚌看盘", 284, 75, 29, "#9aa3b2");
-  o.headLines.forEach((ln, i) => drawText(ln, 56, 182 + i * 84, 72, "#f5f7fa"));
-  const headBot = 182 + (o.headLines.length - 1) * 84;
-  roundRect(58, headBot + 22, 120, 5, 2.5, dirRgb);
-  const numY = headBot + 96;
-  drawText(o.chgTxt, 56, numY, 88, o.chgColor);
-  drawText("现价 " + o.pxTxt, 428, numY, 42, "#f5f7fa");
-  drawText(o.event + " → " + o.impact + " · 费率年化 " + o.fundingTxt, 56, numY + 48, 29, "#9aa3b2");
+  // 左侧观点区（双轨：基本面克制细强调 / 盘面大数字强对比，标题阴影保醒目）
+  const mkt = o.track === "market";
+  const headSize = mkt ? 80 : 76, headLh = mkt ? 90 : 86, numSize = mkt ? 104 : 78;
+  roundRect(36, 28, 640, 452, 24, hexRgb("#0a0d13"), mkt ? 0.42 : 0.62);
+  roundRect(36, 28, mkt ? 8 : 4, 452, 4, mkt ? dirRgb : hexRgb("#22d3ee"), 0.95);
+  if (mkt) roundRect(56, 40, 204, 50, 25, dirRgb);
+  else { roundRect(56, 40, 204, 50, 25, dirRgb, 0.9); roundRect(58, 42, 200, 46, 23, hexRgb("#101826"), 0.96); }
+  drawText(o.dir.arrow + " " + o.dir.label, 158, 75, 30, mkt ? "#101216" : o.dir.color, "middle");
+  drawText("$" + o.coin + " · 蒸蚌看盘 · " + (mkt ? "盘面异动" : "基本面"), 284, 75, 29, "#c3cad6");
+  o.headLines.forEach((ln, i) => { drawText(ln, 60, 186 + i * headLh, headSize, "#000000"); drawText(ln, 56, 182 + i * headLh, headSize, "#ffffff"); });
+  const headBot = 182 + (o.headLines.length - 1) * headLh;
+  roundRect(58, headBot + 20, mkt ? 190 : 120, mkt ? 10 : 5, 5, mkt ? dirRgb : hexRgb("#22d3ee"));
+  const numY = headBot + (mkt ? 118 : 96);
+  drawText(o.chgTxt, 56, numY, numSize, o.chgColor);
+  drawText("现价 " + o.pxTxt, mkt ? 470 : 428, numY, mkt ? 44 : 38, "#f5f7fa");
+  drawText(o.event + " → " + o.impact + " · 费率年化 " + o.fundingTxt, 56, numY + (mkt ? 46 : 46), mkt ? 30 : 28, "#c3cad6");
   roundRect(216, 508, 470, 60, 16, hexRgb("#1d212b"), 0.96);
   // 应对条左侧色条：只露左端圆角
   for (let j = 0; j < 60; j++) for (let i = 0; i < 10; i++) {

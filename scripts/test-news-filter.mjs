@@ -8,9 +8,9 @@ const dedupBlock = src.split("// __NEWS_DEDUP_START__")[1].split("// __NEWS_DEDU
 const verifyBlock = src.split("// __NEWS_VERIFY_START__")[1].split("// __NEWS_VERIFY_END__")[0];
 const geminiBlock = src.split("// __GEMINI_WRITER_START__")[1].split("// __GEMINI_WRITER_END__")[0];
 const downgradeBlock = src.split("// __DOWNGRADE_START__")[1].split("// __DOWNGRADE_END__")[0];
-const { downgradeState, pickAiCandidate, nextTriggerState, kvdbShouldRetry, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict } =
+const { downgradeState, pickAiCandidate, nextTriggerState, kvdbShouldRetry, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, ensureTitleInBody, postTitleOf, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict } =
   new Function(block + dedupBlock + verifyBlock + geminiBlock + downgradeBlock +
-    "; return { kvdbShouldRetry, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict, downgradeState, pickAiCandidate, nextTriggerState, kvdbShouldRetry };")();
+    "; return { kvdbShouldRetry, jin10Match, celebMatch, assessNewsRelevance, unsupportedTransmission, dedupFeatures, verifyNewsItem, extractNewsFacts, classifyHistoryMatch, parseAmounts, validateGeminiDraft, geminiPrompt, toneTrackOf, appendDisclaimer, DISCLAIMER_LINE, NEWS_SOURCE_NOTE, stripNewsSourceNote, insertNewsSourceNote, assembleNewsDraft, normalizePostTags, ensureTitleInBody, postTitleOf, BRAND_TOPIC_TAG, classifySector, sourceGradeOf, gradeSupport, corroborationBonus, eliminationReason, scoreNewsCandidate, queueBonus, retryExhausted, isDupNews, caliberConflict, downgradeState, pickAiCandidate, nextTriggerState, kvdbShouldRetry };")();
 
 let fail = 0;
 function check(name, got, want) {
@@ -278,7 +278,7 @@ try {
   check("Gemini重写:第二稿通过并采用", info.used && cand.draftSource === "gemini", true);
   check("Gemini重写:只调用两次", rewriteCall === 2, true);
   check("免责行:服务端追加且只出现一次", cand.draft.endsWith(DISCLAIMER_LINE) && cand.draft.split(DISCLAIMER_LINE).length === 2 && !cand.draft.includes("个人观点，仓位自己管"), true);
-  check("Gemini重写:第二稿提示词带拒绝细节", rewritePrompts[1].includes("长度不合格") && rewritePrompts[1].includes("上一稿全文"), true);
+  check("Gemini重写:第二稿提示词带拒绝细节", rewritePrompts[1].includes("长度不合格") && rewritePrompts[1].includes("上一稿正文"), true);
 } finally { globalThis.fetch = realFetch; }
 
 
@@ -463,8 +463,8 @@ check("重试:无指纹不误杀", retryExhausted([{ fp: "a", attempts: 9 }], nu
 // 标签规则（2026-12-22 定）：#蒸蚌看盘 话题标签 + 按选题一个 cashtag，服务端统一组装
 const tagBody = "我的判断是先等确认。BTC 现价 46490，跌破区间下沿收不回判断作废。";
 check("标签:BTC帖组装", normalizePostTags(tagBody, "BTC").endsWith("$BTC #蒸蚌看盘"), true);
-check("标签:ETH帖组装", normalizePostTags("以太坊走弱，站不稳就降预期。", "ETH").endsWith("$ETH #蒸蚌看盘"), true);
-check("标签:其它币种cashtag", normalizePostTags("Solana 异动，收不回就作废。", "SOL").endsWith("$SOL #蒸蚌看盘"), true);
+check("标签:ETH帖$BTC必带+选题币", normalizePostTags("以太坊走弱，站不稳就降预期。", "ETH").endsWith("$BTC $ETH #蒸蚌看盘"), true);
+check("标签:其它币种$BTC必带+选题币", normalizePostTags("Solana 异动，收不回就作废。", "SOL").endsWith("$BTC $SOL #蒸蚌看盘"), true);
 check("标签:纯宏观默认BTC", normalizePostTags(tagBody, null).endsWith("$BTC #蒸蚌看盘"), true);
 check("标签:稿内自写标签剥掉重组不重复", (() => {
   const out = normalizePostTags("$BTC 先等确认，跌破收不回作废。$BTC #蒸蚌看盘 #加密货币", "BTC");
@@ -479,7 +479,7 @@ check("标签:话题最多2个总数≤4", (() => {
 check("标签:金额不动", normalizePostTags("现价 $46,490，流出约 $900M，跌破作废。", "BTC").includes("$46,490") , true);
 check("标签:免责行在标签行之后", (() => {
   const out = appendDisclaimer(normalizePostTags(tagBody, "ETH"));
-  return out.endsWith(DISCLAIMER_LINE) && out.indexOf("$ETH #蒸蚌看盘") < out.indexOf(DISCLAIMER_LINE);
+  return out.endsWith(DISCLAIMER_LINE) && out.indexOf("$BTC $ETH #蒸蚌看盘") < out.indexOf(DISCLAIMER_LINE);
 })(), true);
 check("标签校验:$蒸蚌看盘混写拦截", validateGeminiDraft(geminiGood + " $蒸蚌看盘", { type: "news", coin: "BTC" }, geminiSource).ok, false);
 check("标签校验:#BTC混写拦截", validateGeminiDraft(geminiGood.replace("$BTC #加密货币", "#BTC #加密货币"), { type: "news", coin: "BTC" }, geminiSource).ok, false);
@@ -581,6 +581,27 @@ const scanSrc = readFileSync(new URL("../functions/api/market-scan.js", import.m
 check("推送:服务端直推WxPusher", scanSrc.includes("sendWxPusherServer") && scanSrc.includes("pages-wxpusher"), true);
 check("推送:kvdb缓存兜底", scanSrc.includes("kvdb-stale-cache"), true);
 check("推送:pushState上屏", scanSrc.includes("pushState"), true);
+
+// 标题进正文 + $BTC必带 + 长度口径（2026-12-27 用户定）
+check("标题:缺标题拼首行", ensureTitleInBody("正文第一句。\n\n$BTC #蒸蚌看盘", "ETF资金决定买盘").startsWith("ETF资金决定买盘\n\n正文第一句。"), true);
+check("标题:已有首行不重复", (() => { const out = ensureTitleInBody("ETF资金决定买盘\n\n正文。", "ETF资金决定买盘");
+  return (out.match(/ETF资金决定买盘/g) || []).length === 1 && out.startsWith("ETF资金决定买盘\n\n"); })(), true);
+check("标题:题后接正文拆行", ensureTitleInBody("ETF资金决定买盘，我先等确认。", "ETF资金决定买盘").startsWith("ETF资金决定买盘\n\n我先等确认。"), true);
+check("标题:中段同题删重只留首行", (() => { const out = ensureTitleInBody("正文。\n\nETF资金决定买盘\n\n$BTC #蒸蚌看盘", "ETF资金决定买盘");
+  return (out.match(/ETF资金决定买盘/g) || []).length === 1 && out.startsWith("ETF资金决定买盘\n\n正文。"); })(), true);
+check("标题:postTitle取封面判断句", postTitleOf({ card: { headline: "名人开口，先看价格跟不跟" } }) === "名人开口，先看价格跟不跟", true);
+check("标题prompt:首行原样写postTitle计入字数", geminiPromptText.includes("第一行原样写事实清单 postTitle") && geminiPromptText.includes("标题计入正文150–400字"), true);
+check("长度:超400拦截", validateGeminiDraft(geminiGood + "。" + "补".repeat(200), { type: "news", coin: "BTC" }, geminiSource).ok, false);
+check("长度:不足150拦截", validateGeminiDraft("标题\n\n太短了，跌破作废。这很可能预示着先等。", { type: "news", coin: "BTC" }, geminiSource).ok, false);
+check("标签:ETH帖话题上限总数≤4", (() => { const line = normalizePostTags("以太坊走弱。#加密货币 #合约 #链上", "ETH").split("\n\n").pop();
+  return line === "$BTC $ETH #蒸蚌看盘 #加密货币" && line.split(" ").length === 4; })(), true);
+check("标签校验:ETH帖带$BTC+$ETH放行", validateGeminiDraft(geminiGood.replace("$BTC #加密货币", "$BTC $ETH #加密货币"), { type: "news", coin: "ETH" }, geminiSource + " Ethereum ETH").ok, true);
+check("封面双轨:推导与样式在", cardSrc.includes("function pickTrack") && cardSrc.includes("X-Card-Track") && cardSrc.includes("盘面异动") && cardSrc.includes("基本面"), true);
+const trackBlock = cardSrc.split("function pickTrack")[1].split("function esc")[0];
+const { pickTrack } = new Function("function pickTrack" + trackBlock + "; return { pickTrack };")();
+check("封面双轨:急跌走盘面轨", pickTrack({ headline: "BTC急跌，先别抄底", event: "短时急跌", impact: "" }) === "market", true);
+check("封面双轨:ETF走基本面轨", pickTrack({ headline: "ETF资金，决定现货买盘", event: "ETF消息", impact: "" }) === "fundamental", true);
+check("封面双轨:参数覆盖", pickTrack({ track: "market", headline: "ETF资金", event: "", impact: "" }) === "market", true);
 
 console.log(fail ? "\n" + fail + " 个用例失败" : "\n全部用例通过");
 process.exit(fail ? 1 : 0);

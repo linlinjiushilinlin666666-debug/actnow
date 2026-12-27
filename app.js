@@ -1601,14 +1601,17 @@ function sqCapPostTags(text, primaryCoin) {
     const key = h.token.toUpperCase();
     if (!seenCoins.has(key)) { seenCoins.add(key); firstCoins.push(h); }
   }
+  // $BTC 必带优先保留，再选题币 cashtag；cashtag 最多 2 个、总标签≤4
   const orderedCoins = [
-    ...firstCoins.filter((h) => h.token.toUpperCase() === primary),
-    ...firstCoins.filter((h) => h.token.toUpperCase() !== primary),
+    ...firstCoins.filter((h) => h.token.toUpperCase() === "$BTC"),
+    ...firstCoins.filter((h) => h.token.toUpperCase() === primary && primary !== "$BTC"),
+    ...firstCoins.filter((h) => h.token.toUpperCase() !== "$BTC" && h.token.toUpperCase() !== primary),
   ];
-  const keep = new Set(orderedCoins.slice(0, 3));
+  const keep = new Set(orderedCoins.slice(0, 2));
   let topicBudget = Math.max(0, 4 - keep.size);
   const seenTopics = new Set();
-  for (const h of hits) {
+  const orderedHits = [...hits.filter((h) => h.token === "#蒸蚌看盘"), ...hits.filter((h) => h.token !== "#蒸蚌看盘")];
+  for (const h of orderedHits) {
     if (!h.token.startsWith("#") || topicBudget <= 0) continue;
     const key = h.token.toLowerCase();
     if (seenTopics.has(key)) continue;
@@ -1649,7 +1652,7 @@ function sqQueueAlert(msg) {
 function sqCardUrl(d) {
   if (!d || !d.card || !d.card.headline) return "";
   const q = new URLSearchParams();
-  for (const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias","mood"])
+  for (const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias","mood","track"])
     if (d.card[k] !== "" && d.card[k] != null) q.set(k, String(d.card[k]));
   return "/api/post-card?" + q.toString();
 }
@@ -4454,7 +4457,7 @@ function radarLaunchLibHtml() {
   }
   html += '<div class="panel"><div class="radar-form">' +
     '<input class="radar-input" id="radarLibName" placeholder="项目名（手动添加）">' +
-    '<select class="radar-input" id="radarLibType"><option>Alpha 空投</option><option>钱包 TGE</option><option>铸造/Mint</option><option>Launchpool</option><option>Megadrop</option><option>HODLer</option><option>Alpha 代币</option><option>其他</option></select>' +
+    '<select class="radar-input" id="radarLibType"><option>Alpha 空投</option><option>钱包 TGE</option><option>铸造/Mint</option><option>AI钱包打新</option><option>Launchpool</option><option>Megadrop</option><option>HODLer</option><option>Alpha 代币</option><option>其他</option></select>' +
     '<input class="radar-input" id="radarLibLink" placeholder="链接（官方公告/活动页，可空）">' +
     '<select class="radar-input" id="radarLibStatus">' + RADAR_LAUNCH_STATUS.map((st) => '<option value="' + st + '">' + st + "</option>").join("") + "</select>" +
     '<input class="radar-input" id="radarLibNote" placeholder="备注（门槛/窗口/参与情况，可空）">' +
@@ -4563,6 +4566,8 @@ function radarRenderLedger() {
 /* ----- 待接入补齐：Alpha扫描/博主/EDGAR/股票统计/价差/钱包/持仓/账本回填 ----- */
 let radarAlpha = null, radarBinance = null, radarBloggers = null, radarEdgar = null, radarStats = null, radarSpread = null;
 let radarMint = null; // 铸造/Mint 组：复用 deals X 源 mint 分类字段
+let radarAgentMint = null; // AI钱包打新：/api/radar-agentmint（Agentic Wallet+Agent ID 生态，与 Alpha 分开）
+let radarAgentMintScanning = false;
 let radarWalletTx = {};       // chain:address -> {ok, items, error}
 let radarLedgerPrices = {};   // chain:address -> priceUsd
 const RADAR_HOLDINGS_KEY = "actnow-radar-holdings-v1";
@@ -4624,6 +4629,77 @@ function radarMintHtml() {
     (it.url ? '<a class="radar-trade-link" href="' + escHtml(it.url) + '" target="_blank" rel="noopener">原帖 →</a>' : "") +
     radarLibSaveBtn(title || "铸造线索", "铸造/Mint", it.url || "") + "</div></div>";
   }).join("");
+}
+
+/* ----- AI钱包打新（Agentic Wallet + Agent ID .ai 生态，独立板块） -----
+   与币安打新（Alpha 空投/钱包 TGE/Launchpool…）及通用铸造组分开，不混数据。
+   官方名 Binance Agentic Wallet，身份 Agent ID（xxx.ai），只能 App 内领取；
+   项目多为第三方「只有 .ai 钱包能打」的铭文铸造/打新币，官方目录明示
+   第三方仅展示、不背书。只做信息聚合与提醒：不碰私钥、不自动签名/交易。 */
+async function radarFetchAgentMint(fresh) {
+  try {
+    const r = await fetchTimeout("/api/radar-agentmint" + (fresh ? "?fresh=1" : ""), null, 15000);
+    const d = await r.json().catch(() => null);
+    radarAgentMint = d && typeof d === "object" ? d
+      : { ok: false, error: "接口返回非 JSON（http " + r.status + "）", items: [], sources: [] };
+  } catch (e) { radarAgentMint = { ok: false, error: String(e && e.message || e), items: [], sources: [] }; }
+  if (radarTab === "agentmint") radarRender();
+}
+function radarRenderAgentMint() {
+  const d = radarAgentMint;
+  const off = (d && d.official) || {};
+  let html = '<div class="panel radar-scanbar"><div><strong>AI钱包打新雷达</strong>' +
+    '<span class="sig-sub"> Binance Agentic Wallet + Agent ID（.ai）生态 · 铭文铸造/打新币</span></div>' +
+    '<span class="sig-sub">' + (d && d.fetchedAt ? "上次扫描：北京时间 " + bjDateTime(Date.parse(d.fetchedAt)) : "尚未扫描") + "</span>" +
+    '<button type="button" class="btn btn-ghost" data-radar-agentmint-scan="1"' + (radarAgentMintScanning ? " disabled" : "") + ">" +
+    (radarAgentMintScanning ? "刷新中…" : "立即扫描") + "</button></div>";
+  html += '<p class="source-line" style="margin-top:0">这不是币安 Alpha：Alpha 是积分空投/TGE（在「币安打新」页）；' +
+    '这里扫只有持有 Agent ID（xxx.ai）的 Agentic Wallet 才能参与的第三方铭文铸造/打新币。' +
+    'Agent ID 只能在币安 App 内领取（Web3 Wallet → Agent ID），任何站外「领取/代领」都是诈骗。' +
+    '本站只做信息聚合与提醒，不碰私钥、不自动签名/交易。</p>';
+  html += '<div class="cards">' +
+    '<a class="card" href="' + escHtml(off.directoryUrl || "https://web3.binance.com/en/agent-id") + '" target="_blank" rel="noopener"><h2>官方生态目录</h2>' +
+    '<p>Built on Agent ID：币安官方列出的第三方项目（官方明示仅展示、不背书）。</p><span class="card-go">去官方目录 →</span></a>' +
+    '<a class="card" href="' + escHtml(off.faqUrl || "https://www.binance.com/en/support/faq/detail/3ff00e2d488a41c4aaa4aabb6fc36763") + '" target="_blank" rel="noopener"><h2>Agentic Wallet 官方 FAQ</h2>' +
+    '<p>钱包规则、限额与安全边界以币安官方说明为准。</p><span class="card-go">看官方 FAQ →</span></a>' +
+    '<a class="card" href="' + escHtml(off.aiProUrl || "https://ai.binance.com/") + '" target="_blank" rel="noopener"><h2>Binance AI Pro</h2>' +
+    '<p>官方 AI 入口；是否参与、签什么交易由你本人确认。</p><span class="card-go">去 AI Pro →</span></a></div>';
+  if (!d) return html + '<div class="radar-empty">正在扫描 AI钱包打新线索（X 官方/KOL + 官方目录探测）…</div>';
+  if (!d.ok) return html + '<div class="radar-empty">扫描源暂不可达（' + escHtml(d.error || "") + '），标 BLOCKED，不编项目。官方入口见上方卡片。</div>';
+  const srcLine = (d.sources || []).map((x) =>
+    escHtml(x.name) + "：" + (x.state === "ok" ? "正常 " + x.count + " 条"
+      : x.state === "empty" ? "源通·本轮 0 条命中"
+      : x.state === "blocked" ? "BLOCKED" : "失败") +
+    (x.note ? "（" + escHtml(x.note) + "）" : "")).join("；");
+  html += '<p class="source-line">数据源：' + srcLine + "。" + escHtml(d.note || "") + "</p>";
+  const items = d.items || [];
+  html += '<h2 class="radar-sec-title">项目线索队列<small>近 7 天 · 线索以官方为准</small></h2>';
+  if (!items.length)
+    html += '<div class="radar-empty">本轮已接 X 账号内未扫到 Agent ID 铭文/打新线索，不等于没有项目（无官方公开项目 API，覆盖有限）。去上方官方生态目录核对，或点「立即扫描」重试。</div>';
+  else html += items.map((it) => {
+    const field = (label, v) => "<div><span>" + label + "</span><strong>" +
+      (v == null || v === "" ? "待核实" : escHtml(String(v))) + "</strong></div>";
+    return '<div class="sig-card"><div class="sig-head">' +
+      '<span class="risk-chip">' + escHtml(it.risk || "高危") + "</span>" +
+      '<span class="sig-sub">' + escHtml(it.stage || "待核实") + " · " + escHtml(it.author || "") +
+      (it.official ? " · 官方账号" : " · 线索") + (it.promo ? " · 疑似推广" : "") + "</span>" +
+      '<span class="sig-window">北京时间 ' + bjDateTime(it.publishedAt) + "</span></div>" +
+      '<p class="sig-title-line">' + escHtml(it.title || "") + "</p>" +
+      '<div class="sig-nums">' +
+      field("参与条件", it.condition) + field("成本", it.cost) +
+      field("总量", it.supply) + field("截止", it.deadlineText) + "</div>" +
+      '<p class="sig-meta">' + escHtml(it.note || "") +
+      (it.contract ? "<br>合约（原文提取，未核实）：" + escHtml(it.contract) : "") + "</p>" +
+      '<div class="sig-actions">' +
+      (it.url ? '<a class="radar-trade-link" href="' + escHtml(it.url) + '" target="_blank" rel="noopener">原帖 →</a>' : "") +
+      (it.projectUrl ? '<a class="radar-trade-link" href="' + escHtml(it.projectUrl) + '" target="_blank" rel="noopener">项目链接（第三方·未核实）→</a>' : "") +
+      radarLibSaveBtn(it.title || "AI钱包打新线索", "AI钱包打新", it.url || "") + "</div></div>";
+  }).join("");
+  html += radarRulesFold("规则与风险（AI钱包打新）",
+    "<p>参与条件底线：持有 Agent ID（.ai）的 Agentic Wallet；开发者模式开启后 AI 可代签第三方合约交易，风险自担——只放小额、打完关开发者模式/退出登录。</p>" +
+    "<p>成本/限额/总量/截止为原文提取，提取不到标待核实；下单前核官方生态目录、项目合约与真实成交，不看挂单价当收益。</p>" +
+    "<p>本站不碰私钥、不自动签名/交易、不承诺收益；C 级线索只记录不推送。参与记录存入项目库（类型 AI钱包打新）复盘。</p>");
+  return html;
 }
 const radarFetchBinance = () => radarFetchExtra("/api/radar-binance", (v) => radarBinance = v, ["launch"]);
 const radarFetchBloggers = () => radarFetchExtra("/api/radar-bloggers", (v) => radarBloggers = v, ["dogs"]);
@@ -5090,7 +5166,7 @@ function radarRender() {
   // 板块顺序按决策优先级：打狗信号队列 > 打新窗口 > 套利事件 > 抄底观察 > 账本
   const tabsEl = $("radarTabs");
   if (tabsEl && !tabsEl.dataset.radarOrdered) {
-    ["dogs", "launch", "arbitrage", "dip", "strategy", "ledger"].forEach((k) => {
+    ["dogs", "launch", "agentmint", "arbitrage", "dip", "strategy", "ledger"].forEach((k) => {
       const b = tabsEl.querySelector('[data-radar-tab="' + k + '"]');
       if (b) tabsEl.appendChild(b);
     });
@@ -5102,6 +5178,7 @@ function radarRender() {
   else if (radarTab === "arbitrage") body.innerHTML = radarRenderArbitrage();
   else if (radarTab === "dip") body.innerHTML = radarRenderDip();
   else if (radarTab === "launch") body.innerHTML = radarRenderLaunch();
+  else if (radarTab === "agentmint") body.innerHTML = radarRenderAgentMint();
   else if (radarTab === "strategy") body.innerHTML = radarRenderStrategy();
   else body.innerHTML = radarRenderLedger();
   radarBind();
@@ -5313,6 +5390,13 @@ function radarBind() {
     }));
   document.querySelectorAll(".radar-bubble-fold").forEach((d) =>
     d.addEventListener("toggle", () => { if (d.open) d.querySelectorAll("[data-radar-bubble]").forEach((cv) => radarDrawBubble(cv)); }));
+  document.querySelectorAll("[data-radar-agentmint-scan]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (radarAgentMintScanning) return;
+      radarAgentMintScanning = true; radarRender();
+      await radarFetchAgentMint(true);
+      radarAgentMintScanning = false; radarRender();
+    }));
   document.querySelectorAll("[data-radar-launch-scan]").forEach((b) =>
     b.addEventListener("click", async () => {
       if (radarLaunchScanning) return;
@@ -5429,6 +5513,7 @@ document.querySelectorAll("#radarTabs button").forEach((b) =>
     if (radarTab === "launch" && !radarAlpha) radarFetchAlpha();
     if (radarTab === "launch" && !radarBinance) radarFetchBinance();
     if (radarTab === "launch" && !radarMint) radarFetchMint();
+    if (radarTab === "agentmint" && !radarAgentMint) radarFetchAgentMint();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarEdgar) radarFetchEdgar();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarStats) radarFetchStats();
     if (radarTab === "arbitrage" && !radarSpread) radarFetchSpread();

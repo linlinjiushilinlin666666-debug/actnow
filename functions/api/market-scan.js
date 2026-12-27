@@ -433,6 +433,9 @@ export async function onRequestGet({ request, env }) {
     const previewModels = { helium: "gemini-helium", hydrogen: "gemini-4-hydrogen",
       neon: "gemini-4-neon", "flash-lite": "gemini-3.5-flash-lite" };
     const pm = previewModels[u.searchParams.get("model")];
+    candidate.card = cardFor(candidate, metrics); candidate.card.track = toneTrackOf(candidate);
+    candidate.postTitle = candidate.card.headline;
+    candidate.draft = ensureTitleInBody(candidate.draft, candidate.postTitle);
     const aiWriting = await enhanceDraftWithGemini(candidate, metrics, env, now,
       pm ? { models: [pm] } : null);
     return json({ ok: true, preview: "japan-hike", draft: candidate.draft,
@@ -961,7 +964,8 @@ export async function onRequestGet({ request, env }) {
     triggers = triggers.filter((t) => !excess.includes(t));
   }
   // 配图观点标题与草稿同步产出：大标题一句话核心判断 + 事件→影响→应对三格 + 方向
-  for (const t of [...triggers, ...dataPosts]) t.card = cardFor(t, metrics);
+  for (const t of [...triggers, ...dataPosts]) { t.card = cardFor(t, metrics); t.card.track = toneTrackOf(t);
+    t.postTitle = t.card.headline; if (t.draft) t.draft = ensureTitleInBody(t.draft, t.postTitle); }
   triggers.sort((a, b) => a.priority - b.priority || b.score - a.score);
   // 服务端已推历史去重（2026-12-20 凌晨，用户睡觉免手动版）：
   // 背景：已推历史原设计在 Worker 端，需用户重粘代码+绑 KV；用户不做了。
@@ -1027,6 +1031,7 @@ export async function onRequestGet({ request, env }) {
     // 保底数据帖只记自身冷却、不刷新触发计时。已推历史也在下发后记，
     // 写失败不撤稿（Worker端去重兜底），状态回传 serverDedup.write 诊断。
     if (aiWriting.used && aiCandidate) {
+      if (aiCandidate.draft) aiCandidate.draft = ensureTitleInBody(aiCandidate.draft, postTitleOf(aiCandidate));
       if (aiCandidate.verifyBlock && aiCandidate.draft && !aiCandidate.draft.includes(aiCandidate.txid))
         aiCandidate.draft += "\n\n" + aiCandidate.verifyBlock;
       // 服务端直推手机（配了 WxPusher 密钥才启用）；成功则清空返回防 Worker 双推，
@@ -1051,13 +1056,14 @@ export async function onRequestGet({ request, env }) {
       catch (e) { serverDedup.retryWrite = { ok: false, error: String(e && e.message || e) }; }
     }
   }
+  for (const t of [...triggers, ...dataPosts]) if (t.draft) t.draft = ensureTitleInBody(t.draft, postTitleOf(t));
   // 链上帖核实块在 Gemini 改写之后再附上，保证推送里一定有完整哈希+链接可查
   for (const t of triggers) if (t.verifyBlock && t.draft && !t.draft.includes(t.txid)) t.draft += "\n\n" + t.verifyBlock;
   for (const t of [...triggers, ...dataPosts]) { delete t._factText; // 内部事实文本不下发
     for (const mp of t.mergedProvenance || []) delete mp._origText; }
   const diag = u.searchParams.get("diag") === "storage" ? await storageDiag(now) : undefined;
   return json({ ok: true, scannedAt: new Date(now).toISOString(), coins, metrics, triggers, dataPosts,
-    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note+cat-card+subject-card+glyph-atlas+bg-library+cat-v3+bg-variants+push-delivery+marsbit", sources, aiWriting,
+    dailyTarget: 5, rulesVersion: "2026-12-22-news-mechanism+downgrade+dual-tone+queue-aging+brand-tag+queue-backfill+b-jin10+x-authority+panews+single-source-note+cat-card+subject-card+glyph-atlas+bg-library+cat-v3+bg-variants+push-delivery+marsbit+title-in-body+cover-dual-track", sources, aiWriting,
     downgrade: downgradeState(triggerState, now), diag,
     // 推送状态上屏：队列只是候选备份，是否已推手机看这里（最近下发时间/标题/通道）
     pushState: { lastDispatchedAt: triggerState && triggerState.lastTriggerAt
@@ -1796,7 +1802,7 @@ function stripNewsSourceNote(text) {
 function insertNewsSourceNote(text) {
   const body = stripNewsSourceNote(text);
   const lines = body.split("\n\n");
-  const tagIdx = lines.findIndex((l) => /^\$[A-Z0-9]+\s+#蒸蚌看盘/.test(l.trim()));
+  const tagIdx = lines.findIndex((l) => /^\$[A-Z0-9]+(\s+\$[A-Z0-9]+)?\s+#蒸蚌看盘/.test(l.trim()));
   if (tagIdx < 0) return body + "\n\n" + NEWS_SOURCE_NOTE;
   lines.splice(tagIdx, 0, NEWS_SOURCE_NOTE);
   return lines.join("\n\n");
@@ -1831,15 +1837,40 @@ function appendDisclaimer(text) {
 // 正文 → 标签行（cashtag 在前、#蒸蚌看盘 及话题标签在后）→ 免责行（appendDisclaimer 追加）。
 // 标签口径：cashtag 1 个 + #蒸蚌看盘 必带 + 其它话题最多 2 个，总数仍 ≤4。
 const BRAND_TOPIC_TAG = "#蒸蚌看盘";
+// 标题进正文（2026-12-27 用户定）：标题=封面核心判断句，直接写正文第一行，
+// 复制正文自带标题，不再只放独立标题栏。服务端统一组装：缺则拼到首行，
+// 已有则去重（首行同题/题后接正文/题在中段单独成行都只留首行一份）。
+// 标题计入正文 150–400 字口径（新闻标注行/标签行/固定免责行不计）。
+function postTitleOf(candidate) {
+  return String((candidate && (candidate.postTitle || (candidate.card && candidate.card.headline))) || "").trim();
+}
+function ensureTitleInBody(text, title) {
+  const t = String(title || "").trim().replace(/\s+/g, " ");
+  let body = String(text || "").trim();
+  if (!t || !body) return body;
+  const norm = (x) => String(x || "").replace(/[\s，。；：、,.!?！？;·—\-]/g, "");
+  const lines = body.split("\n");
+  // 中段单独成行的同题先删，防重复两遍
+  body = lines.filter((ln, i) => i === 0 || norm(ln) !== norm(t)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const first = body.split("\n")[0].trim();
+  if (norm(first) === norm(t)) return body;
+  if (first.startsWith(t)) {
+    const rest = first.slice(t.length).replace(/^[，。；：、,.!?！？;·—\-\s]+/, "");
+    const tail = body.slice(body.indexOf("\n") + 1).trim();
+    return t + "\n\n" + [rest, tail].filter(Boolean).join("\n\n");
+  }
+  return t + "\n\n" + body;
+}
 const COIN_HASHTAG_RE = /#\s?(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|LINK|AVAX|DOT|MATIC|ARB|OP|PEPE|SHIB|TRX|LTC|NEAR|UNI|ATOM|FIL|APT|SUI|INJ|TIA)\b/i;
 function normalizePostTags(text, coin) {
   const symbol = String(coin || "BTC").toUpperCase().replace(/[^A-Z0-9]/g, "") || "BTC";
   let body = String(text || "");
   const topics = [];
+  const topicCap = symbol === "BTC" ? 2 : 1; // $BTC 必带+选题币 cashtag+#蒸蚌看盘，总数≤4
   for (const m of body.matchAll(/#[^\s#，。；：、,.!?！？;:)）】\]]+/g)) {
     const tag = m[0];
     if (tag === BRAND_TOPIC_TAG || COIN_HASHTAG_RE.test(tag)) continue;
-    if (!topics.includes(tag) && topics.length < 2) topics.push(tag);
+    if (!topics.includes(tag) && topics.length < topicCap) topics.push(tag);
   }
   body = body
     .replace(/#[^\s#，。；：、,.!?！？;:)）】\]]+/g, "")
@@ -1848,7 +1879,8 @@ function normalizePostTags(text, coin) {
     .replace(/[ \t]+([，。；：！？])/g, "$1")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  const tagLine = ["$" + symbol, BRAND_TOPIC_TAG, ...topics].join(" ");
+  const cashtags = symbol === "BTC" ? ["$BTC"] : ["$BTC", "$" + symbol];
+  const tagLine = [...cashtags, BRAND_TOPIC_TAG, ...topics].join(" ");
   return body + "\n\n" + tagLine;
 }
 function geminiNumbers(text) {
@@ -1858,7 +1890,7 @@ function geminiNumbers(text) {
 function validateGeminiDraft(text, candidate, sourceText, factText) {
   const t = String(text || "").trim();
   const isNews = candidate && (candidate.type === "news" || candidate.type === "celeb");
-  if (t.length < 140 || t.length > 620) return { ok: false, reason: "length", detail: "上一稿全文" + t.length + "字，长度不合格：全文须140–620字（新闻帖目标280–420字、非新闻帖180–320字），请" + (t.length < 140 ? "扩充内容" : "删减内容") + "到合格长度，不要靠重复句子凑字" };
+  if (t.length < 150 || t.length > 400) return { ok: false, reason: "length", detail: "上一稿正文" + t.length + "字，长度不合格：正文须150–400字（标题第一行计入，新闻帖目标280–400字、非新闻帖180–320字，标注行/标签行/免责行不计），请" + (t.length < 150 ? "扩充内容" : "删减内容") + "到合格长度，不要靠重复句子凑字" };
   if (/https?:\/\/|www\.|据[^，。]{0,12}报道|消息人士|未经证实|传闻/.test(t)) return { ok: false, reason: "source-or-rumor", detail: "上一稿出现了链接、据XX报道、消息人士、未经证实或传闻类表述，请全部删掉，只写事实清单里已核实的内容" };
   if (/必涨|必跌|稳赚|保证收益|无风险|梭哈|满仓干|闭眼买|闭眼空/.test(t)) return { ok: false, reason: "compliance", detail: "上一稿出现了必涨/必跌/稳赚/保证收益/梭哈/满仓干等喊单承诺表述，请删掉，改成带观察位和失效条件的判断" };
   if (isNews && !t.includes("这很可能预示着")) return { ok: false, reason: "skeleton", detail: "上一稿缺少新闻六步骨架的固定句，必须有一句以「这很可能预示着」起句" };
@@ -1871,10 +1903,11 @@ function validateGeminiDraft(text, candidate, sourceText, factText) {
   if (/\$\s?蒸蚌看盘/.test(t)) return { ok: false, reason: "tag-mixed-brand", detail: "上一稿把话题标签写成了 $蒸蚌看盘，蒸蚌看盘是话题标签必须写 #蒸蚌看盘，$ 只用于币种 cashtag，请改正" };
   if (COIN_HASHTAG_RE.test(t)) return { ok: false, reason: "tag-mixed-coin", detail: "上一稿把币种写成了 #BTC 这类话题式标签，币种标签必须用 cashtag（如 $BTC、$ETH），# 只用于话题标签如 #蒸蚌看盘，请改正" };
   if (/\$?[A-Z]{2,10}USDT\b|\b[A-Z]{2,10}\/(USDT|USD)\b/.test(t)) return { ok: false, reason: "tag-pair-text", detail: "上一稿出现了 $BTCUSDT/BTC/USDT 这类交易对文本，不许写交易对、不挂永续交易对卡片，币种只写 cashtag（如 $BTC），请删掉交易对写法" };
-  const wantCashtag = "$" + String((candidate && candidate.coin) || "BTC").toUpperCase();
+  const coinSym = String((candidate && candidate.coin) || "BTC").toUpperCase();
+  const allowedCashtags = new Set(["$BTC", "$" + coinSym]);
   for (const m of t.matchAll(/\$([A-Za-z][A-Za-z0-9]{1,14})/g)) {
-    if (("$" + m[1].toUpperCase()) !== wantCashtag)
-      return { ok: false, reason: "tag-wrong-cashtag:" + m[1].toUpperCase(), detail: "本帖选题币种是 " + wantCashtag.slice(1) + "，上一稿却带了 $" + m[1].toUpperCase() + "，每帖只带一个按选题的 cashtag " + wantCashtag + "，其它币种写普通名称不要带 $，请改正" };
+    if (!allowedCashtags.has("$" + m[1].toUpperCase()))
+      return { ok: false, reason: "tag-wrong-cashtag:" + m[1].toUpperCase(), detail: "上一稿带了 $" + m[1].toUpperCase() + "，标签区固定 $BTC 必带" + (coinSym !== "BTC" ? "、可另带选题币 $" + coinSym : "") + " 加 #蒸蚌看盘、总数最多4个，其它币种写普通名称不要带 $，请改正" };
   }
   const bangCount = (t.match(/棒棒哒/g) || []).length;
   if (toneTrackOf(candidate) === "fundamental" && bangCount > 0)
@@ -1960,6 +1993,7 @@ function geminiFacts(candidate, metrics, now) {
   return {
     scannedAtBeijing: new Date(now + 8 * 3600e3).toISOString().replace("T", " ").slice(0, 16),
     type: candidate.type, coin, title: candidate.title, why: candidate.why,
+    postTitle: postTitleOf(candidate) || null,
     headlineZh: candidate.headlineZh || null,
     originalTitle: candidate.originalTitle || null,
     originalText: (candidate._factText || candidate.originalText) ? String(candidate._factText || candidate.originalText).slice(0, 1200) : null,
@@ -1990,14 +2024,14 @@ function geminiPrompt(candidate, metrics, now) {
   const isNews = candidate.type === "news" || candidate.type === "celeb";
   const facts = geminiFacts(candidate, metrics, now);
   return [
-    "你是币安广场中文交易员 IP 作者，IP 名叫「蒸蚌」。下面只有已核实事实清单和发文规则，没有现成草稿——请你原创表达，写成一篇可直接复制手动发布的帖子。只输出帖子正文，不要标题、解释、Markdown 或代码块。",
+    "你是币安广场中文交易员 IP 作者，IP 名叫「蒸蚌」。下面只有已核实事实清单和发文规则，没有现成草稿——请你原创表达，写成一篇可直接复制手动发布的帖子。只输出帖子正文，不要解释、Markdown 或代码块；标题必须写进正文：第一行原样写事实清单 postTitle，空一行再写正文，标题只出现这一次、不要在正文里重复，标题计入正文150–400字。",
     "IP 人设（蒸蚌）：以蒸蚌第一人称写，可以自然自称一次（如“蒸蚌我先说结论”“这事蒸蚌我这么看”），不要每段喊名字、不要写成自我介绍。语气双轨（2026-12-22 定）：本帖是" + (toneTrackOf(candidate) === "market"
       ? "盘面情绪与异动类，走口播风——强钩子开头一两句、观点前置、短句快节奏，可用反问把判断顶出来，但不煽动、不堆情绪词；口头禅「棒棒哒」语境合适时最多用一次轻轻带过，不合适就不用，绝不每篇硬塞，坏消息里不要拿它幸灾乐祸。"
       : "基本面与数据类（政策监管/货币宏观/ETF资金/链上持仓/矿工供给/人物公司/数据帖），走克制研究员风——陈述为主，不堆形容词，不喊单，不写口号式结尾，不用口头禅「棒棒哒」。")
       + "核心判断必须紧扣事实清单，事实和数字一个字都不能脱离清单。",
     "表达要求（把文写活，但不许编事实）：",
     "- 用你自己的话组织，不要复述事实清单原句，不要套“消息本身不重要”“换个角度想”这类模板腔；句式长短错落，像真人交易日记随手记的判断。",
-    "- 开头第一句先给核心判断（我的判断是……/我倾向于……），带上具体事件或具体数字作钩子，让人想往下看；不要平铺直叙报新闻。事实与观点分开，不把推测写成事实。",
+    "- 标题行之后的第一句先给核心判断（我的判断是……/我倾向于……），带上具体事件或具体数字作钩子，让人想往下看；不要平铺直叙报新闻，也不要把标题换个说法再说一遍。事实与观点分开，不把推测写成事实。",
     "- 可以用生活化比喻解释机制（比喻只能解释清单里已有的传导关系，不能引入新事件、新人物、新数据）；观点要鲜明，敢下判断，但判断和事实分开，推测用“可能/大概率”标明。",
     "- 数据对比着写：把清单里的数字互相参照（现价对区间/均线、费率挤不挤、预期计入多少），不要孤零零报数。",
     "硬规则（违反任何一条整篇作废）：",
@@ -2006,10 +2040,10 @@ function geminiPrompt(candidate, metrics, now) {
     "2. 数据口径与时点必须分清：宏观数据必须写明国家、统计月份、同比还是环比，口径不得偷换（环比下降不等于同比下降）；清单 metrics 是扫描时点快照（scannedAtBeijing），与新闻发布时间不是同一时点，现价/费率/区间只能写成现在/扫描时点，不得说成新闻发布当时。消息日期与具体数据必须说明：清单里有公布日期、预期值、概率（如加息概率）就必须在正文写明具体日期与数值，资金费率必须标明年化口径；先溯源核实符合清单再写，不得省略关键数据。区分事件时间、报道/报告发布时间、统计期与未来公布日程；发布时间不等于事件刚发生，日程预览类（如\u201c下周看点\u201d、将于某日公布）绝对不得写成\u201c傍晚刚放出/刚刚公布\u201d，只能写清某月某日将公布什么、预期与概率多少。报告/累计统计必须明说累计口径，不得写成刚发生。相对时间只有清单已明确时才用。费率量级不得夸大：资金费率年化绝对值小于10%只能写轻微偏多/偏空或接近中性，绝对不得写拥挤、太挤、气势凶、燃料很足；10%到50%写偏热；达到50%才可写拥挤。链上大额必须区分全部输出合计（含找零）与最大单笔输出，方向未确认不得判断进出交易所。",
     "3. 第一人称、观点先行、口语化，不讲废话、不叠甲、不用“为什么重要：”“据XX报道”式 AI 腔；文中不提溯源。名人发言中人名本身可提。",
     isNews
-      ? "4. 新闻帖按六步骨架推进（不要把步骤名写出来）：首句核心判断（带发生/发布时间与事件钩子）→ 上次同类事件及后果（只能用清单已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带清单真实数据与数据对比）→ 末段我的应对与判断失效条件。总长 280–420 字。"
-      : "4. 非新闻帖按三段推进：先一句话核心判断（带具体数字钩子）→ 支撑判断的可核查依据（数据对比与本质、这很可能预示着什么）→ 末段判断失效条件与我的应对。总长 180–320 字。",
+      ? "4. 新闻帖按六步骨架推进（不要把步骤名写出来）：首句核心判断（带发生/发布时间与事件钩子）→ 上次同类事件及后果（只能用清单已有例子）→ 本质原因 → 固定以“这很可能预示着”起句 → 对现在市场的影响（带清单真实数据与数据对比）→ 末段我的应对与判断失效条件。总长 280–400 字（含标题行）。"
+      : "4. 非新闻帖按三段推进：先一句话核心判断（带具体数字钩子）→ 支撑判断的可核查依据（数据对比与本质、这很可能预示着什么）→ 末段判断失效条件与我的应对。总长 180–320 字（含标题行）。",
     "5. 明确立场（偏多/偏空/不追/等确认），不喊单、不承诺收益、不写必涨必跌。每段 1–2 句、段间空一行。",
-    "6. 不要写免责行或「个人观点，仓位自己管」式合规尾巴，系统会在结尾统一追加固定免责行且不占正文字数；新闻帖系统另在标签行前统一加「消息源于新闻，未核实溯源，仅供参考。」标注行，你不要自写这行。标签区分（2026-12-22 定）：#蒸蚌看盘 是话题标签，$" + coin + " 是币种 cashtag，两者不要混写——不许写 $蒸蚌看盘、不许写 #BTC 这类话题式币种标签、不许写 $BTCUSDT 或 BTC/USDT 交易对文本、不挂永续交易对卡片。标签区由系统在正文末尾统一组装（$" + coin + " + #蒸蚌看盘 + 最多2个话题标签，标签总数最多 4 个），你只需在正文末尾可带最多2个话题标签（#开头），正文币名写普通名称（如 BTC、ETH）不要带 $，更不要自写 cashtag。",
+    "6. 不要写免责行或「个人观点，仓位自己管」式合规尾巴，系统会在结尾统一追加固定免责行且不占正文字数；新闻帖系统另在标签行前统一加「消息源于新闻，未核实溯源，仅供参考。」标注行，你不要自写这行。标签区分（2026-12-22 定、2026-12-27 补 $BTC 必带）：#蒸蚌看盘 是话题标签、必带，$BTC 是币种 cashtag、每帖必带" + (coin !== "BTC" ? "，选题币 $" + coin + " 可另带" : "") + "，两者不要混写——不许写 $蒸蚌看盘、不许写 #BTC 这类话题式币种标签、不许写 $BTCUSDT 或 BTC/USDT 交易对文本、不挂永续交易对卡片。标签区由系统在正文末尾统一组装（$BTC" + (coin !== "BTC" ? " + $" + coin : "") + " + #蒸蚌看盘 + 话题标签，标签总数最多 4 个），你只需在正文末尾可带话题标签（#开头），正文币名写普通名称（如 BTC、ETH）不要带 $，更不要自写 cashtag。",
     candidate.followUp ? "7. 这是同事件新进展，开头必须标明进展点，不得冒充全新事件。" : "7. 不要把旧闻、统计报告或日程预览写成刚刚发生/刚放出。",
     "8b. 禁词与失效条件（2026-12-22 定）：禁用暴涨、起飞、稳了、干进去、综上所述、值得注意的是、在当今、总体来看、不得不说；不用感叹号，不用火箭和月亮表情。每帖末段必须写判断失效条件且写具体：哪个指标回落、哪条数据转向、哪个价位收回或跌破时判断作废，不许只写「注意风险」这类空话。",
     "8. 摘取规则（2026-12-22 机制）：新闻只摘三样——主体与动作（谁、做了什么、依据什么文件或决议）、数字（多少、什么口径、什么时间）、发布时间与出处；不摘媒体的评论、预测和立场句。新闻正文里的价格涨跌不摘，行情只用清单 metrics 扫描时点快照；研报目标价与评级不摘。一条新闻只取一个切面，不混写多切面。原文写「约/超过/近」的数字不得改成精确值；不同统计区间的数字不得拼在一起。口径冲突时优先S级原始披露；无原始披露则整条数字不写、只保留方向性判断；确需使用必须写明「据X口径，截至某UTC时间」。",
@@ -2075,9 +2109,9 @@ async function enhanceDraftWithGemini(candidate, metrics, env, now, opts) {
       const v = validateGeminiDraft(text, candidate, sourceText, factText);
       if (!v.ok) { lastReject = v.detail || v.reason; info.attempts.push({ model, result: "validation-" + v.reason }); continue; }
       const paras = text.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
-      candidate.draft = (candidate.type === "news" || candidate.type === "celeb")
+      candidate.draft = ensureTitleInBody((candidate.type === "news" || candidate.type === "celeb")
         ? assembleNewsDraft(layoutParas(paras).join("\n\n"), candidate.coin || "BTC")
-        : appendDisclaimer(normalizePostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC"));
+        : appendDisclaimer(normalizePostTags(layoutParas(paras).join("\n\n"), candidate.coin || "BTC")), postTitleOf(candidate));
       candidate.draftSource = "gemini";
       info.used = true; info.fallback = null;
       info.attempts.push({ model, result: "ok" });
@@ -2392,7 +2426,7 @@ async function sendWxPusherServer(env, candidate, metrics, origin) {
     const c = candidate.card || {};
     const q = new URLSearchParams();
     const card = { coin: candidate.coin || "BTC", headline: c.headline || "", event: c.event || "",
-      impact: c.impact || "", action: c.action || "", stance: c.stance || "neutral",
+      impact: c.impact || "", action: c.action || "", stance: c.stance || "neutral", track: c.track || toneTrackOf(candidate),
       px: m.px ?? "", chg24: m.chg24 ?? "", funding: m.fundingApr ?? "", bias: m.bias72 ?? "" };
     for (const k of Object.keys(card)) if (card[k] !== "" && card[k] != null) q.set(k, String(card[k]));
     if (card.headline) {
