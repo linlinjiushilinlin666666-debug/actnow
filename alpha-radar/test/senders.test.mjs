@@ -1,0 +1,121 @@
+// T21 sender contract tests: mock fetch + memory repo, no network.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createMemoryRepository } from "../src/repository.js";
+import { dispatchNotifications } from "../src/notify.js";
+import { createSenders, buildTelegramRequest, summarizeRequest,
+  suppressSmokeNotifications, SenderError } from "../src/senders.js";
+
+const ENV = { TELEGRAM_BOT_TOKEN: "123456:SECRETTOKEN",
+  TELEGRAM_CHAT_ID: "424242", WXPUSHER_SPT: "SPT_SECRET" };
+const PAYLOAD = { title: "测试事件", priority: "A", state: "WATCHING",
+  disclaimer: "情报提醒，不构成投资建议；参与前人工核查官方原文与合约。" };
+const okFetch = (seen) => async (url, opts) => {
+  seen.push({ url, body: JSON.parse(opts.body) });
+  const isTg = url.includes("api.telegram.org");
+  return { ok: true, status: 200,
+    json: async () => isTg ? { ok: true, result: {} } : { code: 1000, msg: "ok" } };
+};
+
+test("telegram request construction; summary redacts token", () => {
+  const req = buildTelegramRequest({ token: ENV.TELEGRAM_BOT_TOKEN,
+    chatId: "424242", text: "hi" });
+  assert.equal(req.url,
+    "https://api.telegram.org/bot123456:SECRETTOKEN/sendMessage");
+  assert.deepEqual(req.body, { chat_id: "424242", text: "hi" });
+  const s = summarizeRequest("telegram", req);
+  assert.ok(!JSON.stringify(s).includes("SECRETTOKEN"));
+  assert.match(s.url, /bot<redacted>/);
+});
+
+test("missing credentials BLOCKED listing variable names", async () => {
+  const { senders, missing } = createSenders({});
+  assert.deepEqual(missing.telegram, ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]);
+  assert.deepEqual(missing.wxpusher, ["WXPUSHER_SPT"]);
+  await assert.rejects(senders.telegram(PAYLOAD),
+    (e) => e instanceof SenderError && e.kind === "missing_credentials" &&
+      /TELEGRAM_BOT_TOKEN/.test(e.message));
+});
+
+test("success both channels; wxpusher simple-push shape, spt not in summary", async () => {
+  const seen = [];
+  const { senders } = createSenders(ENV, { fetchImpl: okFetch(seen) });
+  await senders.telegram(PAYLOAD);
+  await senders.wxpusher(PAYLOAD);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].url,
+    "https://wxpusher.zjiecode.com/api/send/message/simple-push");
+  assert.equal(seen[1].body.spt, "SPT_SECRET");
+  assert.equal(seen[1].body.contentType, 2);
+});
+
+test("http/business/timeout classified, never fake success", async () => {
+  const http = createSenders(ENV, { fetchImpl: async () =>
+    ({ ok: false, status: 401, json: async () => ({ description: "Unauthorized" }) }) });
+  await assert.rejects(http.senders.telegram(PAYLOAD),
+    (e) => e.kind === "http" && /http_401/.test(e.message) &&
+      !e.message.includes("SECRETTOKEN"));
+  const biz = createSenders(ENV, { fetchImpl: async () =>
+    ({ ok: true, status: 200, json: async () => ({ code: 1001, msg: "bad spt" }) }) });
+  await assert.rejects(biz.senders.wxpusher(PAYLOAD),
+    (e) => e.kind === "business" && /1001/.test(e.message));
+  const slow = createSenders(ENV, { timeoutMs: 20, fetchImpl: (url, opts) =>
+    new Promise((_, reject) => opts.signal.addEventListener("abort", () => {
+      const e = new Error("aborted"); e.name = "TimeoutError"; reject(e);
+    })) });
+  await assert.rejects(slow.senders.telegram(PAYLOAD), (e) => e.kind === "timeout");
+});
+
+test("dry-run senders never call fetch, summaries redacted", async () => {
+  let fetched = 0;
+  const summaries = [];
+  const { senders } = createSenders(ENV, { dryRun: true,
+    fetchImpl: async () => { fetched++; throw new Error("must not fetch"); },
+    onDryRun: (s) => summaries.push(s) });
+  await senders.telegram(PAYLOAD);
+  await senders.wxpusher(PAYLOAD);
+  assert.equal(fetched, 0);
+  assert.equal(summaries.length, 2);
+  assert.ok(!JSON.stringify(summaries).includes("SECRET"));
+});
+
+test("dispatch writeback: sent/failed/blocked_no_sender per channel", async () => {
+  const repo = createMemoryRepository();
+  for (const channel of ["telegram", "wxpusher", "site"])
+    await repo.addNotification({ event_id: 1, channel, template: "state_change",
+      payload: PAYLOAD, status: "queued", alert_reason: "initial",
+      event_version: 1, score_id: null, dedup_key: `1:state_change:${channel}:initial:1:0` });
+  const { senders } = createSenders(ENV, { fetchImpl: async (url) =>
+    url.includes("telegram")
+      ? { ok: true, status: 200, json: async () => ({ ok: true }) }
+      : { ok: false, status: 500, json: async () => ({ msg: "boom" }) } });
+  const r = await dispatchNotifications(repo,
+    { senders: { telegram: senders.telegram, wxpusher: senders.wxpusher } });
+  assert.deepEqual(r.results.map((x) => [x.channel, x.outcome]),
+    [["telegram", "sent"], ["wxpusher", "failed"], ["site", "blocked_no_sender"]]);
+  const rows = repo._dump().notifications;
+  assert.deepEqual(rows.map((x) => x.status), ["sent", "failed", "queued"]);
+});
+
+test("suppress only queued t07-smoke, idempotent second run 0", async () => {
+  const repo = createMemoryRepository();
+  const add = (title, status, channel) => repo.addNotification({
+    event_id: 12, channel, template: "state_change",
+    payload: { title }, status, alert_reason: "initial",
+    event_version: 1, score_id: null,
+    dedup_key: `12:state_change:${channel}:initial:1:${title}:${status}` });
+  await add("[T07 SMOKE] abc", "queued", "telegram");
+  await add("[T07 SMOKE] abc", "queued", "wxpusher");
+  await add("[T07 SMOKE] old", "sent", "telegram");
+  await add("真实事件", "queued", "telegram");
+  const dry = await suppressSmokeNotifications(repo, { write: false });
+  assert.equal(dry.matched.length, 2);
+  assert.equal(dry.updated, 0);
+  const run1 = await suppressSmokeNotifications(repo, { write: true });
+  assert.equal(run1.updated, 2);
+  const run2 = await suppressSmokeNotifications(repo, { write: true });
+  assert.equal(run2.matched.length, 0);
+  assert.equal(run2.updated, 0);
+  assert.deepEqual(repo._dump().notifications.map((x) => x.status),
+    ["suppressed", "suppressed", "sent", "queued"]);
+});

@@ -1,0 +1,158 @@
+// T21: env-driven notification senders (contract + dry-run).
+// Telegram: POST https://api.telegram.org/bot<token>/sendMessage
+//   JSON {chat_id, text} plain text (official Bot API).
+// WxPusher: WXPUSHER_SPT is the simple-push token, verified against
+//   existing ActNow production code (launchpad/src/notify.js,
+//   functions/api/market-scan.js): POST
+//   https://wxpusher.zjiecode.com/api/send/message/simple-push
+//   JSON {spt, content, summary, contentType:2}, success code=1000.
+//   It is NOT a Server酱 SendKey and NOT an appToken/uid pair.
+// Request construction is separate from HTTP execution; dry-run only
+// builds a redacted summary and never touches the network or echoes
+// secrets. Missing credentials -> BLOCKED listing variable names.
+// Failure (http/business/timeout) throws SenderError; dispatch marks
+// the row failed, never fake-sent.
+
+export class SenderError extends Error {
+  constructor(kind, message) {
+    super(message); this.name = "SenderError"; this.kind = kind;
+    // kind: missing_credentials | http | business | timeout | fetch_failed
+  }
+}
+
+const escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;")
+  .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// Plain-text message from notification payload (no hype, no promises;
+// payload already built by notify.buildPayload).
+export function formatMessage(payload = {}) {
+  const lines = [`[Alpha Radar ${payload.priority ?? "?"}] ${payload.title ?? ""}`];
+  if (payload.state) lines.push(`状态: ${payload.state}`);
+  if (payload.contractAddress) lines.push(`合约: ${payload.contractAddress}`);
+  if (payload.credibilityScore != null || payload.valueScore != null)
+    lines.push(`可信度/价值分: ${payload.credibilityScore ?? "-"} / ${payload.valueScore ?? "-"}`);
+  if (payload.riskStatus) lines.push(`风险: ${payload.riskStatus}`);
+  if (payload.deadlineAt) lines.push(`截止: ${payload.deadlineAt}`);
+  if (payload.officialUrl) lines.push(`官方: ${payload.officialUrl}`);
+  if (payload.disclaimer) lines.push(payload.disclaimer);
+  return lines.join("\n");
+}
+
+// --- request construction (pure, secret-bearing; never log as-is) ---
+export function buildTelegramRequest({ token, chatId, text }) {
+  return { url: `https://api.telegram.org/bot${token}/sendMessage`,
+    method: "POST", headers: { "content-type": "application/json" },
+    body: { chat_id: chatId, text } };
+}
+export function buildWxPusherRequest({ spt, text, summary }) {
+  return { url: "https://wxpusher.zjiecode.com/api/send/message/simple-push",
+    method: "POST", headers: { "content-type": "application/json" },
+    body: { spt, content: `<p>${escHtml(text).replace(/\n/g, "<br/>")}</p>`,
+      summary: String(summary || text).slice(0, 100), contentType: 2 } };
+}
+
+// Redacted summary safe to print: host/path shape only, no secrets.
+export function summarizeRequest(channel, req) {
+  const u = new URL(req.url);
+  const path = channel === "telegram" ? "/bot<redacted>/sendMessage" : u.pathname;
+  const bodyKeys = Object.keys(req.body).map((k) =>
+    k === "spt" ? "spt:<redacted>" : k);
+  return { channel, method: req.method, url: `${u.origin}${path}`,
+    bodyKeys, textPreview: String(req.body.text ??
+      req.body.summary ?? "").slice(0, 120) };
+}
+
+async function execute(req, { fetchImpl, timeoutMs, channel }) {
+  let res;
+  try {
+    res = await fetchImpl(req.url, { method: req.method, headers: req.headers,
+      body: JSON.stringify(req.body), signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
+    throw new SenderError(timeout ? "timeout" : "fetch_failed",
+      `${channel} ${timeout ? "timeout" : "fetch_failed"}: ${String(e?.message || e).slice(0, 140)}`);
+  }
+  let json = null;
+  try { json = await res.json(); } catch { /* below */ }
+  if (!res.ok)
+    throw new SenderError("http", `${channel} http_${res.status}` +
+      (json?.description || json?.msg
+        ? `: ${String(json.description || json.msg).slice(0, 120)}` : ""));
+  const ok = channel === "telegram" ? json?.ok === true : json?.code === 1000;
+  if (!ok)
+    throw new SenderError("business",
+      `${channel} business_error code=${json?.code ?? json?.error_code ?? "null"} ` +
+      `${String(json?.description || json?.msg || "").slice(0, 120)}`);
+  return { ok: true, channel };
+}
+
+// Build senders from env values. Returns { senders, missing, dryRunPlan }
+// senders match notify.dispatchNotifications injection shape:
+//   async (payload, row) => void (throw on failure)
+// With dryRun=true, senders only record summaries, never fetch.
+export function createSenders(env = {}, { fetchImpl = globalThis.fetch,
+  timeoutMs = 15000, dryRun = false, onDryRun = null } = {}) {
+  const missing = { telegram: [], wxpusher: [] };
+  if (!env.TELEGRAM_BOT_TOKEN) missing.telegram.push("TELEGRAM_BOT_TOKEN");
+  if (!env.TELEGRAM_CHAT_ID && !env.TELEGRAM_ALERT_CHAT_ID)
+    missing.telegram.push("TELEGRAM_CHAT_ID");
+  if (!env.WXPUSHER_SPT) missing.wxpusher.push("WXPUSHER_SPT");
+  const chatId = env.TELEGRAM_ALERT_CHAT_ID || env.TELEGRAM_CHAT_ID;
+
+  const make = (channel, build) => async (payload) => {
+    if (missing[channel].length)
+      throw new SenderError("missing_credentials",
+        `${channel} BLOCKED missing ${missing[channel].join(",")}`);
+    const text = formatMessage(payload);
+    const req = build(text, payload);
+    if (dryRun) {
+      const summary = summarizeRequest(channel, req);
+      onDryRun?.(summary);
+      return { dryRun: true, summary };
+    }
+    return execute(req, { fetchImpl, timeoutMs, channel });
+  };
+
+  return {
+    missing,
+    senders: {
+      telegram: make("telegram", (text) =>
+        buildTelegramRequest({ token: env.TELEGRAM_BOT_TOKEN, chatId, text })),
+      wxpusher: make("wxpusher", (text, payload) =>
+        buildWxPusherRequest({ spt: env.WXPUSHER_SPT, text,
+          summary: `Alpha Radar ${payload.priority ?? ""} ${payload.title ?? ""}` })),
+      // site channel: in-app only, no external send; dispatch leaves
+      // it blocked_no_sender by design (no sender registered).
+    },
+  };
+}
+
+// T07 smoke cleanup: queued rows whose payload title is the smoke
+// marker. notifications.status check allows 'suppressed'
+// (0001_init.sql: queued|sent|failed|suppressed) - verified T21.
+export const NOTIFICATION_STATUSES = ["queued", "sent", "failed", "suppressed"];
+export const SMOKE_TITLE_PREFIX = "[T07 SMOKE]";
+export function isSmokeNotification(row) {
+  return row?.status === "queued" &&
+    String(row?.payload?.title ?? "").startsWith(SMOKE_TITLE_PREFIX);
+}
+export async function suppressSmokeNotifications(repo, { write = false,
+  limit = 200 } = {}) {
+  if (!NOTIFICATION_STATUSES.includes("suppressed"))
+    return { status: "BLOCKED", reason: "suppressed_not_in_status_check",
+      matched: [], updated: 0 };
+  const queued = await repo.listQueuedNotifications(limit);
+  const matched = (queued || []).filter(isSmokeNotification);
+  let updated = 0;
+  if (write) {
+    for (const row of matched) {
+      await repo.updateNotification(row.id,
+        { status: "suppressed", error: "t07_smoke_suppressed" });
+      updated++;
+    }
+  }
+  return { status: write ? "PASS" : "DRY_RUN",
+    matched: matched.map((r) => ({ id: r.id, channel: r.channel,
+      eventId: r.event_id, title: r.payload?.title ?? null })),
+    updated };
+}
