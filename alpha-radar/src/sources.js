@@ -47,6 +47,15 @@ export const X_ACCOUNTS = [
 const X_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|minting|free\s*mint|免费铸造|铸造|\bnft\b|\bnfd\b|铭文|打新|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|trading competition|tournament|奖池|抽奖|交易赛|积分活动/i;
 const X_PROMO_KW = /#ad\b|#sponsored|推广合作|商务合作|推广链接|返佣|邀请码|注册链接/i;
 
+// T24: supervisor-fixed official GitHub repos (measured 2026-12-27,
+// releases.atom HTTP 200; pancakeswap/pancake-frontend 404 excluded).
+// Do not add/remove/guess entries without supervisor verification.
+export const GITHUB_REPOS = [
+  { owner: "bnb-chain", repo: "bsc" },
+  { owner: "bnb-chain", repo: "opbnb" },
+  { owner: "VenusProtocol", repo: "venus-protocol" },
+];
+
 export const SOURCE_DEFS = [
   { id: "binance", sourceName: "binance-announcements", component: "collector-binance-ann",
     urls: ["https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&pageNo=1&pageSize=50"] },
@@ -57,6 +66,10 @@ export const SOURCE_DEFS = [
     urls: TG_CHANNELS.map((c) => `https://t.me/s/${c.chan}`) },
   { id: "x", sourceName: "x-accounts", component: "collector-x",
     urls: X_ACCOUNTS.map((a) => `https://xcopy.uk/${a.handle}/rss`) },
+  { id: "github", sourceName: "github-releases",
+    component: "collector-github-releases",
+    urls: GITHUB_REPOS.map((r) =>
+      `https://github.com/${r.owner}/${r.repo}/releases.atom`) },
 ];
 
 export function classifyEventType(title) {
@@ -229,6 +242,59 @@ export function parseXRss(xml, account, { now = Date.now(),
   return { fetched: blocks.length, items };
 }
 
+const xmlUnescape = (t) => String(t || "")
+  .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+  .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&");
+function atomTag(block, tag) {
+  const m = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`));
+  return m ? xmlUnescape(m[1]).trim() : null;
+}
+
+// T24: parse one repo's releases.atom. Malformed / non-feed input throws
+// github_bad_shape (never ok-empty). Only fresh-window releases kept so
+// history is not backfilled; entry id is the dedup externalId; links
+// must be github.com under this owner/repo/releases or are dropped.
+export function parseGitHubReleasesAtom(xml, repo, { now = Date.now(),
+  maxAgeMs = 14 * 86400000, limit = 20 } = {}) {
+  const text = String(xml || "");
+  if (!/<feed[\s>]/.test(text) || !text.includes("http://www.w3.org/2005/Atom"))
+    throw new Error("github_bad_shape:not_atom_feed");
+  const blocks = text.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+  if (!blocks.length) throw new Error("github_bad_shape:no_entries");
+  const items = [], seen = new Set();
+  for (const b of blocks) {
+    if (items.length >= limit) break;
+    const entryId = atomTag(b, "id");
+    const title = atomTag(b, "title");
+    const updated = atomTag(b, "updated");
+    if (!entryId || seen.has(entryId)) continue;
+    seen.add(entryId);
+    const ts = Date.parse(updated || "");
+    if (!fresh(ts, now, maxAgeMs)) continue;
+    const href = (b.match(/<link[^>]*href="([^"]+)"/) || [])[1] || null;
+    let url = null;
+    if (href) {
+      try {
+        const u = new URL(xmlUnescape(href));
+        const prefix = `/${repo.owner}/${repo.repo}/releases`;
+        if (u.hostname === "github.com" &&
+            (u.pathname === prefix || u.pathname.startsWith(`${prefix}/`)))
+          url = u.toString();
+      } catch { url = null; }
+    }
+    if (!url) continue;
+    const tag = decodeURIComponent(url.split("/releases/tag/")[1] || "") || null;
+    items.push(baseInput({
+      sourceType: "github", sourceName: "github-releases", sourceGrade: "A",
+      externalId: entryId, sourceUrl: url,
+      title: (title || tag || entryId).slice(0, 200), sourceTimeMs: ts,
+      payload: { owner: repo.owner, repo: repo.repo, tag,
+        updated: updated ?? null, url, entryId },
+    }));
+  }
+  return { fetched: blocks.length, items };
+}
+
 async function fetchText(fetchImpl, url, timeoutMs) {
   const res = await fetchImpl(url, {
     headers: { "user-agent": "Mozilla/5.0" },
@@ -242,7 +308,7 @@ async function fetchText(fetchImpl, url, timeoutMs) {
 // Returns {id, status:"ok"|"blocked", fetched, items, error}.
 // A failed/bad-shape source is blocked with a reason, never ok-empty.
 export async function fetchSource(def, { fetchImpl = globalThis.fetch,
-  now = Date.now(), limit = 20, timeoutMs = 15000 } = {}) {
+  now = Date.now(), limit = 20, timeoutMs = 15000, cache = null } = {}) {
   try {
     if (def.id === "binance") {
       const json = JSON.parse(await fetchText(fetchImpl, def.urls[0], timeoutMs));
@@ -293,6 +359,50 @@ export async function fetchSource(def, { fetchImpl = globalThis.fetch,
                accountsOk: X_ACCOUNTS.length - errors.length,
                accountsTotal: X_ACCOUNTS.length };
     }
+    if (def.id === "github") {
+      const repos = [], items = [];
+      let fetched = 0, failures = 0;
+      for (let i = 0; i < GITHUB_REPOS.length; i++) {
+        const repo = GITHUB_REPOS[i], url = def.urls[i];
+        const cached = cache?.get(url);
+        try {
+          const headers = { "user-agent": "Mozilla/5.0" };
+          if (cached?.etag) headers["if-none-match"] = cached.etag;
+          if (cached?.lastModified) headers["if-modified-since"] = cached.lastModified;
+          const res = await fetchImpl(url, { headers,
+            ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}) });
+          if (res.status === 304) {
+            repos.push({ owner: repo.owner, repo: repo.repo, status: "ok",
+              http: 304, etag: cached?.etag ?? null, fetched: 0, kept: 0,
+              error: null, notModified: true });
+            continue;
+          }
+          const text = await res.text();
+          if (!res.ok) throw new Error(`http_${res.status}`);
+          const etag = res.headers?.get?.("etag") ?? null;
+          const lastModified = res.headers?.get?.("last-modified") ?? null;
+          if (cache) cache.set(url, { etag, lastModified });
+          const r = parseGitHubReleasesAtom(text, repo, { now, limit });
+          fetched += r.fetched; items.push(...r.items);
+          repos.push({ owner: repo.owner, repo: repo.repo, status: "ok",
+            http: res.status, etag, fetched: r.fetched,
+            kept: r.items.length, error: null });
+        } catch (e) {
+          failures++;
+          repos.push({ owner: repo.owner, repo: repo.repo, status: "blocked",
+            http: null, etag: cached?.etag ?? null, fetched: 0, kept: 0,
+            error: String(e?.message || e).slice(0, 200) });
+        }
+      }
+      items.sort((a, b) => String(b.sourceTime).localeCompare(String(a.sourceTime)));
+      const errors = repos.filter((r) => r.error)
+        .map((r) => `${r.owner}/${r.repo}:${r.error}`);
+      return { id: def.id,
+        status: failures === GITHUB_REPOS.length ? "blocked"
+          : failures ? "degraded" : "ok",
+        fetched, items: items.slice(0, limit),
+        error: errors.length ? errors.join(";") : null, repos };
+    }
     return { id: def.id, status: "blocked", fetched: 0, items: [], error: "unknown_source" };
   } catch (e) {
     return { id: def.id, status: "blocked", fetched: 0, items: [],
@@ -304,12 +414,13 @@ export async function fetchSource(def, { fetchImpl = globalThis.fetch,
 // per-source health, advance cursor to the newest kept item. One blocked
 // source never stops the others; ingest failures are counted, not hidden.
 export async function collectSources(repo, { fetchImpl = globalThis.fetch,
-  now = Date.now(), limit = 20, sourceIds = null, timeoutMs = 15000 } = {}) {
+  now = Date.now(), limit = 20, sourceIds = null, timeoutMs = 15000,
+  cache = null } = {}) {
   const defs = SOURCE_DEFS.filter((d) => !sourceIds || sourceIds.includes(d.id));
   const results = [];
   for (const def of defs) {
     const t0 = Date.now();
-    const got = await fetchSource(def, { fetchImpl, now, limit, timeoutMs });
+    const got = await fetchSource(def, { fetchImpl, now, limit, timeoutMs, cache });
     const counts = { created: 0, merged: 0, duplicate_raw: 0, manual_review: 0, failed: 0 };
     const failures = [];
     for (const item of got.items) {
@@ -338,6 +449,7 @@ export async function collectSources(repo, { fetchImpl = globalThis.fetch,
     results.push({ id: def.id, status: got.status, fetched: got.fetched,
       kept: got.items.length, counts, failures, error: got.error,
       ...(got.accountsTotal ? { accountsOk: got.accountsOk, accountsTotal: got.accountsTotal } : {}),
+      ...(got.repos ? { repos: got.repos } : {}),
       sample: got.items.slice(0, 3).map((i) => ({ title: i.title.slice(0, 120),
         sourceName: i.sourceName, sourceGrade: i.sourceGrade,
         sourceTime: i.sourceTime, url: i.sourceUrl, eventType: i.eventType })) });
