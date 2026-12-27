@@ -14,8 +14,8 @@ const fetchOk = (body) => async () => ({ ok: true, status: 200,
   text: async () => html(body) });
 
 test("fixed target list shape and unique ids", () => {
-  assert.equal(SNAPSHOT_TARGETS.length, 3);
-  assert.equal(new Set(SNAPSHOT_TARGETS.map((t) => t.id)).size, 3);
+  assert.equal(SNAPSHOT_TARGETS.length, 6);
+  assert.equal(new Set(SNAPSHOT_TARGETS.map((t) => t.id)).size, 6);
   for (const t of SNAPSHOT_TARGETS) {
     assert.match(t.url, /^https:\/\//);
     assert.equal(t.kind, "html");

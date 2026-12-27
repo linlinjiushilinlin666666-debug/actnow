@@ -120,3 +120,4 @@ Git Commit: 见推送记录（随下个任务回填）
 - T45-fix：真库 create 落库 400（ck_events_contract_lower 与 Solana base58 大小写冲突），迁移 0002_solana_contract_case.sql 已备待主管应用后重跑，见 docs/48。
 - T45 真库验收通过（事件 id=126）；T45.1 cursor 分页回溯防窗口滑出，见 docs/48。
 - T46 GoPlus 多链 bnb/base/eth + solana unsupported_chain，见 docs/49。
+- T47 快照目标扩至 6（docs-base/opbnb-docs/bnbchain-docs），workflow orchestrate 六源待主管网页端，见 docs/50。
