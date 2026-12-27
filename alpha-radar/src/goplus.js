@@ -152,8 +152,26 @@ export class GoPlusError extends Error {
 
 // Fetch one token. Throws GoPlusError on HTTP/business/no-result so
 // callers record UNKNOWN/failure, never fake safety.
+const sleepDefault = (ms) => new Promise((r) => setTimeout(r, ms));
+// T51: retry business 4029 / HTTP 429 with backoff 1500,3000,...
 export async function fetchGoPlus(address, { fetchImpl = globalThis.fetch,
-  chainId = BSC_CHAIN_ID, timeoutMs = 20000 } = {}) {
+  chainId = BSC_CHAIN_ID, timeoutMs = 20000, retries = 2,
+  sleepImpl = sleepDefault } = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fetchGoPlusOnce(address,
+        { fetchImpl, chainId, timeoutMs });
+    } catch (e) {
+      lastErr = e;
+      const retryable = /code 4029|http_429/.test(String(e?.message || e));
+      if (!retryable || attempt === retries) throw e;
+      await sleepImpl(1500 * 2 ** attempt);
+    }
+  }
+  throw lastErr;
+}
+async function fetchGoPlusOnce(address, { fetchImpl, chainId, timeoutMs }) {
   const addr = String(address || "").toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(addr))
     throw new GoPlusError("bad_address", `bad contract address ${address}`);
@@ -190,12 +208,16 @@ export const BATCH_KEY_RE = /^[A-Za-z0-9_-]{1,40}$/;
 // a different batch appends a new row, old rows are never overwritten.
 export async function runSecurityChecks(repo, candidates, {
   fetchImpl = globalThis.fetch, write = false, now = Date.now(),
-  batchKey = null,
+  batchKey = null, retries = 2, paceMs = 0,
+  sleepImpl = sleepDefault,
 } = {}) {
   if (batchKey != null && !BATCH_KEY_RE.test(batchKey))
     throw new Error(`bad_batch_key: ${String(batchKey).slice(0, 60)}`);
   const out = [];
+  let firstCandidate = true;
   for (const c of candidates) {
+    if (!firstCandidate && paceMs > 0) await sleepImpl(paceMs);
+    firstCandidate = false;
     const chain = String(c.chain || "bnb").toLowerCase();
     const chainId = GOPLUS_CHAIN_IDS[chain];
     const address = String(c.contractAddress || "").toLowerCase();
@@ -214,7 +236,8 @@ export async function runSecurityChecks(repo, candidates, {
     }
     let fetched;
     try {
-      fetched = await fetchGoPlus(address, { fetchImpl, chainId });
+      fetched = await fetchGoPlus(address,
+        { fetchImpl, chainId, retries, sleepImpl });
     } catch (e) {
       out.push({ eventId: c.eventId ?? null, address, chain, chainId, status: "failed",
         batchKey, riskStatus: "UNKNOWN",

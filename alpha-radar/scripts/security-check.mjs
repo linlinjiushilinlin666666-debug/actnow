@@ -19,6 +19,15 @@ const address = arg("address");
 const eventId = arg("event-id") ? Number(arg("event-id")) : null;
 const limit = Math.min(20, Math.max(1, Number(arg("limit") || 5)));
 const batchKey = arg("batch") ?? null;
+const paceMs = arg("pace-ms") == null ? 0 : Number(arg("pace-ms"));
+const retries = arg("retries") == null ? 2 : Number(arg("retries"));
+if (!Number.isInteger(paceMs) || paceMs < 0 || paceMs > 60000 ||
+    !Number.isInteger(retries) || retries < 0 || retries > 5) {
+  console.log(JSON.stringify({ mode: run ? "run" : "dry-run",
+    status: "BLOCKED", paceMs: arg("pace-ms"), retries: arg("retries"),
+    note: "pace-ms must be int 0..60000, retries int 0..5" }, null, 2));
+  process.exit(1);
+}
 const chainArg = (arg("chain") || "bnb").toLowerCase();
 const CHAINS = { bnb: ["bnb"], base: ["base"], eth: ["eth"],
   all: ["bnb", "base", "eth"] };
@@ -75,7 +84,8 @@ if (address) {
   const events = await repo.listRecentContractEvents(limit, CHAINS[chainArg]);
   candidates = candidatesFromEvents(events);
 }
-const results = await runSecurityChecks(repo, candidates, { write: true, batchKey });
+const results = await runSecurityChecks(repo, candidates,
+  { write: true, batchKey, paceMs, retries });
 const written = results.filter((r) => r.status === "written" || r.status === "duplicate");
 console.log(JSON.stringify({ mode: "run",
   status: candidates.length && written.length ? "PASS" : "FAIL",

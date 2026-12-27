@@ -317,3 +317,53 @@ test("T49 liquidity address extraction excludes quote assets", () => {
     event_type: "liquidity", contract_address: pair,
     title: `token0=${wbnb} token1=${ADDR}` }])[0].contractAddress, ADDR);
 });
+
+test("T51 retry: 4029 then success; exhausted fails no write; 429; pace", async () => {
+  const sleeps = [];
+  const sleepImpl = async (ms) => { sleeps.push(ms); };
+  let calls = 0;
+  const flaky = async () => {
+    calls++;
+    if (calls < 3) return { ok: true, status: 200, json: async () =>
+      ({ code: 4029, message: "too many requests", result: {} }) };
+    return { ok: true, status: 200, json: async () =>
+      ({ code: 1, message: "OK", result: { [ADDR]: clean } }) };
+  };
+  const repo = createMemoryRepository();
+  const out = await runSecurityChecks(repo,
+    [{ eventId: 1, contractAddress: ADDR }],
+    { fetchImpl: flaky, write: true, retries: 2, sleepImpl });
+  assert.equal(out[0].status, "written");
+  assert.deepEqual(sleeps, [1500, 3000]);
+  // exhausted: always 4029 -> failed, nothing written
+  const always = async () => ({ ok: true, status: 200,
+    json: async () => ({ code: 4029, message: "too many requests",
+      result: {} }) });
+  const repo2 = createMemoryRepository();
+  const out2 = await runSecurityChecks(repo2,
+    [{ eventId: 1, contractAddress: ADDR }],
+    { fetchImpl: always, write: true, retries: 1, sleepImpl });
+  assert.equal(out2[0].status, "failed");
+  assert.equal(repo2._dump().riskChecks.length, 0);
+  // HTTP 429 retry
+  let c429 = 0;
+  const f429 = async () => {
+    c429++;
+    if (c429 === 1) return { ok: false, status: 429,
+      json: async () => ({ message: "slow down" }) };
+    return { ok: true, status: 200, json: async () =>
+      ({ code: 1, message: "OK", result: { [ADDR]: clean } }) };
+  };
+  const out3 = await runSecurityChecks(createMemoryRepository(),
+    [{ eventId: 1, contractAddress: ADDR }],
+    { fetchImpl: f429, retries: 2, sleepImpl });
+  assert.equal(out3[0].status, "checked");
+  // pace between candidates
+  sleeps.length = 0;
+  await runSecurityChecks(createMemoryRepository(), [
+    { eventId: 1, contractAddress: ADDR },
+    { eventId: 2, contractAddress: ADDR },
+    { eventId: 3, contractAddress: ADDR },
+  ], { fetchImpl: mockFetch(clean), paceMs: 700, sleepImpl });
+  assert.deepEqual(sleeps, [700, 700]);
+});
