@@ -1338,6 +1338,7 @@ function dealBadges(d) {
   }
   // 卡片精简:首屏只留类型/地区/价格门槛/状态/强信号,明细收折叠
   const b = [];
+  if (dealCashJobRank(d) <= 1) b.push('<span class="badge warn">现金接单·需人工核投递</span>');
   b.push('<span class="badge tier-badge tier-' + dealTier(d) + '">' + dealTierLabel(d) + "</span>");
   b.push('<span class="badge verify-badge ' + (v.verifyStatus === "官方可核" ? "verify-ok" : "verify-pending") + '">' + esc(v.verifyStatus) + "</span>");
   if (v.trustLevel) b.push('<span class="badge trust-badge">可信度' + ["","一级","二级","三级"][v.trustLevel] + "</span>");
@@ -1425,21 +1426,35 @@ function dealSortTierTime(a, b) {
   return dealTierRank(b) - dealTierRank(a) ||
     (b.publishedAt || 0) - (a.publishedAt || 0) || (b.score || 0) - (a.score || 0);
 }
+function dealCashJobRank(d) {
+  // 现金接单优先露出:confirmed 0 > possible/接单线索 1 > 其他必薅 2 >
+  // 字体/购物等 0元权益 3 后排(非现金,不冒充收入)
+  const lv = d.instantCash && d.instantCash.level;
+  if (lv === "confirmed") return 0;
+  if (lv === "possible" || dealIsJob(d)) return 1;
+  if (d.free) return 3;
+  return 2;
+}
 function dealMustPick(d) {
   // 今日必薅收录(P1):只有「明确奖励 + 参与方式」才进;投票/问话/周边讨论类留在普通情报
   const t = (d.title || "") + " " + (d.summary || "");
   if (/投票|你觉得|你认为|怎么看|大家觉得|选哪个|支持谁|问一下|求助|讨论/.test(t)) return false;
+  const lv = d.instantCash && d.instantCash.level;
+  if ((lv === "confirmed" || lv === "possible" || dealIsJob(d)) && d.joinWay) return true;
   const reward = d.free || d.priceText || d.discountText ||
     /奖励|红包|空投|返现|补贴|积分|免费|0元|券|赠|抽奖|瓜分|奖池|立减|满减|折扣|好价|秒杀|领取/.test(t);
   const join = d.joinWay || /参与|领取|注册|下载|下单|报名|做任务|签到|兑换|申请|开通|购买|抢|领/.test(t);
   return !!(reward && join);
 }
 function topPicks(deals, n) {
-  // 今日必薅:先过收录条件,再官方提权排序取,同一分类最多 2 条保证多样性
+  // 今日必薅:现金接单线索优先(标需人工核投递),0元权益后排;
+  // 同档官方提权排序,同一分类最多 2 条保证多样性(接单类不受分类上限挤掉)
   const picks = [], perCat = {};
-  for (const d of deals.filter(dealMustPick).sort(dealSortTierTime)) {
+  const sorted = deals.filter(dealMustPick).sort((a, b) =>
+    dealCashJobRank(a) - dealCashJobRank(b) || dealSortTierTime(a, b));
+  for (const d of sorted) {
     const g = dealGroup(d);
-    if ((perCat[g] || 0) >= 2) continue;
+    if (dealCashJobRank(d) > 1 && (perCat[g] || 0) >= 2) continue;
     picks.push(d); perCat[g] = (perCat[g] || 0) + 1;
     if (picks.length >= n) break;
   }
