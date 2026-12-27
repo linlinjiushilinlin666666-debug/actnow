@@ -55,3 +55,13 @@
   confirm（env token）→ result --tx-hash → list 白名单核对 →
   execution_audit 逐行核对 created/confirmed/result_executed；
   错误 token 一次核对 confirm_rejected 且 detail 无 token。
+
+## 初验修复（d7c0589 后）
+
+- 入口判断改 pathToFileURL(process.argv[1]).href（Windows 路径兼容），
+  无参数 spawn 测试断言 exit2+usage，抓入口失效。
+- list 只读始终走 PostgREST env，缺 env BLOCKED exit1，不再返回
+  内存空列表假装无数据；dry-run 只对写子命令。
+- dry-run create 校验 action-type/amount/max-cost/contract/
+  official-url/deadline，非法 FAIL exit1；dry-run confirm 缺 token
+  BLOCKED exit1。测试数更新见回报。

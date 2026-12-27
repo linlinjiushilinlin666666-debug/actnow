@@ -7,11 +7,40 @@
 // leaks into shell history/process list — avoid. create --run prints
 // confirmToken exactly once on stdout; never logged or persisted.
 // Exit: 0 ok, 1 BLOCKED/DecideError, 2 bad arguments.
+import { pathToFileURL } from "node:url";
 import { loadConfig, redactConfig } from "../src/config.js";
 import { createMemoryRepository, createPostgrestRepository }
   from "../src/repository.js";
 import { createExecution, confirmExecution, recordExecutionResult,
-  cancelExecution, expireExecutions, DecideError } from "../src/decide.js";
+  cancelExecution, expireExecutions, DecideError, ACTION_TYPES }
+  from "../src/decide.js";
+
+// Dry-run create validation (no DB): same shape rules as decide.js.
+export function validateCreateDryRun(opts, now = Date.now()) {
+  const reasons = [];
+  const actionType = opts["action-type"] ?? "other";
+  if (!ACTION_TYPES.includes(actionType))
+    reasons.push(`bad_action_type:${actionType}`);
+  for (const k of ["amount", "max-cost"])
+    if (opts[k] != null && !(Number.isFinite(Number(opts[k])) &&
+        Number(opts[k]) >= 0)) reasons.push(`bad_amount:${k}`);
+  if (opts.amount != null && opts["max-cost"] != null &&
+      Number(opts.amount) > Number(opts["max-cost"]))
+    reasons.push("amount_exceeds_max_cost");
+  if (opts.contract != null &&
+      !/^0x[0-9a-f]{40}$/.test(String(opts.contract).toLowerCase()))
+    reasons.push("bad_contract_address");
+  if (opts["official-url"] != null) {
+    try { new URL(opts["official-url"]); }
+    catch { reasons.push("bad_official_url"); }
+  }
+  if (opts.deadline != null) {
+    const t = Date.parse(opts.deadline);
+    if (!Number.isFinite(t)) reasons.push("bad_deadline");
+    else if (t <= now) reasons.push("deadline_in_past");
+  }
+  return reasons;
+}
 
 export const LIST_FIELDS = ["id", "event_id", "decision_id", "action_type",
   "chain", "contract_address", "official_url", "amount_planned",
@@ -56,7 +85,7 @@ async function main() {
   }
   const cfg = loadConfig(process.env);
   let repo;
-  if (opts.run) {
+  if (opts.run || opts.sub === "list") { // list is read-only: always real DB
     const missing = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]
       .filter((k) => !cfg.values[k]);
     if (missing.length) {
@@ -69,11 +98,17 @@ async function main() {
       serviceRoleKey: cfg.values.SUPABASE_SERVICE_ROLE_KEY,
       schema: cfg.values.ALPHA_RADAR_SCHEMA || "alpha_radar" });
   } else {
-    repo = createMemoryRepository(); // dry-run: validate shape only
+    repo = createMemoryRepository(); // write dry-run: validate shape only
   }
   try {
     if (opts.sub === "create") {
       if (!opts.run) {
+        const reasons = validateCreateDryRun(opts);
+        if (reasons.length) {
+          console.log(JSON.stringify({ mode: "dry-run", status: "FAIL",
+            reasons }, null, 2));
+          process.exit(1);
+        }
         console.log(JSON.stringify({ mode: "dry-run", status: "PASS",
           note: "validation only; no row written, no token issued",
           wouldCreate: { event_id: opts["event-id"],
@@ -94,6 +129,13 @@ async function main() {
       return;
     }
     if (!opts.run && opts.sub !== "list") {
+      if (opts.sub === "confirm" &&
+          !(process.env.EXECUTION_CONFIRM_TOKEN || opts.token)) {
+        console.log(JSON.stringify({ mode: "dry-run", status: "BLOCKED",
+          note: "confirm token missing: set EXECUTION_CONFIRM_TOKEN env" },
+          null, 2));
+        process.exit(1);
+      }
       console.log(JSON.stringify({ mode: "dry-run", status: "PASS",
         note: "validation only; nothing written", sub: opts.sub,
         execution_id: opts["execution-id"] ?? null }, null, 2));
@@ -143,4 +185,5 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) await main();
+if (process.argv[1] &&
+    import.meta.url === pathToFileURL(process.argv[1]).href) await main();

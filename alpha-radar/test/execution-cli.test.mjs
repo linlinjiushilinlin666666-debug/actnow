@@ -39,3 +39,41 @@ test("list whitelist never exposes confirm_token_hash", () => {
   assert.deepEqual(Object.keys(picked), LIST_FIELDS);
   assert.ok(!("confirm_token_hash" in picked));
 });
+
+test("entry guard: no-arg spawn exits 2 with usage (Windows-safe)", () => {
+  const r = runCli([]);
+  assert.equal(r.status, 2);
+  assert.match(r.stdout, /usage/);
+});
+
+test("list without --run still needs env: BLOCKED exit1, no fake empty", () => {
+  const r = runCli(["list"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /BLOCKED/);
+  assert.ok(!r.stdout.includes('"executions": []'));
+});
+
+test("dry-run create validation rejects bad shapes", () => {
+  for (const args of [
+    ["create", "--event-id=1", "--action-type=yolo"],
+    ["create", "--event-id=1", "--amount=-5"],
+    ["create", "--event-id=1", "--amount=10", "--max-cost=5"],
+    ["create", "--event-id=1", "--contract=0x123"],
+    ["create", "--event-id=1", "--official-url=not-a-url"],
+    ["create", "--event-id=1", "--deadline=2020-01-01T00:00:00Z"],
+    ["create", "--event-id=1", "--deadline=garbage"],
+  ]) {
+    const r = runCli(args);
+    assert.equal(r.status, 1, args.join(" "));
+    assert.match(r.stdout, /FAIL/);
+  }
+  const ok = runCli(["create", "--event-id=1", "--action-type=mint",
+    "--amount=1", "--max-cost=2"]);
+  assert.equal(ok.status, 0);
+});
+
+test("dry-run confirm without token BLOCKED exit1", () => {
+  const r = runCli(["confirm", "--execution-id=1"]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /BLOCKED/);
+});
