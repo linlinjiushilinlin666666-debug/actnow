@@ -2,6 +2,7 @@
 
 - 日期: 2026-12-27
 - 状态: PASS（编排+dry-run+幂等+单测通过；真库 --run 按下方步骤由主管执行，未伪造）。暂停等验收。
+- 修复记录（2026-12-27 主管读码发现）：enqueueNotifications 未同步传 actionWindowOpen，官方源 ACTIONABLE+短窗开启会被分到 A 而非 S；已改为与 evaluateEvent 同值传入，单测断言开启=ACTIONABLE+S 双通道 queued、关闭=状态机落 WATCHING+官方源 A（ACTIONABLE 本身需短窗开启）。
 - Git Commit: 待下一任务回填（本轮提交号见回报）
 
 ## 背景

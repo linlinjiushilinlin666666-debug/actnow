@@ -57,17 +57,21 @@ export async function orchestratePending(repo, {
         action: "would_evaluate", evidence, missing });
       continue;
     }
+    const actionWindowOpen = injected?.actionWindowOpen === true;
     const evaluated = await evaluateEvent(repo, event.id, {
       credibilityInputs, valueInputs,
       vetoFlags: injected?.vetoFlags ?? {},
       risk: injected?.risk ?? undefined,
       manualReview: injected?.manualReview === true,
-      actionWindowOpen: injected?.actionWindowOpen === true,
+      actionWindowOpen,
       now, actor: "orchestrate",
     });
     let notifications = null;
     if (evaluated.scoreVersion != null) {
-      const enq = await enqueueNotifications(repo, event.id, { now });
+      // Same actionWindowOpen as evaluate: official ACTIONABLE + short
+      // window must classify S, not A (T22 priority routing fix).
+      const enq = await enqueueNotifications(repo, event.id,
+        { now, actionWindowOpen });
       notifications = { priority: enq.priority, template: enq.template,
         rows: enq.rows.map((r) => ({ channel: r.channel, status: r.status,
           inserted: r.inserted })) };

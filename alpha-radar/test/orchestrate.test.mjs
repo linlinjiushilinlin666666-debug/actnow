@@ -84,8 +84,30 @@ test("injected inputs can reach ACTIONABLE, human gate, no send", async () => {
         positiveIndicators: ["a", "b", "c"], evidenceCount: 3 },
       actionWindowOpen: true }) });
   assert.equal(r.results[0].state, "ACTIONABLE");
+  assert.equal(r.results[0].notifications.priority, "S");
+  assert.deepEqual(r.results[0].notifications.rows.map((x) => x.channel),
+    ["telegram", "wxpusher"]);
   assert.equal(r.results[0].humanDecisionRequired, true);
   assert.equal(r.send.status, "BLOCKED"); // queued only, never fake-sent
   assert.ok(repo._dump().notifications.every((x) => x.status === "queued"));
   assert.equal(repo._dump().executions.length, 0);
+});
+
+test("official with window closed: WATCHING + priority A not S", async () => {
+  const repo = createMemoryRepository();
+  await ingest(repo, raw());
+  const r = await orchestratePending(repo, { write: true,
+    inputsFor: async () => ({
+      credibilityInputs: { codeEvidence: 90, timeliness: 90 },
+      valueInputs: { safety: 90, teamProject: 80, tokenomicsReward: 80,
+        participationCost: 90, heatCompetition: 70 },
+      risk: { checker: "manual", dangerFlags: [], warningFlags: [],
+        positiveIndicators: ["a", "b", "c"], evidenceCount: 3 },
+      actionWindowOpen: false }) });
+  // Existing state machine: ACTIONABLE needs the window open, so
+  // closed window lands WATCHING; official evidence still routes A.
+  assert.equal(r.results[0].state, "WATCHING");
+  assert.equal(r.results[0].notifications.priority, "A");
+  assert.deepEqual(r.results[0].notifications.rows.map((x) => x.channel),
+    ["telegram", "wxpusher"]);
 });
