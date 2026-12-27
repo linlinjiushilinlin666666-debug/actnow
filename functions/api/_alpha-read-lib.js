@@ -1,0 +1,189 @@
+// T31 Alpha Radar read-only public API lib (gaps 6+10).
+// Server env only: SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY never enter
+// responses/logs. Strict field whitelists; missing env / DB failure =
+// 503 BLOCKED, never an empty list pretending no data.
+
+export const EVENT_FIELDS = ["id", "title", "event_type", "state", "chain",
+  "contract_address", "official_url", "deadline_at", "created_at", "score"];
+
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, HEAD, OPTIONS",
+  "access-control-allow-headers": "content-type",
+};
+export function json(body, status = 200, maxAge = null) {
+  return new Response(JSON.stringify(body), { status, headers: {
+    "content-type": "application/json; charset=utf-8", ...CORS,
+    "cache-control": maxAge == null ? "no-store"
+      : `public, max-age=${maxAge}`,
+  } });
+}
+export const blocked = (error) => json({ status: "BLOCKED", error }, 503);
+
+export function methodGate(request) {
+  if (request.method === "OPTIONS")
+    return new Response(null, { status: 204, headers: CORS });
+  if (!["GET", "HEAD"].includes(request.method))
+    return json({ status: "FAIL", error: "method_not_allowed" }, 405);
+  return null;
+}
+
+export function dbClient(env, fetchImpl = globalThis.fetch) {
+  const url = env?.SUPABASE_URL, key = env?.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return null;
+  const base = `${String(url).replace(/\/$/, "")}/rest/v1`;
+  return async (path) => {
+    const res = await fetchImpl(`${base}/${path}`, { headers: {
+      apikey: key, authorization: `Bearer ${key}`,
+      "Accept-Profile": "alpha_radar", accept: "application/json",
+    } });
+    if (!res.ok) throw new Error(`postgrest_${res.status}`);
+    return res.json();
+  };
+}
+
+export function officialUrl(domain) {
+  if (!domain || typeof domain !== "string") return null;
+  const d = domain.trim().toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/
+      .test(d)) return null;
+  return `https://${d}`;
+}
+
+export function pickEvent(row, scoreRow) {
+  return {
+    id: row.id, title: row.title, event_type: row.event_type,
+    state: row.state, chain: row.chain ?? null,
+    contract_address: row.contract_address ?? null,
+    official_url: officialUrl(row.official_domain),
+    deadline_at: row.deadline_at ?? null,
+    created_at: row.created_at,
+    score: scoreRow ? {
+      credibility: scoreRow.credibility_score ?? null,
+      value: scoreRow.value_score ?? null,
+      score_version: scoreRow.score_version,
+    } : null,
+  };
+}
+
+const EVENT_SELECT =
+  "id,title,event_type,state,chain,contract_address,official_domain,deadline_at,created_at";
+const SCORE_SELECT =
+  "event_id,credibility_score,value_score,score_version,scored_at";
+
+async function latestScores(db, eventIds) {
+  if (!eventIds.length) return new Map();
+  const rows = await db(
+    `scores?event_id=in.(${eventIds.join(",")})&select=${SCORE_SELECT}&order=scored_at.desc&limit=500`);
+  const map = new Map();
+  for (const r of rows) if (!map.has(r.event_id)) map.set(r.event_id, r);
+  return map;
+}
+
+export async function handleEvents({ request, env, fetchImpl }) {
+  const gate = methodGate(request); if (gate) return gate;
+  const u = new URL(request.url);
+  const limitRaw = u.searchParams.get("limit");
+  let limit = 20;
+  if (limitRaw != null) {
+    if (!/^\d+$/.test(limitRaw)) return json(
+      { status: "FAIL", error: "bad_limit" }, 400);
+    limit = Number(limitRaw);
+    if (limit < 1 || limit > 100) return json(
+      { status: "FAIL", error: "bad_limit" }, 400);
+  }
+  const cursorRaw = u.searchParams.get("cursor");
+  let cursor = null;
+  if (cursorRaw != null) {
+    if (!/^\d+$/.test(cursorRaw)) return json(
+      { status: "FAIL", error: "bad_cursor" }, 400);
+    cursor = Number(cursorRaw);
+  }
+  const db = dbClient(env, fetchImpl);
+  if (!db) return blocked("db_not_configured");
+  try {
+    const q = cursor != null
+      ? `events?id=lt.${cursor}&select=${EVENT_SELECT}&order=id.desc&limit=${limit + 1}`
+      : `events?select=${EVENT_SELECT}&order=id.desc&limit=${limit + 1}`;
+    const rows = await db(q);
+    const page = rows.slice(0, limit);
+    const scores = await latestScores(db, page.map((r) => r.id));
+    return json({
+      generated_at: new Date().toISOString(), stale: false,
+      items: page.map((r) => pickEvent(r, scores.get(r.id))),
+      next_cursor: rows.length > limit ? page[page.length - 1].id : null,
+    }, 200, 60);
+  } catch { return blocked("db_unreachable"); }
+}
+
+export async function handleEventById({ request, env, params, fetchImpl }) {
+  const gate = methodGate(request); if (gate) return gate;
+  const idRaw = String(params?.id ?? "");
+  if (!/^[1-9]\d*$/.test(idRaw)) return json(
+    { status: "FAIL", error: "bad_id" }, 400);
+  const db = dbClient(env, fetchImpl);
+  if (!db) return blocked("db_not_configured");
+  try {
+    const rows = await db(
+      `events?id=eq.${idRaw}&select=${EVENT_SELECT}&limit=1`);
+    if (!rows.length) return json({ status: "NOT_FOUND" }, 404);
+    const scores = await latestScores(db, [rows[0].id]);
+    return json({ generated_at: new Date().toISOString(), stale: false,
+      item: pickEvent(rows[0], scores.get(rows[0].id)) }, 200, 60);
+  } catch { return blocked("db_unreachable"); }
+}
+
+export function errorCategory(error) {
+  if (!error) return null;
+  const s = String(error).toLowerCase();
+  if (/timeout|timed out|abort/.test(s)) return "timeout";
+  if (/429|rate.?limit|too many/.test(s)) return "rate_limit";
+  if (/401|403|unauthorized|forbidden|auth/.test(s)) return "auth";
+  if (/http[_ ]?5\d\d|status 5\d\d|\b5\d\d\b/.test(s)) return "http_5xx";
+  if (/parse|json|bad_shape|invalid/.test(s)) return "parse";
+  if (/postgrest|database|sql|relation|column/.test(s)) return "db";
+  if (/fetch|network|econn|socket|dns|unreachable|connect/.test(s))
+    return "network";
+  return "unknown";
+}
+
+export async function handleHealth({ request, env, fetchImpl, now }) {
+  const gate = methodGate(request); if (gate) return gate;
+  const db = dbClient(env, fetchImpl);
+  if (!db) return blocked("db_not_configured");
+  const staleSec = Number(env?.ALPHA_HEALTH_STALE_SEC) > 0
+    ? Number(env.ALPHA_HEALTH_STALE_SEC) : 600;
+  try {
+    const rows = await db(
+      "system_health?select=component,status,error,checked_at&order=checked_at.desc&limit=200");
+    const byComponent = new Map();
+    for (const r of rows) {
+      if (!byComponent.has(r.component))
+        byComponent.set(r.component, { latest: r, lastOk: null });
+      const entry = byComponent.get(r.component);
+      if (!entry.lastOk && r.status === "ok") entry.lastOk = r.checked_at;
+    }
+    const at = now ? new Date(now).getTime() : Date.now();
+    const items = [...byComponent.values()].map(({ latest, lastOk }) => ({
+      component: latest.component, status: latest.status,
+      last_ok_at: lastOk,
+      last_error: errorCategory(latest.error),
+      stale: at - new Date(latest.checked_at).getTime() > staleSec * 1000,
+    })).sort((a, b) => a.component.localeCompare(b.component));
+    return json({ generated_at: new Date(at).toISOString(), items }, 200, 30);
+  } catch { return blocked("db_unreachable"); }
+}
+
+export async function handleCursors({ request, env, fetchImpl }) {
+  const gate = methodGate(request); if (gate) return gate;
+  const db = dbClient(env, fetchImpl);
+  if (!db) return blocked("db_not_configured");
+  try {
+    const rows = await db(
+      "source_cursors?select=source_name,last_block,updated_at&order=source_name.asc&limit=200");
+    return json({ generated_at: new Date().toISOString(),
+      items: rows.map((r) => ({ source_name: r.source_name,
+        last_block: r.last_block ?? null, updated_at: r.updated_at })) },
+      200, 30);
+  } catch { return blocked("db_unreachable"); }
+}

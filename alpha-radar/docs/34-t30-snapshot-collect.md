@@ -3,7 +3,7 @@
 - 日期: 2026-12-27
 - 状态: PASS（代码+单测+真实 dry-run；不碰生产不写 raw 不通知）。
   暂停等主管应用 0003 并跑真库两轮。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- Git Commit: 3e5b5f1（主管已核对，T30 验收通过）
 
 ## 目标签核记录（主管 2026-12-27T13:20Z 云主机两次抓取 hash 一致）
 
@@ -49,3 +49,13 @@ hash/长度/key，不存正文、不存原始 HTML。
 不写 raw_items、不发通知、不 evaluate、不定时调度（interval_sec
 仅记录，调度后续）、不接未签核目标、不执行 DDL。
 变更入 raw 串联等真库两轮验收后再议（docs/33 G）。
+
+## 主管真库验收记录（2026-12-27）
+
+- 0003 已由主管在 Supabase SQL Editor 应用；snapshot_runs 真库
+  已有 4 行（rows 1-4）：bnb-chain-blog 与 venus-docs-v4
+  baseline→unchanged，hash 一致、计数全 0。
+- PATCH/DELETE 均 403，append-only 生效。
+- fourmeme-docs 签核 hash 在云主机 dry-run 一致，但 Windows 本地
+  出口到 gitbook 连接重置（ECONNRESET），未在本地落 baseline，
+  后续放云端调度，不算代码问题。
