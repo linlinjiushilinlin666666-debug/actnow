@@ -35,10 +35,10 @@ GET https://api.gopluslabs.io/api/v1/token_security/56?contract_addresses=<addr>
 预期结果: 单测全绿；真实干跑两代币均真实解析出 riskStatus/flags；CHECK OK；守卫 EXIT:0
 实际结果: tests 113 / pass 113 / fail 0（新增 6 + 既有 107）；真实干跑 USDT PASS：WARNING（is_mintable 命中，missing cannot_sell_all/transfer_tax 如实列出）；量子猫 PASS：SAFE_INDICATORS_FOUND（无 danger/warning，missing honeypot_with_same_creator/trust_list；仅表示本次未发现风险指示，不等于安全）。CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出与真实响应字段（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 见推送记录（随下个任务回填）
-状态: PASS（字段核验+映射+单测+真实干跑通过；真库 --run 按下方清单由主管代跑，未伪造）。暂停等验收，不进 T20。
+Git Commit: c5f946a
+状态: PASS（主管真库联调 PASS、验收通过，2026-12-27）：云主机核对远端 c5f946a、单测 113/113，Windows 解压 c5f946a 从仓库根复跑 113/113；真库 run1 security-check.mjs --run --limit=5 status PASS、candidates 5 全部 written，新增 risk_checks id 2–6：event 57（量子猫 0x793d2051…4444）SAFE_INDICATORS_FOUND、danger/warning 均空、缺失 honeypot_with_same_creator/trust_list；event 56/55（量子猫）、event 54（Matchengine Raft）、event 53（量印）均 WARNING、warningFlags=[external_call]，缺失含 cannot_sell_all/buy_tax/sell_tax 等核心字段（未当安全）；所有行 checker=goplus、flags 含全字段与 missingFields、evidence 含 code/message/result。run2 同命令 5 条全部 duplicate、riskCheckId 仍 2–6、无新增，幂等通过。Supabase risk_checks 1→6（1 条既有 manual + 5 条 goplus），raw_items 50、events 49、projects 49 不变，events/projects risk 状态未被自动修改。
 
-## 主管真库联调清单（代跑后回结果）
+## 主管真库联调清单（已执行，结果见状态段）
 
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY，值不回聊天。
 
