@@ -24,7 +24,7 @@ alpha-radar/
   src/decide.js              人工决策/操作单引擎 一次性确认令牌/回填（T08）
   src/health.js              系统健康/采集游标引擎 过期判down/游标只进/补扫规划（T09）
   src/pipeline.js            端到端管线 ingest->evaluate->notify->health，人工决策不自动化（T10）
-  src/sources.js             第一批真实数据源适配器 币安/OKX公告+TG频道->ingest（T11）
+  src/sources.js             真实数据源适配器 币安/OKX公告+TG频道+X账号->ingest（T11/T12）
   scripts/db-smoke.mjs       真库联调冒烟（主管注入 env 后 --run，默认 dry-run）
   test/alpha-radar.test.mjs  单测
   scripts/check.mjs          自检（文件/表/状态齐全）
@@ -42,7 +42,7 @@ node alpha-radar/scripts/notify-smoke.mjs           # T07 通知真库冒烟 dry
 node alpha-radar/scripts/decide-smoke.mjs           # T08 决策/操作单真库冒烟 dry-run
 node alpha-radar/scripts/health-smoke.mjs           # T09 健康/游标真库冒烟 dry-run
 node alpha-radar/scripts/pipeline-smoke.mjs         # T10 端到端真库冒烟 dry-run
-node alpha-radar/scripts/collect-sources.mjs        # T11 真实源采集 dry-run（真抓取+内存入库；--run 真库）
+node alpha-radar/scripts/collect-sources.mjs        # T11/T12 真实源采集 dry-run（真抓取+内存入库；--run 真库）
 node alpha-radar/scripts/check.mjs                  # 自检
 ```
 

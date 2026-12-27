@@ -1,9 +1,11 @@
-// T11: first real data-source adapters (stage 2). Only sources already
-// running on this site without new keys (functions/api/deals.js):
+// T11+T12: first/second real data-source adapters (stage 2). Only sources
+// already running on this site without new keys (functions/api/deals.js):
 //  - Binance official announcements public CMS catalog (49/93/128)
 //  - OKX official announcements public API (+ new-listings)
 //  - Telegram public channels via t.me/s static HTML (no bot token):
 //    binance_announcements / binance_cn (official), ROCKYSCRYPTO (kol clue)
+//  - X accounts via xcopy.uk RSS mirror (T12): official accounts first,
+//    then existing blogger/KOL accounts (X_WOOL_ACCOUNTS in deals.js)
 // Keyword/exclude gates and host validation are reused from deals.js.
 // External payloads are untrusted: titles/text are stored as data, links
 // are only kept on the official host, missing fields stay null, project
@@ -26,6 +28,25 @@ export const TG_CHANNELS = [
   { chan: "ROCKYSCRYPTO", name: "Rocky社区通知", tier: "kol" },
 ];
 
+// T12: verbatim account list from deals.js X_WOOL_ACCOUNTS (2026-12-24
+// verified reachable then; re-verified live 2026-12-27, see docs/16).
+// Official accounts are graded A (mirror, not the primary announcement),
+// blogger/KOL accounts C (clues, never official confirmation).
+export const X_ACCOUNTS = [
+  { handle: "BinanceWallet", official: true }, { handle: "binance", official: true },
+  { handle: "binancezh", official: true }, { handle: "okx", official: true },
+  { handle: "Bybit_Official", official: true }, { handle: "BitgetWallet", official: true },
+  { handle: "WatcherGuru" }, { handle: "WuBlockchain" }, { handle: "lookonchain" },
+  { handle: "whale_alert" }, { handle: "DefiLlama" }, { handle: "ai_9684xtpa" },
+  { handle: "yupaopao0", name: "鱼泡泡", kol: true, mintMonitor: true },
+  { handle: "KuiGas", name: "丰密", kol: true, mintMonitor: false },
+  { handle: "wenxue600", name: "链上达人", kol: true, mintMonitor: true },
+  { handle: "ZF_lab", name: "追风Lab", kol: true, mintMonitor: true },
+  { handle: "0xXIAOc", name: "小C", kol: true, mintMonitor: true },
+];
+const X_KW = /airdrop|空投|launchpool|megadrop|\balpha\b|whitelist|白名单|\btge\b|\bmint\b|minting|free\s*mint|免费铸造|铸造|\bnft\b|\bnfd\b|铭文|打新|claim (?:your|the|now|airdrop|rewards?)|领取(?:空投|奖励|积分)|giveaway|trading competition|tournament|奖池|抽奖|交易赛|积分活动/i;
+const X_PROMO_KW = /#ad\b|#sponsored|推广合作|商务合作|推广链接|返佣|邀请码|注册链接/i;
+
 export const SOURCE_DEFS = [
   { id: "binance", sourceName: "binance-announcements", component: "collector-binance-ann",
     urls: ["https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&pageNo=1&pageSize=50"] },
@@ -34,6 +55,8 @@ export const SOURCE_DEFS = [
            "https://www.okx.com/api/v5/support/announcements?annType=announcements-new-listings"] },
   { id: "tg", sourceName: "tg-channels", component: "collector-tg",
     urls: TG_CHANNELS.map((c) => `https://t.me/s/${c.chan}`) },
+  { id: "x", sourceName: "x-accounts", component: "collector-x",
+    urls: X_ACCOUNTS.map((a) => `https://xcopy.uk/${a.handle}/rss`) },
 ];
 
 export function classifyEventType(title) {
@@ -168,6 +191,44 @@ export function parseTelegramChannel(html, channel, { now = Date.now(),
   return { fetched: blocks.length, items: items.slice(0, limit) };
 }
 
+function rssTag(block, name) {
+  const m = block.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`));
+  if (!m) return "";
+  return m[1].replace(/^\\s*<!\\[CDATA\\[/, "").replace(/\\]\\]>\\s*$/, "");
+}
+
+export function parseXRss(xml, account, { now = Date.now(),
+  maxAgeMs = 72 * 3600000, perAccountLimit = 2 } = {}) {
+  const blocks = String(xml || "").match(/<item>[\s\S]*?<\/item>/g) || [];
+  if (!blocks.length) throw new Error(`x_no_items:${account.handle}`);
+  const items = [];
+  for (const b of blocks) {
+    if (items.length >= perAccountLimit) break;
+    const title = stripTags(rssTag(b, "title"))
+      .replace(/^RT by @\w+:\s*/, "").replace(/^R to @\w+:\s*/, "");
+    if (!title || !X_KW.test(title)) continue;
+    const ts = Date.parse(rssTag(b, "pubDate") || "");
+    if (!fresh(ts, now, maxAgeMs)) continue;
+    const rawLink = stripTags(rssTag(b, "link")) || stripTags(rssTag(b, "guid"));
+    const sid = (rawLink.match(/status\/(\d+)/) || [])[1] ||
+                (/^\d+$/.test(rawLink) ? rawLink : null);
+    if (!sid) continue;
+    const promo = !account.official && X_PROMO_KW.test(title);
+    const url = `https://x.com/${account.handle}/status/${sid}`;
+    items.push(baseInput({
+      sourceType: "social", sourceName: `x-${account.handle.toLowerCase()}`,
+      sourceGrade: account.official ? "A" : "C",
+      externalId: `${account.handle}/${sid}`, sourceUrl: url,
+      title: title.slice(0, 200), sourceTimeMs: ts,
+      payload: { handle: account.handle, name: account.name ?? null,
+                 official: !!account.official, kol: !!account.kol,
+                 mintMonitor: !!account.mintMonitor, promo,
+                 title: title.slice(0, 2000), statusId: sid, url },
+    }));
+  }
+  return { fetched: blocks.length, items };
+}
+
 async function fetchText(fetchImpl, url, timeoutMs) {
   const res = await fetchImpl(url, {
     headers: { "user-agent": "Mozilla/5.0" },
@@ -210,6 +271,28 @@ export async function fetchSource(def, { fetchImpl = globalThis.fetch,
                fetched, items: items.slice(0, limit),
                error: errors.length ? errors.join(";") : null };
     }
+    if (def.id === "x") {
+      const settled = await Promise.allSettled(X_ACCOUNTS.map(async (acc, i) => {
+        const xml = await fetchText(fetchImpl, def.urls[i], timeoutMs);
+        return parseXRss(xml, acc, { now });
+      }));
+      let fetched = 0; const items = [], errors = [];
+      settled.forEach((r, i) => {
+        if (r.status === "fulfilled") { fetched += r.value.fetched; items.push(...r.value.items); }
+        else errors.push(`${X_ACCOUNTS[i].handle}:${r.reason?.message || r.reason}`);
+      });
+      if (errors.length === X_ACCOUNTS.length)
+        return { id: def.id, status: "blocked", fetched, items: [], error: errors.join(";"),
+                 accountsOk: 0, accountsTotal: X_ACCOUNTS.length };
+      // Official accounts first, then newest.
+      items.sort((a, b) => (Number(b.payload.official) - Number(a.payload.official)) ||
+        String(b.sourceTime).localeCompare(String(a.sourceTime)));
+      return { id: def.id, status: errors.length ? "degraded" : "ok",
+               fetched, items: items.slice(0, limit),
+               error: errors.length ? errors.join(";") : null,
+               accountsOk: X_ACCOUNTS.length - errors.length,
+               accountsTotal: X_ACCOUNTS.length };
+    }
     return { id: def.id, status: "blocked", fetched: 0, items: [], error: "unknown_source" };
   } catch (e) {
     return { id: def.id, status: "blocked", fetched: 0, items: [],
@@ -247,13 +330,16 @@ export async function collectSources(repo, { fetchImpl = globalThis.fetch,
       now,
     }).catch(() => null);
     if (got.items.length) {
-      const newest = got.items[0];
+      const newest = [...got.items].sort((a, b) =>
+        String(b.sourceTime).localeCompare(String(a.sourceTime)))[0];
       await advanceCursor(repo, { sourceName: def.sourceName,
         lastCursor: `${newest.sourceTime}|${newest.externalId}`, now }).catch(() => null);
     }
     results.push({ id: def.id, status: got.status, fetched: got.fetched,
       kept: got.items.length, counts, failures, error: got.error,
+      ...(got.accountsTotal ? { accountsOk: got.accountsOk, accountsTotal: got.accountsTotal } : {}),
       sample: got.items.slice(0, 3).map((i) => ({ title: i.title.slice(0, 120),
+        sourceName: i.sourceName, sourceGrade: i.sourceGrade,
         sourceTime: i.sourceTime, url: i.sourceUrl, eventType: i.eventType })) });
   }
   return {

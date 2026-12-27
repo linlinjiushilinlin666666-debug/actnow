@@ -16,10 +16,10 @@ Task Name: 阶段2 第一批真实数据源（币安/OKX公告 + 已接入TG频�
 预期结果: 单测全绿；dry-run 真实三源 ok、kept>0、重跑全 duplicate；--run 无真实 env 如实 BLOCKED 列缺项；CHECK OK；守卫 EXIT:0
 实际结果: tests 78 / pass 78 / fail 0（新增 7 + 既有 71）；dry-run 真实抓取 PASS：binance fetched 150 kept 15、okx fetched 40 kept 1、tg fetched 60 kept 1，合计 fetched 250 / kept 17 / created 17 / failed 0，重跑 duplicate_raw 17 / created 0，内存 raw/events/projects 各 17、health 6 行（两轮）、cursors 3 源齐；样本含币安 Alpha Trading Competition Capricorn（2026-12-24）与 TG binance_cn/6815 同题中文帖（跨源同事件暂未自动归并，标题不同、无强键，属后续归并阶段）；--run 本机无 env BLOCKED（缺 SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY，未伪造真库结果）；CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1；三源接口先行实测均 HTTP 200：币安 67,854B、OKX 5,066B、TG 三频道各 20 消息块）
-Git Commit: 见推送记录（随下个任务回填）
-状态: PASS（适配器+单测+真实源干跑通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T12。
+Git Commit: 9a2ab04
+状态: PASS（主管真库联调验收通过，2026-12-27）：首次真库入库币安 15 条（fetched 150）、OKX 1 条（fetched 40）、TG 1 条（fetched 60）；复跑 fetched 250 / kept 17 / created 0 / duplicate_raw 17 / failed 0，幂等通过；Supabase 实查 raw_items 7→24、events 6→23、projects 6→23，三源游标 binance-announcements/okx-announcements/tg-channels 均已写入，最新 health 三组件均 ok；单测 78/78，远端提交 9a2ab04 已核对。
 
-## 主管真库联调清单（代跑后回结果）
+## 主管真库联调清单（已执行，结果见状态段）
 
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY，值不回聊天。
 

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { createMemoryRepository } from "../src/repository.js";
 import {
   parseBinanceAnnouncements, parseOkxAnnouncements, parseTelegramChannel,
-  classifyEventType, fetchSource, collectSources, SOURCE_DEFS, TG_CHANNELS,
+  parseXRss, classifyEventType, fetchSource, collectSources,
+  SOURCE_DEFS, TG_CHANNELS, X_ACCOUNTS,
 } from "../src/sources.js";
 
 const NOW = Date.parse("2026-12-27T10:00:00Z");
@@ -111,7 +112,7 @@ test("collect: external -> raw -> Event -> Project, rerun duplicates, health+cur
     "t.me/s/ROCKYSCRYPTO": [200, tgHtml("ROCKYSCRYPTO", [
       { id: 301, text: "新项目 mint 白名单线索", dt: new Date(NOW - H).toISOString() }])],
   });
-  const first = await collectSources(repo, { fetchImpl, now: NOW });
+  const first = await collectSources(repo, { fetchImpl, now: NOW, sourceIds: ["binance", "okx", "tg"] });
   assert.equal(first.status, "ok");
   assert.equal(first.totals.kept, 5);
   assert.equal(first.totals.counts.created, 5);
@@ -126,7 +127,7 @@ test("collect: external -> raw -> Event -> Project, rerun duplicates, health+cur
   const rocky = dump.raw.find((r) => r.source_name === "tg-rockyscrypto");
   assert.ok(rocky);
 
-  const second = await collectSources(repo, { fetchImpl, now: NOW });
+  const second = await collectSources(repo, { fetchImpl, now: NOW, sourceIds: ["binance", "okx", "tg"] });
   assert.equal(second.totals.counts.duplicate_raw, 5);
   assert.equal(second.totals.counts.created, 0);
   assert.equal(repo._dump().events.length, 5);
@@ -145,4 +146,78 @@ test("collect: one blocked source does not stop the others", async () => {
   assert.equal(r.sources[1].counts.created, 1);
   const health = repo._dump().health;
   assert.equal(health.find((h) => h.component === "collector-binance-ann").status, "down");
+});
+
+function xRss(handle, posts) {
+  return `<rss><channel><title>${handle}</title>` + posts.map((p) =>
+    `<item><title>${p.title}</title><pubDate>${p.dt}</pubDate>` +
+    `<guid isPermaLink="false">${p.id}</guid>` +
+    `<link>http://xcopy.uk/${handle}/status/${p.id}#m</link></item>`).join("") +
+    `</channel></rss>`;
+}
+const xOfficial = X_ACCOUNTS.find((a) => a.handle === "BinanceWallet");
+const xKol = X_ACCOUNTS.find((a) => a.handle === "0xXIAOc");
+
+test("x parser: keyword/freshness/per-account cap, grade, promo flag", () => {
+  const xml = xRss("BinanceWallet", [
+    { id: 111, title: "Binance Alpha airdrop claim now", dt: new Date(NOW - H).toUTCString() },
+    { id: 112, title: "Market commentary, no activity", dt: new Date(NOW - H).toUTCString() },
+    { id: 113, title: "Old mint whitelist", dt: new Date(NOW - 10 * 24 * H).toUTCString() },
+    { id: 114, title: "RT by @binance: Launchpool is live", dt: new Date(NOW - 2 * H).toUTCString() },
+    { id: 115, title: "Third hit over cap: giveaway", dt: new Date(NOW - 3 * H).toUTCString() },
+  ]);
+  const { fetched, items } = parseXRss(xml, xOfficial, { now: NOW });
+  assert.equal(fetched, 5);
+  assert.equal(items.length, 2); // per-account cap, deals.js parity
+  assert.equal(items[0].sourceGrade, "A");
+  assert.equal(items[0].sourceName, "x-binancewallet");
+  assert.equal(items[0].sourceUrl, "https://x.com/BinanceWallet/status/111");
+  assert.equal(items[1].title, "Launchpool is live");
+  assert.equal(items[1].eventType, "launchpool");
+
+  const kol = parseXRss(xRss("0xXIAOc", [
+    { id: 221, title: "空投领取 推广合作 #ad", dt: new Date(NOW - H).toUTCString() },
+  ]), xKol, { now: NOW });
+  assert.equal(kol.items[0].sourceGrade, "C");
+  assert.equal(kol.items[0].payload.promo, true);
+  assert.throws(() => parseXRss("<rss><channel></channel></rss>", xKol, { now: NOW }),
+    /x_no_items/);
+});
+
+test("collect x: official first, empty-mirror accounts degraded not fatal", async () => {
+  const repo = createMemoryRepository();
+  const fetchImpl = fakeFetch({
+    "xcopy.uk/BinanceWallet/rss": [200, xRss("BinanceWallet", [
+      { id: 111, title: "Binance Alpha airdrop claim now", dt: new Date(NOW - 5 * H).toUTCString() }])],
+    "xcopy.uk/0xXIAOc/rss": [200, xRss("0xXIAOc", [
+      { id: 221, title: "Alpha 空投日报", dt: new Date(NOW - H).toUTCString() }])],
+    "xcopy.uk/": [200, "<rss><channel><title>empty mirror</title></channel></rss>"],
+  });
+  const r = await collectSources(repo, { fetchImpl, now: NOW, sourceIds: ["x"] });
+  assert.equal(r.status, "degraded"); // 15 empty mirrors, 2 accounts ok
+  assert.equal(r.sources[0].accountsOk, 2);
+  assert.equal(r.sources[0].accountsTotal, 17);
+  assert.match(r.sources[0].error, /x_no_items:binancezh/);
+  assert.equal(r.totals.counts.created, 2);
+  assert.equal(r.sources[0].sample[0].sourceName, "x-binancewallet"); // official first
+  assert.equal(r.sources[0].sample[0].sourceGrade, "A");
+  const dump = repo._dump();
+  assert.equal(dump.raw.length, 2);
+  assert.equal(dump.events.length, 2);
+  assert.equal(dump.projects.length, 2);
+  assert.equal(dump.health[0].component, "collector-x");
+  assert.equal(dump.health[0].status, "degraded");
+  assert.equal(dump.cursors[0].source_name, "x-accounts");
+  const again = await collectSources(repo, { fetchImpl, now: NOW, sourceIds: ["x"] });
+  assert.equal(again.totals.counts.duplicate_raw, 2);
+  assert.equal(again.totals.counts.created, 0);
+});
+
+test("collect x: all mirrors down is BLOCKED", async () => {
+  const repo = createMemoryRepository();
+  const r = await collectSources(repo, { now: NOW, sourceIds: ["x"],
+    fetchImpl: fakeFetch({ "xcopy.uk/": [429, "rate limited"] }) });
+  assert.equal(r.status, "blocked");
+  assert.equal(r.sources[0].accountsOk, 0);
+  assert.equal(r.totals.kept, 0);
 });

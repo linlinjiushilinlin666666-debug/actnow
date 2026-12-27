@@ -1,9 +1,9 @@
-// T11 first real-source collection.
+// T11/T12 real-source collection (binance/okx/tg/x).
 // Default (dry-run): fetch the real Binance/OKX/TG sources, parse, and
 // ingest into an in-memory repository. No DB writes, no keys needed.
 // --run (supervisor, real env): same collection into Supabase alpha_radar
 // via PostgREST; re-running is idempotent (content_hash duplicates).
-// Options: --source=binance,okx,tg  --limit=N
+// Options: --source=binance,okx,tg,x  --limit=N
 import { loadConfig, redactConfig } from "../src/config.js";
 import { createMemoryRepository, createPostgrestRepository } from "../src/repository.js";
 import { collectSources, SOURCE_DEFS } from "../src/sources.js";
@@ -43,7 +43,7 @@ const missing = needed.filter((k) => !cfg.values[k]);
 if (missing.length) {
   console.log(JSON.stringify({ mode: "run", status: "BLOCKED", missing,
     config: redactConfig(cfg),
-    plan: ["collect binance/okx/tg real sources", "ingest raw_items->events->projects",
+    plan: ["collect binance/okx/tg/x real sources", "ingest raw_items->events->projects",
            "record collector health + cursors", "idempotent re-run = duplicates"] }, null, 2));
   process.exit(0);
 }
