@@ -11,5 +11,5 @@ Task Name: 结构化日志/脱敏/错误分类/退避骨架（阶段0；docs 未
 预期结果: 单测全绿；health 无真实 env 仍 BLOCKED
 实际结果: tests 19 / pass 19 / fail 0；health BLOCKED 5 项缺失；CHECK OK
 证据: 上述命令原始输出（2026-12-27 本机实测）
-Git Commit: 待推 main 后回填
+Git Commit: 90886ab
 状态: PASS（骨架通过；真实密钥/Docker/PG/Redis 本地缺失为 BLOCKED 条件，未伪造）。暂停等验收，不进 T03。
