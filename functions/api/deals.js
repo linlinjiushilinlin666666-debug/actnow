@@ -377,7 +377,7 @@ if (!d.free && d.category === "免费领") d.category = "电商好价";
 d.dealMeta = dealMeta(d, d.freeMeta);
 // 接单线索结构化字段/快照兜底标记透传:源里没有就不加,不拿空值凑字段
 if (raw.jobMeta) d.jobMeta = raw.jobMeta;
-const pc = extractPublicContact(text); if (pc) d.publicContact = pc;
+const pc = raw.publicContact || extractPublicContact(text); if (pc) d.publicContact = pc;
 if (raw.stale) d.stale = true;
 return d;
 }
@@ -626,15 +626,34 @@ priceText: tp.priceText, priceValue: tp.priceValue };
 });
 }
 
-async function srcV2exJobs(now) {
-// V2EX 外包节点:现金任务线索源(2026-12-27 新增,API 实测 200);只收带报酬/悬赏信号标题,
-// 账号交易统一过滤,instantCash 分级在 normalize 标注,possible 须人工核不承诺到账。
-const data = await fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=outsourcing");
-const KW = /悬赏|报酬|付费|兼职|外包|日结|佣金|\d+\s*元|预算/;
-return (Array.isArray(data) ? data : []).filter((t) => v2exFresh(t, now) && t.title && KW.test(t.title))
-.slice(0, 20).map((t) => ({ title: t.title, url: t.url, source: "V2EX外包(现金任务线索)",
+// V2EX outsourcing+jobs 公开邮箱源:只登记原文公开邮箱+报酬信号,不自动联系/投递;
+// 全文提取邮箱(摘要截断会丢),7天内、须有邮箱,报酬只认原文数字信号不编。
+export function mapV2exJobTopics(topics, now) {
+const PAY = /\d+(?:\.\d+)?\s*[-~至]\s*\d+(?:\.\d+)?\s*(?:K|k|元|人民币|USD|美元|\$)\s*(?:\/\s*(?:月|天|小时|m|month))?|\d+(?:\.\d+)?\s*(?:K|k)\s*\/\s*(?:月|m)|\d+(?:\.\d+)?\s*(?:元|人民币)\s*(?:\/\s*(?:天|小时|条|人|月))?|预算\s*[:：]?\s*\d+(?:\.\d+)?\s*(?:元|K|k)?|日结(?!束)|周结|月结/g;
+return (Array.isArray(topics) ? topics : []).filter((t) => v2exFresh(t, now) && t.title)
+.map((t) => {
+const full = stripTags(t.content || "");
+const pc = extractPublicContact(t.title + " " + full);
+if (!pc || !pc.email) return null;
+const pay = [...new Set((t.title + " " + full).match(PAY) || [])].slice(0, 3).join(" · ");
+return { title: t.title.replace(/\s+/g, " ").trim(), url: t.url,
+source: "V2EX外包/酷工作(公开邮箱线索)",
 publishedAt: t.created ? t.created * 1000 : null,
-summary: stripTags(t.content || "").slice(0, 200), hot: t.replies || 0, category: "其他" }));
+summary: ("公开邮箱 " + pc.email + (pay ? " · 报酬信号 " + pay : " · 报酬原文未明写") + " · " + full).slice(0, 200),
+hot: t.replies || 0, category: "其他", publicContact: pc,
+joinWay: "公开邮箱投递(只登记·未自动联系·投递前人工核)",
+note: "公开邮箱线索·只登记未自动投递·不保证中选·未入账" + (pay ? " · 原文报酬信号:" + pay : ""),
+jobMeta: { pay: pay || "原文未明写", duration: "原文未明写", comments: t.replies ?? null, views: null,
+competition: t.replies == null ? "竞争未知" : "回复" + t.replies },
+tags: ["接单线索", "公开邮箱"] };
+}).filter(Boolean).slice(0, 20);
+}
+async function srcV2exJobs(now) {
+const [outsourcing, jobs] = await Promise.all([
+fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=outsourcing"),
+fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=jobs")]);
+return mapV2exJobTopics([...(Array.isArray(outsourcing) ? outsourcing : []),
+...(Array.isArray(jobs) ? jobs : [])], now);
 }
 
 // 电鸭接单线索(2026-12-28 WorkBuddy线索,svc公开API实测200):只收线上兼职/外包零活

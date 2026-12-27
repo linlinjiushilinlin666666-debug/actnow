@@ -150,7 +150,19 @@ test("seed from old payload extracts manmanbuy only", () => {
   assert.equal(manmanbuySeedFromPayload({ deals: [] }), null);
 });
 
-import { extractPublicContact } from "../../functions/api/deals.js";
+import { extractPublicContact, mapV2exJobTopics } from "../../functions/api/deals.js";
+test("V2EX outsourcing/jobs只登记公开邮箱+报酬", () => {
+  const out = mapV2exJobTopics([
+    {title:"远程兼职 40元/小时",url:"https://www.v2ex.com/t/1",created:now/1000-3600,replies:3,content:"x".repeat(300)+" 投递 hr@example.com 周结"},
+    {title:"无邮箱外包 100元",url:"https://www.v2ex.com/t/2",created:now/1000-3600,replies:0,content:"站内私信"},
+    {title:"旧帖",url:"https://www.v2ex.com/t/3",created:now/1000-8*86400,replies:0,content:"old@example.com"}], now);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].publicContact.email, "hr@example.com");
+  assert.match(out[0].jobMeta.pay, /40元\/小时/);
+  assert.match(out[0].note, /未自动投递/);
+  const d = normalize(out[0], now);
+  assert.equal(d.publicContact.email, "hr@example.com");
+});
 test("故障注入summary:staleItems计数+公开联系只登记", async () => {
   assert.deepEqual(extractPublicContact("投递邮箱 hr@example.com 兼职"), {email:"hr@example.com",form:null,channel:"公开邮箱",note:"只登记线索·未自动投递·投递前人工核"});
   assert.equal(extractPublicContact("表单 https://tally.so/r/abc123").channel, "公开表单");
