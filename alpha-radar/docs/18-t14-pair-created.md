@@ -21,10 +21,10 @@ Task Name: 阶段2 链上日志第一项（PancakeSwap V2 PairCreated）
 预期结果: 单测全绿；真实干跑 fetched=kept、created>0、复跑全 duplicate、health/cursor 写入；限流如实 blocked/degraded；CHECK OK；守卫 EXIT:0
 实际结果: tests 90 / pass 90 / fail 0（新增 4 + 既有 86）；真实干跑 --lookback=100 PASS/ok：区间 141781394–141781493，fetched 10 / kept 10 / filtered 0 / created 10 / failed 0，同范围复跑 duplicate_raw 10 / created 0，health collector-chain-pairs=ok、cursor chain-pairs=141781493，内存 raw/events/projects 10/10/10；样本 pair 0x901c23c3…（block 141781407）、0x1f71eddc…（141781411）、0x067448c5…（141781413）。先行 --lookback=1000 首跑首片 429 限流如实 blocked（退避重试后仍限流、游标未推进），同范围第二跑 ok fetched 82 / created 82（1000 块约 82 个新对，建对频率高）；CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出与核验据 URL（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 见推送记录（随下个任务回填）
-状态: PASS（核验+适配器+单测+真实干跑通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T15。
+Git Commit: bdecda3
+状态: PASS（主管真库联调验收通过，2026-12-27）：Windows 本机 BNB_RPC_HTTPS=https://bsc-rpc.publicnode.com 跑 collect-pairs.mjs --lookback=100 --run 两轮——run1 区间 141781769–141781868，fetched 8 / kept 8 / created 8 / duplicate_raw 0 / failed 0，PASS/ok，样本 pair 0x7f7e182c…、0xe778c08e…、0x5c08474d…；同范围复跑 run2 fetched 8 / kept 8 / created 0 / duplicate_raw 8 / failed 0，幂等 PASS；Supabase 实查 raw_items 32→40、events 31→39、projects 31→39、system_health 26→28（两条 collector-chain-pairs=ok），source_cursors 新增 chain-pairs last_block=141781868；新行 source_type=onchain、external_id=<txHash>:<logIndex>、source_url 指向 bscscan tx、payload 含 pair/token0/token1/pairIndex 等原始字段；单测 90/90，提交 bdecda3 已核对。
 
-## 主管真库联调清单（代跑后回结果）
+## 主管真库联调清单（已执行，结果见状态段）
 
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY；BNB_RPC_HTTPS 建议 publicnode（dataseed 拒 getLogs 会如实 blocked），值不回聊天。
 

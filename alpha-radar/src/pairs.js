@@ -66,12 +66,12 @@ export function decodePairCreatedLog(log) {
   };
 }
 
-const sleepDefault = (ms) => new Promise((r) => setTimeout(r, ms));
+export const sleepDefault = (ms) => new Promise((r) => setTimeout(r, ms));
 const retryable = (e) => e instanceof ChainProbeError &&
   (e.kind === "timeout" || e.status === 429 || e.code === -32005 ||
    /rate limit|limit exceeded/i.test(e.message));
 
-async function rpcWithRetry(fetchImpl, url, method, params,
+export async function rpcWithRetry(fetchImpl, url, method, params,
   { timeoutMs, retries, backoffMs, sleep }) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {

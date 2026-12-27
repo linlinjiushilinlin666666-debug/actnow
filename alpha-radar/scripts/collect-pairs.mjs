@@ -18,7 +18,8 @@ const opts = { httpsUrl,
   ...(args.lookback ? { lookbackBlocks: args.lookback } : {}),
   ...(args["from-block"] ? { fromBlock: args["from-block"] } : {}),
   ...(args["to-block"] ? { toBlock: args["to-block"] } : {}),
-  ...(args.limit ? { limit: args.limit } : {}) };
+  ...(args.limit ? { limit: args.limit } : {}),
+  ...(args.chunk ? { chunkBlocks: args.chunk } : {}) };
 const endpointSource = cfg.values.BNB_RPC_HTTPS
   ? "env BNB_RPC_HTTPS" : "fallback bsc-rpc.publicnode.com";
 
