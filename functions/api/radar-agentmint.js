@@ -16,7 +16,19 @@
 //    Binance AI Pro）与动作语境（mint/铸造/铭文/打新/空投/claim），
 //    裸 .ai 域名（如 debot.ai）不算。KOL 帖一律「线索·以官方为准」。
 // 2) 官方生态目录页可达性探测：只报状态与跳转入口，不解析其 JS 渲染的
-//    项目列表（无公开项目 API，解析不到不编）。探测失败标 BLOCKED。
+//    项目列表（无公开项目 API，解析不到不编）。探测返回 202（疑似反爬/
+//    挑战页）或失败一律标 BLOCKED/受限并明示，不等于没有项目。
+// 3) 币安官方公告公开接口：同双门过滤 Agent 语境+mint 动作补官方 mint
+//    线索，并扫 hackathon/黑客松公告（如 Agent ID Hackathon）进黑客松区。
+// 4) Devpost 公开 JSON（devpost.com/api/hackathons，2026-12-28 实测可达：
+//    open+online 共 37 条）：只取 open/upcoming 且 AI/Web3 相关主题的
+//    黑客松，单独放 hackathons 数组，不与 mint 线索混排；抓不到标受限。
+// 不接 AlphaCoinLab：那是币安 Alpha 积分空投聚合，与 Agent ID 铸造是
+// 两回事，混进来会误导，明确不合并。
+// 成本分档：免费铸造/只付 gas 标「免费·0撸优先」排最前；付费铸造标
+// 「需付费·0撸不参与」只展示排最后；成本提取不到标待核实排中间。
+// 源健康汇总：顶层 restricted/reachable/health 明示各源可达情况，
+// items=0 时 emptyReason 明说源受限、非无项目，并给 fallback 官方入口。
 // 成本/限额/总量/截止只做原文正则提取，提取不到为 null（前端显「待核实」），
 // 截止只认显式截止词紧邻的日期，价格/规格数字不认作日期。
 // 近 7 天窗口、每账号最多 3 条、标题指纹去重、最多 30 条。边缘缓存 5 分钟。
@@ -35,6 +47,11 @@ const WINDOW_MS = 7 * 86400000;
 const CACHE_MS = 5 * 60 * 1000;
 const MAX_ITEMS = 30;
 const DIRECTORY_URL = "https://web3.binance.com/en/agent-id";
+const CMS_URL = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&pageNo=1&pageSize=50";
+// Devpost 公开 JSON（其站内列表页同款接口，2026-12-28 实测 200、open+online 37 条）
+const DEVPOST_URL = "https://devpost.com/api/hackathons?status%5B%5D=open&challenge_type%5B%5D=online";
+const ANNOUNCEMENT_MINT_WINDOW_MS = 30 * 86400000;
+const ANNOUNCEMENT_HACKATHON_WINDOW_MS = 120 * 86400000;
 
 // Agent 语境：裸 .ai 不算，必须是身份/钱包语境
 const AGENT_CTX_RE = /agentic\s*wallet|agent\s*id|binance\s*ai\s*pro|ai\s*钱包|智能体钱包|持有[^。.;]{0,16}\.ai|only[^.;]{0,32}\.ai|\.ai\s*(持有|钱包|身份|holder|wallet)/i;
@@ -106,6 +123,28 @@ export function extractAgentMintFields(text) {
   };
 }
 
+// 成本分档（0撸口径）：free 免费/只付gas 优先展示；paid 需付费只展示、
+// 0撸不参与排最后；unknown 成本待核实。只看原文提取结果，不猜价格。
+export function classifyMintCost(cost, title) {
+  const t = String(cost || "") + " " + String(title || "");
+  if (/免费|free\s*mint|零成本|0\s*成本|只付\s*gas|gas\s*only/i.test(t))
+    return { costType: "free", costLabel: "免费铸造·0撸优先", zeroCostEligible: true,
+      participationLabel: "免费优先（gas 以链上为准）" };
+  if (/需付费|付费铸造|收费|mint\s*(price|fee)|铸造价|售价/i.test(t) ||
+      /\d+(?:\.\d+)?\s*(u|usdt|bnb|美元|刀)\b/i.test(String(cost || "")))
+    return { costType: "paid", costLabel: "需付费·0撸不参与", zeroCostEligible: false,
+      participationLabel: "需付费·0撸不参与（只展示）" };
+  return { costType: "unknown", costLabel: "成本待核实", zeroCostEligible: null,
+    participationLabel: "成本待核实·确认免费再参与" };
+}
+const COST_RANK = { free: 0, unknown: 1, paid: 2 };
+export function sortMintItems(items) {
+  return [...items].sort((a, b) =>
+    (COST_RANK[a.costType] != null ? COST_RANK[a.costType] : 1) -
+      (COST_RANK[b.costType] != null ? COST_RANK[b.costType] : 1) ||
+    (b.publishedAt || 0) - (a.publishedAt || 0));
+}
+
 export function classifyAgentMint(title) {
   const t = String(title || "");
   if (!AGENT_CTX_RE.test(t) || !ACTION_RE.test(t)) return null;
@@ -147,7 +186,9 @@ async function srcXAgentMint(now) {
         promo: !acc.official && PROMO_RE.test(title),
         url: "https://x.com/" + acc.handle + "/status/" + sid,
         condition: "持有 Agent ID（.ai）的 Agentic Wallet" + (ex.limit ? " · " + ex.limit : ""),
-        cost: ex.cost, supply: ex.supply, deadlineText: ex.deadlineText,
+        cost: ex.cost, ...classifyMintCost(ex.cost, title),
+        kind: "mint", sourceKey: "x-agentmint",
+        supply: ex.supply, deadlineText: ex.deadlineText,
         contract: ex.contract, projectUrl: ex.projectUrl,
         risk: "高危",
         note: acc.official ? "币安官方账号帖，细则以 App/公告为准"
@@ -164,6 +205,9 @@ async function srcXAgentMint(now) {
   }).slice(0, MAX_ITEMS);
   return {
     items: deduped,
+    reachableAccounts: ok.length,
+    totalAccounts: ACCOUNTS.length,
+    failedAccounts: failed,
     note: "账号 " + ok.length + "/" + ACCOUNTS.length + " 可达"
       + (failed.length ? "；镜像未抓到：" + failed.join("/") : ""),
   };
@@ -180,43 +224,275 @@ async function probeDirectory() {
     clearTimeout(t);
     const body = await r.text().catch(() => "");
     if (r.status === 200 && /agent/i.test(body))
-      return { state: "ok", note: "官方生态目录可达（项目列表为 JS 渲染、无公开 API，只给跳转入口不解析）" };
-    return { state: "blocked", note: "BLOCKED：官方生态目录探测返回 http " + r.status + "，只给官方跳转入口" };
+      return { state: "ok", httpStatus: 200, reachable: true, restricted: false,
+        note: "官方生态目录可达（项目列表为 JS 渲染、无公开 API，只给跳转入口不解析）" };
+    return { state: "blocked", httpStatus: r.status, reachable: false, restricted: true,
+      note: "BLOCKED/受限：官方生态目录探测返回 http " + r.status
+        + (r.status === 202 ? "（202 疑似反爬/挑战页，项目列表不可解析）" : "")
+        + "，只给官方跳转入口；目录受限不等于没有项目" };
   } catch (e) {
-    return { state: "blocked", note: "BLOCKED：官方生态目录探测失败（" + String(e && e.message || e).slice(0, 60) + "），只给官方跳转入口" };
+    return { state: "blocked", httpStatus: null, reachable: false, restricted: true,
+      note: "BLOCKED/受限：官方生态目录探测失败（" + String(e && e.message || e).slice(0, 60) + "），只给官方跳转入口；目录受限不等于没有项目" };
   }
 }
 
+
+async function fetchJson(url, timeoutMs) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs || 10000);
+  try {
+    const r = await fetch(url, {
+      signal: ctrl.signal,
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+        Accept: "application/json" },
+    });
+    if (!r.ok) throw new Error("http " + r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+
+function officialAnnouncementLink(code) {
+  if (!/^[a-z0-9]+$/i.test(String(code || ""))) return null;
+  const u = new URL("https://www.binance.com/en/support/announcement/detail/" + code);
+  return u.hostname === "www.binance.com" ? u.href : null;
+}
+
+// 币安公告目录：mint 线索须过同款双门（Agent 语境+动作），黑客松认
+// hackathon/黑客松标题。窗口：mint 近 30 天、黑客松近 120 天（公告稀疏）。
+export function parseBinanceAnnouncements(payload, now) {
+  const mintItems = [], hackathons = [];
+  const seen = new Set();
+  let scanned = 0;
+  for (const cat of (payload && payload.data && payload.data.catalogs) || []) {
+    for (const a of cat.articles || []) {
+      if (!a || !a.title || seen.has(a.code)) continue;
+      seen.add(a.code);
+      scanned++;
+      const publishedAt = Number(a.releaseDate) || null;
+      const url = officialAnnouncementLink(a.code);
+      if (!publishedAt || !url || publishedAt - now > 3600000) continue;
+      const cls = classifyAgentMint(a.title);
+      if (cls && now - publishedAt <= ANNOUNCEMENT_MINT_WINDOW_MS) {
+        const ex = extractAgentMintFields(a.title);
+        mintItems.push({
+          title: a.title.slice(0, 200), stage: cls.stage, publishedAt,
+          author: "Binance 官方公告", official: true, promo: false, url,
+          condition: "持有 Agent ID（.ai）的 Agentic Wallet" + (ex.limit ? " · " + ex.limit : ""),
+          cost: ex.cost, ...classifyMintCost(ex.cost, a.title),
+          kind: "mint", sourceKey: "binance-announcements",
+          supply: ex.supply, deadlineText: ex.deadlineText,
+          contract: ex.contract, projectUrl: ex.projectUrl,
+          risk: "高危", note: "币安官方公告条目，细则以公告原文/App 为准",
+        });
+      }
+      if (/hackathon|黑客松/i.test(a.title) && now - publishedAt <= ANNOUNCEMENT_HACKATHON_WINDOW_MS) {
+        const prize = a.title.match(/([\d,]+(?:\.\d+)?)\s*(USDC|USDT|USD|美元)/i);
+        hackathons.push({
+          kind: "hackathon", title: a.title.slice(0, 200),
+          organization: "Binance（官方公告）", official: true, url,
+          openState: "unknown", stage: "公告已发布·窗口待核实",
+          publishedAt, submissionPeriod: null, timeLeft: null,
+          prizeAmountUsd: null,
+          prizeText: prize ? prize[1] + " " + prize[2].toUpperCase() + "（标题提取）" : null,
+          themes: [], registrationsCount: null, inviteOnly: null,
+          costType: "unknown", costLabel: "报名费待核实",
+          zeroCostEligible: null,
+          participationLabel: "报名费/窗口以官方公告为准",
+          sourceKey: "binance-announcements",
+          note: "币安官方黑客松公告，提交期与资格以公告原文为准",
+        });
+      }
+    }
+  }
+  return { mintItems, hackathons, scanned };
+}
+
+// Devpost 公开 JSON 解析：只留 open/upcoming + AI/Web3 相关，奖金字段是
+// HTML（$<span data-currency-value>10,000</span>）须正则提取，提取不到 null。
+const DEVPOST_RELEVANT_RE = /machine learning|artificial intelligence|\bai\b|blockchain|crypto|web3|agent|binance|bnb|ethereum|solana/i;
+export function parseDevpostHackathons(payload) {
+  const list = (payload && payload.hackathons) || [];
+  const out = [];
+  for (const h of list) {
+    if (!h || !h.title) continue;
+    if (h.open_state !== "open" && h.open_state !== "upcoming") continue;
+    const themes = (h.themes || []).map((t) => t && t.name).filter(Boolean);
+    if (!DEVPOST_RELEVANT_RE.test(h.title + " " + (h.organization_name || "") + " " + themes.join(" "))) continue;
+    let url = null;
+    try {
+      const u = new URL(h.url);
+      if (u.hostname === "devpost.com" || u.hostname.endsWith(".devpost.com")) url = u.href;
+    } catch (e) { url = null; }
+    if (!url) continue;
+    const prizeM = String(h.prize_amount || "").match(/data-currency-value>([\d,]+)/);
+    out.push({
+      kind: "hackathon", title: String(h.title).slice(0, 200),
+      organization: h.organization_name || null, official: false, url,
+      openState: h.open_state,
+      stage: h.open_state === "open" ? "进行中（Devpost 标注 open）" : "即将开始（Devpost 标注 upcoming）",
+      publishedAt: null,
+      submissionPeriod: h.submission_period_dates || null,
+      timeLeft: h.time_left_to_submission || null,
+      prizeAmountUsd: prizeM ? Number(prizeM[1].replace(/,/g, "")) : null,
+      prizeText: prizeM ? "$" + prizeM[1] + "（Devpost 标注）" : null,
+      themes,
+      registrationsCount: Number.isFinite(h.registrations_count) ? h.registrations_count : null,
+      inviteOnly: typeof h.invite_only === "boolean" ? h.invite_only : null,
+      costType: "unknown", costLabel: "报名费待核实",
+      zeroCostEligible: null,
+      participationLabel: "报名费/资格以 Devpost 活动页为准",
+      sourceKey: "devpost-hackathons",
+      note: "Devpost 公开列表第三方黑客松，非币安官方活动，不背书",
+    });
+  }
+  return { hackathons: out.slice(0, 9), scanned: list.length,
+    totalCount: payload && payload.meta && Number(payload.meta.total_count) || null };
+}
+
+// 源健康汇总：任一源受限/失败/部分可达即 restricted，reachable 给人话汇总。
+export function buildAgentMintHealth(sources, mintCount) {
+  const byKey = Object.fromEntries(sources.map((s) => [s.key, s]));
+  const x = byKey["x-agentmint"] || {};
+  const reachable = {
+    xAccounts: (x.reachableAccounts != null ? x.reachableAccounts : 0) + "/" +
+      (x.totalAccounts != null ? x.totalAccounts : ACCOUNTS.length),
+    xReachableAccounts: x.reachableAccounts != null ? x.reachableAccounts : 0,
+    xTotalAccounts: x.totalAccounts != null ? x.totalAccounts : ACCOUNTS.length,
+    directory: !!(byKey["agent-id-directory"] && byKey["agent-id-directory"].reachable),
+    binanceAnnouncements: !!(byKey["binance-announcements"] && byKey["binance-announcements"].reachable),
+    devpostHackathons: !!(byKey["devpost-hackathons"] && byKey["devpost-hackathons"].reachable),
+  };
+  const restricted = sources.some((s) => s.restricted || s.state === "blocked" || s.state === "failed");
+  const summary = "X 镜像 " + reachable.xAccounts + " 可达；官方目录" +
+    (reachable.directory ? "可达" : "受限（202/探测失败）") + "；币安公告" +
+    (reachable.binanceAnnouncements ? "可达" : "不可达") + "；Devpost 黑客松" +
+    (reachable.devpostHackathons ? "可达" : "不可达");
+  return {
+    restricted, reachable, summary,
+    emptyReason: mintCount ? null
+      : "源受限：本轮 mint 线索 0 条是覆盖受限（" + summary +
+        "），不是确认无项目；请去 fallback 官方生态目录/App 核对。",
+  };
+}
+
 export async function collectAgentMint(now) {
-  const [xRes, dir] = await Promise.allSettled([srcXAgentMint(now), probeDirectory()]);
+  const [xRes, dir, annRes, devRes] = await Promise.allSettled([
+    srcXAgentMint(now), probeDirectory(),
+    fetchJson(CMS_URL, 10000).then((payload) => parseBinanceAnnouncements(payload, now)),
+    fetchJson(DEVPOST_URL, 10000).then((payload) => parseDevpostHackathons(payload)),
+  ]);
   const sources = [];
-  let items = [];
+  let xItems = [], annMint = [], hackathons = [];
+
   if (xRes.status === "fulfilled") {
-    items = xRes.value.items;
+    xItems = xRes.value.items;
+    const partial = xRes.value.reachableAccounts < xRes.value.totalAccounts;
     sources.push({ key: "x-agentmint", name: "X 官方/KOL 线索（镜像 RSS）",
-      state: items.length ? "ok" : "empty", count: items.length, note: xRes.value.note });
+      state: xItems.length ? "ok" : "empty", count: xItems.length,
+      reachable: xRes.value.reachableAccounts > 0, restricted: partial,
+      reachableAccounts: xRes.value.reachableAccounts,
+      totalAccounts: xRes.value.totalAccounts,
+      failedAccounts: xRes.value.failedAccounts,
+      note: xRes.value.note + (partial ? "；镜像部分受限，覆盖不全" : "") });
   } else {
     sources.push({ key: "x-agentmint", name: "X 官方/KOL 线索（镜像 RSS）",
-      state: "failed", count: 0, note: String(xRes.reason && xRes.reason.message || xRes.reason).slice(0, 80) });
+      state: "failed", count: 0, reachable: false, restricted: true,
+      reachableAccounts: 0, totalAccounts: ACCOUNTS.length,
+      failedAccounts: ACCOUNTS.map((a) => a.handle),
+      note: String(xRes.reason && xRes.reason.message || xRes.reason).slice(0, 80) });
   }
-  const d = dir.status === "fulfilled" ? dir.value : { state: "blocked", note: "BLOCKED：目录探测异常" };
+
+  if (annRes.status === "fulfilled") {
+    annMint = annRes.value.mintItems;
+    hackathons.push(...annRes.value.hackathons);
+    sources.push({ key: "binance-announcements", name: "币安官方公告（mint/黑客松）",
+      state: annMint.length || annRes.value.hackathons.length ? "ok" : "empty",
+      count: annMint.length, hackathonCount: annRes.value.hackathons.length,
+      scanned: annRes.value.scanned, reachable: true, restricted: false,
+      note: "公告目录可达：扫 " + annRes.value.scanned + " 条，mint 双门命中 " +
+        annMint.length + "、黑客松 " + annRes.value.hackathons.length +
+        "；Agent ID mint 多为第三方发布、不进公告目录，0 命中不等于无项目" });
+  } else {
+    sources.push({ key: "binance-announcements", name: "币安官方公告（mint/黑客松）",
+      state: "failed", count: 0, hackathonCount: 0, reachable: false, restricted: true,
+      note: "币安公告接口失败：" + String(annRes.reason && annRes.reason.message || annRes.reason).slice(0, 80) });
+  }
+
+  if (devRes.status === "fulfilled") {
+    hackathons.push(...devRes.value.hackathons);
+    sources.push({ key: "devpost-hackathons", name: "Devpost 黑客松公开列表",
+      state: devRes.value.hackathons.length ? "ok" : "empty",
+      count: devRes.value.hackathons.length, scanned: devRes.value.scanned,
+      totalCount: devRes.value.totalCount, reachable: true, restricted: false,
+      note: "Devpost 公开 JSON 可达：open+online 共 " +
+        (devRes.value.totalCount != null ? devRes.value.totalCount : "未知") +
+        " 条，本页扫 " + devRes.value.scanned + " 条、AI/Web3 相关留 " +
+        devRes.value.hackathons.length + " 条进黑客松区（与 mint 分开）" });
+  } else {
+    sources.push({ key: "devpost-hackathons", name: "Devpost 黑客松公开列表",
+      state: "failed", count: 0, reachable: false, restricted: true,
+      note: "Devpost 公开源不可达/受限：" +
+        String(devRes.reason && devRes.reason.message || devRes.reason).slice(0, 80) +
+        "；黑客松区本轮只剩币安公告源" });
+  }
+
+  const d = dir.status === "fulfilled" ? dir.value
+    : { state: "blocked", httpStatus: null, reachable: false, restricted: true,
+        note: "BLOCKED/受限：目录探测异常，只给官方跳转入口；目录受限不等于没有项目" };
   sources.push({ key: "agent-id-directory", name: "币安官方 Agent ID 生态目录",
-    state: d.state, count: 0, note: d.note, url: DIRECTORY_URL });
+    state: d.state, count: 0, httpStatus: d.httpStatus != null ? d.httpStatus : null,
+    reachable: !!d.reachable, restricted: !!d.restricted,
+    note: d.note, url: DIRECTORY_URL });
+
+  // mint 合并去重（标题指纹），免费优先、付费最后（只展示）
+  const seen = new Set();
+  const items = sortMintItems([...xItems, ...annMint].filter((x) => {
+    const k = x.title.replace(/\s+/g, "").slice(0, 60).toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k); return true;
+  })).slice(0, MAX_ITEMS);
+  // 黑客松单独成区去重，官方公告在前
+  const seenHack = new Set();
+  hackathons = hackathons.filter((h) => {
+    const k = h.title.replace(/\s+/g, "").slice(0, 60).toLowerCase();
+    if (seenHack.has(k)) return false;
+    seenHack.add(k); return true;
+  }).slice(0, 12);
+
+  const health = buildAgentMintHealth(sources, items.length);
+  const official = {
+    walletName: "Binance Agentic Wallet（币安 AI 智能体钱包）",
+    identity: "Agent ID（xxx.ai）",
+    directoryUrl: DIRECTORY_URL,
+    faqUrl: "https://www.binance.com/en/support/faq/detail/3ff00e2d488a41c4aaa4aabb6fc36763",
+    aiProUrl: "https://ai.binance.com/",
+    claimPath: "币安 App → Web3 Wallet → Agent ID（只能在 App 内领取）",
+  };
   return {
     ok: true,
     fetchedAt: new Date(now).toISOString(),
-    items, sources,
-    official: {
-      walletName: "Binance Agentic Wallet（币安 AI 智能体钱包）",
-      identity: "Agent ID（xxx.ai）",
-      directoryUrl: DIRECTORY_URL,
-      faqUrl: "https://www.binance.com/en/support/faq/detail/3ff00e2d488a41c4aaa4aabb6fc36763",
-      aiProUrl: "https://ai.binance.com/",
-      claimPath: "币安 App → Web3 Wallet → Agent ID（只能在 App 内领取）",
+    restricted: health.restricted,
+    reachable: health.reachable,
+    health,
+    emptyReason: health.emptyReason,
+    counts: {
+      total: items.length,
+      free: items.filter((i) => i.costType === "free").length,
+      paid: items.filter((i) => i.costType === "paid").length,
+      unknownCost: items.filter((i) => i.costType === "unknown").length,
+      hackathons: hackathons.length,
     },
-    note: "与币安 Alpha 不是一回事：这里是 Agentic Wallet + Agent ID（.ai）生态的第三方铭文铸造/打新币线索。"
-      + "官方目录明示第三方项目仅作展示、不构成币安推荐或背书。无官方公开项目 API，"
-      + "本页为 X 线索聚合，漏报不等于没有项目；参与前核官方目录与项目合约，"
+    items, hackathons, sources, official,
+    fallback: {
+      ...official,
+      note: "源受限时去官方生态目录与币安 App（Web3 Wallet → Agent ID）核对项目；"
+        + "站外「代领 Agent ID/代铸造」一律按诈骗处理。",
+    },
+    note: "与币安 Alpha 不是一回事：这里是 Agentic Wallet + Agent ID（.ai）生态的第三方铭文铸造/打新币线索，"
+      + "未合并 AlphaCoinLab（Alpha 积分空投聚合）。官方目录明示第三方项目仅作展示、不构成币安推荐或背书。"
+      + "源健康：" + health.summary + "。"
+      + (items.length ? "" : "本轮 mint 0 条是源受限、非确认无项目，见 emptyReason 与 fallback 官方入口。")
+      + "免费铸造优先展示，付费铸造标「需付费·0撸不参与」只展示排最后；黑客松在 hackathons 区单独列、报名费待核实。"
       + "本站不碰私钥、不自动签名/交易。",
   };
 }
@@ -234,7 +510,15 @@ export async function onRequestGet(context) {
   try {
     payload = await collectAgentMint(Date.now());
   } catch (e) {
-    payload = { ok: false, fetchedAt: new Date().toISOString(), items: [], sources: [],
+    payload = { ok: false, fetchedAt: new Date().toISOString(), items: [], hackathons: [],
+      sources: [], restricted: true,
+      reachable: { xAccounts: "0/" + ACCOUNTS.length, directory: false,
+        binanceAnnouncements: false, devpostHackathons: false },
+      emptyReason: "源受限：扫描失败，本轮 0 条不等于没有项目，去官方生态目录/App 核对。",
+      fallback: { directoryUrl: DIRECTORY_URL,
+        faqUrl: "https://www.binance.com/en/support/faq/detail/3ff00e2d488a41c4aaa4aabb6fc36763",
+        aiProUrl: "https://ai.binance.com/",
+        claimPath: "币安 App → Web3 Wallet → Agent ID（只能在 App 内领取）" },
       error: "AI 钱包打新扫描失败：" + String(e && e.message || e).slice(0, 80) };
   }
   const res = new Response(JSON.stringify(payload), {

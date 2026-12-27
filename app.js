@@ -1130,6 +1130,200 @@ function dealJoinWayLine(d) {
   if (!d.joinWay || (t !== "kol" && t !== "official")) return "";
   return '<div class="deal-joinway">如何做：' + esc(d.joinWay) + "</div>";
 }
+/* ---------- 羊毛卡字段补全 + 本地标记（收藏/已领/已投） ----------
+   dealMeta/jobMeta 为后端新字段，可能不存在：多别名兼容读取，
+   缺失时用 freeMeta/instantCash/note/joinWay/priceText 等旧字段兜底，
+   抽不到就不显示该行，绝不编值（job 卡例外：四项固定展示，缺失明示原文未明写）。 */
+const DEAL_MARKS_KEY = "actnow-deal-marks-v1";
+const DEAL_MARK_DEFS = [["fav", "收藏"], ["claimed", "已领"], ["applied", "已投"]];
+let dealMarksCache = null;
+function dealMarksLoad() {
+  if (dealMarksCache) return dealMarksCache;
+  try {
+    const v = JSON.parse(localStorage.getItem(DEAL_MARKS_KEY) || "{}");
+    dealMarksCache = v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch (e) { dealMarksCache = {}; }
+  return dealMarksCache;
+}
+function dealMarksSave() {
+  try { localStorage.setItem(DEAL_MARKS_KEY, JSON.stringify(dealMarksCache || {})); } catch (e) { /* 隐私模式等写不进时仅本次会话有效 */ }
+}
+/* 按 url 存 mark：{ [url]: { fav:true, claimed:true, applied:true, updatedAt } }；
+   兼容旧/外部写入的字符串形态（"fav"）与数组形态（["fav","claimed"]） */
+function dealMarkState(d) {
+  const url = d && d.url;
+  const raw = url ? dealMarksLoad()[url] : null;
+  const st = { fav: false, claimed: false, applied: false };
+  if (typeof raw === "string") { if (raw in st) st[raw] = true; }
+  else if (Array.isArray(raw)) raw.forEach((m) => { if (m in st) st[m] = true; });
+  else if (raw && typeof raw === "object") DEAL_MARK_DEFS.forEach(([m]) => { st[m] = !!raw[m]; });
+  return st;
+}
+function dealMarkToggle(url, mark) {
+  if (!url || !DEAL_MARK_DEFS.some(([m]) => m === mark)) return null;
+  const marks = dealMarksLoad();
+  const cur = dealMarkState({ url });
+  cur[mark] = !cur[mark];
+  const next = {};
+  DEAL_MARK_DEFS.forEach(([m]) => { if (cur[m]) next[m] = true; });
+  if (Object.keys(next).length) { next.updatedAt = Date.now(); marks[url] = next; }
+  else delete marks[url];
+  dealMarksSave();
+  return cur;
+}
+function dealMarkBtns(d) {
+  if (!d || !d.url) return "";
+  const st = dealMarkState(d);
+  return DEAL_MARK_DEFS.map(([mark, label]) =>
+    '<button type="button" class="deal-mark-btn mark-' + mark + (st[mark] ? " active" : "") +
+    '" data-deal-mark="' + mark + '" data-deal-url="' + esc(d.url) +
+    '" aria-pressed="' + (st[mark] ? "true" : "false") + '">' +
+    (st[mark] ? "✓ " : "") + label + "</button>").join("");
+}
+/* 卡片动作行：本地标记 + 既有「我做了」（记账本） */
+function dealActions(d) {
+  return '<div class="deal-actions">' + dealMarkBtns(d) + woolDidBtn(d) + "</div>";
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest ? e.target.closest("[data-deal-mark]") : null;
+  if (!btn) return;
+  e.preventDefault(); e.stopPropagation();
+  const url = btn.dataset.dealUrl, mark = btn.dataset.dealMark;
+  const st = dealMarkToggle(url, mark);
+  if (!st) return;
+  /* 同一条可能同时出现在必薅/即将截止/全部列表/首页，全部同步状态，不整页重渲染 */
+  document.querySelectorAll("[data-deal-mark]").forEach((b) => {
+    if (b.dataset.dealUrl !== url || b.dataset.dealMark !== mark) return;
+    const label = (DEAL_MARK_DEFS.find(([m]) => m === mark) || [])[1] || mark;
+    b.classList.toggle("active", !!st[mark]);
+    b.setAttribute("aria-pressed", st[mark] ? "true" : "false");
+    b.textContent = (st[mark] ? "✓ " : "") + label;
+  });
+});
+function metaText(v) {
+  if (v == null || v === "") return "";
+  if (Array.isArray(v)) return v.map(metaText).filter(Boolean).join(" → ");
+  if (typeof v === "boolean") return v ? "是" : "否";
+  if (typeof v === "object") return "";
+  return String(v).trim();
+}
+function metaPick(obj, keys) {
+  if (!obj || typeof obj !== "object") return "";
+  for (const k of keys) {
+    const t = metaText(obj[k]);
+    if (t && !/^(原文未提|原文未明写|未明写|未提及|原文未提及)$/.test(t)) return t;
+  }
+  return "";
+}
+function dealIsJob(d) {
+  if (d.jobMeta && typeof d.jobMeta === "object") return true;
+  const hay = [d.source, d.category, d.platform, (d.tags || []).join("/")].join(" ");
+  return /外包|接单|电鸭|悬赏任务/.test(hay);
+}
+function dealFields(d) {
+  const dm = d.dealMeta && typeof d.dealMeta === "object" ? d.dealMeta : null;
+  const jm = d.jobMeta && typeof d.jobMeta === "object" ? d.jobMeta : null;
+  const fm = d.freeMeta && typeof d.freeMeta === "object" ? d.freeMeta : {};
+  const ic = d.instantCash && typeof d.instantCash === "object" ? d.instantCash : {};
+  const profile = ic.profile && typeof ic.profile === "object" ? ic.profile : {};
+  const rows = []; // [label, value, wide]
+  if (dealIsJob(d)) {
+    const notePay = ((d.note || "").match(/原文报酬信号[:：]\s*([^·]+)/) || [])[1];
+    const pay = metaPick(jm, ["pay", "reward", "salary", "budget", "amount", "payText", "rewardText", "报酬", "预算"]) ||
+      metaText(ic.amountText) || (notePay ? notePay.trim() : "");
+    rows.push(["报酬", pay || "原文未明写", true]);
+    const duration = metaPick(jm, ["duration", "period", "workPeriod", "工期", "周期"]);
+    if (duration) rows.push(["工期", duration]);
+    else if (profile.settlementCycle && profile.settlementCycle !== "未明写")
+      rows.push(["工期/结算", "工期原文未明写 · 结算：" + profile.settlementCycle]);
+    else rows.push(["工期", "原文未明写"]);
+    let comments = metaPick(jm, ["commentCount", "comments", "replies", "replyCount", "评论数"]);
+    if (!comments && /V2EX/i.test(d.source || "") && d.hot) comments = String(d.hot);
+    rows.push(["评论数", comments || "原文未明写"]);
+    const competition = metaPick(jm, ["competition", "competitionHeat", "heat", "hotLevel", "竞争热度", "热度"]);
+    if (competition) rows.push(["竞争热度", competition]);
+    else if (!comments && d.hot) rows.push(["竞争热度", "浏览/热度 " + d.hot + "（非投递人数）"]);
+    else rows.push(["竞争热度", "原文未明写（需投递竞争，不保证中选）"]);
+  } else {
+    const finalPrice = metaPick(dm, ["finalPrice", "paidPrice", "price", "priceText", "到手价", "实付价"]) ||
+      (d.free ? "0元（免费/0元权益，门槛待核实）" : metaText(d.priceText));
+    if (finalPrice) rows.push(["到手价", finalPrice]);
+    const steps = metaPick(dm, ["claimSteps", "steps", "claimMethod", "howTo", "领取步骤", "参与方式"]) ||
+      metaText(d.joinWay) || metaText(fm.claimMethod);
+    if (steps) rows.push(["领取步骤", steps, true]);
+    let deadline = metaPick(dm, ["deadline", "deadlineText", "截止", "截止时间"]);
+    if (!deadline && dm && typeof dm.expiresAt === "number") deadline = expiryText(dm.expiresAt);
+    if (!deadline && d.expiresAt) deadline = expiryText(d.expiresAt);
+    if (!deadline && fm.deadlineText && fm.deadlineText !== "原文未提") deadline = fm.deadlineText;
+    if (deadline) rows.push(["截止", deadline]);
+    let realName = "";
+    if (dm && typeof dm.realName === "boolean") realName = dm.realName ? "需实名" : "无需实名（原文）";
+    else realName = metaPick(dm, ["realName", "needRealName", "realNameRequired", "实名"]);
+    if (!realName && fm.realName && fm.realName !== "原文未提") realName = fm.realName;
+    if (!realName && profile.realName && /^需/.test(profile.realName)) realName = profile.realName;
+    if (realName) rows.push(["实名", realName]);
+    const quota = metaPick(dm, ["quota", "limit", "stock", "名额", "限量"]) ||
+      (fm.quota && fm.quota !== "原文未提" ? fm.quota : "");
+    if (quota) rows.push(["名额", quota]);
+    if (fm.advance && /垫资|凑单/.test(fm.advance)) rows.push(["垫资", fm.advance + "，0撸红线慎入"]);
+  }
+  if (!rows.length && d.note) rows.push(["备注", d.note, true]);
+  if (!rows.length) return "";
+  return '<div class="deal-fields">' + rows.map(([label, value, wide]) =>
+    '<div class="deal-field' + (wide ? " deal-field-wide" : "") + '"><span>' + esc(label) +
+    "</span><b>" + esc(value) + "</b></div>").join("") + "</div>";
+}
+/* 真实反馈总览：只展示 dealsData summary/sources 的真实状态，不编数；
+   summary 缺失（旧缓存）时按 deals 明细现算，口径与后端 summary 一致。 */
+function renderDealOverview() {
+  const el = $("dealOverview");
+  if (!el || !dealsData) return;
+  const all = Array.isArray(dealsData.deals) ? dealsData.deals : [];
+  const sm = dealsData.summary && typeof dealsData.summary === "object" ? dealsData.summary : {};
+  const num = (v, fallback) => (typeof v === "number" && isFinite(v) ? v : fallback);
+  const total = num(sm.total, all.length);
+  const free = num(sm.free, all.filter((d) => d.free).length);
+  const possible = num(sm.instantPossible,
+    all.filter((d) => d.instantCash && d.instantCash.level === "possible").length);
+  const confirmed = num(sm.instantConfirmed,
+    all.filter((d) => d.instantCash && d.instantCash.level === "confirmed").length);
+  const sources = Array.isArray(dealsData.sources) ? dealsData.sources : [];
+  const srcState = (s) => s.state || (s.status === "正常" ? (s.count ? "ok" : "empty") : "failed");
+  const isStale = (s) => s.stale === true || s.state === "stale" || /stale|沿用缓存/.test(String(s.note || "") + String(s.status || ""));
+  const failed = sources.filter((s) => srcState(s) === "failed");
+  const stale = sources.filter(isStale);
+  const okCount = sources.filter((s) => srcState(s) === "ok").length;
+  const emptyCount = sources.filter((s) => srcState(s) === "empty").length;
+  const filteredCount = sources.filter((s) => srcState(s) === "filtered").length;
+  const p = (x) => String(x).padStart(2, "0");
+  let updated = "更新时间未知";
+  if (dealsData.updatedAt) {
+    const bj = new Date(dealsData.updatedAt + 8 * 3600 * 1000);
+    updated = "更新于北京时间 " + (bj.getUTCMonth() + 1) + "月" + bj.getUTCDate() + "日 " +
+      p(bj.getUTCHours()) + ":" + p(bj.getUTCMinutes()) + "（" + timeAgo(dealsData.updatedAt) + "）";
+  }
+  const stat = (label, value, sub, cls) =>
+    '<div class="deal-ov-stat' + (cls ? " " + cls : "") + '"><span>' + esc(label) + "</span><strong>" +
+    esc(value) + "</strong>" + (sub ? "<small>" + esc(sub) + "</small>" : "") + "</div>";
+  const names = (list) => list.map((s) => s.name || s.key || "未知源").join("、");
+  el.innerHTML =
+    '<div class="deal-ov-head"><strong>真实反馈总览</strong><span>全量口径，不随地区/分类筛选变化</span></div>' +
+    '<div class="deal-ov-grid">' +
+    stat("情报总数", total + " 条") +
+    stat("free / 0元", free + " 条", "0元权益待核实门槛") +
+    stat("possible", possible + " 条", "现金信号·须人工核") +
+    stat("confirmed", confirmed + " 条", "原文写明当天结算") +
+    stat("现金收入", "0 元", "0元权益非收入，未到账不计", "deal-ov-cash") +
+    stat("源失败", failed.length + " 个", failed.length ? names(failed) : "无失败源", failed.length ? "deal-ov-bad" : "") +
+    stat("stale 源", stale.length + " 个", stale.length ? names(stale) : "无沿用缓存源", stale.length ? "deal-ov-warn" : "") +
+    "</div>" +
+    '<p class="deal-ov-line">' + esc(updated) + " · 源状态：" + okCount + " 正常" +
+    (emptyCount ? " · " + emptyCount + " 零命中" : "") +
+    (filteredCount ? " · " + filteredCount + " 已过滤不进流" : "") +
+    (failed.length ? " · " + failed.length + " 失败" : "") + "（共 " + sources.length + " 源）</p>" +
+    (sm.note ? '<p class="deal-ov-line">' + esc(sm.note) + "</p>" : "");
+  el.hidden = false;
+}
 function dealBadges(d) {
   const v = dealVerify(d);
   // 电商好价卡精简:卡面只留实付价+优惠方式,类型/地区/门槛/可信度收折叠
@@ -1292,16 +1486,19 @@ function renderDeals() {
   const okCount = dealsData.sources.filter((s) => srcState(s) === "ok").length;
   const emptyCount = dealsData.sources.filter((s) => srcState(s) === "empty").length;
   const failSrc = dealsData.sources.filter((s) => srcState(s) === "failed");
+  const staleCount = dealsData.sources.filter((s) => srcState(s) === "stale" || s.stale === true).length;
   markDataUpdated(dealsData.updatedAt);
   $("dealsStatus").textContent =
     (failSrc.length ? "部分数据源异常" : "数据源") + " " + okCount + " 正常" +
     (emptyCount ? " · " + emptyCount + " 零命中" : "") +
     (failSrc.length ? " · " + failSrc.length + " 失败" : "") +
+    (staleCount ? " · " + staleCount + " stale快照兜底" : "") +
     (filteredCount ? " · " + filteredCount + " 已过滤" : "") +
     " · 共 " + allDeals.length + " 条" +
     " · 更新于北京时间 " + p(upd.getUTCHours()) + ":" + p(upd.getUTCMinutes());
   $("dealsStatus").classList.remove("err");
   $("dealsMain").hidden = false;
+  renderDealOverview();
 
   const mustPicks = topPicks(deals, 6);
   $("topDeals").innerHTML = (mustPicks.length ? "" :
@@ -1309,8 +1506,8 @@ function renderDeals() {
     mustPicks.map((d) =>
     '<article class="' + dealCardClass("top-deal", d) + '">' +
     dealAuthor(d) + '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(dealTitleText(d)) + "</a></div>" +
-    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealCountdown(d) + dealFold(d) +
-    '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealFields(d) + dealCountdown(d) + dealFold(d) +
+    '<div class="deal-sub">' + dealSub(d) + "</div>" + dealActions(d) + "</article>"
   ).join("") || '<div class="deals-empty">' + (dealRegion === "海外"
     ? "海外当前无新鲜空投/活动条目，官方公告与 X 线索源正常扫描中；有新活动会第一时间进流。"
     : dealRegion === "国内" ? "国内当前无新鲜好价条目，公开源正常扫描中，稍后再来看看。"
@@ -1322,7 +1519,7 @@ function renderDeals() {
   $("expiringList").innerHTML = expiring.map((d) =>
     '<article class="' + dealCardClass("expiring-item", d) + '">' +
     '<span class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(dealTitleText(d)) + "</a></span>" +
-    woolDidBtn(d) + dealCountdown(d) + "</article>"
+    dealCountdown(d) + dealFields(d) + dealActions(d) + "</article>"
   ).join("");
 
   const catCounts = {};
@@ -1345,7 +1542,7 @@ function renderDeals() {
   $("dealSources").innerHTML =
     '<details class="fold p1-official-fold"><summary>官方渠道指引（外链跳转）</summary><div class="fold-body">' +
     officialChannelsHtml("deals") + "</div></details>" +
-    '<p class="source-legend"><span class="source-ok">● 正常出条</span> <span class="source-empty">○ 零命中（源通，无新鲜活动）</span> <span class="source-filtered">◌ 已过滤不进流（游戏/币圈类不推）</span> <span class="source-bad">✕ 失败（限流/被拦/超时）</span></p>' +
+    '<p class="source-legend"><span class="source-ok">● 正常出条</span> <span class="source-empty">○ 零命中（源通，无新鲜活动）</span> <span class="source-filtered">◌ 已过滤不进流（游戏/币圈类不推）</span> <span class="source-stale">◐ stale 快照兜底（本轮失败沿用上轮）</span> <span class="source-bad">✕ 失败（限流/被拦/超时）</span></p>' +
     hubStatusLineHtml() +
     dealsData.sources.map((s) => {
       const st = srcState2(s);
@@ -1355,6 +1552,9 @@ function renderDeals() {
         ? '<span class="source-ok">● 正常 · ' + s.count + " 条" + (s.note ? "（" + esc(s.note) + "）" : "") + "</span>"
         : st === "empty"
         ? '<span class="source-empty">○ 零命中 · 源通但无新鲜活动' + (s.note ? "（" + esc(s.note) + "）" : "") + "</span>"
+        : st === "stale" || s.stale === true
+        ? '<span class="source-stale">◐ stale 快照兜底 · ' + (s.count || 0) + " 条" + (s.note ? "（" + esc(s.note) + "）" : "") + "</span>" +
+          '<button type="button" class="source-retry" data-retry-source="' + esc(s.key || "") + '">重试</button>'
         : '<span class="source-bad">✕ 失败' + (s.error ? "：" + esc(s.error) : "") + '</span>' +
           '<button type="button" class="source-retry" data-retry-source="' + esc(s.key || "") + '">重试</button>';
       return '<div class="source-row src-' + st + '"><span class="source-name">' + esc(s.name) + "</span>" +
@@ -1380,8 +1580,8 @@ function renderDeals() {
     $("homeDealsList").innerHTML = home.map((d) =>
       '<article class="' + dealCardClass("top-deal", d) + '">' +
       dealAuthor(d) + '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' + esc(dealTitleText(d)) + "</a></div>" +
-      '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealCountdown(d) + dealFold(d) +
-      '<div class="deal-sub">' + dealSub(d) + "</div>" + woolDidBtn(d) + "</article>"
+      '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealFields(d) + dealCountdown(d) + dealFold(d) +
+      '<div class="deal-sub">' + dealSub(d) + "</div>" + dealActions(d) + "</article>"
     ).join("");
   }
 }
@@ -1417,9 +1617,8 @@ function renderDealList() {
     (d.image ? '<img class="deal-thumb" src="' + esc(d.image) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") +
     '<div class="deal-body">' + dealAuthor(d) + '<div class="deal-title"><a href="' + esc(d.url) + '" target="_blank" rel="noopener">' +
     esc(dealTitleText(d)) + "</a></div>" +
-    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealCountdown(d) + dealFold(d) +
-    '<div class="deal-sub">' + dealSub(d) + "</div></div>" +
-    woolDidBtn(d) +
+    '<div class="deal-meta">' + dealBadges(d) + "</div>" + dealJoinWayLine(d) + dealFields(d) + dealCountdown(d) + dealFold(d) +
+    '<div class="deal-sub">' + dealSub(d) + "</div>" + dealActions(d) + "</div>" +
     '<a class="deal-go" href="' + esc(d.url) + '" target="_blank" rel="noopener">去看看 →</a></article>'
   ).join("") || '<div class="deals-empty">' + emptyMsg +
     ' <button type="button" class="source-retry" id="dealClearFilters">清除筛选</button></div>';
@@ -4807,12 +5006,22 @@ function radarRenderLaunch() {
   else if (!radarLaunch.ok) html += '<div class="radar-empty">币安公告接口暂不可达（' + escHtml(radarLaunch.error || "") + '），标待接入，不编项目名。</div>';
   else if (!(radarLaunch.items || []).length)
     html += '<div class="radar-empty">近 120 天币安公告目录中暂无 Launchpool / Megadrop / HODLer 类公告（更早的同类公告已过期，不冒充在售窗口）。注意：Alpha 空投与钱包 TGE 多由 Binance Wallet 在 X / 币安广场发布，不进公告目录，上方新闻扫描覆盖这两条线（新闻转述口径），仍不能据此判断没有 Alpha 项目，领取以币安 App 的 Alpha 活动页为准。</div>';
-  else html += radarLaunch.items.map((it) =>
-    '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">' + escHtml(it.lineLabel) + "</span>" +
-    '<span class="sig-sub">' + escHtml(it.catalog) + " · 北京时间 " + bjDateTime(it.releaseDate) + "</span></div>" +
-    '<p class="sig-title-line">' + escHtml(it.title) + "</p>" +
-    '<div class="sig-actions"><a class="radar-trade-link" href="' + escHtml(it.announcementUrl) + '" target="_blank" rel="noopener">币安官方公告原文 →</a>' +
-    radarLibSaveBtn(it.title, it.lineLabel || "打新公告", it.announcementUrl) + "</div></div>").join("");
+  else {
+    const card=(it)=>'<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">'+escHtml(it.lineLabel||it.line||"打新")+"</span>"+
+    '<span class="sig-chip'+(it.zone==="expired"?"":" ok")+'">'+escHtml(it.statusLabel||it.zoneLabel||"状态待核实")+"</span>"+
+    '<span class="sig-sub">'+escHtml(it.catalog||it.source||"")+" · "+escHtml(it.calendarDate||"")+"</span></div>"+
+    '<p class="sig-title-line">'+escHtml(it.title)+"</p>"+
+    '<div class="sig-nums"><div><span>积分门槛</span><strong>'+(it.pointsThreshold==null?"待核实":escHtml(String(it.pointsThreshold))+" 分")+"</strong></div>"+
+    '<div><span>确认扣分</span><strong>'+(it.pointsCost==null?"待核实":escHtml(String(it.pointsCost))+" 分")+"</strong></div>"+
+    '<div><span>数量</span><strong>'+escHtml(it.amount||"待核实")+"</strong></div>"+
+    '<div><span>预估价值</span><strong>'+(it.estimatedValue==null?"待核实":escHtml(String(it.estimatedValue)))+"</strong></div></div>"+
+    '<div class="sig-actions">'+((it.announcementUrl||it.link)?'<a class="radar-trade-link" href="'+escHtml(it.announcementUrl||it.link)+'" target="_blank" rel="noopener">原文 →</a>':"")+
+    radarLibSaveBtn(it.title,it.lineLabel||"打新",it.announcementUrl||it.link||"")+"</div></div>";
+    const act=radarLaunch.activeItems||radarLaunch.items.filter(i=>i.zone!=="expired");
+    const exp=radarLaunch.expiredItems||radarLaunch.items.filter(i=>i.zone==="expired");
+    html+='<h3 class="radar-sec-title" style="font-size:15px">进行中/未过期<small>'+act.length+' 条</small></h3>'+(act.length?act.map(card).join(""):'<div class="radar-empty">进行中区暂无条目（市场空窗或源未覆盖），不编项目。</div>');
+    html+='<h3 class="radar-sec-title" style="font-size:15px">已过期·不可参与<small>'+exp.length+' 条 · 日历留痕</small></h3>'+(exp.length?exp.map(card).join(""):'<div class="radar-empty">过期区暂无条目。</div>');
+  }
   if (radarLaunch && radarLaunch.ok)
     html += '<p class="source-line">来源：' + escHtml(radarLaunch.source || "") + " · 拉取于北京时间 " +
       bjDateTime(Date.parse(radarLaunch.fetchedAt || "")) + "。" + escHtml(radarLaunch.note || "") + "</p>";
@@ -4994,7 +5203,7 @@ function radarRenderAgentMint() {
       : x.state === "empty" ? "源通·本轮 0 条命中"
       : x.state === "blocked" ? "BLOCKED" : "失败") +
     (x.note ? "（" + escHtml(x.note) + "）" : "")).join("；");
-  html += '<p class="source-line">数据源：' + srcLine + "。" + escHtml(d.note || "") + "</p>";
+  html += '<p class="source-line">数据源：' + srcLine + "。" + (d.restricted?"源受限："+escHtml((d.health&&d.health.summary)||"部分源不可达")+"，0条不等于无项目。":"") + escHtml(d.note || "") + "</p>";
   const items = d.items || [];
   html += '<h2 class="radar-sec-title">项目线索队列<small>近 7 天 · 线索以官方为准</small></h2>';
   if (!items.length)
@@ -5009,7 +5218,7 @@ function radarRenderAgentMint() {
       '<span class="sig-window">北京时间 ' + bjDateTime(it.publishedAt) + "</span></div>" +
       '<p class="sig-title-line">' + escHtml(it.title || "") + "</p>" +
       '<div class="sig-nums">' +
-      field("参与条件", it.condition) + field("成本", it.cost) +
+      field("参与条件", it.condition) + field("成本", it.costLabel||it.cost) +
       field("总量", it.supply) + field("截止", it.deadlineText) + "</div>" +
       '<p class="sig-meta">' + escHtml(it.note || "") +
       (it.contract ? "<br>合约（原文提取，未核实）：" + escHtml(it.contract) : "") + "</p>" +
@@ -5018,6 +5227,8 @@ function radarRenderAgentMint() {
       (it.projectUrl ? '<a class="radar-trade-link" href="' + escHtml(it.projectUrl) + '" target="_blank" rel="noopener">项目链接（第三方·未核实）→</a>' : "") +
       radarLibSaveBtn(it.title || "AI钱包打新线索", "AI钱包打新", it.url || "") + "</div></div>";
   }).join("");
+  const hacks=d.hackathons||[];
+  html += '<h2 class="radar-sec-title">黑客松项目<small>公开源 · 非铸造线索</small></h2>' + (hacks.length?hacks.map((h)=>'<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">黑客松</span><span class="sig-sub">'+escHtml(h.source||h.sourceKey||"")+" · "+escHtml(h.deadlineText||h.submissionDeadline||"截止待核实")+'</span></div><p class="sig-title-line">'+escHtml(h.title||"")+'</p><p class="sig-meta">'+escHtml(h.prize||h.note||"奖金/资格以原文为准")+'</p><div class="sig-actions">'+(h.url?'<a class="radar-trade-link" href="'+escHtml(h.url)+'" target="_blank" rel="noopener">原文 →</a>':"")+radarLibSaveBtn(h.title||"黑客松","黑客松",h.url||"")+"</div></div>").join(""):'<div class="radar-empty">黑客松公开源本轮无条目或受限，不编项目。</div>');
   html += radarRulesFold("规则与风险（AI钱包打新）",
     "<p>参与条件底线：持有 Agent ID（.ai）的 Agentic Wallet；开发者模式开启后 AI 可代签第三方合约交易，风险自担——只放小额、打完关开发者模式/退出登录。</p>" +
     "<p>成本/限额/总量/截止为原文提取，提取不到标待核实；下单前核官方生态目录、项目合约与真实成交，不看挂单价当收益。</p>" +

@@ -1405,3 +1405,59 @@ html,body{overflow-x:clip}
 .alpha-dash-table{border-collapse:collapse;width:100%;font-size:12px}
 .alpha-dash-table th,.alpha-dash-table td{text-align:left;padding:6px 8px;
   border-top:1px solid var(--line);white-space:nowrap}
+
+/* 羊毛卡字段/本地标记/真实反馈总览（360/393/980 走查：长标题换行、badge 不溢出、按钮触控≥40px） */
+.deal-overview{border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(160deg,var(--panel2),var(--panel));padding:14px;margin:0 0 12px;min-width:0;max-width:100%}
+.deal-overview[hidden]{display:none}
+.deal-ov-head{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:10px;min-width:0}
+.deal-ov-head strong{font-size:16px;font-weight:900}
+.deal-ov-head span{color:var(--ink-3);font-size:12px;overflow-wrap:anywhere}
+.deal-ov-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;min-width:0}
+.deal-ov-stat{border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.03);padding:9px 10px;min-width:0}
+.deal-ov-stat span{display:block;color:var(--ink-3);font-size:12px;overflow-wrap:anywhere}
+.deal-ov-stat strong{display:block;font-size:19px;font-weight:900;font-variant-numeric:tabular-nums;line-height:1.35;overflow-wrap:anywhere}
+.deal-ov-stat small{display:block;color:var(--muted);font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}
+.deal-ov-cash strong{color:var(--warn)}
+.deal-ov-bad strong{color:var(--down)}
+.deal-ov-warn strong{color:var(--warn)}
+.deal-ov-line{color:var(--ink-3);font-size:12.5px;line-height:1.65;margin-top:9px;overflow-wrap:anywhere}
+.deal-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:10px;min-width:0;max-width:100%}
+.deal-field{border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.03);padding:6px 9px;min-width:0}
+.deal-field-wide{grid-column:1/-1}
+.deal-field span{display:block;color:var(--ink-3);font-size:11px;line-height:1.4}
+.deal-field b{display:block;font-size:13px;font-weight:600;line-height:1.55;overflow-wrap:anywhere;min-width:0}
+.deal-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:11px;min-width:0;max-width:100%}
+.deal-mark-btn{min-height:40px;padding:8px 15px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--muted);font-size:13.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.deal-mark-btn:active{transform:scale(.97)}
+.deal-mark-btn.active{color:#0e1113}
+.deal-mark-btn.mark-fav.active{background:#f0b90b;border-color:#f0b90b}
+.deal-mark-btn.mark-claimed.active{background:#0ecb81;border-color:#0ecb81}
+.deal-mark-btn.mark-applied.active{background:#5b8def;border-color:#5b8def;color:#fff}
+.deal-actions .wool-did-btn{margin-top:0;min-height:40px;padding:8px 15px}
+.expiring-item .deal-fields,.expiring-item .deal-actions{flex-basis:100%}
+.expiring-item .deal-title{flex:1 1 180px;min-width:0}
+.deal-body,.top-deal{min-width:0}
+.deal-thumb{flex:none}
+.deal-meta{min-width:0;max-width:100%}
+.deal-meta .badge{line-height:1.5}
+.deal-fold summary{min-height:40px;display:flex;align-items:center;padding:6px 0}
+.chip,.wool-tab{min-height:40px}
+.source-retry{min-height:40px}
+@media(max-width:560px){
+  .deal-ov-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .deal-ov-stat{padding:8px}
+  .deal-ov-stat strong{font-size:17px}
+  .deal-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .deal-mark-btn{padding:8px 13px}
+  .filter-row{gap:10px}
+  #dealSort{margin-left:0;max-width:100%}
+}
+@media(max-width:380px){
+  .deal{padding:13px}
+  .deal-thumb{width:52px;height:52px}
+}
+@media(max-width:340px){
+  .deal-ov-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.source-stale{color:var(--warn)}
+.source-row.src-stale{background:rgba(251,191,36,.06);border-radius:8px;padding-left:8px;padding-right:8px}

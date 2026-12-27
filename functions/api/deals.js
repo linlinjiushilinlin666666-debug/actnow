@@ -226,6 +226,14 @@ realName: /实名|绑卡|KYC|人脸|身份证/.test(text)?"需实名/绑卡":"�
 quota: (text.match(/(?:限量|名额|仅限|前)\s*\d+\s*(?:个|名|份|人)?/)||[])[0]||"原文未提",
 deadlineText: (text.match(/(?:截止|结束|有效期至|至)\s*\d{1,2}[月.\/-]\d{1,2}[日号]?/)||[])[0]||"原文未提" };
 }
+// 羊毛结构化字段(2026-12-28):到手价/领取步骤/截止/实名/名额一处看全,
+// 截止/实名/名额复用 freeMeta 原文提取,没有就明写未明写/原文未提不编造。
+export function dealMeta(d, fm) {
+const m = fm || freeMeta(d);
+return { finalPrice: d.priceText || "未明写",
+claimSteps: d.joinWay || "原文未提",
+deadlineText: m.deadlineText, realName: m.realName, quota: m.quota };
+}
 export function isFree(d) {
 // free=可执行领取:讨论吐槽排除(NodeSeek post-1162012「闲鱼上怎么这么多白嫖的?」反例);
 // 标题免费词不够,正文/标题须有领取方式;源标0元同样过讨论+可执行门
@@ -312,7 +320,7 @@ if (/Epic|Steam|GamerPower/i.test(raw.source || "")) return "海外";
 if (/^(Epic|Steam)$/i.test(platform || "")) return "海外";
 return "国内";
 }
-function normalize(raw, now) {
+export function normalize(raw, now) {
 const text = raw.title + " " + (raw.summary || "") + " " + (raw.priceText || "");
 const price = raw.priceText? sanitizePrice(raw.priceText, raw.priceValue): extractPrice(raw.title);
 const d = {
@@ -358,6 +366,10 @@ d.zeroCost = d.free && d.instantCash?.alert?.level !== "red";
 d.advanceRisk = /垫资|押金|代付|先付|充值.*返|凑单/.test(text) ? "疑似垫资/凑单,0撸红线慎入" : null;
 if (d.free &&!d.priceText) d.priceText = "免费";
 if (!d.free && d.category === "免费领") d.category = "电商好价";
+d.dealMeta = dealMeta(d, d.freeMeta);
+// 接单线索结构化字段/快照兜底标记透传:源里没有就不加,不拿空值凑字段
+if (raw.jobMeta) d.jobMeta = raw.jobMeta;
+if (raw.stale) d.stale = true;
 return d;
 }
 function dedupeKey(title) {
@@ -403,6 +415,7 @@ if (!keep.image && other.image) keep.image = other.image;
 if (!keep.joinWay && other.joinWay) keep.joinWay = other.joinWay;
 if (!keep.note && other.note) keep.note = other.note;
 if (!keep.contract && other.contract) keep.contract = other.contract;
+if (!keep.jobMeta && other.jobMeta) keep.jobMeta = other.jobMeta;
 const tierRank = { official: 3, kol: 2, aggregator: 1 };
 if ((tierRank[other.sourceTier] || 1) > (tierRank[keep.sourceTier] || 1)) {
 keep.sourceTier = other.sourceTier; keep.note = other.note || keep.note; keep.promo = false;
@@ -415,12 +428,12 @@ return [...map.values()];
 
 /* ---------- 数据源 ---------- */
 const DEAL_KEYWORDS = /免费领|限免|满减|立减|红包|国补|补贴|消费券|薅羊毛|特价|返现|0元|零元|免单|优惠券|立省|省\d+元|降价|秒杀|限时免费|免费送|白嫖/;
-async function srcManmanbuy(now) {
+async function fetchManmanbuyOnce(now, fetchImpl, cacheTtl) {
 const pages = await Promise.allSettled([
-fetchText("https://cu.manmanbuy.com/", "gbk"),
-fetchText("https://cu.manmanbuy.com/cx_0_0_0_jx_New_2.aspx", "gbk"),
-fetchText("https://cu.manmanbuy.com/cx_0_0_0_jx_New_3.aspx", "gbk"),
-fetchText("https://cu.manmanbuy.com/cx_0_0_kqbd_jx_New_1.aspx", "gbk"),
+fetchImpl("https://cu.manmanbuy.com/", "gbk", undefined, { cacheTtl }),
+fetchImpl("https://cu.manmanbuy.com/cx_0_0_0_jx_New_2.aspx", "gbk", undefined, { cacheTtl }),
+fetchImpl("https://cu.manmanbuy.com/cx_0_0_0_jx_New_3.aspx", "gbk", undefined, { cacheTtl }),
+fetchImpl("https://cu.manmanbuy.com/cx_0_0_kqbd_jx_New_1.aspx", "gbk", undefined, { cacheTtl }),
 ]);
 const html = pages.filter((p) => p.status === "fulfilled").map((p) => p.value).join("\n");
 // cu 子域 https 在 CF 出口抓不到时不直接失败,下面依次试 http 与 www 备用入口(S1)
@@ -473,14 +486,53 @@ if (!items.length) {
  // 三入口并行尝试(单入口4秒封顶),按 www>cu http>www http 顺序取首个解析出条目的,防串行拖慢整流
  const altPages = await Promise.allSettled(
   ["https://www.manmanbuy.com/", "http://cu.manmanbuy.com/", "http://www.manmanbuy.com/"]
-   .map((alt) => fetchText(alt, "gbk", 4000)));
+   .map((alt) => fetchImpl(alt, "gbk", 4000, { cacheTtl })));
  for (const pg of altPages) {
   if (items.length) break;
   if (pg.status === "fulfilled") parseAnchors(pg.value);
  }
 }
-if (!items.length) throw new Error("未解析到条目(源站可能拦截云端出口)");
 return items;
+}
+// 慢慢买是国内好价主力源(约40条),单轮失败整流61→20塌板块(2026-12-28):
+// 首轮走边缘缓存,解析0条(拦截页/缓存坏页/全超时)再整源重试一次绕缓存cacheTtl=0;
+// 两轮都0条如实抛错,collectDeals再用上轮成功快照兜底标stale。fetchImpl可注入单测。
+export async function srcManmanbuy(now, opts = {}) {
+const fetchImpl = opts.fetchImpl || fetchText;
+let items = await fetchManmanbuyOnce(now, fetchImpl, undefined);
+if (!items.length) items = await fetchManmanbuyOnce(now, fetchImpl, 0);
+if (!items.length) throw new Error("未解析到条目(源站可能拦截云端出口,已绕缓存重试)");
+return items;
+}
+// 模块级内存快照:collectDeals无cache上下文,同isolate上轮成功条目兜底。
+// 只存过滤后进流的原始条目+时间;失败时克隆标stale,不冒充新鲜数据。
+let lastGoodManmanbuy = null;
+export function rememberManmanbuySnapshot(items, now) {
+if (!Array.isArray(items) || !items.length) return null;
+lastGoodManmanbuy = { at: now, items: JSON.parse(JSON.stringify(items)) };
+return lastGoodManmanbuy;
+}
+export function resetManmanbuySnapshot() { lastGoodManmanbuy = null; }
+export function formatSnapshotAge(ageMs) {
+const min = Math.max(0, Math.round(ageMs / 60000));
+if (min < 60) return "约" + min + "分钟前";
+if (min < 1440) return "约" + (Math.round(min / 6) / 10) + "小时前";
+return "约" + (Math.round(min / 144) / 10) + "天前";
+}
+// 纯函数:有可用快照返回{items(克隆+stale:true),source(state=stale)};无快照或
+// 快照条目全过7天时效/已过期(与collectDeals过滤口径一致)返回null,上层如实标failed。
+export function manmanbuySnapshotFallback(snapshot, now, errorReason) {
+if (!snapshot || !Array.isArray(snapshot.items) || !snapshot.items.length) return null;
+const usable = snapshot.items.filter((raw) =>
+(!raw.expiresAt || raw.expiresAt > now) &&
+(!raw.publishedAt || now - raw.publishedAt < 7 * 86400000));
+if (!usable.length) return null;
+const age = formatSnapshotAge(now - snapshot.at);
+return { items: usable.map((raw) => ({ ...JSON.parse(JSON.stringify(raw)), stale: true })),
+source: { key: "manmanbuy", name: "慢慢买好价", status: "快照兜底", state: "stale",
+count: usable.length, error: errorReason || "",
+note: "本轮抓取失败" + (errorReason ? "(" + errorReason + ")" : "") +
+",已用上轮成功快照兜底·快照" + age + "·条目标stale,价格以商家页为准" } };
 }
 function rssSource(name, url, encoding, filter, category) {
 return async () => {
@@ -571,12 +623,35 @@ summary: stripTags(t.content || "").slice(0, 200), hot: t.replies || 0, category
 
 // 电鸭接单线索(2026-12-28 WorkBuddy线索,svc公开API实测200):只收线上兼职/外包零活
 // 标签+7天内+未关闭;0成本投递但需竞争不保证中选,绝不算已入账,instantCash只到possible。
+// 绕过人机验证类接单帖不进流(2026-12-28 ZXf8Lz类实样):标题/摘要明写绕过/
+// 人机验证/captcha破解直接过滤,map层拦截不进normalize。
+const CAPTCHA_BYPASS = /绕过|人机验证|captcha\s*破解|破解\s*captcha/i;
+export function isCaptchaBypassPost(p) {
+return CAPTCHA_BYPASS.test((p.title || "") + " " + stripTags(p.summary || ""));
+}
+// 接单结构化字段:报酬复用原文提取,工期只认原文工期/周期/交付时限明写,
+// 评论/浏览取接口原值(缺失null不编0),竞争热度按评论数分档并带原数可核。
+export function eleduckJobMeta(p, pay) {
+const text = (p.title || "") + " " + stripTags(p.summary || "");
+const dur = text.match(/(?:工期|周期|时长|交付周期|开发周期)\s*[:：]?\s*(\d+(?:\.\d+)?\s*(?:天|周|个月|月|小时)(?:以内|左右)?|长期|短期)/) ||
+text.match(/(\d+(?:\.\d+)?\s*(?:天|周|个月)内(?:交付|完成|交稿))/) ||
+text.match(/(长期合作|长期兼职)/);
+const comments = Number.isFinite(p.comments_count) ? p.comments_count : null;
+const views = Number.isFinite(p.views_count) ? p.views_count : null;
+const competition = comments == null ? "竞争未知·评论数未提供"
+: comments <= 2 ? "竞争低·评论" + comments
+: comments <= 9 ? "竞争中·评论" + comments
+: comments <= 29 ? "竞争高·评论" + comments
+: "竞争激烈·评论" + comments;
+return { pay: pay || "原文未明写", duration: dur ? dur[1].replace(/\s+/g, "") : "原文未明写",
+comments, views, competition };
+}
 export function mapEleduckPosts(posts, now) {
 return (Array.isArray(posts) ? posts : []).filter((p) => {
 const tags = (p.tags || []).map((t) => t.name);
 const ts = Date.parse(p.published_at || "");
 return p.id && p.title && !p.closed && !p.deleted && isFinite(ts) && now - ts < 7 * 86400000 &&
-tags.some((t) => t === "线上兼职" || t === "外包零活");
+tags.some((t) => t === "线上兼职" || t === "外包零活") && !isCaptchaBypassPost(p);
 }).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at)).slice(0, 20).map((p) => {
 const tags = (p.tags || []).map((t) => t.name).join("/");
 const text = p.title + " " + (p.summary || "");
@@ -586,6 +661,7 @@ source: "电鸭社区(接单线索)", publishedAt: Date.parse(p.published_at),
 summary: stripTags(p.summary || "").slice(0, 200), hot: p.views_count || 0, category: "其他",
 joinWay: "原文投递/联系雇主(需投递竞争,不保证中选)",
 note: "0成本接单线索·需投递竞争·不保证中选·未入账" + (pay ? " · 原文报酬信号:" + pay : " · 报酬原文未明写") + " · 标签:" + tags,
+jobMeta: eleduckJobMeta(p, pay),
 tags: ["接单线索", "需投递竞争"] };
 });
 }
@@ -1182,6 +1258,7 @@ state: kept.length ? "ok" : "empty", count: kept.length, error: "",
 note: [r.value._note || "", tradeFiltered ? "账号交易类已过滤 " + tradeFiltered + " 条" : "",
 guideFiltered ? "导购科普类已过滤 " + guideFiltered + " 条" : "",
 cryptoFiltered ? "币圈打新/合约类已过滤 " + cryptoFiltered + " 条" : ""].filter(Boolean).join("；")});
+if (s.key === "manmanbuy" && kept.length) rememberManmanbuySnapshot(kept, now);
 deals.push(...kept.map((raw) => normalize(raw, now)));
 } else {
 const rawErr = String(r.reason && r.reason.message || r.reason || "抓取失败");
@@ -1189,7 +1266,14 @@ const reason = /429/.test(rawErr) ? "429 限流(云端出口被限,稍后重试)
 : /403/.test(rawErr) ? "403 被拦(源站拒绝云端出口)"
 : /abort|timeout/i.test(rawErr) ? "抓取超时"
 : rawErr.slice(0, 80);
+// 慢慢买失败不塌板块:有上轮快照用快照兜底(state=stale,条目标stale),无快照如实failed
+const fallback = s.key === "manmanbuy" ? manmanbuySnapshotFallback(lastGoodManmanbuy, now, reason) : null;
+if (fallback) {
+sources.push(fallback.source);
+deals.push(...fallback.items.map((raw) => normalize(raw, now)));
+} else {
 sources.push({ key: s.key, name: s.name, status: "失败", state: "failed", count: 0, error: reason });
+}
 }
 });
 // 过滤已过期与过旧条目;游戏类条目(其他源判游戏限免的)一并过滤不进流
