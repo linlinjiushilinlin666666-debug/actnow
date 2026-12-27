@@ -133,14 +133,19 @@ export function createSenders(env = {}, { fetchImpl = globalThis.fetch,
   };
 }
 
-// T07 smoke cleanup: queued rows whose payload title is the smoke
-// marker. notifications.status check allows 'suppressed'
+// Smoke cleanup: queued rows whose payload title starts with a known
+// smoke marker - "[T07 SMOKE]" (notify-smoke.mjs) or "T10 Smoke"
+// (pipeline-smoke.mjs, found in real DB T21: ids 13/14). Exact known
+// prefixes only, never generalized, so normal notifications whose
+// title merely contains "Smoke" are not touched.
+// notifications.status check allows 'suppressed'
 // (0001_init.sql: queued|sent|failed|suppressed) - verified T21.
 export const NOTIFICATION_STATUSES = ["queued", "sent", "failed", "suppressed"];
-export const SMOKE_TITLE_PREFIX = "[T07 SMOKE]";
+export const SMOKE_TITLE_PREFIXES = ["[T07 SMOKE]", "T10 Smoke"];
 export function isSmokeNotification(row) {
-  return row?.status === "queued" &&
-    String(row?.payload?.title ?? "").startsWith(SMOKE_TITLE_PREFIX);
+  if (row?.status !== "queued") return false;
+  const title = String(row?.payload?.title ?? "");
+  return SMOKE_TITLE_PREFIXES.some((prefix) => title.startsWith(prefix));
 }
 export async function suppressSmokeNotifications(repo, { write = false,
   limit = 200 } = {}) {
@@ -153,7 +158,7 @@ export async function suppressSmokeNotifications(repo, { write = false,
   if (write) {
     for (const row of matched) {
       await repo.updateNotification(row.id,
-        { status: "suppressed", error: "t07_smoke_suppressed" });
+        { status: "suppressed", error: "smoke_suppressed" });
       updated++;
     }
   }

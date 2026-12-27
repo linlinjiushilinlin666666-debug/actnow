@@ -1,7 +1,7 @@
-// T21 T07 smoke notification cleanup.
+// T21 smoke notification cleanup (T07 + T10 markers).
 // Default dry-run: list queued rows matching payload.title prefix
-// "[T07 SMOKE]" (notify-smoke.mjs marker; source_name=t07-smoke on the
-// raw item, title prefix is what notifications.payload carries).
+// "[T07 SMOKE]" (notify-smoke.mjs) or "T10 Smoke" (pipeline-smoke.mjs;
+// real DB ids 13/14 found T21). Exact known prefixes only.
 // --run: update matched rows to status=suppressed (allowed by
 // notifications status check queued|sent|failed|suppressed).
 // Idempotent: second run matches 0. No DB env -> BLOCKED.

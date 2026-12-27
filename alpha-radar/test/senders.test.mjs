@@ -97,7 +97,7 @@ test("dispatch writeback: sent/failed/blocked_no_sender per channel", async () =
   assert.deepEqual(rows.map((x) => x.status), ["sent", "failed", "queued"]);
 });
 
-test("suppress only queued t07-smoke, idempotent second run 0", async () => {
+test("suppress only queued T07/T10 smoke, normal queued untouched, idempotent", async () => {
   const repo = createMemoryRepository();
   const add = (title, status, channel) => repo.addNotification({
     event_id: 12, channel, template: "state_change",
@@ -107,15 +107,19 @@ test("suppress only queued t07-smoke, idempotent second run 0", async () => {
   await add("[T07 SMOKE] abc", "queued", "telegram");
   await add("[T07 SMOKE] abc", "queued", "wxpusher");
   await add("[T07 SMOKE] old", "sent", "telegram");
+  await add("T10 Smoke 1798362351 IDO", "queued", "telegram");
+  await add("T10 Smoke 1798362351 IDO", "queued", "wxpusher");
   await add("真实事件", "queued", "telegram");
+  await add("Smoke 测试标题但非冒烟前缀", "queued", "telegram");
   const dry = await suppressSmokeNotifications(repo, { write: false });
-  assert.equal(dry.matched.length, 2);
+  assert.equal(dry.matched.length, 4);
   assert.equal(dry.updated, 0);
   const run1 = await suppressSmokeNotifications(repo, { write: true });
-  assert.equal(run1.updated, 2);
+  assert.equal(run1.updated, 4);
   const run2 = await suppressSmokeNotifications(repo, { write: true });
   assert.equal(run2.matched.length, 0);
   assert.equal(run2.updated, 0);
   assert.deepEqual(repo._dump().notifications.map((x) => x.status),
-    ["suppressed", "suppressed", "sent", "queued"]);
+    ["suppressed", "suppressed", "sent", "suppressed", "suppressed",
+     "queued", "queued"]);
 });
