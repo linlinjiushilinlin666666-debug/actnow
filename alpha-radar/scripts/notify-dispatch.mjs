@@ -9,15 +9,17 @@ import { loadConfig, redactConfig } from "../src/config.js";
 import { createPostgrestRepository } from "../src/repository.js";
 import { dispatchNotifications } from "../src/notify.js";
 import { createSenders, formatMessage, buildTelegramRequest,
-  buildWxPusherRequest, summarizeRequest } from "../src/senders.js";
+  buildWxPusherRequest, buildNtfyRequest,
+  summarizeRequest } from "../src/senders.js";
 
 const run = process.argv.includes("--run");
 const cfg = loadConfig(process.env);
 const env = { TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN,
   TELEGRAM_CHAT_ID: process.env.TELEGRAM_CHAT_ID,
   TELEGRAM_ALERT_CHAT_ID: process.env.TELEGRAM_ALERT_CHAT_ID,
-  WXPUSHER_SPT: process.env.WXPUSHER_SPT };
-const { senders, missing } = createSenders(env);
+  WXPUSHER_SPT: process.env.WXPUSHER_SPT,
+  NTFY_TOPIC: process.env.NTFY_TOPIC };
+const { senders, missing, transports } = createSenders(env);
 const dbMissing = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]
   .filter((k) => !cfg.values[k]);
 
@@ -31,6 +33,8 @@ if (!run) {
       { token: env.TELEGRAM_BOT_TOKEN || "<missing>", chatId: "<chat>", text })),
     summarizeRequest("wxpusher", buildWxPusherRequest(
       { spt: env.WXPUSHER_SPT || "<missing>", text, summary: sample.title })),
+    ...(env.NTFY_TOPIC ? [summarizeRequest("ntfy", buildNtfyRequest(
+      { topic: env.NTFY_TOPIC, text, payload: sample }))] : []),
   ];
   let queued = null;
   if (!dbMissing.length) {
@@ -43,7 +47,7 @@ if (!run) {
   }
   console.log(JSON.stringify({ mode: "dry-run", status: "PASS",
     note: "request summaries only; no network send, no state change, secrets redacted",
-    missingCredentials: missing, dbMissing, summaries, queued }, null, 2));
+    missingCredentials: missing, transports, dbMissing, summaries, queued }, null, 2));
   process.exit(0);
 }
 
@@ -63,7 +67,8 @@ for (const ch of ["telegram", "wxpusher"])
 const result = await dispatchNotifications(repo, { senders: active, limit: 50 });
 console.log(JSON.stringify({ mode: "run",
   status: Object.keys(active).length ? "PASS" : "BLOCKED",
-  missingCredentials: missing, activeChannels: Object.keys(active),
+  missingCredentials: missing, transports,
+  activeChannels: Object.keys(active),
   note: Object.keys(active).length
     ? "sent/failed written per row; uncredentialed channels stay queued"
     : "no channel credentialed; nothing sent, rows unchanged",

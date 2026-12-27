@@ -44,6 +44,18 @@ export function buildTelegramRequest({ token, chatId, text }) {
     method: "POST", headers: { "content-type": "application/json" },
     body: { chat_id: chatId, text } };
 }
+// T43: ntfy free fallback (no signup/paid; supervisor verified cloud
+// POST https://ntfy.sh JSON publish 200 on 2026-12-27). Topic is a
+// secret: never logged/echoed, summaries show redacted only.
+export function buildNtfyRequest({ topic, text, payload = {} }) {
+  const priority = { S: 4, A: 3, B: 2, C: 1 }[payload.priority] ?? 3;
+  return { url: "https://ntfy.sh", method: "POST",
+    headers: { "content-type": "application/json" },
+    body: { topic,
+      title: `Alpha Radar ${payload.priority ?? ""} ${payload.title ?? ""}`
+        .trim().slice(0, 120),
+      message: text, priority, tags: ["satellite"] } };
+}
 export function buildWxPusherRequest({ spt, text, summary }) {
   return { url: "https://wxpusher.zjiecode.com/api/send/message/simple-push",
     method: "POST", headers: { "content-type": "application/json" },
@@ -56,10 +68,10 @@ export function summarizeRequest(channel, req) {
   const u = new URL(req.url);
   const path = channel === "telegram" ? "/bot<redacted>/sendMessage" : u.pathname;
   const bodyKeys = Object.keys(req.body).map((k) =>
-    k === "spt" ? "spt:<redacted>" : k);
+    k === "spt" || k === "topic" ? `${k}:<redacted>` : k);
   return { channel, method: req.method, url: `${u.origin}${path}`,
     bodyKeys, textPreview: String(req.body.text ??
-      req.body.summary ?? "").slice(0, 120) };
+      req.body.summary ?? req.body.message ?? "").slice(0, 120) };
 }
 
 async function execute(req, { fetchImpl, timeoutMs, channel }) {
@@ -84,7 +96,9 @@ async function execute(req, { fetchImpl, timeoutMs, channel }) {
     throw new SenderError("http", `${channel} http_${res.status}` +
       (json?.description || json?.msg
         ? `: ${String(json.description || json.msg).slice(0, 120)}` : ""));
-  const ok = channel === "telegram" ? json?.ok === true : json?.code === 1000;
+  const ok = channel === "telegram" ? json?.ok === true
+    : channel === "ntfy" ? Boolean(json?.id)
+    : json?.code === 1000;
   if (!ok)
     throw new SenderError("business",
       `${channel} business_error code=${json?.code ?? json?.error_code ?? "null"} ` +
@@ -104,12 +118,43 @@ export function createSenders(env = {}, { fetchImpl = globalThis.fetch,
     missing.telegram.push("TELEGRAM_CHAT_ID");
   if (!env.WXPUSHER_SPT) missing.wxpusher.push("WXPUSHER_SPT");
   const chatId = env.TELEGRAM_ALERT_CHAT_ID || env.TELEGRAM_CHAT_ID;
+  // T43: ntfy fallback transport per uncredentialed channel; real
+  // credentials always win. No channel constraint/DDL change: rows
+  // keep channel telegram/wxpusher, transport is internal.
+  const transports = { telegram: "credential", wxpusher: "credential" };
+  const credentialMissing = { telegram: [...missing.telegram],
+    wxpusher: [...missing.wxpusher] };
+  if (env.NTFY_TOPIC) {
+    for (const ch of ["telegram", "wxpusher"])
+      if (missing[ch].length) {
+        transports[ch] = "ntfy-fallback";
+        missing[ch] = [];
+      }
+  }
+  const ntfySent = new Set();
 
-  const make = (channel, build) => async (payload) => {
+  const make = (channel, build) => async (payload, row) => {
     if (missing[channel].length)
       throw new SenderError("missing_credentials",
         `${channel} BLOCKED missing ${missing[channel].join(",")}`);
     const text = formatMessage(payload);
+    if (transports[channel] === "ntfy-fallback") {
+      // Dual fallback dedup: same payload via both channels sends
+      // ntfy once; second returns ok (row still marked sent).
+      const key = `${row?.event_id ?? ""}:${JSON.stringify(payload)}`;
+      if (ntfySent.has(key)) return { ok: true, channel: "ntfy",
+        deduped: true };
+      const req = buildNtfyRequest({ topic: env.NTFY_TOPIC, text, payload });
+      if (dryRun) {
+        const summary = summarizeRequest("ntfy", req);
+        onDryRun?.(summary);
+        ntfySent.add(key);
+        return { dryRun: true, summary };
+      }
+      const r = await execute(req, { fetchImpl, timeoutMs, channel: "ntfy" });
+      ntfySent.add(key);
+      return r;
+    }
     const req = build(text, payload);
     if (dryRun) {
       const summary = summarizeRequest(channel, req);
@@ -120,7 +165,7 @@ export function createSenders(env = {}, { fetchImpl = globalThis.fetch,
   };
 
   return {
-    missing,
+    missing, transports, credentialMissing,
     senders: {
       telegram: make("telegram", (text) =>
         buildTelegramRequest({ token: env.TELEGRAM_BOT_TOKEN, chatId, text })),

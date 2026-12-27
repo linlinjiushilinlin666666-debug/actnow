@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryRepository } from "../src/repository.js";
 import { dispatchNotifications } from "../src/notify.js";
-import { createSenders, buildTelegramRequest, summarizeRequest,
+import { createSenders, buildTelegramRequest, buildNtfyRequest,
+  summarizeRequest,
   suppressSmokeNotifications, SenderError } from "../src/senders.js";
 
 const ENV = { TELEGRAM_BOT_TOKEN: "123456:SECRETTOKEN",
@@ -122,4 +123,70 @@ test("suppress only queued T07/T10 smoke, normal queued untouched, idempotent", 
   assert.deepEqual(repo._dump().notifications.map((x) => x.status),
     ["suppressed", "suppressed", "sent", "suppressed", "suppressed",
      "queued", "queued"]);
+});
+
+test("T43 ntfy fallback: dedup, priority, redaction, errors", async () => {
+  const TOPIC = "secret-topic-xyz";
+  const req = buildNtfyRequest({ topic: TOPIC, text: "hello",
+    payload: { priority: "S", title: "T".repeat(200) } });
+  assert.equal(req.url, "https://ntfy.sh");
+  assert.equal(req.body.priority, 4);
+  assert.ok(req.body.title.length <= 120);
+  assert.deepEqual(req.body.tags, ["satellite"]);
+  const summary = summarizeRequest("ntfy", req);
+  assert.ok(!JSON.stringify(summary).includes(TOPIC));
+  assert.ok(summary.bodyKeys.includes("topic:<redacted>"));
+  // both channels uncredentialed + topic: one fetch, both rows sent
+  let calls = 0; const urls = [];
+  const fetchImpl = async (url) => { calls++; urls.push(url);
+    return { ok: true, status: 200,
+      json: async () => ({ id: "abc123" }) }; };
+  const { senders, missing, transports } =
+    createSenders({ NTFY_TOPIC: TOPIC }, { fetchImpl });
+  assert.deepEqual(missing, { telegram: [], wxpusher: [] });
+  assert.deepEqual(transports,
+    { telegram: "ntfy-fallback", wxpusher: "ntfy-fallback" });
+  const payload = { title: "X", priority: "A", disclaimer: "d" };
+  const repo = createMemoryRepository();
+  for (const channel of ["telegram", "wxpusher"])
+    await repo.addNotification({ event_id: 7, channel,
+      template: "state_change", payload, status: "queued",
+      alert_reason: "initial", event_version: 1, score_id: null,
+      dedup_key: `7:state_change:${channel}:initial:1:0` });
+  const out = await dispatchNotifications(repo, { senders, limit: 10 });
+  assert.equal(calls, 1);
+  assert.equal(urls[0], "https://ntfy.sh");
+  const rows = repo._dump().notifications;
+  assert.equal(rows.filter((n) => n.status === "sent").length, 2);
+  // different payload sends again
+  await senders.telegram({ title: "Y", priority: "A" }, { event_id: 8 });
+  assert.equal(calls, 2);
+  // real telegram credentials win over ntfy
+  const seen2 = [];
+  const cred = createSenders({ TELEGRAM_BOT_TOKEN: "t",
+    TELEGRAM_CHAT_ID: "1", NTFY_TOPIC: TOPIC },
+    { fetchImpl: async (url) => { seen2.push(url);
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }; } });
+  assert.equal(cred.transports.telegram, "credential");
+  assert.equal(cred.transports.wxpusher, "ntfy-fallback");
+  await cred.senders.telegram(payload, { event_id: 9 });
+  assert.match(seen2[0], /api\.telegram\.org/);
+  // errors classified, topic never in message
+  const http = createSenders({ NTFY_TOPIC: TOPIC },
+    { fetchImpl: async () => ({ ok: false, status: 429,
+      json: async () => ({}) }) });
+  await assert.rejects(http.senders.telegram(payload, { event_id: 1 }),
+    (e) => e.kind === "http" && !e.message.includes(TOPIC));
+  const noid = createSenders({ NTFY_TOPIC: TOPIC },
+    { fetchImpl: async () => ({ ok: true, status: 200,
+      json: async () => ({}) }) });
+  await assert.rejects(noid.senders.wxpusher(payload, { event_id: 2 }),
+    (e) => e.kind === "business" && !e.message.includes(TOPIC));
+  const slow = createSenders({ NTFY_TOPIC: TOPIC }, { timeoutMs: 20,
+    fetchImpl: (url, opts) => new Promise((_, reject) =>
+      opts.signal.addEventListener("abort", () => {
+        const e = new Error("aborted"); e.name = "AbortError";
+        reject(e); })) });
+  await assert.rejects(slow.senders.telegram(payload, { event_id: 3 }),
+    (e) => e.kind === "timeout" && !e.message.includes(TOPIC));
 });

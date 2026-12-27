@@ -16,6 +16,7 @@ export const CONFIG_SPEC = [
   { key: "TELEGRAM_CHAT_ID", required: false, secret: false },
   { key: "TELEGRAM_ALERT_CHAT_ID", required: false, secret: false },
   { key: "WXPUSHER_SPT", required: false, secret: true },
+  { key: "NTFY_TOPIC", required: false, secret: true },
   { key: "N8N_CALLBACK_SECRET", required: false, secret: true },
   { key: "REDIS_URL", required: false, secret: true },
 ];
