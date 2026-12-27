@@ -139,3 +139,11 @@ test("collectDeals集成:manmanbuy失败用快照兜底进流,无快照如实fai
     resetManmanbuySnapshot();
   }
 });
+import { manmanbuySeedFromPayload } from "../../functions/api/deals.js";
+test("seed from old payload extracts manmanbuy only", () => {
+  const seed = manmanbuySeedFromPayload({ updatedAt: 123, deals: [
+    { title: "a", source: "慢慢买", url: "https://cu.manmanbuy.com/discuxiao_1.aspx" },
+    { title: "b", source: "电鸭", url: "https://eleduck.com/posts/x" }] });
+  assert.equal(seed.at, 123); assert.equal(seed.items.length, 1);
+  assert.equal(manmanbuySeedFromPayload({ deals: [] }), null);
+});

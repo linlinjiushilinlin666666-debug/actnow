@@ -534,6 +534,13 @@ count: usable.length, error: errorReason || "",
 note: "本轮抓取失败" + (errorReason ? "(" + errorReason + ")" : "") +
 ",已用上轮成功快照兜底·快照" + age + "·条目标stale,价格以商家页为准" } };
 }
+// 从旧payload/快照JSON提取manmanbuy种子(冷isolate边缘缓存兜底)
+export function manmanbuySeedFromPayload(payload){
+  if(!payload||typeof payload!=="object")return null;
+  if(Array.isArray(payload.items)&&payload.at)return payload;
+  const items=(payload.deals||[]).filter(d=>d&&/慢慢买|manmanbuy/.test(String(d.source||"")+" "+String(d.url||"")));
+  return items.length?{at:payload.updatedAt||Date.now(),items}:null;
+}
 function rssSource(name, url, encoding, filter, category) {
 return async () => {
 const xml = await fetchText(url, encoding);
@@ -1267,7 +1274,7 @@ const reason = /429/.test(rawErr) ? "429 限流(云端出口被限,稍后重试)
 : /abort|timeout/i.test(rawErr) ? "抓取超时"
 : rawErr.slice(0, 80);
 // 慢慢买失败不塌板块:有上轮快照用快照兜底(state=stale,条目标stale),无快照如实failed
-const fallback = s.key === "manmanbuy" ? manmanbuySnapshotFallback(lastGoodManmanbuy, now, reason) : null;
+const fallback = s.key === "manmanbuy" ? manmanbuySnapshotFallback(lastGoodManmanbuy || options.manmanbuySnapshot, now, reason) : null;
 if (fallback) {
 sources.push(fallback.source);
 deals.push(...fallback.items.map((raw) => normalize(raw, now)));
@@ -1307,8 +1314,18 @@ if (hit) return hit;
 }
 let payload;
 try {
-const data = await collectDeals(Date.now(), { skipCrypto: true });
+let seed=null;
+if(cache){try{
+ const snapHit=await cache.match(new Request(url.origin+"/api/deals-manmanbuy-snapshot"));
+ if(snapHit)seed=manmanbuySeedFromPayload(await snapHit.clone().json().catch(()=>null));
+ if(!seed){const oldHit=await cache.match(cacheKey); if(oldHit)seed=manmanbuySeedFromPayload(await oldHit.clone().json().catch(()=>null));}
+}catch(e){}}
+const data = await collectDeals(Date.now(), { skipCrypto: true, manmanbuySnapshot: seed });
 payload = { ok: true,...data};
+const mm=(data.sources||[]).find(x=>x.key==="manmanbuy");
+if(cache&&mm&&mm.state==="ok"){const items=data.deals.filter(d=>/慢慢买/.test(d.source||""));
+ if(items.length)context.waitUntil(cache.put(new Request(url.origin+"/api/deals-manmanbuy-snapshot"),
+  new Response(JSON.stringify({at:Date.now(),items}),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=604800"}})));}
 } catch (e) {
 payload = { ok: false, updatedAt: Date.now(), sources: [], deals: [], error: "情报抓取失败，请稍后重试"};
 }
