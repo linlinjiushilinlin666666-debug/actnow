@@ -122,3 +122,4 @@ Git Commit: 见推送记录（随下个任务回填）
 - T46 GoPlus 多链 bnb/base/eth + solana unsupported_chain，见 docs/49。
 - T47 快照目标扩至 6（docs-base/opbnb-docs/bnbchain-docs），workflow orchestrate 六源待主管网页端，见 docs/50。
 - T48 Base Uniswap V3 PoolCreated 采集 base-v3-pools，见 docs/51。
+- T50 outcome_labels 表/导入/回测读取就绪，迁移待主管应用，见 docs/54。

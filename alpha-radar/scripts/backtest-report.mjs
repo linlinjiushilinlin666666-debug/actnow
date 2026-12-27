@@ -4,6 +4,7 @@
 // or any failure = BLOCKED exit 1. Never writes, never prints keys.
 import fs from "node:fs";
 import { buildReplayReport, validateLabels } from "../src/backtest.js";
+import { fetchDbLabels } from "../src/outcome-labels.js";
 
 const arg = (name) => {
   const hit = process.argv.find((a) => a.startsWith(`--${name}=`));
@@ -11,6 +12,7 @@ const arg = (name) => {
 };
 const run = process.argv.includes("--run");
 const labelsPath = arg("labels");
+const dbLabels = process.argv.includes("--db-labels");
 
 let labels = [];
 if (labelsPath) {
@@ -82,12 +84,23 @@ async function get(path) {
   return res.json();
 }
 try {
+  let allLabels = labels;
+  if (dbLabels) {
+    const fromDb = await fetchDbLabels({ url, key });
+    allLabels = [...labels, ...fromDb];
+    const { invalid } = validateLabels(allLabels);
+    if (invalid.length) {
+      console.log(JSON.stringify({ status: "FAIL", mode: "run",
+        error: "invalid_labels_after_merge", invalid }, null, 2));
+      process.exit(1);
+    }
+  }
   const [events, scores] = await Promise.all([
     get("events?select=id,event_type,state,chain,title,detected_at&order=id.asc&limit=2000"),
     get("scores?select=id,event_id,event_version,credibility_score,value_score,score_version,veto,scored_at&order=id.asc&limit=5000"),
   ]);
   console.log(JSON.stringify({ status: "PASS", mode: "run",
-    report: buildReplayReport({ events, scores, labels }) }, null, 2));
+    report: buildReplayReport({ events, scores, labels: allLabels }) }, null, 2));
 } catch (e) {
   console.log(JSON.stringify({ status: "BLOCKED", mode: "run",
     error: String(e.message || e).slice(0, 160) }, null, 2));
