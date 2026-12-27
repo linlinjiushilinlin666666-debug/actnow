@@ -173,7 +173,8 @@ async function edgeSpeak(text) {
     ws.onopen = () => {
       const ts = new Date().toISOString();
       ws.send("X-Timestamp:" + ts + "\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n" + JSON.stringify({ context: { synthesis: { audio: { metadataoptions: { sentenceBoundaryEnabled: "false", wordBoundaryEnabled: "false" }, outputFormat: "audio-24khz-48kbitrate-mono-mp3" } } } }));
-      const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      let esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      esc = esc.replace(/分/g, "<phoneme alphabet='sapi' ph='fen 1'>分</phoneme>");
       const ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-CN'><voice name='zh-CN-XiaoxiaoNeural'><prosody pitch='+0Hz' rate='+8%' volume='+0%'>" + esc + "</prosody></voice></speak>";
       ws.send("X-RequestId:" + crypto.randomUUID().replace(/-/g, "") + "\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:" + ts + "Z\r\nPath:ssml\r\n\r\n" + ssml);
     };
@@ -203,7 +204,7 @@ function voiceSentence(dec, stake) {
   const cn = ["零","一","两","三","四","五","六","七","八","九","十"];
   const n = Math.round(stake);
   const numTxt = n <= 10 ? cn[n] : n < 20 ? "十" + cn[n - 10] : n < 100 ? cn[Math.floor(n / 10)] + "十" + (n % 10 ? cn[n % 10] : "") : String(n);
-  return "本局建议" + (dec.dir === "up" ? "押涨" : "押跌") + numTxt + "分。";
+  return "本局建议" + (dec.dir === "up" ? "押涨" : "押跌") + "，模拟押" + numTxt + "分。";
 }
 function voiceAnnounceDecision(dec, stake) {
   if (!dec || barkMuted()) return;
