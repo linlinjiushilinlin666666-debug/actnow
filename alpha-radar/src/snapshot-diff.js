@@ -98,7 +98,9 @@ export function makeSnapshot(kind, content, opts = {}) {
 // Compare two snapshots: added/removed paragraph sets; a removed+added
 // pair sharing a stable key prefix ("key: ..." for JSON, first words for
 // HTML headings) is reported as modified. minChangeChars filters trivial
-// paragraph edits; maxChanges caps output (truncated flag, never silent).
+// paragraph edits; maxChanges caps COMBINED output across categories
+// (priority modified -> added -> removed); truncated only when the cap
+// actually dropped eligible entries, never for threshold filtering.
 export function diffSnapshots(prev, next,
   { minChangeChars = 0, maxChanges = 50 } = {}) {
   if (!prev || !next) throw new SnapshotError("BLOCKED", "missing_snapshot");
@@ -130,20 +132,30 @@ export function diffSnapshots(prev, next,
     return !(k && modified.some((m) => m.key === k && m.before === p));
   });
   const bigEnough = (p) => p.length >= minChangeChars;
-  const cap = (arr) => arr.slice(0, maxChanges);
   const total = added.length + removed.length + modified.length;
-  const filtered = {
-    added: cap(added.filter(bigEnough)),
-    removed: cap(removed.filter(bigEnough)),
-    modified: cap(modified.filter((m) =>
+  // Threshold filtering is not truncation; only the maxChanges cap is.
+  const eligible = {
+    modified: modified.filter((m) =>
       Math.abs(m.after.length - m.before.length) >= minChangeChars ||
-      m.after.length >= minChangeChars)),
+      m.after.length >= minChangeChars),
+    added: added.filter(bigEnough),
+    removed: removed.filter(bigEnough),
   };
+  // Unified cap across categories, fixed priority modified -> added ->
+  // removed; combined output never exceeds maxChanges.
+  let budget = maxChanges;
+  const filtered = {};
+  for (const k of ["modified", "added", "removed"]) {
+    filtered[k] = eligible[k].slice(0, Math.max(0, budget));
+    budget -= filtered[k].length;
+  }
+  const eligibleTotal = eligible.modified.length + eligible.added.length +
+    eligible.removed.length;
   const kept = filtered.added.length + filtered.removed.length +
     filtered.modified.length;
   return { status: kept ? "changed" : "below_threshold",
     hash: next.hash, prevHash: prev.hash, ...filtered,
-    truncated: total > kept && kept >= maxChanges, totalChanges: total };
+    truncated: eligibleTotal > kept, totalChanges: total };
 }
 
 // Fetch + snapshot with honest status: non-200/empty/malformed = BLOCKED,

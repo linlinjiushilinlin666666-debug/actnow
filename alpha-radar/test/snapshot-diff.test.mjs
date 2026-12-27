@@ -84,3 +84,34 @@ test("CLI: no args exit2 usage; bad kind exit2", () => {
   assert.match(run([]).stdout, /usage/);
   assert.equal(run(["--url=https://example.invalid", "--kind=yolo"]).status, 2);
 });
+
+test("maxChanges caps combined output; truncated semantics exact", () => {
+  const prev = makeSnapshot("json", Object.fromEntries(
+    Array.from({ length: 60 }, (_, i) => [`a${i}`, "v".repeat(60)])));
+  const next = makeSnapshot("json", Object.fromEntries(
+    Array.from({ length: 60 }, (_, i) => [`b${i}`, "w".repeat(60)])));
+  const d = diffSnapshots(prev, next, { maxChanges: 5 });
+  assert.ok(d.added.length + d.removed.length + d.modified.length <= 5);
+  assert.equal(d.truncated, true);
+  // total <= maxChanges: no truncation even across two categories
+  const prev2 = makeSnapshot("json", Object.fromEntries(
+    Array.from({ length: 40 }, (_, i) => [`a${i}`, "v".repeat(60)])));
+  const next2 = makeSnapshot("json", Object.fromEntries(
+    Array.from({ length: 40 }, (_, i) => [`b${i}`, "w".repeat(60)])));
+  const d2 = diffSnapshots(prev2, next2, { maxChanges: 100 });
+  assert.equal(d2.added.length + d2.removed.length, 80);
+  assert.equal(d2.truncated, false);
+  // only threshold filtering: truncated=false
+  const d3 = diffSnapshots(makeSnapshot("json", { a: "x" }),
+    makeSnapshot("json", { a: "x", b: "tiny" }),
+    { minChangeChars: 50, maxChanges: 5 });
+  assert.equal(d3.truncated, false);
+  // priority: modified kept before added/removed under tight cap
+  const d4 = diffSnapshots(
+    makeSnapshot("json", { k: "v".repeat(60), gone: "g".repeat(60) }),
+    makeSnapshot("json", { k: "w".repeat(60), fresh: "f".repeat(60) }),
+    { maxChanges: 1 });
+  assert.equal(d4.modified.length, 1);
+  assert.equal(d4.added.length + d4.removed.length, 0);
+  assert.equal(d4.truncated, true);
+});

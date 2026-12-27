@@ -19,8 +19,10 @@
   trace_id 等；段落单位=顶层键（或数组下标）行。
 - 快照：规范化段落 join 后 sha256，附每段 hash。
 - diff：新增/删除段落集合；同 key 前缀（JSON "key: ..."）的删+增
-  合并为 modified；minChangeChars 最小变更阈值过滤琐碎编辑；
-  maxChanges 上限截断并标 truncated（不静默丢）；无变化零新增
+  合并为 modified；minChangeChars 最小变更阈值过滤琐碎编辑（阈值过滤不算 truncated）；
+  maxChanges 对 added/removed/modified 合计封顶，固定优先级
+  modified→added→removed 统一截断，输出总数 ≤ maxChanges；
+  truncated 仅表示因上限实际丢掉了条目；无变化零新增
   （status=unchanged）；全被阈值滤掉标 below_threshold 不冒充 unchanged。
 - 失败口径：非 200/空内容/结构异常（html_bad_shape/json_bad_shape/
   empty_*）一律 BLOCKED，绝不当成无变化；fetch 异常 BLOCKED 带类别。
