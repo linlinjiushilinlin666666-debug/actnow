@@ -26,6 +26,9 @@
 //   getEvent(id) -> event|null ; listEventSources(eventId) -> [{...link, raw}]
 //   addRiskCheck(row) -> row ; listRiskChecks(eventId) -> row[]
 //   addScore(row) -> row (unique event/version/score_version) ; listScores(eventId)
+//   addNotification(row) -> {row, inserted} (dup dedup_key: inserted=false)
+//   listNotifications(eventId) ; listQueuedNotifications(limit)
+//   updateNotification(id, patch) -> void
 
 export class RepositoryError extends Error {
   constructor(message, { status = null, code = null } = {}) {
@@ -41,14 +44,14 @@ const STRONG = new Set(["chain_contract", "domain_round"]);
 export function createMemoryRepository() {
   const rawByHash = new Map(), rawById = new Map();
   const projects = new Map(), events = new Map();
-  const keys = [], sources = [], stateLogs = [], riskChecks = [], scores = [];
+  const keys = [], sources = [], stateLogs = [], riskChecks = [], scores = [], notifications = [];
   let seq = 0;
   const nextId = () => ++seq;
 
   return {
     kind: "memory",
     _dump: () => ({ raw: [...rawById.values()], projects: [...projects.values()],
-                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores }),
+                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores, notifications }),
 
     async insertRawItem(row) {
       const existing = rawByHash.get(row.content_hash);
@@ -144,6 +147,25 @@ export function createMemoryRepository() {
     async listScores(eventId) {
       return scores.filter((x) => x.event_id === eventId)
         .sort((a, b) => a.score_version - b.score_version);
+    },
+    async addNotification(row) {
+      if (row.dedup_key) {
+        const existing = notifications.find((x) => x.dedup_key === row.dedup_key);
+        if (existing) return { row: existing, inserted: false };
+      }
+      const r = { id: nextId(), status: "queued", alert_reason: "initial",
+                  created_at: new Date().toISOString(), ...row };
+      notifications.push(r); return { row: r, inserted: true };
+    },
+    async listNotifications(eventId) {
+      return notifications.filter((x) => x.event_id === eventId);
+    },
+    async listQueuedNotifications(limit = 50) {
+      return notifications.filter((x) => x.status === "queued").slice(0, limit);
+    },
+    async updateNotification(id, patch) {
+      const r = notifications.find((x) => x.id === id);
+      if (r) Object.assign(r, patch);
     },
   };
 }
@@ -277,6 +299,27 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
     async listScores(eventId) {
       return await req("GET",
         `scores?event_id=eq.${enc(eventId)}&select=*&order=score_version.asc`);
+    },
+    async addNotification(row) {
+      const rows = await req("POST", "notifications?on_conflict=dedup_key",
+        { body: row, prefer: "resolution=ignore-duplicates,return=representation" });
+      const insertedRow = first(rows);
+      if (insertedRow) return { row: insertedRow, inserted: true };
+      const existing = first(await req("GET",
+        `notifications?dedup_key=eq.${enc(row.dedup_key)}&select=*&limit=1`));
+      return { row: existing, inserted: false };
+    },
+    async listNotifications(eventId) {
+      return await req("GET",
+        `notifications?event_id=eq.${enc(eventId)}&select=*&order=id.asc`);
+    },
+    async listQueuedNotifications(limit = 50) {
+      return await req("GET",
+        `notifications?status=eq.queued&select=*&order=id.asc&limit=${enc(limit)}`);
+    },
+    async updateNotification(id, patch) {
+      await req("PATCH", `notifications?id=eq.${enc(id)}`,
+        { body: patch, prefer: "return=minimal" });
     },
   };
 }

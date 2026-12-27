@@ -15,7 +15,7 @@ Task Name: 生命周期引擎（阶段1 第 2 项；DETECTED→VERIFYING→CONFI
 预期结果: 单测全绿；lifecycle-smoke 无真实 env dry-run 报 BLOCKED 列缺项不触网；CHECK OK；守卫 EXIT:0
 实际结果: tests 49 / pass 49 / fail 0（T06 新增 9 + 既有 40）；lifecycle-smoke dry-run status=BLOCKED missing=[SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY]；CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 待推 main 后回填
+Git Commit: e8e02fd
 状态: PASS（引擎与单测通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T07。
 
 ## 主管真库联调清单（代跑后回结果）

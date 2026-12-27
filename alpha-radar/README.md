@@ -20,6 +20,7 @@ alpha-radar/
   src/repository.js          数据访问层（内存实现 + Supabase PostgREST 实现）
   src/ingest.js              归并引擎 Raw->Event->Project（T05）
   src/lifecycle.js           生命周期引擎 验证/评分/状态流转（T06）
+  src/notify.js              通知引擎 S/A/B/C 分级/双通道入队/去重/派发（T07）
   scripts/db-smoke.mjs       真库联调冒烟（主管注入 env 后 --run，默认 dry-run）
   test/alpha-radar.test.mjs  单测
   scripts/check.mjs          自检（文件/表/状态齐全）
@@ -33,6 +34,7 @@ alpha-radar/
 node --test alpha-radar/test/*.test.mjs             # 单测
 node alpha-radar/scripts/db-smoke.mjs               # 真库冒烟 dry-run（--run 需真实 env）
 node alpha-radar/scripts/lifecycle-smoke.mjs        # T06 生命周期真库冒烟 dry-run
+node alpha-radar/scripts/notify-smoke.mjs           # T07 通知真库冒烟 dry-run（不真发）
 node alpha-radar/scripts/check.mjs                  # 自检
 ```
 
