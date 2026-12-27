@@ -1,7 +1,7 @@
 # T45 Solana Pump.fun 新代币采集（缺口4）
 
 - 日期: 2026-12-27
-- 状态: 代码 PASS，真库阻断已定位并备迁移，待主管应用后重跑。
+- 状态: PASS（主管真库验收通过，事件 id=126）。
 - Git Commit: 待下一任务回填（本轮提交号见回报）
 
 ## 探测依据（真实，非猜测）
@@ -91,3 +91,16 @@ event_keys = key_type='name_only' or lower or
 drop 后用原约束名 ck_events_contract_lower /
 ck_event_keys_strong_normalized 重建、幂等可重复执行，
 与真库状态对齐；check.mjs 无约束文本校验、无需同步。
+
+## T45.1 cursor 分页回溯（2026-12-27）
+
+主管验收第二版 8577b3e：真实 raw 231 补完事件 id=126
+（mint 原大小写、strong key solana:46pD…xPump、
+event_sources raw231 primary、state_logs DETECTED），
+vm 199/199。修复窗口滑出丢数据：getSignaturesForAddress
+带 before 分页回溯最多 maxPages（SOLANA_MAX_PAGES 可配，
+默认 10 页），直到命中 cursorSig 或无更多；触顶仍未
+触达旧 cursor 时 status degraded、error
+window_exhausted cursor_not_reached、不推进 cursor，
+保留窗口待下次/人工 backfill；cursor 为空只扫首屏。
+单测覆盖多页回溯与触顶不推进。

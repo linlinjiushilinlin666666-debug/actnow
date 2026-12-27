@@ -96,3 +96,41 @@ test("collector: err skip, cursor increment, duplicate, rpc fail", async () => {
   assert.ok(repo._dump().health.some(
     (h) => h.component === "collector-solana-pump" && h.status === "down"));
 });
+
+test("T45.1 pagination: backtrack to cursor, exhausted holds cursor", async () => {
+  // Universe newest->oldest sig10..sig1; cursor=sig3, limit=2.
+  const universe = Array.from({ length: 10 }, (_, i) => SIG(10 - i));
+  const paged = (list) => async (url, opts) => {
+    const { method, params } = JSON.parse(opts.body);
+    const reply = (result) => ({ ok: true, status: 200,
+      json: async () => ({ jsonrpc: "2.0", id: 1, result }) });
+    if (method === "getSignaturesForAddress") {
+      const { limit, before } = params[1];
+      const start = before
+        ? list.findIndex((x) => x.signature === before) + 1 : 0;
+      return reply(list.slice(start, start + limit));
+    }
+    return reply(fixtureTx());
+  };
+  const repo = createMemoryRepository();
+  await repo.upsertCursor({ source_name: "solana-pump", chain: "solana",
+    last_block: 103, last_cursor: "sig3",
+    updated_at: new Date().toISOString() });
+  const r = await collectSolanaPump(repo,
+    { fetchImpl: paged(universe), signatureLimit: 2, maxPages: 10 });
+  assert.equal(r.status, "ok");
+  assert.equal(r.fetched, 7); // sig10..sig4, stopped at cursor sig3
+  assert.ok(r.pagesFetched >= 4);
+  assert.equal(r.cursor.last_cursor, "sig10");
+  // Exhausted: cursor far beyond maxPages -> degraded, no advance
+  const repo2 = createMemoryRepository();
+  await repo2.upsertCursor({ source_name: "solana-pump", chain: "solana",
+    last_block: 101, last_cursor: "sig1",
+    updated_at: new Date().toISOString() });
+  const r2 = await collectSolanaPump(repo2,
+    { fetchImpl: paged(universe), signatureLimit: 2, maxPages: 2 });
+  assert.equal(r2.status, "degraded");
+  assert.match(r2.error, /window_exhausted cursor_not_reached/);
+  assert.equal(r2.cursor, null);
+  assert.equal((await repo2.getCursor("solana-pump")).last_cursor, "sig1");
+});

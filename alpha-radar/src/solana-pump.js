@@ -121,6 +121,7 @@ export async function collectSolanaPump(repo, {
   rpcUrl = DEFAULT_SOLANA_RPC_URL, fetchImpl = globalThis.fetch,
   signatureLimit = 25, timeoutMs = 20000, now = Date.now(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  maxPages = 10,
 } = {}) {
   const limit = Math.min(100, Math.max(1,
     Number(signatureLimit) || 25));
@@ -132,19 +133,39 @@ export async function collectSolanaPump(repo, {
       manual_review: 0, failed: 0 },
     failures: [], sample: [], status: "blocked", error: null,
     cursor: null };
-  let sigs;
+  const cursorRow = await repo.getCursor("solana-pump").catch(() => null);
+  const cursorSig = cursorRow?.last_cursor ?? null;
+  const pagesCap = Math.min(50, Math.max(1, Number(maxPages) || 10));
+  let sigs = [];
+  let cursorReached = !cursorSig;
+  let pagesFetched = 0;
   try {
-    sigs = await rpc(fetchImpl, rpcUrl, "getSignaturesForAddress",
-      [PUMP_PROGRAM, { limit }], timeoutMs, 2, sleep);
-    if (!Array.isArray(sigs)) throw new Error("bad_shape: signatures");
+    // T45.1: page back with `before` until old cursor is reached,
+    // so a failed batch is not pushed out of the newest window.
+    let before;
+    for (let page = 0; page < (cursorSig ? pagesCap : 1); page++) {
+      const opts = { limit, ...(before ? { before } : {}) };
+      const batch = await rpc(fetchImpl, rpcUrl,
+        "getSignaturesForAddress", [PUMP_PROGRAM, opts],
+        timeoutMs, 2, sleep);
+      if (!Array.isArray(batch)) throw new Error("bad_shape: signatures");
+      pagesFetched++;
+      sigs.push(...batch);
+      if (cursorSig && batch.some((x) => x.signature === cursorSig)) {
+        cursorReached = true; break;
+      }
+      if (batch.length < limit) { cursorReached = true; break; }
+      before = batch[batch.length - 1].signature;
+    }
   } catch (e) {
     base.error = String(e?.message || e).slice(0, 300);
     await recordHealth(repo, { component: "collector-solana-pump",
       status: "down", error: base.error, now }).catch(() => null);
     return base;
   }
-  const cursorRow = await repo.getCursor("solana-pump").catch(() => null);
-  const cursorSig = cursorRow?.last_cursor ?? null;
+  const windowExhausted = Boolean(cursorSig) && !cursorReached;
+  base.pagesFetched = pagesFetched;
+  base.windowExhausted = windowExhausted;
   const fresh = [];
   for (const s of sigs) {
     if (cursorSig && s.signature === cursorSig) break;
@@ -208,15 +229,18 @@ export async function collectSolanaPump(repo, {
       }
     }
   }
-  base.status = fetchFailed || base.counts.failed ? "degraded" : "ok";
-  base.error = fetchFailed
-    ? `${fetchFailed} tx fetch failed, cursor not advanced` : null;
+  base.status = fetchFailed || base.counts.failed || windowExhausted
+    ? "degraded" : "ok";
+  base.error = windowExhausted
+    ? `window_exhausted cursor_not_reached after ${pagesFetched} pages, cursor not advanced`
+    : fetchFailed
+      ? `${fetchFailed} tx fetch failed, cursor not advanced` : null;
   await recordHealth(repo, { component: "collector-solana-pump",
     status: base.status,
     ...(base.status === "ok" ? {} : { error: base.error || base.status }),
     now }).catch(() => null);
   // Cursor only after batch success (parse skips don't block).
-  if (!fetchFailed && !base.counts.failed && fresh.length) {
+  if (!fetchFailed && !base.counts.failed && !windowExhausted && fresh.length) {
     try {
       const newest = fresh[0];
       const c = await advanceCursor(repo, { sourceName: "solana-pump",

@@ -14,7 +14,8 @@ const run = process.argv.includes("--run");
 const cfg = loadConfig(process.env);
 const rpcUrl = cfg.values.SOLANA_RPC_URL || DEFAULT_SOLANA_RPC_URL;
 const opts = { rpcUrl,
-  signatureLimit: args.limit || Number(cfg.values.SOLANA_SIGNATURE_LIMIT) || 25 };
+  signatureLimit: args.limit || Number(cfg.values.SOLANA_SIGNATURE_LIMIT) || 25,
+  maxPages: args.pages || Number(cfg.values.SOLANA_MAX_PAGES) || 10 };
 const endpointSource = cfg.values.SOLANA_RPC_URL
   ? "env SOLANA_RPC_URL" : "fallback solana-rpc.publicnode.com";
 

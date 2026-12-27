@@ -11,6 +11,7 @@ export const CONFIG_SPEC = [
   { key: "ETH_RPC_HTTPS", required: false, secret: false },
   { key: "SOLANA_RPC_URL", required: false, secret: false },
   { key: "SOLANA_SIGNATURE_LIMIT", required: false, secret: false },
+  { key: "SOLANA_MAX_PAGES", required: false, secret: false },
   { key: "GITHUB_TOKEN", required: false, secret: true },
   { key: "GOPLUS_API_KEY", required: false, secret: true },
   { key: "DASHSCOPE_API_KEY", required: false, secret: true },
