@@ -150,8 +150,57 @@ function voicePlaySeq(keys) {
   };
   next();
 }
+
+/* Edge TTS 浏览器直连（免费免Key，晓晓整句合成）；失败回退预录片段 */
+async function edgeSpeak(text) {
+  const TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+  let ticks = (BigInt(Math.floor(Date.now() / 1000)) + 11644473600n) * 10000000n;
+  ticks -= ticks % 3000000000n;
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ticks.toString() + TOKEN));
+  const gec = [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  const cid = crypto.randomUUID().replace(/-/g, "");
+  const url = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=" + TOKEN + "&Sec-MS-GEC=" + gec + "&Sec-MS-GEC-Version=1-143.0.3650.75&ConnectionId=" + cid;
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    const chunks = [];
+    const timer = setTimeout(() => { try { ws.close(); } catch (e) {} reject(new Error("timeout")); }, 10000);
+    ws.onopen = () => {
+      const ts = new Date().toISOString();
+      ws.send("X-Timestamp:" + ts + "\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n" + JSON.stringify({ context: { synthesis: { audio: { metadataoptions: { sentenceBoundaryEnabled: "false", wordBoundaryEnabled: "false" }, outputFormat: "audio-24khz-48kbitrate-mono-mp3" } } } }));
+      const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-CN'><voice name='zh-CN-XiaoxiaoNeural'><prosody pitch='+0Hz' rate='+8%' volume='+0%'>" + esc + "</prosody></voice></speak>";
+      ws.send("X-RequestId:" + crypto.randomUUID().replace(/-/g, "") + "\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:" + ts + "Z\r\nPath:ssml\r\n\r\n" + ssml);
+    };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data === "string") {
+        if (ev.data.includes("Path:turn.end")) {
+          clearTimeout(timer); try { ws.close(); } catch (e) {}
+          if (!chunks.length) return reject(new Error("empty"));
+          const blob = new Blob(chunks, { type: "audio/mpeg" });
+          const au = new Audio(URL.createObjectURL(blob));
+          au.play().then(resolve).catch(reject);
+        }
+      } else {
+        const buf = new Uint8Array(ev.data);
+        const headerLen = (buf[0] << 8) | buf[1];
+        const header = new TextDecoder().decode(buf.slice(2, 2 + headerLen));
+        if (header.includes("Path:audio")) chunks.push(buf.slice(2 + headerLen));
+      }
+    };
+    ws.onerror = () => { clearTimeout(timer); reject(new Error("ws error")); };
+  });
+}
+function voiceSentence(dec, stake) {
+  const devTxt = Math.abs(dec.dev || 0).toFixed(2) + "%";
+  if (dec.dir === "skip") return "偏离" + devTxt + "，未达门槛，这局放过，不押。";
+  return "本局建议" + (dec.dir === "up" ? "押涨" : "押跌") + "，模拟押" + Math.round(stake) + "分，偏离" + devTxt + "，" + (Math.abs(dec.dev) >= 0.08 ? "主押档" : "小押档") + "。模拟操作，非投资建议。";
+}
 function voiceAnnounceDecision(dec, stake) {
   if (!dec || barkMuted()) return;
+  edgeSpeak(voiceSentence(dec, stake)).catch(() => voiceAnnounceClips(dec, stake));
+}
+function voiceAnnounceClips(dec, stake) {
   if (dec.dir === "skip") {
     voicePlaySeq(["偏离"].concat(voiceDevClips(dec.dev || 0), ["未达门槛这局放过不押"]));
     return;
