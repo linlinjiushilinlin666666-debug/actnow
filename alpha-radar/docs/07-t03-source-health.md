@@ -11,5 +11,5 @@ Task Name: 数据源健康注册表骨架（阶段0；docs 未单列 T03 定义�
 预期结果: 单测全绿；health 无真实 env 仍 BLOCKED
 实际结果: tests 24 / pass 24 / fail 0；health BLOCKED 5 项缺失；CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出（2026-12-27 本机实测）
-Git Commit: 待推 main 后回填
+Git Commit: 437040b
 状态: PASS（骨架通过；真实密钥/Docker/PG/Redis 本地缺失为 BLOCKED 条件，未伪造）。暂停等验收，不进 T04。
