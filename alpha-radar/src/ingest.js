@@ -121,9 +121,12 @@ export async function ingest(repo, input = {}) {
     }
   }
 
-  // Name-only: never auto-merge.
+  // Name-only: never auto-merge. T55: only when there is no
+  // chain_contract strong key; with one, strong-key miss above
+  // proves a new contract, so same-name tokens create a new event.
   const nameKey = keys.find((k) => k.type === "name_only");
-  if (nameKey) {
+  const hasChainContract = keys.some((k) => k.type === "chain_contract");
+  if (nameKey && !hasChainContract) {
     const candidates = await repo.findEventsByNameKey(nameKey.value);
     if (candidates.length)
       return { status: "manual_review", rawItemId: raw.id, eventId: null, projectId: null,

@@ -172,3 +172,28 @@ test("postgrest repo without credentials is BLOCKED, errors carry status/code on
   await assert.rejects(repo.addEventKeys(1, [{ type: "chain_contract", value: "bnb:0x0" }]),
     (e) => e.status === 409 && e.code === "23505" && !e.message.includes("TEST-KEY"));
 });
+
+test("T55 same name different contract created; same merged; social manual", async () => {
+  const repo = createMemoryRepository();
+  const mk = (addr, ext) => ingest(repo, {
+    sourceType: "onchain", sourceName: "solana-pumpportal",
+    sourceGrade: "B", externalId: ext, payload: { ext },
+    chain: "solana", contractAddress: addr,
+    module: "onchain_radar", eventType: "token_create",
+    projectName: "CHILLFROG", title: "Pump.fun CHILLFROG",
+  });
+  const a = await mk("4H4cXZPUSgCLxvrBr6pvFeq4Afvwu1cHn6aekSs8nT8i", "tx1");
+  assert.equal(a.status, "created");
+  const b = await mk("FsVfqoG46iqtADpejMbYrjAVJPXTHR2W6Dqd71DaJpDw", "tx2");
+  assert.equal(b.status, "created");
+  assert.notEqual(b.eventId, a.eventId);
+  const c = await mk("4H4cXZPUSgCLxvrBr6pvFeq4Afvwu1cHn6aekSs8nT8i", "tx3");
+  assert.equal(c.status, "merged");
+  assert.equal(c.eventId, a.eventId);
+  const social = await ingest(repo, {
+    sourceType: "social", sourceName: "x", externalId: "x1",
+    payload: { t: 1 }, projectName: "CHILLFROG",
+    module: "launch", eventType: "other", title: "CHILLFROG post",
+  });
+  assert.equal(social.status, "manual_review");
+});
