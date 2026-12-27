@@ -200,7 +200,7 @@ return Date.UTC(yy, mo - 1, day, 23 - 8, 59);
 return null;
 }
 const FREE_DISCUSS=/怎么|为什么|讨论|求助|请教|闲聊|吐槽|这么多|是不是|有没有人|避雷|曝光/;
-const FREE_CLAIM=/领取方式|点击领取|点此领取|扫码领取|口令|兑换码|激活码|参与方式|活动入口|领取链接|下单链接|0元下单|免费下单|直接领|领券|领取|兑换|参与活动|报名|申请试用|免费试用|限免|喜加一/;
+const FREE_CLAIM=/限时免费|免费获取|领取方式|点击领取|点此领取|扫码领取|口令|兑换码|激活码|参与方式|活动入口|领取链接|下单链接|0元下单|免费下单|直接领|领券|领取|兑换|参与活动|报名|申请试用|免费试用|限免|喜加一/;
 export function freeMeta(d) {
 // 可执行正文领取方式+门槛标注:垫资/实名/名额/截止原文提取,没有不编
 const text=[d.title,d.summary,d.note].filter(Boolean).join(" ");
@@ -217,7 +217,7 @@ export function isFree(d) {
 // 标题免费词不够,正文/标题须有领取方式;源标0元同样过讨论+可执行门
 if (d.priceValue!= null && d.priceValue > 0) return false;
 if (FREE_DISCUSS.test(d.title||"")) return false;
-const freeWord=/免费领|免费领取|限免|0元|零元|免费送|喜加一|免费试用|免费额度/.test(d.title||"")||d.priceValue===0;
+const freeWord=/免费领|免费领取|限时免费|限免|0元|零元|免费送|喜加一|免费试用|免费额度/.test(d.title||"")||d.priceValue===0;
 if (!freeWord) return false;
 return freeMeta(d).actionable;
 }
@@ -553,6 +553,43 @@ return (Array.isArray(data) ? data : []).filter((t) => v2exFresh(t, now) && t.ti
 .slice(0, 20).map((t) => ({ title: t.title, url: t.url, source: "V2EX外包(现金任务线索)",
 publishedAt: t.created ? t.created * 1000 : null,
 summary: stripTags(t.content || "").slice(0, 200), hot: t.replies || 0, category: "其他" }));
+}
+
+// 电鸭接单线索(2026-12-28 WorkBuddy线索,svc公开API实测200):只收线上兼职/外包零活
+// 标签+7天内+未关闭;0成本投递但需竞争不保证中选,绝不算已入账,instantCash只到possible。
+export function mapEleduckPosts(posts, now) {
+return (Array.isArray(posts) ? posts : []).filter((p) => {
+const tags = (p.tags || []).map((t) => t.name);
+const ts = Date.parse(p.published_at || "");
+return p.id && p.title && !p.closed && !p.deleted && isFinite(ts) && now - ts < 7 * 86400000 &&
+tags.some((t) => t === "线上兼职" || t === "外包零活");
+}).slice(0, 20).map((p) => {
+const tags = (p.tags || []).map((t) => t.name).join("/");
+const text = p.title + " " + (p.summary || "");
+const pay = (text.match(/\d+(?:\.\d+)?\s*[-~至]?\s*\d*\s*元\s*\/\s*(?:天|小时|条|人|月)|\d+(?:\.\d+)?\s*(?:元|人民币)\s*\/\s*(?:天|小时|条|人|月)|周结|月结|日结(?!束)/g) || []).filter((v,i,a)=>a.indexOf(v)===i).slice(0, 3).join(" · ");
+return { title: p.title, url: "https://eleduck.com/posts/" + p.id,
+source: "电鸭社区(接单线索)", publishedAt: Date.parse(p.published_at),
+summary: stripTags(p.summary || "").slice(0, 200), hot: p.views_count || 0, category: "其他",
+joinWay: "原文投递/联系雇主(需投递竞争,不保证中选)",
+note: "0成本接单线索·需投递竞争·不保证中选·未入账" + (pay ? " · 原文报酬信号:" + pay : " · 报酬原文未明写") + " · 标签:" + tags,
+tags: ["接单线索", "需投递竞争"] };
+});
+}
+async function srcEleduck(now) {
+const data = await fetchJson("https://svc.eleduck.com/api/v1/posts?category=5&page=1");
+return mapEleduckPosts(data && data.posts, now);
+}
+// 反斗限免RSS(2026-12-28实测200,当天多条):正版软件/字体限时0元,真0元但非现金;
+// 只认标题限免/免费/→0且7天内,领取入口在原文。
+export function mapApprcnItems(items, now) {
+return (Array.isArray(items) ? items : []).filter((i) =>
+i.publishedAt && now - i.publishedAt < 7 * 86400000 && /限免|限时免费|免费|→\s*0|0元/.test(i.title)
+).slice(0, 20).map((i) => ({ ...i, source: "反斗限免(真0元)", category: "免费领", categoryStrong: true,
+priceText: "免费", priceValue: 0, joinWay: "原文限免领取入口(以原文时限为准)",
+note: "真0元限免·非现金·过期以原文为准", tags: ["真0元", "限免"] }));
+}
+async function srcApprcn(now) {
+return mapApprcnItems(parseRss(await fetchText("https://free.apprcn.com/feed/")), now);
 }
 
 async function srcEpic() {
@@ -1028,6 +1065,8 @@ const SOURCES = [
 { key: "epic", name: "Epic免费游戏", run: srcEpic, game: true},
 { key: "steam", name: "Steam中国区特惠", run: srcSteam, game: true},
 { key: "gamerpower", name: "GamerPower", run: srcGamerPower, game: true},
+{ key: "eleduck-jobs", name: "电鸭社区(接单线索)", run: srcEleduck},
+{ key: "apprcn-free", name: "反斗限免(真0元)", run: srcApprcn},
 { key: "nodeseek", name: "NodeSeek(福利过滤)", run: rssSource("NodeSeek", "https://www.nodeseek.com/rss.xml", "utf-8", true)},
 { key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn, crypto: true},
 { key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn, crypto: true},
