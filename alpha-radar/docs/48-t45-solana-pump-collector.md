@@ -66,10 +66,28 @@ lower(contract_address)，Solana mint 大小写敏感 base58
 原样写入违反约束，整笔 failed、cursor 未推进（行为正确，
 不丢数据）。修复：新增迁移
 db/migrations/0002_solana_contract_case.sql（幂等，DO block
-按定义查名 drop 旧约束，新约束 ck_events_contract_case
-允许 chain=solana base58 ^[1-9A-HJ-NP-Za-km-z]{32,44}$、
-其余保持 lowercase，现有数据不违反），主管在 Supabase
-SQL Editor 执行，Muse 不执行 DDL/真库。collector 保持
+按定义查名 drop 旧约束，新约束允许 chain=solana base58、其余保持 lowercase），
+主管在 Supabase SQL Editor 执行，Muse 不执行 DDL/真库。
+collector 保持
 mint 原大小写（不 lower 丢真地址），event_keys
 solana:<mint> 一致，测试已断言。应用迁移后重跑 --run
 验收。
+
+### 第二约束 event_keys 23514（2026-12-27）
+
+首版修复 5fd5423 后主管用真实 CreateV2 交易 58MrKCD6…
+真库验证：events 已能写入（id=125），紧接着 postgrest
+POST event_keys 400 code 23514——event_keys 约束
+ck_event_keys_strong_normalized 也要求
+key_value=lower(key_value)，chain_contract 强键
+solana:<base58大小写> 被拒；旧失败留半成品 event id125
+（无 event_keys/raw），主管清理后用同一真实交易重做
+完整 ingest。主管已在真库把两约束都改成：events =
+null or lower or (chain='solana' and base58 regex)；
+event_keys = key_type='name_only' or lower or
+(key_type='chain_contract' and key_value ~
+'^solana:[1-9A-HJ-NP-Za-km-z]{32,44}$')。
+0002_solana_contract_case.sql 已更新为同时覆盖两约束、
+drop 后用原约束名 ck_events_contract_lower /
+ck_event_keys_strong_normalized 重建、幂等可重复执行，
+与真库状态对齐；check.mjs 无约束文本校验、无需同步。
