@@ -139,6 +139,17 @@ export function createMemoryRepository() {
         .filter((e) => e.contract_address && (e.chain === "bnb" || !e.chain))
         .sort((a, b) => b.id - a.id).slice(0, limit);
     },
+    async listPendingEvents({ limit = 20, source = null } = {}) {
+      let rows = [...events.values()]
+        .filter((e) => ["DETECTED", "VERIFYING", "CONFIRMED"].includes(e.state));
+      if (source) {
+        const ids = new Set(sources
+          .filter((x) => rawById.get(x.raw_item_id)?.source_name === source)
+          .map((x) => x.event_id));
+        rows = rows.filter((e) => ids.has(e.id));
+      }
+      return rows.sort((a, b) => b.id - a.id).slice(0, limit);
+    },
     async listEventSources(eventId) {
       return sources.filter((x) => x.event_id === eventId)
         .map((x) => ({ ...x, raw: rawById.get(x.raw_item_id) ?? null }));
@@ -325,6 +336,22 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
     async listRecentContractEvents(limit = 5) {
       return await req("GET",
         `events?contract_address=not.is.null&chain=eq.bnb&select=id,contract_address,chain,title&order=id.desc&limit=${Number(limit) || 5}`);
+    },
+    async listPendingEvents({ limit = 20, source = null } = {}) {
+      const lim = Math.max(1, Math.min(200, Number(limit) || 20));
+      if (!source)
+        return await req("GET",
+          `events?state=in.(DETECTED,VERIFYING,CONFIRMED)&select=*&order=id.desc&limit=${lim}`);
+      const raws = await req("GET",
+        `raw_items?source_name=eq.${enc(source)}&select=id&order=id.desc&limit=500`);
+      if (!Array.isArray(raws) || !raws.length) return [];
+      const links = await req("GET",
+        `event_sources?raw_item_id=in.(${raws.map((r) => r.id).join(",")})&select=event_id`);
+      const ids = [...new Set((links || []).map((l) => l.event_id))];
+      if (!ids.length) return [];
+      const rows = await req("GET",
+        `events?id=in.(${ids.join(",")})&state=in.(DETECTED,VERIFYING,CONFIRMED)&select=*&order=id.desc&limit=${lim}`);
+      return Array.isArray(rows) ? rows : [];
     },
     async listEventSources(eventId) {
       const links = await req("GET",

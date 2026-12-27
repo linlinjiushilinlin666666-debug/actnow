@@ -10,7 +10,7 @@ Task Name: docs/24 缺口1 免凭证部分（sender 契约 + dry-run + smoke 清
 - notifications 表（db/migrations/0001_init.sql）：channel check ('telegram','wxpusher','site')；status check ('queued','sent','failed','suppressed')——suppressed 是合法值，无需迁移；alert_reason 枚举与 dedup_key 唯一索引见原文件。payload jsonb 含 title/priority/state 等（notify.buildPayload）。
 - src/notify.js：dispatchNotifications(repo,{senders}) 注入式派发，缺 sender 行保持 queued 报 blocked_no_sender，sender 抛错行标 failed，成功标 sent+sent_at。本轮 sender 直接适配该注入形状，不改 notify.js。
 - src/config.js 变量名：TELEGRAM_BOT_TOKEN（secret）、TELEGRAM_CHAT_ID、TELEGRAM_ALERT_CHAT_ID（可选，优先于 CHAT_ID）、WXPUSHER_SPT（secret）。与 .env.example 一致。
-- 冒烟标记（两个已知前缀，精确匹配不泛化）：scripts/notify-smoke.mjs title 前缀 [T07 SMOKE]；scripts/pipeline-smoke.mjs title 前缀 T10 Smoke（T21 真库实查发现遗漏后补）。notifications.payload.title 携带前缀，是清理脚本匹配字段（status=queued 且 title 以任一已知前缀开头；标题仅含 Smoke 字样不匹配）。真库实况（2026-12-27 主管执行）：共 4 条 smoke——id 9/10「[T07 SMOKE] 1a2b6b5dbd7」已 suppressed（dry-run matched 2、--run updated 2、复跑 matched 0）；id 13 telegram / id 14 wxpusher「T10 Smoke 1798362351 IDO」event_id 14 仍 queued 待 suppress。
+- 冒烟标记（两个已知前缀，精确匹配不泛化）：scripts/notify-smoke.mjs title 前缀 [T07 SMOKE]；scripts/pipeline-smoke.mjs title 前缀 T10 Smoke（T21 真库实查发现遗漏后补）。notifications.payload.title 携带前缀，是清理脚本匹配字段（status=queued 且 title 以任一已知前缀开头；标题仅含 Smoke 字样不匹配）。真库实况（2026-12-27 主管执行）：共 4 条 smoke——id 9/10「[T07 SMOKE] 1a2b6b5dbd7」已 suppressed（dry-run matched 2、--run updated 2、复跑 matched 0）；id 13 telegram / id 14 wxpusher「T10 Smoke 1798362351 IDO」event_id 14 已于同日主管真库执行 suppress（dry-run matched 2、--run updated=2、复跑 matched=[] updated=0，notify-dispatch dry-run queued=[]，4 条全 suppressed，id9/10 error=t07_smoke_suppressed、id13/14 error=smoke_suppressed；T21 验收通过，main head 4a37c74）。
 
 ## 通道协议核验
 
@@ -44,7 +44,5 @@ Git Commit: 见推送记录（随下个任务回填）
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY，值不回聊天。
 
 1. （已执行）T07 两条 id 9/10 已 suppressed，复跑 matched=0。
-2. `node alpha-radar/scripts/suppress-smoke-notifications.mjs` → 预期列出 id 13/14 两条 queued T10 Smoke，updated=0。
-3. `node alpha-radar/scripts/suppress-smoke-notifications.mjs --run` → 预期 updated=2。
-4. 同命令再跑 → 预期 matched=0、updated=0（幂等）；notify-dispatch dry-run 实查 queued 应为空，所有 queued 清空。
+2. （已执行）id 13/14 dry-run matched 2、--run updated=2、复跑 matched=[] updated=0，queued 已清空。
 5. 凭证到位后真实发送验证：填 TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID/WXPUSHER_SPT 后 `node alpha-radar/scripts/notify-dispatch.mjs --run`，双通道各收到真实消息且行状态 sent；失败行 failed+error 归类，不假成功。
