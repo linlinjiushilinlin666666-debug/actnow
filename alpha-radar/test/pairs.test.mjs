@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createMemoryRepository } from "../src/repository.js";
 import { decodePairCreatedLog, collectPairs,
   PANCAKE_V2_FACTORY, PAIR_CREATED_TOPIC, BASE_PANCAKE_V2_FACTORY,
-  PAIR_CHAINS } from "../src/pairs.js";
+  PAIR_CHAINS, ETH_UNISWAP_V2_FACTORY } from "../src/pairs.js";
 
 const NOW = Date.parse("2026-12-27T11:10:00Z");
 const HEAD = 141781000;
@@ -171,4 +171,47 @@ test("T40 base: factory isolation, wrong chainId, independent cursor/health", as
   assert.match(dump.events[0].title, /^Base PancakeSwap V2 新交易对/);
   assert.ok(dump.health.some((h) => h.component === "collector-base-pairs"));
   assert.equal(dump.cursors[0].source_name, "base-pairs");
+});
+
+test("T41 eth: chainId 1, three-chain isolation, independent cursor", async () => {
+  assert.equal(PAIR_CHAINS.eth.chainId, 1);
+  assert.equal(PAIR_CHAINS.base.sourceName, "base-pairs");
+  const ethLog = pairLog({ address: ETH_UNISWAP_V2_FACTORY });
+  assert.ok(decodePairCreatedLog(ethLog, "eth"));
+  assert.equal(decodePairCreatedLog(ethLog, "bnb"), null);
+  assert.equal(decodePairCreatedLog(ethLog, "base"), null);
+  assert.equal(decodePairCreatedLog(pairLog(), "eth"), null);
+  assert.equal(decodePairCreatedLog(
+    pairLog({ address: BASE_PANCAKE_V2_FACTORY }), "eth"), null);
+  const ethFetch = (chainIdHex) => async (url, opts) => {
+    const { method } = JSON.parse(opts.body);
+    const reply = (result) => ({ ok: true, status: 200,
+      json: async () => ({ jsonrpc: "2.0", id: 1, result }) });
+    if (method === "eth_chainId") return reply(chainIdHex);
+    if (method === "eth_blockNumber") return reply(hex(HEAD));
+    if (method === "eth_getBlockByNumber")
+      return reply({ number: hex(HEAD - 1) });
+    if (method === "eth_getLogs") return reply([ethLog]);
+    throw new Error(method);
+  };
+  const repo = createMemoryRepository();
+  const wrong = await collectPairs(repo, { chain: "eth",
+    fetchImpl: ethFetch("0x2105"), lookbackBlocks: 10,
+    chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(wrong.status, "blocked");
+  assert.match(wrong.error, /chainId 0x2105 != 0x1/);
+  const ok = await collectPairs(repo, { chain: "eth",
+    fetchImpl: ethFetch("0x1"), lookbackBlocks: 10,
+    chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(ok.status, "ok");
+  assert.equal(ok.counts.created, 1);
+  assert.equal(ok.cursor.source_name, "eth-pairs");
+  const again = await collectPairs(repo, { chain: "eth",
+    fetchImpl: ethFetch("0x1"), fromBlock: ok.fromBlock,
+    toBlock: ok.toBlock, chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(again.counts.duplicate_raw, 1);
+  const dump = repo._dump();
+  assert.equal(dump.events[0].chain, "eth");
+  assert.match(dump.events[0].title, /^Ethereum Uniswap V2 新交易对/);
+  assert.ok(dump.health.some((h) => h.component === "collector-eth-pairs"));
 });

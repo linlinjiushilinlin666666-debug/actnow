@@ -110,4 +110,5 @@ Git Commit: 见推送记录（随下个任务回填）
 - T37 缺口11前半：回测纯回放工具+只读 CLI（Wilson/分桶/n>=30 才许结论），见 docs/40（主管真库只读复跑 PASS：events50/scores9/labels0）。
 - T38 缺口14：X 镜像回退 X_RSS_BASES（默认仅 xcopy.uk，候选实测无稳定第二镜像），见 docs/41（本轮）。
 - T39 GoPlus 候选污染修复：只查 token_create/migration，排除 liquidity/ido，见 docs/42（本轮）。
-- T40 缺口8第一步：Base PancakeSwap V2 PairCreated 采集已做（base-pairs 独立源/游标，真实 dry-run 8 条幂等），V3/launchpad/GoPlus Base 待续，见 docs/43（本轮）。
+- T40 缺口8第一步：Base PancakeSwap V2 PairCreated 采集已做（base-pairs 独立源/游标，真实 dry-run 8 条幂等），V3/launchpad/GoPlus Base 待续，见 docs/43（真库已验收：events 59–67）。
+- T41 缺口8第二步：Ethereum Uniswap V2 PairCreated 已做（eth-pairs 独立源，dry-run fetched24/kept20 截断 degraded），SOL/ETH V3 等待续，见 docs/44（本轮）。

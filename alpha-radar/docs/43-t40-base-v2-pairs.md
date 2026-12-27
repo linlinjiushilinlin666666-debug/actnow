@@ -1,9 +1,8 @@
 # T40 多链第一步：Base PancakeSwap V2 新交易对（缺口8）
 
 - 日期: 2026-12-27
-- 状态: PASS（代码+单测+真实 dry-run；真库 --run 待主管）。
-  暂停等验收。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- 状态: PASS（主管验收通过，真库已验收）。
+- Git Commit: 1d02f49（主管已核对，T40 验收通过）
 
 ## 主管已核验证据（非猜地址）
 
@@ -43,3 +42,12 @@ PairCreated 日志 6 条；与 Base 上 PancakeSwap V2 第三方/
   同范围复跑 duplicate_raw 8 幂等；memory raw/events/
   projects 各 8，health collector-base-pairs ok，cursor
   base-pairs last_block=75963136。未写真库。
+
+## 主管真库验收（2026-12-27）
+
+--run --chain=base --lookback=5000 --chunk=1000 --limit=20
+PASS/ok：区间 75958662–75963661，head 75963661，fetched 9 /
+kept 9 / created 9 / failed 0，新事件 id 59–67 chain=base，
+source base-pairs；source_cursors base-pairs/base
+last_block=75963661；system_health id46 collector-base-pairs
+ok；同范围复跑 duplicate_raw 9 / created 0 幂等。

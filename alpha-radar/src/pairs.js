@@ -24,6 +24,11 @@ export const BASE_CHAIN_ID = 8453;
 export const BASE_PANCAKE_V2_FACTORY =
   "0x02a84c1b3bbd7401a5f7fa98a384ebc70bb5749e";
 export const DEFAULT_BASE_PAIRS_HTTPS_URL = "https://base-rpc.publicnode.com";
+export const ETH_CHAIN_ID = 1;
+export const ETH_UNISWAP_V2_FACTORY =
+  "0x5c69bee701ef814a2b6a3edd4b1652cb9cc5aa6f";
+export const DEFAULT_ETH_PAIRS_HTTPS_URL =
+  "https://ethereum-rpc.publicnode.com";
 // T40: per-chain config. Default bnb behavior unchanged; Base factory
 // supervisor-verified 2026-12-27 (docs/43), logs never cross chains.
 export const PAIR_CHAINS = {
@@ -36,6 +41,11 @@ export const PAIR_CHAINS = {
     component: "collector-base-pairs",
     explorerTx: "https://basescan.org/tx/",
     titlePrefix: "Base PancakeSwap V2 新交易对" },
+  eth: { chain: "eth", chainId: ETH_CHAIN_ID,
+    factory: ETH_UNISWAP_V2_FACTORY, sourceName: "eth-pairs",
+    component: "collector-eth-pairs",
+    explorerTx: "https://etherscan.io/tx/",
+    titlePrefix: "Ethereum Uniswap V2 新交易对" },
 };
 
 const ADDR_RE = /^0x[0-9a-f]{40}$/;
@@ -115,7 +125,9 @@ export async function collectPairs(repo, {
 } = {}) {
   const cfgChain = PAIR_CHAINS[chain] || PAIR_CHAINS.bnb;
   httpsUrl = httpsUrl || (cfgChain.chain === "base"
-    ? DEFAULT_BASE_PAIRS_HTTPS_URL : DEFAULT_PAIRS_HTTPS_URL);
+    ? DEFAULT_BASE_PAIRS_HTTPS_URL
+    : cfgChain.chain === "eth" ? DEFAULT_ETH_PAIRS_HTTPS_URL
+    : DEFAULT_PAIRS_HTTPS_URL);
   const host = (() => { try { return new URL(httpsUrl).host; } catch { return "invalid-url"; } })();
   const base = { host, chain: cfgChain.chain, chainId: cfgChain.chainId,
     factory: cfgChain.factory, topic: PAIR_CREATED_TOPIC,
