@@ -27,10 +27,10 @@ Task Name: 阶段2 链上日志第三项（four.meme TokenCreate）
 预期结果: 单测全绿；真实干跑 fetched=kept、created>0、复跑全 duplicate；CHECK OK；守卫 EXIT:0
 实际结果: tests 98 / pass 98 / fail 0（新增 4 + 既有 94）；真实干跑 --lookback=200 --chunk=200 PASS/ok：区间 141783327–141783526，fetched 3 / kept 3 / filtered 0 / created 3 / failed 0，同范围复跑 duplicate_raw 3 / created 0，health collector-chain-launchpad=ok、cursor chain-launchpad=141783526，内存 raw/events/projects 3/3/3；样本 token 0xeef3a8eb…ffff name/symbol=量印 requestId 103497648、0xa3d36bf2…ffff 五爪金龙 requestId 103497650。先行 --lookback=1000 首跑撞 head 竞态 -32602 如实 blocked（已修可重试条件），同范围第二跑 fetched/created 16（four.meme 建币约 16/1000 块）。CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出与核验据 URL（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 见推送记录（随下个任务回填）
-状态: PASS（核验+适配器+单测+真实干跑通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T17。
+Git Commit: fdb8adf
+状态: PASS（主管验收通过，eventType 用既有 token_create 偏差接受、不扩枚举，2026-12-27）：真库 run1 --lookback=200 --chunk=200 --run 区间 141783530–141783729，PASS/ok，fetched 6 / kept 6 / filtered 0 / created 6 / duplicate_raw 0 / failed 0（样本 0xd6aed41f…ffff「量子猫」requestId 103497652、0x58fb9b4f…ffff「量印」103497654、0x55478b1e…ffff「量印」103497653、0x95227ed2…ffff「Matchengine Raft」103497655、0xed69fd96…ffff「量子猫」103497657、0x97ebad21…ffff「量子猫」103497658；totalSupply 均 1e27、launchTime 0、launchFee 0）；run2 同范围 PASS/ok fetched 6 / kept 6 / created 0 / duplicate_raw 6 / failed 0，幂等通过；Supabase 实查 raw_items 43→49、events 42→48、projects 42→48、system_health 30→32（两条 collector-chain-launchpad=ok，checked_at 11:23:37Z/11:24:15Z），source_cursors 新增 chain-launchpad last_block=141783729；raw_items 新行 id 84–89，external_id=<txHash>:<logIndex>（77/552/340/385/468/811），events event_type=token_create，projects name=token 地址；云主机核对远端 fdb8adf，单测 98/98 pass。
 
-## 主管真库联调清单（代跑后回结果）
+## 主管真库联调清单（已执行，结果见状态段）
 
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY；BNB_RPC_HTTPS 建议 publicnode，值不回聊天。
 
