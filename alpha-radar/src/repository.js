@@ -50,14 +50,14 @@ export function createMemoryRepository() {
   const rawByHash = new Map(), rawById = new Map();
   const projects = new Map(), events = new Map();
   const keys = [], sources = [], stateLogs = [], riskChecks = [], scores = [], notifications = [];
-  const decisions = [], executions = [], executionAudits = [], health = [], cursors = new Map();
+  const decisions = [], executions = [], executionAudits = [], snapshotRuns = [], health = [], cursors = new Map();
   let seq = 0;
   const nextId = () => ++seq;
 
   return {
     kind: "memory",
     _dump: () => ({ raw: [...rawById.values()], projects: [...projects.values()],
-                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores, notifications, decisions, executions, executionAudits, health, cursors: [...cursors.values()] }),
+                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores, notifications, decisions, executions, executionAudits, snapshotRuns, health, cursors: [...cursors.values()] }),
 
     async insertRawItem(row) {
       const existing = rawByHash.get(row.content_hash);
@@ -226,6 +226,19 @@ export function createMemoryRepository() {
     async listAllExecutions({ status = null, limit = 20 } = {}) {
       return executions.filter((x) => !status || x.status === status)
         .slice(-limit);
+    },
+    async insertSnapshotRun(row) {
+      const r = { id: nextId(), created_at: new Date().toISOString(), ...row };
+      snapshotRuns.push(r); return r;
+    },
+    async getLatestOkSnapshotRun(targetId) {
+      return [...snapshotRuns].reverse()
+        .find((x) => x.target_id === targetId && x.status === "ok") ?? null;
+    },
+    async listSnapshotRuns({ targetId = null, limit = 20 } = {}) {
+      return snapshotRuns
+        .filter((x) => !targetId || x.target_id === targetId)
+        .slice(-limit).reverse();
     },
     async addHealth(row) {
       const r = { id: nextId(), checked_at: new Date().toISOString(), ...row };
@@ -457,6 +470,20 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
       const q = status
         ? `executions?status=eq.${enc(status)}&select=*&order=id.desc&limit=${limit}`
         : `executions?select=*&order=id.desc&limit=${limit}`;
+      return await req("GET", q);
+    },
+    async insertSnapshotRun(row) {
+      return first(await req("POST", "snapshot_runs",
+        { body: row, prefer: "return=representation" }));
+    },
+    async getLatestOkSnapshotRun(targetId) {
+      return first(await req("GET",
+        `snapshot_runs?target_id=eq.${enc(targetId)}&status=eq.ok&select=*&order=id.desc&limit=1`));
+    },
+    async listSnapshotRuns({ targetId = null, limit = 20 } = {}) {
+      const q = targetId
+        ? `snapshot_runs?target_id=eq.${enc(targetId)}&select=*&order=id.desc&limit=${limit}`
+        : `snapshot_runs?select=*&order=id.desc&limit=${limit}`;
       return await req("GET", q);
     },
     async addHealth(row) {
