@@ -72,3 +72,5 @@
 - risk_checks 现 8 行（manual id1 + goplus id2-8）。
 - 云主机 Node 22/24 均 139/139 pass；--batch='bad key' BLOCKED 且
   EXIT=1；dry-run t25dry PASS。
+
+集中度阈值已于 T36 落地，规则与真样本预期见 docs/39-t36-goplus-concentration.md。

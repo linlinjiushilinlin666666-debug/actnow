@@ -43,6 +43,66 @@ const toNum = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 
+
+// T36 concentration mapping (gap 12 second half). Traps from real
+// samples: owner_percent can be 0.406112 or even 100 while
+// owner_address is the zero address (renounced) — never alarm on
+// that; holder_count=0 for USDT/new tokens is unreliable — top10
+// comes only from the holders array, locked entries excluded
+// (CAKE 94.09% sits in an is_locked burn address).
+const ZERO_ADDR = "0x0000000000000000000000000000000000000000";
+const normAddr = (v) => {
+  const a = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return /^0x[0-9a-f]{40}$/.test(a) ? a : null;
+};
+const frac = (v) => { // valid 0..1 fraction or null
+  const n = toNum(v);
+  return n != null && n >= 0 && n <= 1 ? n : null;
+};
+export function mapConcentration(result) {
+  const ownerAddress = normAddr(result?.owner_address);
+  const creatorAddress = normAddr(result?.creator_address);
+  const ownerApplicable = !!ownerAddress && ownerAddress !== ZERO_ADDR;
+  const creatorApplicable = !!creatorAddress && creatorAddress !== ZERO_ADDR;
+  const holders = Array.isArray(result?.holders) ? result.holders : null;
+  let top10UnlockedPercent = null;
+  if (holders && holders.length) {
+    const percents = holders
+      .filter((h) => !(h?.is_locked === 1 || h?.is_locked === "1" ||
+        h?.is_locked === true))
+      .map((h) => frac(h?.percent))
+      .filter((n) => n != null)
+      .sort((a, b) => b - a);
+    if (percents.length)
+      top10UnlockedPercent = percents.slice(0, 10)
+        .reduce((sum, n) => sum + n, 0);
+  }
+  const lpHolders = Array.isArray(result?.lp_holders)
+    ? result.lp_holders : null;
+  let lpLockedPercent = null;
+  if (lpHolders && lpHolders.length) {
+    const locked = lpHolders
+      .filter((h) => h?.is_locked === 1 || h?.is_locked === "1" ||
+        h?.is_locked === true)
+      .map((h) => frac(h?.percent)).filter((n) => n != null);
+    if (locked.length || lpHolders.some((h) => frac(h?.percent) != null))
+      lpLockedPercent = locked.reduce((sum, n) => sum + n, 0);
+  }
+  return {
+    ownerAddress, ownerApplicable,
+    ownerPercent: ownerApplicable ? frac(result?.owner_percent) : null,
+    rawOwnerPercent: toNum(result?.owner_percent),
+    creatorAddress, creatorApplicable,
+    creatorPercent: creatorApplicable ? frac(result?.creator_percent) : null,
+    rawCreatorPercent: toNum(result?.creator_percent),
+    top10UnlockedPercent,
+    holdersAvailable: !!(holders && holders.length),
+    lpLockedPercent,
+  };
+}
+export const CONCENTRATION_THRESHOLDS = { owner: 0.10, creator: 0.10,
+  top10Unlocked: 0.80 };
+
 // Pure mapping: GoPlus result object -> { flags, riskStatus, ... }
 export function mapGoPlusResult(result) {
   const flags = {};
@@ -57,6 +117,16 @@ export function mapGoPlusResult(result) {
     else if (flags[f] != null && flags[f] > TAX_WARNING) warningFlags.push(`${f}_gt_10pct`);
   }
   if (flags.is_open_source === false) warningFlags.push("not_open_source");
+  const concentration = mapConcentration(result);
+  if (concentration.ownerPercent != null &&
+      concentration.ownerPercent > CONCENTRATION_THRESHOLDS.owner)
+    warningFlags.push("owner_holds_gt_10pct");
+  if (concentration.creatorPercent != null &&
+      concentration.creatorPercent > CONCENTRATION_THRESHOLDS.creator)
+    warningFlags.push("creator_holds_gt_10pct");
+  if (concentration.top10UnlockedPercent != null &&
+      concentration.top10UnlockedPercent > CONCENTRATION_THRESHOLDS.top10Unlocked)
+    warningFlags.push("top10_unlocked_gt_80pct");
   const positiveIndicators = [];
   if (flags.is_open_source === true) positiveIndicators.push("open_source");
   if (flags.is_in_dex === true) positiveIndicators.push("in_dex");
@@ -67,8 +137,9 @@ export function mapGoPlusResult(result) {
     : [...BOOL_FIELDS, ...TAX_FIELDS].filter((f) => flags[f] !== null).length;
   const riskStatus = classifyRisk({ dangerFlags, warningFlags,
     positiveIndicators, evidenceCount });
-  return { flags: { ...flags, dangerFlags, warningFlags, positiveIndicators,
-      missingFields, coreMissing },
+  return { flags: { ...flags, concentration, dangerFlags, warningFlags,
+      positiveIndicators, missingFields, coreMissing },
+    concentration,
     riskStatus, dangerFlags, warningFlags, positiveIndicators,
     missingFields, coreMissing };
 }
@@ -145,6 +216,7 @@ export async function runSecurityChecks(repo, candidates, {
       batchKey,
       riskStatus: mapped.riskStatus, dangerFlags: mapped.dangerFlags,
       warningFlags: mapped.warningFlags, missingFields: mapped.missingFields,
+      concentration: mapped.concentration,
       tokenName: fetched.result.token_name ?? null,
       tokenSymbol: fetched.result.token_symbol ?? null };
     if (write) {

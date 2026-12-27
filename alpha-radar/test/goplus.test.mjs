@@ -145,3 +145,82 @@ test("T25 CLI: bad batchKey exits 1 with BLOCKED (no env needed)", async () => {
   assert.match(r.stdout, /BLOCKED/);
   assert.match(r.stdout, /bad batch key/);
 });
+
+const ZERO = "0x0000000000000000000000000000000000000000";
+const OWNER = "0x1111111111111111111111111111111111111111";
+
+test("T36 clean fixture no concentration fields stays SAFE_INDICATORS_FOUND", () => {
+  const m = mapGoPlusResult(clean);
+  assert.equal(m.riskStatus, "SAFE_INDICATORS_FOUND");
+  assert.equal(m.concentration.ownerPercent, null);
+  assert.equal(m.concentration.top10UnlockedPercent, null);
+  assert.equal(m.concentration.holdersAvailable, false);
+  assert.equal(m.concentration.lpLockedPercent, null);
+  assert.deepEqual(m.flags.concentration, m.concentration);
+});
+
+test("T36 zero owner + owner_percent 100/0.406112 never alarms", () => {
+  for (const pct of ["100", "0.406112"]) {
+    const m = mapGoPlusResult({ ...clean, owner_address: ZERO,
+      owner_percent: pct });
+    assert.equal(m.concentration.ownerApplicable, false);
+    assert.equal(m.concentration.ownerPercent, null);
+    assert.equal(m.concentration.rawOwnerPercent, Number(pct));
+    assert.ok(!m.warningFlags.includes("owner_holds_gt_10pct"));
+    assert.equal(m.riskStatus, "SAFE_INDICATORS_FOUND");
+  }
+});
+
+test("T36 owner/creator thresholds strict >, boundary 0.10 no trigger", () => {
+  const o = mapGoPlusResult({ ...clean, owner_address: OWNER,
+    owner_percent: "0.15" });
+  assert.equal(o.riskStatus, "WARNING");
+  assert.ok(o.warningFlags.includes("owner_holds_gt_10pct"));
+  assert.ok(!o.dangerFlags.includes("owner_holds_gt_10pct"));
+  const c = mapGoPlusResult({ ...clean, creator_address: OWNER,
+    creator_percent: "0.11" });
+  assert.ok(c.warningFlags.includes("creator_holds_gt_10pct"));
+  const edge = mapGoPlusResult({ ...clean, owner_address: OWNER,
+    owner_percent: "0.10", creator_address: OWNER, creator_percent: "0.10" });
+  assert.ok(!edge.warningFlags.some((f) => f.includes("holds_gt")));
+  const missing = mapGoPlusResult({ ...clean, owner_address: OWNER });
+  assert.equal(missing.concentration.ownerPercent, null);
+  assert.ok(!missing.warningFlags.includes("owner_holds_gt_10pct"));
+});
+
+test("T36 top10 unlocked excludes locked burn, 0.85 warns", () => {
+  const cakeLike = mapGoPlusResult({ ...clean, holders: [
+    { address: ZERO, percent: "0.9409", is_locked: 1 },
+    { address: OWNER, percent: "0.033", is_locked: 0 },
+  ] });
+  assert.ok(Math.abs(cakeLike.concentration.top10UnlockedPercent - 0.033) < 1e-9);
+  assert.ok(!cakeLike.warningFlags.includes("top10_unlocked_gt_80pct"));
+  const concentrated = mapGoPlusResult({ ...clean, holders: [
+    { address: OWNER, percent: "0.85", is_locked: 0 }] });
+  assert.equal(concentrated.riskStatus, "WARNING");
+  assert.ok(concentrated.warningFlags.includes("top10_unlocked_gt_80pct"));
+});
+
+test("T36 holder_count unreliable, empty holders/lp_holders => nulls", () => {
+  const m = mapGoPlusResult({ ...clean, holder_count: "0",
+    holders: [], lp_holders: [] });
+  assert.equal(m.concentration.top10UnlockedPercent, null);
+  assert.equal(m.concentration.holdersAvailable, false);
+  assert.equal(m.concentration.lpLockedPercent, null);
+  assert.equal(m.riskStatus, "SAFE_INDICATORS_FOUND");
+  const lp = mapGoPlusResult({ ...clean, lp_holders: [
+    { percent: "0.6", is_locked: 1 }, { percent: "0.4", is_locked: 0 }] });
+  assert.equal(lp.concentration.lpLockedPercent, 0.6);
+});
+
+test("T36 runSecurityChecks entry carries concentration (dry-run)", async () => {
+  const repo = createMemoryRepository();
+  const out = await runSecurityChecks(repo,
+    [{ eventId: null, contractAddress: ADDR }],
+    { fetchImpl: mockFetch({ ...clean, owner_address: ZERO,
+      owner_percent: "0.406112", creator_address: OWNER,
+      creator_percent: "0.032029", holders: [] }) });
+  assert.equal(out[0].concentration.ownerPercent, null);
+  assert.equal(out[0].concentration.creatorPercent, 0.032029);
+  assert.equal(out[0].concentration.top10UnlockedPercent, null);
+});
