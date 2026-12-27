@@ -50,7 +50,7 @@ async function fetchJsonStatus(url, retries, headers) {
   return last;
 }
 
-function gradeSignal(p) {
+function gradeSignal(p, opts) {
   const liq = p.liquidity && typeof p.liquidity.usd === "number" ? p.liquidity.usd : null;
   const volH1 = p.volume && typeof p.volume.h1 === "number" ? p.volume.h1 : 0;
   const txH1 = (p.txns && p.txns.h1) || { buys: 0, sells: 0 };
@@ -64,6 +64,12 @@ function gradeSignal(p) {
   const thin = liqLow || volLow;
   const thinLabel = !thin ? null : liqLow && volLow ? "薄池双低" : liqLow ? "流动性不足" : "成交量不足·防假流动性";
   const highRisk = liq == null || liq < 100000 || ageMs == null || ageMs < 3600000;
+  // FCR 2026-12-28 复核:GT单池新池 reserve/涨幅是池内口径,非代币主池口径
+  // (GT池Fod6 liq$367k/change+0.4% vs Dex主池AYxn liq$29.9k/+18660%),
+  // 单源新池(<1h)未跨源复核不得进A/B;市值/流动性>100x 数据异常同样降C。
+  const mcap = p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null);
+  const anomaly = mcap != null && liq > 0 && mcap / liq > 100;
+  const unverified = !!(opts && opts.gtNewPool) && (ageMs == null || ageMs < 3600000);
   const reasons = [];
   let grade;
   if (thin) {
@@ -71,6 +77,10 @@ function gradeSignal(p) {
     reasons.push(thinLabel + "（流动性 " + (liq == null ? "待接入" : "$" + Math.round(liq)) +
       (liqLow ? "，未达 $30k" : "，已达 $30k") + " / 1h量 $" + Math.round(volH1) +
       (volLow ? "，未达 $10k" : "，已达 $10k") + "），只记录不进 A/B 推荐位");
+  } else if (anomaly || unverified) {
+    grade = "C";
+    reasons.push((anomaly ? "数据异常·市值/流动性>" + "100x（" + Math.round(mcap / liq) + "x）" : "单源新池未跨源复核") +
+      "：池内流动性/涨幅口径不可复核，待 DexScreener 同代币主池复核（地址/流动性≥$30k/1h量≥$10k/不追高）后才可进 A/B，只记录");
   } else if (chase) {
     grade = "C";
     reasons.push("追高风险·短期急涨（" +
@@ -93,7 +103,7 @@ function gradeSignal(p) {
   let risk = "低";
   if (liq == null || liq < 100000 || (ageMs != null && ageMs < 3600000)) risk = "高危";
   else if (liq < 300000) risk = "中";
-  return { grade, risk, reasons, liq, volH1, ageMs, chase, thin, thinLabel, liqLow, volLow };
+  return { grade, risk, reasons, liq, volH1, ageMs, chase, thin, thinLabel, liqLow, volLow, anomaly, unverified };
 }
 
 const num = (v) => (v != null && isFinite(Number(v)) ? Number(v) : null);
@@ -250,8 +260,9 @@ export async function onRequest(context) {
             h24: num(a.price_change_percentage && a.price_change_percentage.h24),
           },
           pairCreatedAt: a.pool_created_at ? Date.parse(a.pool_created_at) : null,
+          marketCap: num(a.market_cap_usd) != null ? num(a.market_cap_usd) : num(a.fdv_usd),
         };
-        const g = gradeSignal(fakePair);
+        const g = gradeSignal(fakePair, { gtNewPool: true });
         signals.push({
           chain, address: addr, symbol: bt.symbol || (a.name || "?").split(" / ")[0],
           name: bt.name || "", icon: bt.image_url || null, socials: [],
