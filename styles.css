@@ -1462,3 +1462,6 @@ html,body{overflow-x:clip}
 }
 .source-stale{color:var(--warn)}
 .source-row.src-stale{background:rgba(251,191,36,.06);border-radius:8px;padding-left:8px;padding-right:8px}
+
+.badge.jobtype-badge{background:#123524;border-color:#2f9e6e;color:#7ee2b8;font-weight:800}
+.badge.jobtype-fulltime{background:#2a2f3a;border-color:#6b7280;color:#cbd5e1}

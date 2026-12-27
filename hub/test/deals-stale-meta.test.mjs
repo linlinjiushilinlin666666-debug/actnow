@@ -170,3 +170,18 @@ test("故障注入summary:staleItems计数+公开联系只登记", async () => {
   const d = normalize({title:"兼职 100元",url:"https://example.com/j",source:"V2EX外包",publishedAt:now-3600000,summary:"邮箱 hr@example.com"}, now);
   assert.equal(d.publicContact.email, "hr@example.com");
 });
+
+test("jobType分型:jobs全职猎头/outsourcing外包/电鸭兼职", async () => {
+  const { classifyJobType } = await import("../../functions/api/deals.js");
+  assert.equal(classifyJobType("AI BD总监 justinxu@futuretalent.com.cn 50-70K/m"), "headhunter");
+  assert.equal(classifyJobType("远程兼职 40元/小时 周结"), "gig");
+  const out = mapV2exJobTopics([
+    {title:"AI BD总监 50-70K/m",url:"https://www.v2ex.com/t/9",created:now/1000-3600,replies:1,node:{name:"jobs"},content:"投递 justinxu@futuretalent.com.cn"},
+    {title:"外包开发",url:"https://www.v2ex.com/t/10",created:now/1000-3600,replies:1,node:{name:"outsourcing"},content:"预算 500元 hr@example.com"},
+  ], now);
+  assert.equal(out.find(x=>x.url.endsWith("/t/9")).jobType, "headhunter");
+  assert.equal(out.find(x=>x.url.endsWith("/t/10")).jobType, "gig");
+  const d = normalize(out[0], now);
+  assert.equal(d.jobType, out[0].jobType);
+  assert.equal(d.publicContact.email, out[0].publicContact.email);
+});

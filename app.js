@@ -1220,6 +1220,19 @@ function dealIsJob(d) {
   const hay = [d.source, d.category, d.platform, (d.tags || []).join("/")].join(" ");
   return /外包|接单|电鸭|悬赏任务/.test(hay);
 }
+function dealJobType(d) {
+  const jt = d.jobType || (d.jobMeta && d.jobMeta.jobType);
+  if (jt === "gig" || jt === "fulltime" || jt === "headhunter") return jt;
+  if (!dealIsJob(d) && !d.publicContact) return "";
+  const t = [d.title,d.summary,d.note,d.source,(d.tags||[]).join("/")].join(" ");
+  if (/猎头|内推|猎聘|futuretalent/i.test(t)) return "headhunter";
+  if (/兼职|外包|按单|零活|电鸭|周结|日结(?!束)|\d+\s*元\s*\/\s*(?:小时|天|条)/.test(t)) return "gig";
+  if (/全职|总监|月薪|年薪|薪资|招聘/.test(t)) return "fulltime";
+  return dealIsJob(d) ? "gig" : "";
+}
+function dealJobTypeLabel(d) {
+  return { gig: "外包/兼职/按单", fulltime: "全职招聘", headhunter: "内推/猎头" }[dealJobType(d)] || "";
+}
 function dealFields(d) {
   const dm = d.dealMeta && typeof d.dealMeta === "object" ? d.dealMeta : null;
   const jm = d.jobMeta && typeof d.jobMeta === "object" ? d.jobMeta : null;
@@ -1228,6 +1241,9 @@ function dealFields(d) {
   const profile = ic.profile && typeof ic.profile === "object" ? ic.profile : {};
   const rows = []; // [label, value, wide]
   if (dealIsJob(d)) {
+    rows.push(["类型", dealJobTypeLabel(d) || "外包/兼职/按单"]);
+    if (d.publicContact && d.publicContact.email)
+      rows.push(["公开邮箱", d.publicContact.email + "（只登记·未自动投递）", true]);
     const notePay = ((d.note || "").match(/原文报酬信号[:：]\s*([^·]+)/) || [])[1];
     const pay = metaPick(jm, ["pay", "reward", "salary", "budget", "amount", "payText", "rewardText", "报酬", "预算"]) ||
       metaText(ic.amountText) || (notePay ? notePay.trim() : "");
@@ -1245,6 +1261,8 @@ function dealFields(d) {
     else if (!comments && d.hot) rows.push(["竞争热度", "浏览/热度 " + d.hot + "（非投递人数）"]);
     else rows.push(["竞争热度", "原文未明写（需投递竞争，不保证中选）"]);
   } else {
+    if (d.publicContact && d.publicContact.email)
+      rows.push(["公开邮箱", d.publicContact.email + "（只登记·未自动投递）", true]);
     const finalPrice = metaPick(dm, ["finalPrice", "paidPrice", "price", "priceText", "到手价", "实付价"]) ||
       (d.free ? "0元（免费/0元权益，门槛待核实）" : metaText(d.priceText));
     if (finalPrice) rows.push(["到手价", finalPrice]);
@@ -1328,8 +1346,12 @@ function dealBadges(d) {
   const v = dealVerify(d);
   // 现金线索徽标置于所有分支之前:电鸭等国内聚合接单源也走电商精简分支,
   // 徽标不能被精简吞掉(首页首条须一眼看出是现金线索·须人工核/投递)
+  const jt = dealJobType(d);
   const cashBadge = dealCashJobRank(d) <= 1
-    ? '<span class="badge cash-badge">现金线索·须人工核/投递</span>' : "";
+    ? '<span class="badge cash-badge">现金线索·须人工核/投递</span>' +
+      (jt ? '<span class="badge jobtype-badge">外包/兼职/按单</span>' : "")
+    : (jt === "fulltime" || jt === "headhunter")
+      ? '<span class="badge jobtype-badge jobtype-fulltime">' + (jt === "headhunter" ? "全职/猎头" : "全职招聘") + '</span>' : "";
   // 电商好价卡精简:卡面只留实付价+优惠方式,类型/地区/门槛/可信度收折叠
   if (dealIsEcomAgg(d)) {
     const eb = cashBadge ? [cashBadge] : [];
@@ -1431,13 +1453,14 @@ function dealSortTierTime(a, b) {
     (b.publishedAt || 0) - (a.publishedAt || 0) || (b.score || 0) - (a.score || 0);
 }
 function dealCashJobRank(d) {
-  // 现金接单优先露出:confirmed 0 > possible/接单线索 1 > 其他必薅 2 >
-  // 字体/购物等 0元权益 3 后排(非现金,不冒充收入)
+  // confirmed 0 > 外包/兼职/按单 1 > 全职/猎头 2 > 其他必薅 3 > 0元权益 4
   const lv = d.instantCash && d.instantCash.level;
-  if (lv === "confirmed") return 0;
-  if (lv === "possible" || dealIsJob(d)) return 1;
-  if (d.free) return 3;
-  return 2;
+  const jt = dealJobType(d);
+  if (lv === "confirmed" && jt !== "fulltime" && jt !== "headhunter") return 0;
+  if ((lv === "possible" || dealIsJob(d)) && jt !== "fulltime" && jt !== "headhunter") return 1;
+  if (jt === "fulltime" || jt === "headhunter") return 2;
+  if (d.free) return 4;
+  return 3;
 }
 function dealMustPick(d) {
   // 今日必薅收录(P1):只有「明确奖励 + 参与方式」才进;投票/问话/周边讨论类留在普通情报
@@ -1592,9 +1615,8 @@ function renderDeals() {
     /* 三条「如何做」合并成区块顶部一句（去重），卡内不再重复 */
     const howEl = $("homeDealsHow");
     if (howEl) {
-      const ways = [...new Set(home.map((d) => (d.joinWay || "").trim()).filter(Boolean))];
-      howEl.hidden = !ways.length;
-      howEl.textContent = ways.length ? "如何做：" + ways.join("；") : "";
+      howEl.hidden = false;
+      howEl.textContent = "外包/兼职优先 · 全职/猎头后排 · 公开邮箱只登记未投递";
     }
     $("homeDealsList").innerHTML = home.map((d) =>
       '<article class="' + dealCardClass("top-deal", d) + '">' +

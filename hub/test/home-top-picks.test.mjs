@@ -4,7 +4,7 @@ const src=readFileSync(new URL("../../app.js",import.meta.url),"utf8");
 function extract(name){ const i=src.indexOf("function "+name); const j=src.indexOf("\n}\n",i); return src.slice(i,j+3); }
 const dealGroup=(d)=>d.category||"其他", dealTierRank=()=>1;
 const dealSortTierTime=(a,b)=>(b.publishedAt||0)-(a.publishedAt||0);
-const {dealCashJobRank,topPicks}=eval("(()=>{"+extract("dealIsJob")+extract("dealCashJobRank")+extract("dealMustPick")+extract("topPicks")+";return{dealCashJobRank,topPicks}})()");
+const {dealCashJobRank,dealJobType,topPicks}=eval("(()=>{"+extract("dealIsJob")+extract("dealJobType")+extract("dealCashJobRank")+extract("dealMustPick")+extract("topPicks")+";return{dealCashJobRank,dealJobType,topPicks}})()");
 const job={title:"远程兼职 40元/小时 周结",source:"电鸭社区(接单线索)",category:"其他",joinWay:"原文投递/联系雇主(需投递竞争,不保证中选)",jobMeta:{pay:"40元/小时"},instantCash:{level:"possible"},publishedAt:1};
 const font={title:"限时免费字体",summary:"免费领取",category:"免费领",free:true,joinWay:"原文限免领取入口",publishedAt:99};
 const shop={title:"0元购好价",summary:"免费领取",category:"电商好价",free:true,joinWay:"下单领取",publishedAt:98};
@@ -31,4 +31,17 @@ test("国内聚合接单卡徽标不被电商精简分支吞掉",()=>{
   assert.ok(seg.includes("const eb = cashBadge ? [cashBadge] : []"));
   const css=readFileSync(new URL("../../styles.css",import.meta.url),"utf8");
   assert.ok(css.includes(".badge.cash-badge"));
+});
+
+test("外包兼职优先于全职猎头,全职卡标分型邮箱卡面展示",()=>{
+  const gig={...job,title:"外包按单开发",publishedAt:1};
+  const full={title:"AI BD总监 50-70K/m",source:"V2EX外包/酷工作(公开邮箱线索)",category:"其他",joinWay:"公开邮箱投递(只登记·未自动联系·投递前人工核)",jobType:"headhunter",jobMeta:{jobType:"headhunter",pay:"50-70K/m"},publicContact:{email:"justinxu@futuretalent.com.cn"},instantCash:{level:"possible"},publishedAt:999};
+  assert.equal(dealJobType(full),"headhunter");
+  assert.ok(dealCashJobRank(gig)<dealCashJobRank(full));
+  assert.equal(topPicks([full,gig],2)[0],gig);
+  assert.ok(src.includes("全职/猎头"));
+  assert.ok(src.includes('rows.push(["公开邮箱", d.publicContact.email'));
+  assert.ok(src.includes("只登记·未自动投递"));
+  assert.ok(src.includes("外包/兼职优先 · 全职/猎头后排"));
+  assert.ok(!src.includes('ways.join("；")'));
 });

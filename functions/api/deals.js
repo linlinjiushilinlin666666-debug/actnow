@@ -377,6 +377,9 @@ if (!d.free && d.category === "免费领") d.category = "电商好价";
 d.dealMeta = dealMeta(d, d.freeMeta);
 // 接单线索结构化字段/快照兜底标记透传:源里没有就不加,不拿空值凑字段
 if (raw.jobMeta) d.jobMeta = raw.jobMeta;
+const jt = raw.jobType || raw.jobMeta?.jobType;
+if (jt) { d.jobType = jt; if (d.jobMeta && !d.jobMeta.jobType) d.jobMeta = { ...d.jobMeta, jobType: jt }; }
+else if (raw.jobMeta || raw.publicContact) { d.jobType = classifyJobType(text + " " + (raw.source || "")); if (d.jobMeta) d.jobMeta = { ...d.jobMeta, jobType: d.jobType }; }
 const pc = raw.publicContact || extractPublicContact(text); if (pc) d.publicContact = pc;
 if (raw.stale) d.stale = true;
 return d;
@@ -425,6 +428,8 @@ if (!keep.joinWay && other.joinWay) keep.joinWay = other.joinWay;
 if (!keep.note && other.note) keep.note = other.note;
 if (!keep.contract && other.contract) keep.contract = other.contract;
 if (!keep.jobMeta && other.jobMeta) keep.jobMeta = other.jobMeta;
+if (!keep.jobType && other.jobType) keep.jobType = other.jobType;
+if (!keep.publicContact && other.publicContact) keep.publicContact = other.publicContact;
 const tierRank = { official: 3, kol: 2, aggregator: 1 };
 if ((tierRank[other.sourceTier] || 1) > (tierRank[keep.sourceTier] || 1)) {
 keep.sourceTier = other.sourceTier; keep.note = other.note || keep.note; keep.promo = false;
@@ -626,6 +631,15 @@ priceText: tp.priceText, priceValue: tp.priceValue };
 });
 }
 
+// 来源分型:外包/兼职/按单(gig)优先,全职(fulltime)/内推猎头(headhunter)后排不冒充可马上接单
+export function classifyJobType(text, hint) {
+const t = String(text || "");
+if (hint === "gig" || hint === "fulltime" || hint === "headhunter") return hint;
+if (/猎头|内推|猎聘|futuretalent/i.test(t)) return "headhunter";
+if (/兼职|外包|按单|零活|远程兼职|周结|日结(?!束)|\d+\s*元\s*\/\s*(?:小时|天|条)/.test(t)) return "gig";
+if (/全职|总监|月薪|年薪|薪资|\d+(?:\.\d+)?\s*[-~至]\s*\d+(?:\.\d+)?\s*K\s*\/\s*(?:月|m)|招聘/.test(t)) return "fulltime";
+return hint || "gig";
+}
 // V2EX outsourcing+jobs 公开邮箱源:只登记原文公开邮箱+报酬信号,不自动联系/投递;
 // 全文提取邮箱(摘要截断会丢),7天内、须有邮箱,报酬只认原文数字信号不编。
 export function mapV2exJobTopics(topics, now) {
@@ -636,16 +650,19 @@ const full = stripTags(t.content || "");
 const pc = extractPublicContact(t.title + " " + full);
 if (!pc || !pc.email) return null;
 const pay = [...new Set((t.title + " " + full).match(PAY) || [])].slice(0, 3).join(" · ");
+const nodeName = t.node?.name || "";
+const jobType = classifyJobType(t.title + " " + full + " " + pc.email,
+nodeName === "outsourcing" ? "gig" : nodeName === "jobs" ? undefined : undefined) === "gig" && nodeName === "jobs" && !/兼职|外包|按单|零活|周结|日结(?!束)/.test(t.title + full) ? "fulltime" : classifyJobType(t.title + " " + full + " " + pc.email, nodeName === "outsourcing" ? "gig" : undefined);
 return { title: t.title.replace(/\s+/g, " ").trim(), url: t.url,
 source: "V2EX外包/酷工作(公开邮箱线索)",
 publishedAt: t.created ? t.created * 1000 : null,
 summary: ("公开邮箱 " + pc.email + (pay ? " · 报酬信号 " + pay : " · 报酬原文未明写") + " · " + full).slice(0, 200),
-hot: t.replies || 0, category: "其他", publicContact: pc,
+hot: t.replies || 0, category: "其他", publicContact: pc, jobType,
 joinWay: "公开邮箱投递(只登记·未自动联系·投递前人工核)",
 note: "公开邮箱线索·只登记未自动投递·不保证中选·未入账" + (pay ? " · 原文报酬信号:" + pay : ""),
-jobMeta: { pay: pay || "原文未明写", duration: "原文未明写", comments: t.replies ?? null, views: null,
+jobMeta: { jobType, pay: pay || "原文未明写", duration: "原文未明写", comments: t.replies ?? null, views: null,
 competition: t.replies == null ? "竞争未知" : "回复" + t.replies },
-tags: ["接单线索", "公开邮箱"] };
+tags: ["接单线索", "公开邮箱", jobType === "gig" ? "外包/兼职/按单" : jobType === "headhunter" ? "内推/猎头" : "全职招聘"] };
 }).filter(Boolean).slice(0, 20);
 }
 async function srcV2exJobs(now) {
@@ -696,8 +713,8 @@ source: "电鸭社区(接单线索)", publishedAt: Date.parse(p.published_at),
 summary: stripTags(p.summary || "").slice(0, 200), hot: p.views_count || 0, category: "其他",
 joinWay: "原文投递/联系雇主(需投递竞争,不保证中选)",
 note: "0成本接单线索·需投递竞争·不保证中选·未入账" + (pay ? " · 原文报酬信号:" + pay : " · 报酬原文未明写") + " · 标签:" + tags,
-jobMeta: eleduckJobMeta(p, pay),
-tags: ["接单线索", "需投递竞争"] };
+jobType: "gig", jobMeta: { ...eleduckJobMeta(p, pay), jobType: "gig" },
+tags: ["接单线索", "需投递竞争", "外包/兼职/按单"] };
 });
 }
 async function srcEleduck(now) {
@@ -1330,6 +1347,8 @@ instantPossible: out.filter((d) => d.instantCash?.level === "possible").length,
 staleItems: out.filter((d) => d.stale).length,
 staleSources: sources.filter((x) => x.state === "stale").length,
 publicContact: out.filter((d) => d.publicContact).length,
+jobGig: out.filter((d) => d.jobType === "gig").length,
+jobFulltime: out.filter((d) => d.jobType === "fulltime" || d.jobType === "headhunter").length,
 note: "free=标题/源标0元待核实门槛;instantConfirmed=原文写明当天结算且无垫资/实名红线,possible须人工核,不承诺到账" };
 return { updatedAt: now, sources, summary, deals: out};
 }
