@@ -11,5 +11,5 @@ Task Name: 阶段0收尾自检（环境/骨架/自检；不做 DB 迁移/数据�
 预期结果: 单测全绿；selfcheck/health 无真实 env 仍 BLOCKED 并列缺项；check 输出 CHECK OK
 实际结果: tests 29 / pass 29 / fail 0；selfcheck status=BLOCKED（config 缺 DATABASE_URL/SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY/BNB_RPC_WSS/BNB_RPC_HTTPS，source_health 无注册表，logger_redaction/error_taxonomy/backoff 三项 PASS），exit 0；health BLOCKED 5 项缺失；CHECK OK；守卫见推送记录
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 待推 main 后回填
+Git Commit: 5246651
 状态: PASS（阶段0骨架与自检通过；真实密钥/Docker/PG/Redis 本地缺失、数据源未注册为 BLOCKED 条件，未伪造）。暂停等验收，不进 T05。

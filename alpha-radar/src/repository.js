@@ -1,0 +1,233 @@
+// T05: data access layer. One interface, two implementations:
+//  - createMemoryRepository(): in-process, for unit tests / local dry runs.
+//    Enforces the same uniqueness rules as db/migrations/0001_init.sql
+//    (raw_items.content_hash unique, event_keys strong keys unique,
+//     event_sources (event_id, raw_item_id) unique, raw_items append-only).
+//  - createPostgrestRepository({ url, serviceRoleKey, schema, fetchImpl }):
+//    Supabase Data API (PostgREST) against the alpha_radar schema.
+//    Credentials are injected by the caller from process.env; this module
+//    never hardcodes, logs, or returns them. raw_items is insert/select
+//    only here too (no update/delete methods exist for it).
+//
+// Interface (all async):
+//   insertRawItem(row)            -> { row, inserted }   (dup hash: inserted=false)
+//   findEventIdByRawItem(rawId)   -> eventId | null
+//   findEventByKey(type, value)   -> event | null
+//   findEventsByNameKey(value)    -> event[]
+//   findProject({nameNormalized, officialDomain}) -> project | null
+//   createProject(row)            -> project
+//   touchProject(id, atIso)       -> void
+//   createEvent(row)              -> event
+//   deleteEvent(id)               -> void   (orphan cleanup after key race only)
+//   addEventKeys(eventId, keys)   -> void   (throws {code:'23505'} on strong-key clash)
+//   linkEventSource(row)          -> { inserted }
+//   addStateLog(row)              -> void
+//   transitionEvent({eventId, from, to, stateVersion, reason, actor}) -> boolean
+
+export class RepositoryError extends Error {
+  constructor(message, { status = null, code = null } = {}) {
+    super(message);
+    this.name = "RepositoryError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const STRONG = new Set(["chain_contract", "domain_round"]);
+
+export function createMemoryRepository() {
+  const rawByHash = new Map(), rawById = new Map();
+  const projects = new Map(), events = new Map();
+  const keys = [], sources = [], stateLogs = [];
+  let seq = 0;
+  const nextId = () => ++seq;
+
+  return {
+    kind: "memory",
+    _dump: () => ({ raw: [...rawById.values()], projects: [...projects.values()],
+                     events: [...events.values()], keys, sources, stateLogs }),
+
+    async insertRawItem(row) {
+      const existing = rawByHash.get(row.content_hash);
+      if (existing) return { row: existing, inserted: false };
+      const stored = { id: nextId(), detected_at: new Date().toISOString(), ...row };
+      rawByHash.set(row.content_hash, stored);
+      rawById.set(stored.id, stored);
+      return { row: stored, inserted: true };
+    },
+    async findEventIdByRawItem(rawId) {
+      const hit = sources.find((s) => s.raw_item_id === rawId);
+      return hit ? hit.event_id : null;
+    },
+    async findEventByKey(type, value) {
+      const hit = keys.find((k) => k.key_type === type && k.key_value === value);
+      return hit ? events.get(hit.event_id) ?? null : null;
+    },
+    async findEventsByNameKey(value) {
+      return keys.filter((k) => k.key_type === "name_only" && k.key_value === value)
+                 .map((k) => events.get(k.event_id)).filter(Boolean);
+    },
+    async findProject({ nameNormalized, officialDomain }) {
+      for (const p of projects.values()) {
+        if (officialDomain && p.official_domain === officialDomain) return p;
+        if (!officialDomain && p.name_normalized === nameNormalized && !p.official_domain) return p;
+      }
+      return null;
+    },
+    async createProject(row) {
+      const now = new Date().toISOString();
+      const p = { id: nextId(), status: "active", first_seen_at: now, last_seen_at: now, ...row };
+      projects.set(p.id, p);
+      return p;
+    },
+    async touchProject(id, atIso) {
+      const p = projects.get(id);
+      if (p) p.last_seen_at = atIso || new Date().toISOString();
+    },
+    async createEvent(row) {
+      const now = new Date().toISOString();
+      const e = { id: nextId(), state: "DETECTED", state_version: 1, version: 1,
+                  detected_at: now, ...row };
+      events.set(e.id, e);
+      return e;
+    },
+    async deleteEvent(id) {
+      events.delete(id);
+      for (let i = keys.length - 1; i >= 0; i--) if (keys[i].event_id === id) keys.splice(i, 1);
+      for (let i = sources.length - 1; i >= 0; i--) if (sources[i].event_id === id) sources.splice(i, 1);
+    },
+    async addEventKeys(eventId, newKeys) {
+      for (const k of newKeys) {
+        if (STRONG.has(k.type) &&
+            keys.some((x) => x.key_type === k.type && x.key_value === k.value && x.event_id !== eventId))
+          throw new RepositoryError(`strong key clash: ${k.type}`, { code: "23505" });
+      }
+      for (const k of newKeys)
+        if (!keys.some((x) => x.event_id === eventId && x.key_type === k.type && x.key_value === k.value))
+          keys.push({ id: nextId(), event_id: eventId, key_type: k.type, key_value: k.value });
+    },
+    async linkEventSource(row) {
+      if (sources.some((s) => s.event_id === row.event_id && s.raw_item_id === row.raw_item_id))
+        return { inserted: false };
+      sources.push({ id: nextId(), role: "evidence", ...row });
+      return { inserted: true };
+    },
+    async addStateLog(row) { stateLogs.push({ id: nextId(), actor: "system", ...row }); },
+    async transitionEvent({ eventId, from, to, stateVersion, reason, actor }) {
+      const e = events.get(eventId);
+      if (!e || e.state !== from || e.state_version !== stateVersion) return false;
+      e.state = to; e.state_version += 1;
+      stateLogs.push({ id: nextId(), event_id: eventId, from_state: from, to_state: to,
+                       reason: reason ?? null, actor: actor ?? "system" });
+      return true;
+    },
+  };
+}
+
+export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha_radar",
+                                            fetchImpl = globalThis.fetch } = {}) {
+  if (!url || !serviceRoleKey)
+    throw new RepositoryError("postgrest repository requires url + serviceRoleKey (from env)", { code: "BLOCKED" });
+  const base = `${String(url).replace(/\/$/, "")}/rest/v1`;
+  const headers = {
+    apikey: serviceRoleKey,
+    Authorization: `Bearer ${serviceRoleKey}`,
+    "Accept-Profile": schema,
+    "Content-Profile": schema,
+    "Content-Type": "application/json",
+  };
+
+  async function req(method, path, { body, prefer } = {}) {
+    const res = await fetchImpl(`${base}/${path}`, {
+      method,
+      headers: prefer ? { ...headers, Prefer: prefer } : headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { /* keep null */ }
+    if (!res.ok) {
+      // PostgREST error body carries code/message only; never echo headers/key.
+      const code = data && typeof data === "object" ? data.code ?? null : null;
+      throw new RepositoryError(`postgrest ${method} ${path.split("?")[0]} -> ${res.status}`,
+                                { status: res.status, code });
+    }
+    return data;
+  }
+  const enc = encodeURIComponent;
+  const first = (rows) => (Array.isArray(rows) && rows.length ? rows[0] : null);
+
+  return {
+    kind: "postgrest",
+    async insertRawItem(row) {
+      const rows = await req("POST", "raw_items?on_conflict=content_hash",
+        { body: row, prefer: "resolution=ignore-duplicates,return=representation" });
+      const insertedRow = first(rows);
+      if (insertedRow) return { row: insertedRow, inserted: true };
+      const existing = first(await req("GET",
+        `raw_items?content_hash=eq.${enc(row.content_hash)}&select=*&limit=1`));
+      return { row: existing, inserted: false };
+    },
+    async findEventIdByRawItem(rawId) {
+      const hit = first(await req("GET",
+        `event_sources?raw_item_id=eq.${enc(rawId)}&select=event_id&limit=1`));
+      return hit ? hit.event_id : null;
+    },
+    async findEventByKey(type, value) {
+      const hit = first(await req("GET",
+        `event_keys?key_type=eq.${enc(type)}&key_value=eq.${enc(value)}&select=event_id&limit=1`));
+      if (!hit) return null;
+      return first(await req("GET", `events?id=eq.${enc(hit.event_id)}&select=*&limit=1`));
+    },
+    async findEventsByNameKey(value) {
+      const hits = await req("GET",
+        `event_keys?key_type=eq.name_only&key_value=eq.${enc(value)}&select=event_id&limit=20`);
+      if (!Array.isArray(hits) || !hits.length) return [];
+      const ids = hits.map((h) => h.event_id).join(",");
+      return await req("GET", `events?id=in.(${ids})&select=*`);
+    },
+    async findProject({ nameNormalized, officialDomain }) {
+      const q = officialDomain
+        ? `projects?official_domain=eq.${enc(officialDomain)}&select=*&limit=1`
+        : `projects?name_normalized=eq.${enc(nameNormalized)}&official_domain=is.null&select=*&limit=1`;
+      return first(await req("GET", q));
+    },
+    async createProject(row) {
+      return first(await req("POST", "projects", { body: row, prefer: "return=representation" }));
+    },
+    async touchProject(id, atIso) {
+      await req("PATCH", `projects?id=eq.${enc(id)}`,
+        { body: { last_seen_at: atIso || new Date().toISOString() }, prefer: "return=minimal" });
+    },
+    async createEvent(row) {
+      return first(await req("POST", "events", { body: row, prefer: "return=representation" }));
+    },
+    async deleteEvent(id) {
+      await req("DELETE", `events?id=eq.${enc(id)}`, { prefer: "return=minimal" });
+    },
+    async addEventKeys(eventId, newKeys) {
+      if (!newKeys.length) return;
+      await req("POST", "event_keys", {
+        body: newKeys.map((k) => ({ event_id: eventId, key_type: k.type, key_value: k.value })),
+        prefer: "return=minimal",
+      });
+    },
+    async linkEventSource(row) {
+      const rows = await req("POST", "event_sources?on_conflict=event_id,raw_item_id",
+        { body: row, prefer: "resolution=ignore-duplicates,return=representation" });
+      return { inserted: Array.isArray(rows) && rows.length > 0 };
+    },
+    async addStateLog(row) {
+      await req("POST", "event_state_logs", { body: row, prefer: "return=minimal" });
+    },
+    async transitionEvent({ eventId, from, to, stateVersion, reason, actor }) {
+      // DB function enforces legal edge + optimistic lock + state log (0001 DDL).
+      const out = await req("POST", "rpc/transition_event", {
+        body: { p_event_id: eventId, p_from: from, p_to: to,
+                p_state_version: stateVersion, p_reason: reason ?? null,
+                p_actor: actor ?? "system" },
+      });
+      return out === true;
+    },
+  };
+}

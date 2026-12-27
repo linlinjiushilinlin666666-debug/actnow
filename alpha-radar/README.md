@@ -17,6 +17,9 @@ alpha-radar/
   src/state-machine.js       事件状态机纯函数
   src/scoring.js             双评分/硬否决/风险归类纯函数
   src/merge.js               归并判定/确认等级纯函数
+  src/repository.js          数据访问层（内存实现 + Supabase PostgREST 实现）
+  src/ingest.js              归并引擎 Raw->Event->Project（T05）
+  scripts/db-smoke.mjs       真库联调冒烟（主管注入 env 后 --run，默认 dry-run）
   test/alpha-radar.test.mjs  单测
   scripts/check.mjs          自检（文件/表/状态齐全）
 ```
@@ -26,7 +29,8 @@ alpha-radar/
 无第三方依赖（纯 Node ESM，Node ≥18）。在仓库根目录执行：
 
 ```bash
-node --test alpha-radar/test/alpha-radar.test.mjs   # 单测
+node --test alpha-radar/test/*.test.mjs             # 单测
+node alpha-radar/scripts/db-smoke.mjs               # 真库冒烟 dry-run（--run 需真实 env）
 node alpha-radar/scripts/check.mjs                  # 自检
 ```
 
