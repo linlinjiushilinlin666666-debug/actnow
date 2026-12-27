@@ -23,6 +23,7 @@ alpha-radar/
   src/notify.js              通知引擎 S/A/B/C 分级/双通道入队/去重/派发（T07）
   src/decide.js              人工决策/操作单引擎 一次性确认令牌/回填（T08）
   src/health.js              系统健康/采集游标引擎 过期判down/游标只进/补扫规划（T09）
+  src/pipeline.js            端到端管线 ingest->evaluate->notify->health，人工决策不自动化（T10）
   scripts/db-smoke.mjs       真库联调冒烟（主管注入 env 后 --run，默认 dry-run）
   test/alpha-radar.test.mjs  单测
   scripts/check.mjs          自检（文件/表/状态齐全）
@@ -39,6 +40,7 @@ node alpha-radar/scripts/lifecycle-smoke.mjs        # T06 生命周期真库冒�
 node alpha-radar/scripts/notify-smoke.mjs           # T07 通知真库冒烟 dry-run（不真发）
 node alpha-radar/scripts/decide-smoke.mjs           # T08 决策/操作单真库冒烟 dry-run
 node alpha-radar/scripts/health-smoke.mjs           # T09 健康/游标真库冒烟 dry-run
+node alpha-radar/scripts/pipeline-smoke.mjs         # T10 端到端真库冒烟 dry-run
 node alpha-radar/scripts/check.mjs                  # 自检
 ```
 

@@ -14,7 +14,7 @@ Task Name: 系统健康与采集游标引擎（阶段1 第 5 项；system_health
 预期结果: 单测全绿；health-smoke 无真实 env dry-run 报 BLOCKED 列缺项不触网；CHECK OK；守卫 EXIT:0
 实际结果: tests 67 / pass 67 / fail 0（新增 4 + 既有 63）；health-smoke dry-run 本机无 env BLOCKED；CHECK OK
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 见推送记录（随下个任务回填）
+Git Commit: 171b566
 状态: PASS（引擎与单测通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T10。
 
 ## 主管真库联调清单（代跑后回结果）
