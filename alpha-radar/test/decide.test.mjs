@@ -122,3 +122,67 @@ test("postgrest shapes for decisions/executions, key never leaks", async () => {
     assert.ok(!(c.init.body ?? "").includes("SECRETKEY"));
   }
 });
+
+test("T27 TTL default 24h, priority, final past deadline rejected", async () => {
+  const repo = createMemoryRepository();
+  const eventId = await actionable(repo);
+  await recordDecision(repo, eventId, { choice: "participate" });
+  const now = Date.parse("2026-12-27T12:00:00Z");
+  const { execution } = await createExecution(repo, eventId, { now });
+  assert.equal(execution.deadline_at,
+    new Date(now + 24 * 3600 * 1000).toISOString());
+  await assert.rejects(createExecution(repo, eventId,
+    { now, deadlineAt: "2026-12-27T11:00:00Z" }),
+    (e) => e.reasons.includes("deadline_in_past"));
+  const explicit = await createExecution(repo, eventId,
+    { now, deadlineAt: "2026-12-28T00:00:00Z" });
+  assert.equal(explicit.execution.deadline_at, "2026-12-28T00:00:00.000Z");
+});
+
+test("T27 audit rows per action; confirm_rejected has no token; multi pending ok", async () => {
+  const repo = createMemoryRepository();
+  const eventId = await actionable(repo);
+  await recordDecision(repo, eventId, { choice: "participate" });
+  const a = await createExecution(repo, eventId, {});
+  const b = await createExecution(repo, eventId, {}); // multi pending allowed
+  assert.equal((await repo.listExecutions(eventId))
+    .filter((x) => x.status === "pending_confirm").length, 2);
+  await assert.rejects(confirmExecution(repo, a.execution.id, "wrong-token"));
+  // unconfirmed can never record executed
+  await assert.rejects(recordExecutionResult(repo, a.execution.id,
+    { txHash: `0x${"b".repeat(64)}` }), /not_confirmed/);
+  await confirmExecution(repo, a.execution.id, a.confirmToken);
+  await recordExecutionResult(repo, a.execution.id,
+    { txHash: `0x${"c".repeat(64)}` });
+  await cancelExecution(repo, b.execution.id);
+  const auditsA = await repo.listExecutionAudits(a.execution.id);
+  assert.deepEqual(auditsA.map((x) => x.action),
+    ["created", "confirm_rejected", "confirmed", "result_executed"]);
+  const rejected = auditsA.find((x) => x.action === "confirm_rejected");
+  assert.equal(rejected.detail.reason, "bad_confirm_token");
+  assert.ok(!JSON.stringify(auditsA).includes(a.confirmToken));
+  assert.ok(!JSON.stringify(auditsA).includes("wrong-token"));
+  assert.ok(!JSON.stringify(auditsA).includes(hashToken(a.confirmToken)));
+  const auditsB = await repo.listExecutionAudits(b.execution.id);
+  assert.deepEqual(auditsB.map((x) => x.action), ["created", "cancelled"]);
+  assert.equal(repo._dump().executionAudits.length, 6);
+});
+
+test("T27 global expire sweep with audit", async () => {
+  const repo = createMemoryRepository();
+  const e1 = await actionable(repo);
+  const e2 = await actionable(repo);
+  await recordDecision(repo, e1, { choice: "participate" });
+  await recordDecision(repo, e2, { choice: "participate" });
+  const past = new Date(Date.now() + 3600000).toISOString();
+  const a = await createExecution(repo, e1, { deadlineAt: past });
+  const b = await createExecution(repo, e2, { deadlineAt: past });
+  const expired = await expireExecutions(repo, null,
+    { now: Date.now() + 7200000 });
+  assert.equal(expired, 2);
+  for (const ex of [a.execution, b.execution]) {
+    assert.equal((await repo.getExecution(ex.id)).status, "expired");
+    assert.deepEqual((await repo.listExecutionAudits(ex.id))
+      .map((x) => x.action), ["created", "expired"]);
+  }
+});

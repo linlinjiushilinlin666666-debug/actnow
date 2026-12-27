@@ -2,7 +2,7 @@
 
 - 日期: 2026-12-27
 - 状态: 设计文档（本轮不改代码/DDL/thresholds/评分）。暂停等主管批准后 T27 落地。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- Git Commit: 42b55c7（主管已核对，T26 验收通过；§9 拍板见 docs/31）
 - 依据现状: src/decide.js（T08）、db/migrations/0001_init.sql decisions/executions
 
 ## 1. 红线（不可谈判）

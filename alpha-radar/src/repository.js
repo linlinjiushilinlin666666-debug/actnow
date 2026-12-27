@@ -50,14 +50,14 @@ export function createMemoryRepository() {
   const rawByHash = new Map(), rawById = new Map();
   const projects = new Map(), events = new Map();
   const keys = [], sources = [], stateLogs = [], riskChecks = [], scores = [], notifications = [];
-  const decisions = [], executions = [], health = [], cursors = new Map();
+  const decisions = [], executions = [], executionAudits = [], health = [], cursors = new Map();
   let seq = 0;
   const nextId = () => ++seq;
 
   return {
     kind: "memory",
     _dump: () => ({ raw: [...rawById.values()], projects: [...projects.values()],
-                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores, notifications, decisions, executions, health, cursors: [...cursors.values()] }),
+                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores, notifications, decisions, executions, executionAudits, health, cursors: [...cursors.values()] }),
 
     async insertRawItem(row) {
       const existing = rawByHash.get(row.content_hash);
@@ -209,6 +209,23 @@ export function createMemoryRepository() {
     async updateExecution(id, patch) {
       const r = executions.find((x) => x.id === id);
       if (r) Object.assign(r, patch, { updated_at: new Date().toISOString() });
+    },
+    async addExecutionAudit(row) {
+      const r = { id: nextId(), actor: "owner", detail: {},
+        created_at: new Date().toISOString(), ...row };
+      executionAudits.push(r); return r;
+    },
+    async listExecutionAudits(executionId) {
+      return executionAudits.filter((x) => x.execution_id === executionId);
+    },
+    async listExpiredCandidates(nowIso) {
+      return executions.filter((x) =>
+        ["draft", "pending_confirm"].includes(x.status) &&
+        x.deadline_at && x.deadline_at <= nowIso);
+    },
+    async listAllExecutions({ status = null, limit = 20 } = {}) {
+      return executions.filter((x) => !status || x.status === status)
+        .slice(-limit);
     },
     async addHealth(row) {
       const r = { id: nextId(), checked_at: new Date().toISOString(), ...row };
@@ -423,6 +440,24 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
     async updateExecution(id, patch) {
       await req("PATCH", `executions?id=eq.${enc(id)}`,
         { body: { ...patch, updated_at: new Date().toISOString() }, prefer: "return=minimal" });
+    },
+    async addExecutionAudit(row) {
+      return first(await req("POST", "execution_audit",
+        { body: row, prefer: "return=representation" }));
+    },
+    async listExecutionAudits(executionId) {
+      return await req("GET",
+        `execution_audit?execution_id=eq.${enc(executionId)}&select=id,execution_id,event_id,action,actor,from_status,to_status,detail,created_at&order=id.asc`);
+    },
+    async listExpiredCandidates(nowIso) {
+      return await req("GET",
+        `executions?status=in.(draft,pending_confirm)&deadline_at=lte.${enc(nowIso)}&select=*&order=id.asc&limit=200`);
+    },
+    async listAllExecutions({ status = null, limit = 20 } = {}) {
+      const q = status
+        ? `executions?status=eq.${enc(status)}&select=*&order=id.desc&limit=${limit}`
+        : `executions?select=*&order=id.desc&limit=${limit}`;
+      return await req("GET", q);
     },
     async addHealth(row) {
       return first(await req("POST", "system_health", { body: row, prefer: "return=representation" }));

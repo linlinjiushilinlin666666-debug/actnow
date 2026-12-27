@@ -61,6 +61,7 @@ node alpha-radar/scripts/security-check.mjs         # T19 GoPlus 安全检测 dr
 node alpha-radar/scripts/notify-dispatch.mjs        # T21 通知派发 dry-run（--run 真实发送需凭证）
 node alpha-radar/scripts/suppress-smoke-notifications.mjs # T21 冒烟通知清理 dry-run（--run 标suppressed）
 node alpha-radar/scripts/collect-sources.mjs --source=github # T24 GitHub Release Atom 干跑
+node alpha-radar/scripts/execution.mjs list # T27 操作单 CLI 干跑
 node alpha-radar/scripts/orchestrate-pending.mjs  # T22 待评估事件编排 dry-run（--run 评分落库+通知入队）
 node alpha-radar/scripts/check.mjs                  # 自检
 ```

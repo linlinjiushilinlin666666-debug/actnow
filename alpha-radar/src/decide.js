@@ -15,6 +15,14 @@ export class DecideError extends Error {
 }
 
 export const CHOICES = ["participate", "watch", "reject"];
+export const DEFAULT_CONFIRM_TTL_MS = 24 * 3600 * 1000; // supervisor: plan A
+
+async function audit(repo, ex, action, fromStatus, toStatus, detail = {}) {
+  if (typeof repo.addExecutionAudit !== "function") return;
+  await repo.addExecutionAudit({ execution_id: ex.id, event_id: ex.event_id,
+    action, actor: "owner", from_status: fromStatus, to_status: toStatus,
+    detail });
+}
 export const ACTION_TYPES = ["subscribe", "mint", "claim", "swap", "stake", "bridge", "other"];
 const TERMINAL = new Set(["EXPIRED", "CANCELLED", "REJECTED", "ARCHIVED"]);
 
@@ -68,8 +76,10 @@ export async function createExecution(repo, eventId, opts = {}) {
   if (opts.officialUrl != null && !domainMatches(opts.officialUrl, event.official_domain))
     reasons.push("official_url_domain_mismatch");
   const now = opts.now ? new Date(opts.now) : new Date();
-  if (opts.deadlineAt && new Date(opts.deadlineAt) <= now)
-    reasons.push("deadline_in_past");
+  // TTL priority: opts.deadlineAt > event.deadline_at > now+24h.
+  const deadlineAt = opts.deadlineAt ?? event.deadline_at ??
+    new Date(now.getTime() + DEFAULT_CONFIRM_TTL_MS).toISOString();
+  if (!(new Date(deadlineAt) > now)) reasons.push("deadline_in_past");
   if (reasons.length) throw new DecideError(reasons);
 
   const confirmToken = randomBytes(24).toString("base64url");
@@ -82,12 +92,13 @@ export async function createExecution(repo, eventId, opts = {}) {
     amount_planned: opts.amountPlanned ?? null,
     amount_unit: opts.amountUnit ?? null,
     max_cost: opts.maxCost ?? null,
-    deadline_at: opts.deadlineAt ?? event.deadline_at ?? null,
+    deadline_at: new Date(deadlineAt).toISOString(),
     status: "pending_confirm",
     confirm_token_hash: hashToken(confirmToken),
   });
-  // Plaintext token leaves exactly once (into the owner's notification);
-  // only its hash is stored.
+  await audit(repo, execution, "created", null, "pending_confirm",
+    { action_type: actionType, deadline_at: execution.deadline_at });
+  // Plaintext token leaves exactly once (CLI stdout); only hash stored.
   return { execution, confirmToken };
 }
 
@@ -99,15 +110,21 @@ export async function confirmExecution(repo, executionId, token, { now } = {}) {
   const at = now ? new Date(now) : new Date();
   if (ex.deadline_at && new Date(ex.deadline_at) <= at) {
     await repo.updateExecution(executionId, { status: "expired", confirm_token_hash: null });
+    await audit(repo, ex, "expired", ex.status, "expired",
+      { reason: "deadline_passed_at_confirm" });
     throw new DecideError(["execution_expired"]);
   }
   const given = Buffer.from(hashToken(token ?? ""));
   const stored = Buffer.from(ex.confirm_token_hash ?? "");
-  if (given.length !== stored.length || !timingSafeEqual(given, stored))
+  if (given.length !== stored.length || !timingSafeEqual(given, stored)) {
+    await audit(repo, ex, "confirm_rejected", ex.status, ex.status,
+      { reason: "bad_confirm_token" }); // never token plaintext/hash
     throw new DecideError(["bad_confirm_token"]);
+  }
   await repo.updateExecution(executionId, {
     status: "confirmed", confirmed_at: at.toISOString(), confirm_token_hash: null,
   });
+  await audit(repo, ex, "confirmed", "pending_confirm", "confirmed", {});
   return repo.getExecution(executionId);
 }
 
@@ -120,11 +137,15 @@ export async function recordExecutionResult(repo, executionId,
   if (txHash != null && !/^0x[0-9a-f]{64}$/.test(String(txHash).toLowerCase()))
     throw new DecideError(["bad_tx_hash"]);
   const at = now ? new Date(now) : new Date();
+  const toStatus = failed ? "failed" : "executed";
   await repo.updateExecution(executionId, {
-    status: failed ? "failed" : "executed",
+    status: toStatus,
     tx_hash: txHash ? String(txHash).toLowerCase() : null,
     result_note: resultNote, executed_at: at.toISOString(),
   });
+  await audit(repo, ex, failed ? "result_failed" : "result_executed",
+    "confirmed", toStatus,
+    { tx_hash: txHash ? String(txHash).toLowerCase() : null });
   return repo.getExecution(executionId);
 }
 
@@ -134,18 +155,22 @@ export async function cancelExecution(repo, executionId) {
   if (!["draft", "pending_confirm"].includes(ex.status))
     throw new DecideError([`not_cancellable:${ex.status}`]);
   await repo.updateExecution(executionId, { status: "cancelled", confirm_token_hash: null });
+  await audit(repo, ex, "cancelled", ex.status, "cancelled", {});
   return repo.getExecution(executionId);
 }
 
 // Sweep draft/pending orders past deadline to expired. Returns count.
-export async function expireExecutions(repo, eventId, { now } = {}) {
+export async function expireExecutions(repo, eventId = null, { now } = {}) {
   const at = now ? new Date(now) : new Date();
-  const rows = await repo.listExecutions(eventId);
+  const rows = eventId != null ? await repo.listExecutions(eventId)
+    : await repo.listExpiredCandidates(at.toISOString());
   let expired = 0;
   for (const ex of rows) {
     if (["draft", "pending_confirm"].includes(ex.status) &&
         ex.deadline_at && new Date(ex.deadline_at) <= at) {
       await repo.updateExecution(ex.id, { status: "expired", confirm_token_hash: null });
+      await audit(repo, ex, "expired", ex.status, "expired",
+        { reason: "deadline_passed_sweep" });
       expired++;
     }
   }
