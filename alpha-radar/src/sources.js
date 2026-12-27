@@ -210,8 +210,18 @@ function rssTag(block, name) {
   return m[1].replace(/^\\s*<!\\[CDATA\\[/, "").replace(/\\]\\]>\\s*$/, "");
 }
 
+// T38: X mirror bases from env X_RSS_BASES (comma separated), default
+// only xcopy.uk — unverified mirrors never become production default.
+export function xRssBases(env = process.env) {
+  const raw = String(env?.X_RSS_BASES || "").split(",")
+    .map((x) => x.trim().replace(/\/$/, "")).filter(Boolean)
+    .filter((x) => { try { return new URL(x).protocol === "https:"; }
+      catch { return false; } });
+  return raw.length ? [...new Set(raw)] : ["https://xcopy.uk"];
+}
+
 export function parseXRss(xml, account, { now = Date.now(),
-  maxAgeMs = 72 * 3600000, perAccountLimit = 2 } = {}) {
+  maxAgeMs = 72 * 3600000, perAccountLimit = 2, mirror = null } = {}) {
   const blocks = String(xml || "").match(/<item>[\s\S]*?<\/item>/g) || [];
   if (!blocks.length) throw new Error(`x_no_items:${account.handle}`);
   const items = [];
@@ -236,7 +246,8 @@ export function parseXRss(xml, account, { now = Date.now(),
       payload: { handle: account.handle, name: account.name ?? null,
                  official: !!account.official, kol: !!account.kol,
                  mintMonitor: !!account.mintMonitor, promo,
-                 title: title.slice(0, 2000), statusId: sid, url },
+                 title: title.slice(0, 2000), statusId: sid, url,
+                 mirror },
     }));
   }
   return { fetched: blocks.length, items };
@@ -338,9 +349,22 @@ export async function fetchSource(def, { fetchImpl = globalThis.fetch,
                error: errors.length ? errors.join(";") : null };
     }
     if (def.id === "x") {
-      const settled = await Promise.allSettled(X_ACCOUNTS.map(async (acc, i) => {
-        const xml = await fetchText(fetchImpl, def.urls[i], timeoutMs);
-        return parseXRss(xml, acc, { now });
+      const bases = xRssBases();
+      const mirrorOk = Object.fromEntries(bases.map((b) =>
+        [new URL(b).hostname, 0]));
+      const settled = await Promise.allSettled(X_ACCOUNTS.map(async (acc) => {
+        let lastError = null;
+        for (const base of bases) {
+          try {
+            const xml = await fetchText(fetchImpl,
+              `${base}/${acc.handle}/rss`, timeoutMs);
+            const parsed = parseXRss(xml, acc,
+              { now, mirror: new URL(base).hostname });
+            mirrorOk[new URL(base).hostname]++;
+            return parsed;
+          } catch (e) { lastError = e; }
+        }
+        throw lastError || new Error("x_no_mirror");
       }));
       let fetched = 0; const items = [], errors = [];
       settled.forEach((r, i) => {
@@ -349,7 +373,7 @@ export async function fetchSource(def, { fetchImpl = globalThis.fetch,
       });
       if (errors.length === X_ACCOUNTS.length)
         return { id: def.id, status: "blocked", fetched, items: [], error: errors.join(";"),
-                 accountsOk: 0, accountsTotal: X_ACCOUNTS.length };
+                 accountsOk: 0, accountsTotal: X_ACCOUNTS.length, mirrorOk };
       // Official accounts first, then newest.
       items.sort((a, b) => (Number(b.payload.official) - Number(a.payload.official)) ||
         String(b.sourceTime).localeCompare(String(a.sourceTime)));
@@ -357,7 +381,7 @@ export async function fetchSource(def, { fetchImpl = globalThis.fetch,
                fetched, items: items.slice(0, limit),
                error: errors.length ? errors.join(";") : null,
                accountsOk: X_ACCOUNTS.length - errors.length,
-               accountsTotal: X_ACCOUNTS.length };
+               accountsTotal: X_ACCOUNTS.length, mirrorOk };
     }
     if (def.id === "github") {
       const repos = [], items = [];
@@ -438,6 +462,11 @@ export async function collectSources(repo, { fetchImpl = globalThis.fetch,
       component: def.component, status: healthStatus,
       collectLatencyMs: Date.now() - t0,
       ...(healthStatus === "ok" ? {} : { error: got.error || `ingest_failed_${counts.failed}` }),
+      // No detail column in system_health: mirror summary rides the
+      // error text when degraded/blocked; ok rows keep error null and
+      // mirrorOk is in the collect result.
+      ...(got.mirrorOk && healthStatus !== "ok" ? { error:
+        `${got.error || `ingest_failed_${counts.failed}`} mirrorOk=${JSON.stringify(got.mirrorOk)}` } : {}),
       now,
     }).catch(() => null);
     if (got.items.length) {
@@ -449,6 +478,7 @@ export async function collectSources(repo, { fetchImpl = globalThis.fetch,
     results.push({ id: def.id, status: got.status, fetched: got.fetched,
       kept: got.items.length, counts, failures, error: got.error,
       ...(got.accountsTotal ? { accountsOk: got.accountsOk, accountsTotal: got.accountsTotal } : {}),
+      ...(got.mirrorOk ? { mirrorOk: got.mirrorOk } : {}),
       ...(got.repos ? { repos: got.repos } : {}),
       sample: got.items.slice(0, 3).map((i) => ({ title: i.title.slice(0, 120),
         sourceName: i.sourceName, sourceGrade: i.sourceGrade,

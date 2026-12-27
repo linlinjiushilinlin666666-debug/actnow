@@ -106,5 +106,6 @@ Git Commit: 见推送记录（随下个任务回填）
 - T33 snapshot ingest 语义修正：去 projectName、每次变更新 Event 复用 Project（本轮）。
 - T34 缺口4后段：snapshot 变更接 orchestratePending 自动编排，集成测试通过，workflow 步骤待主管网页添加（本轮）。
 - T35 缺口6+10 前端看板：雷达页 Alpha 情报 tab 只读消费 /api/alpha/*（本轮，线上验收见 docs/38）。
-- T36 缺口12后半：GoPlus 集中度阈值映射（owner/creator>10%、top10 unlocked>80% warning，零地址/烧币陷阱处理），见 docs/39（本轮）。
-- T37 缺口11前半：回测纯回放工具+只读 CLI（Wilson/分桶/n>=30 才许结论），见 docs/40（本轮，真库复跑待主管 env）。
+- T36 缺口12后半：GoPlus 集中度阈值映射（owner/creator>10%、top10 unlocked>80% warning，零地址/烧币陷阱处理），见 docs/39（真库批次复检本机 BLOCKED 缺 env，待主管复跑）。
+- T37 缺口11前半：回测纯回放工具+只读 CLI（Wilson/分桶/n>=30 才许结论），见 docs/40（主管真库只读复跑 PASS：events50/scores9/labels0）。
+- T38 缺口14：X 镜像回退 X_RSS_BASES（默认仅 xcopy.uk，候选实测无稳定第二镜像），见 docs/41（本轮）。

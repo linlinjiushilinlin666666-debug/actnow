@@ -6,7 +6,7 @@ import { createMemoryRepository } from "../src/repository.js";
 import {
   parseBinanceAnnouncements, parseOkxAnnouncements, parseTelegramChannel,
   parseXRss, classifyEventType, fetchSource, collectSources,
-  SOURCE_DEFS, TG_CHANNELS, X_ACCOUNTS,
+  SOURCE_DEFS, TG_CHANNELS, X_ACCOUNTS, xRssBases,
 } from "../src/sources.js";
 
 const NOW = Date.parse("2026-12-27T10:00:00Z");
@@ -220,4 +220,67 @@ test("collect x: all mirrors down is BLOCKED", async () => {
   assert.equal(r.status, "blocked");
   assert.equal(r.sources[0].accountsOk, 0);
   assert.equal(r.totals.kept, 0);
+});
+
+test("T38 x mirror fallback: 502/empty first, second succeeds; all fail blocked", async () => {
+  assert.deepEqual(xRssBases({}), ["https://xcopy.uk"]);
+  assert.deepEqual(xRssBases({ X_RSS_BASES: "https://a.example/,https://b.example" }),
+    ["https://a.example", "https://b.example"]);
+  const prev = process.env.X_RSS_BASES;
+  process.env.X_RSS_BASES = "https://m1.example,https://m2.example";
+  try {
+    const okXml = (h) => xRss(h, [{ id: 999,
+      title: "Binance Alpha airdrop claim now",
+      dt: new Date(NOW - H).toUTCString() }]);
+    const fetchImpl = async (url) => {
+      if (url.includes("m1.example/BinanceWallet")) return { ok: false,
+        status: 502, text: async () => "bad gateway" };
+      if (url.includes("m1.example")) return { ok: true, status: 200,
+        text: async () => "<rss><channel></channel></rss>" };
+      const handle = url.split("/")[3];
+      return { ok: true, status: 200, text: async () => okXml(handle) };
+    };
+    const def = SOURCE_DEFS.find((d) => d.id === "x");
+    const r = await fetchSource(def, { fetchImpl, now: NOW });
+    assert.equal(r.status, "ok");
+    assert.equal(r.accountsOk, 17);
+    assert.equal(r.mirrorOk["m2.example"], 17);
+    assert.equal(r.mirrorOk["m1.example"], 0);
+    assert.ok(r.items.every((i) => i.payload.mirror === "m2.example"));
+    const blocked = await fetchSource(def, { now: NOW,
+      fetchImpl: async () => ({ ok: false, status: 502,
+        text: async () => "x" }) });
+    assert.equal(blocked.status, "blocked");
+    assert.equal(blocked.accountsOk, 0);
+  } finally {
+    if (prev == null) delete process.env.X_RSS_BASES;
+    else process.env.X_RSS_BASES = prev;
+  }
+});
+
+test("T38 same status across mirrors dedups by external_id", async () => {
+  const repo = createMemoryRepository();
+  const prev = process.env.X_RSS_BASES;
+  const xml = xRss("BinanceWallet", [{ id: 111,
+    title: "Binance Alpha airdrop claim now",
+    dt: new Date(NOW - H).toUTCString() }]);
+  const fetchImpl = async (url) => url.includes("BinanceWallet")
+    ? { ok: true, status: 200, text: async () => xml }
+    : { ok: true, status: 200,
+        text: async () => "<rss><channel></channel></rss>" };
+  try {
+    process.env.X_RSS_BASES = "https://m1.example";
+    const first = await collectSources(repo,
+      { fetchImpl, now: NOW, sourceIds: ["x"] });
+    assert.equal(first.totals.counts.created, 1);
+    process.env.X_RSS_BASES = "https://m2.example";
+    const second = await collectSources(repo,
+      { fetchImpl, now: NOW, sourceIds: ["x"] });
+    assert.equal(second.totals.counts.created, 0);
+    assert.equal(second.totals.counts.duplicate_raw, 1);
+    assert.equal(repo._dump().raw[0].payload.mirror, "m1.example");
+  } finally {
+    if (prev == null) delete process.env.X_RSS_BASES;
+    else process.env.X_RSS_BASES = prev;
+  }
 });

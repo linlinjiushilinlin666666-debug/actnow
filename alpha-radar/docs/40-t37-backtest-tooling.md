@@ -1,8 +1,7 @@
 # T37 回测校准前半（缺口11：纯回放工具 + 只读 CLI）
 
 - 日期: 2026-12-27
-- 状态: PASS（工具+单测+demo；真库只读运行本机缺 env 为
-  BLOCKED，等主管带 env 复跑）。暂停等验收。
+- 状态: PASS（主管真库只读复跑通过，commit 1422ddc）。
 - Git Commit: 待下一任务回填（本轮提交号见回报）
 
 ## Label schema
@@ -45,10 +44,12 @@ official_confirmed|launched；unknown 同样要来源与日期，
 - 本机 2026-12-27 实测 --run：BLOCKED exit 1，缺
   SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY（本机无真库 env，
   与既往任务一致），未读未写、未编造条数。
-- 预期主管带 env 复跑：events/scores 为当前真库条数，
-  labels=0（尚无 outcome_labels 来源）、nLabeled=0、
-  全部组 insufficient_sample_no_conclusion、无结论。
-  复跑结果回填本节后再标真库验证完成。
+- 主管复跑（2026-12-27）：--run rc=0 PASS，totalEvents=50、
+  totalScores=9、labels validCount=0 invalid=[]，versions v1
+  nScored=9 nLabeled=0 nUnlabeled=9，groups v1 low/low
+  nScored=5、v1 mid/low nScored=4，dataWarnings=
+  [no_valid_labels]，conclusionAllowed=false。仅只读、
+  无 labels、DDL 未建。
 
 ## 待批准 DDL 方向（仅提案，不建迁移不执行）
 

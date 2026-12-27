@@ -41,11 +41,14 @@ export function canonicalJson(value) {
 }
 
 export function contentHash(input) {
+  // T38: mirror is delivery metadata, not content — same status via
+  // another X mirror must hash identically and dedup.
+  const { mirror: _mirror, ...payload } = input.payload || {};
   const material = {
     source_type: input.sourceType, source_name: input.sourceName,
     external_id: input.externalId ?? null,
     content_version: input.contentVersion ?? 1,
-    payload: input.payload,
+    payload,
   };
   return createHash("sha256").update(canonicalJson(material)).digest("hex");
 }

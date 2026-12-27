@@ -1,8 +1,10 @@
 # T36 GoPlus 集中度阈值映射（缺口12 后半）
 
 - 日期: 2026-12-27
-- 状态: PASS（代码+单测+真实 dry-run；真库写入等主管批次复检）。
-  暂停等验收。
+- 状态: PASS（主管验收通过 b8f457f）。真库批次复检本机实测
+  BLOCKED：--run --batch=t36conc20261227 --limit=20 缺
+  SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY（本机无 secrets），
+  未写库、written/duplicate 无从核对，等主管带 env 复跑回填。
 - Git Commit: 待下一任务回填（本轮提交号见回报）
 
 ## 真样本观察（10 个，2026-12-27）
