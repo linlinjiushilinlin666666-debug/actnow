@@ -249,3 +249,37 @@ export async function runSecurityChecks(repo, candidates, {
   }
   return out;
 }
+
+// T49: candidate address extraction. liquidity events store the
+// pair/pool in contract_address; GoPlus needs the token, taken
+// from title token0/token1 excluding known quote/base assets.
+export const QUOTE_ADDRESSES = new Set([
+  "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", // WBNB
+  "0x4200000000000000000000000000000000000006", // WETH Base
+  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", // WETH ETH
+  "0x55d398326f99059ff775485246999027b3197955", // USDT BSC
+  "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", // USDC BSC
+  "0xe9e7cea3dedca5984780bafc599bd69add087d56", // BUSD BSC
+  "0x1af3f329e8be154074d8769d1a642f7eedeaee68", // DAI BSC
+  "0xdac17f958d2ee523a2206206994597c13d831ec7", // USDT ETH
+  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", // USDC ETH
+  "0x6b175474e89094c44da98b954eedeac495271d0f", // DAI ETH
+  "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", // USDC Base
+  "0x50c5725949a6f0c72e6c4a641f24049a917db0ce", // DAI Base
+]);
+export function extractCandidateAddress(event) {
+  if (!event) return null;
+  if (event.event_type !== "liquidity")
+    return event.contract_address ?? null;
+  const title = String(event.title || "");
+  const tokens = [...title.matchAll(/token[01]=(0x[0-9a-fA-F]{40})/g)]
+    .map((m) => m[1].toLowerCase());
+  return tokens.find((t) => !QUOTE_ADDRESSES.has(t)) ?? null;
+}
+export function candidatesFromEvents(events) {
+  return (events || [])
+    .map((e) => ({ eventId: e.id, chain: e.chain || "bnb",
+      contractAddress: extractCandidateAddress(e),
+      eventType: e.event_type }))
+    .filter((c) => c.contractAddress);
+}

@@ -10,7 +10,7 @@
 // No anomaly found != safe. API failure = UNKNOWN, nothing written.
 import { loadConfig, redactConfig } from "../src/config.js";
 import { createMemoryRepository, createPostgrestRepository } from "../src/repository.js";
-import { runSecurityChecks, BATCH_KEY_RE } from "../src/goplus.js";
+import { runSecurityChecks, BATCH_KEY_RE, candidatesFromEvents } from "../src/goplus.js";
 
 const args = process.argv.slice(2);
 const run = args.includes("--run");
@@ -73,8 +73,7 @@ if (address) {
     chain: chainArg === "all" ? "bnb" : chainArg }];
 } else {
   const events = await repo.listRecentContractEvents(limit, CHAINS[chainArg]);
-  candidates = (events || []).map((e) => ({ eventId: e.id,
-    contractAddress: e.contract_address, chain: e.chain || "bnb" }));
+  candidates = candidatesFromEvents(events);
 }
 const results = await runSecurityChecks(repo, candidates, { write: true, batchKey });
 const written = results.filter((r) => r.status === "written" || r.status === "duplicate");
