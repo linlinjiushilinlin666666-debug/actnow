@@ -113,3 +113,5 @@ Git Commit: 见推送记录（随下个任务回填）
 - T40 缺口8第一步：Base PancakeSwap V2 PairCreated 采集已做（base-pairs 独立源/游标，真实 dry-run 8 条幂等），V3/launchpad/GoPlus Base 待续，见 docs/43（真库已验收：events 59–67）。
 - T41 缺口8第二步：Ethereum Uniswap V2 PairCreated 已做（eth-pairs 独立源，dry-run fetched24/kept20 截断 degraded），见 docs/44（真库已验收：events 68–105）。
 - T42 缺口8：Ethereum Uniswap V3 PoolCreated 已做（eth-v3-pools，dry-run 18 条幂等），SOL 等待续，见 docs/45（真库已验收：events 106–123）。
+- T43 缺口1：ntfy 免费通道已真库验收（8 条 queued 全 sent、实际收到 4 条去重、queued 清空）；Telegram/WxPusher 凭证到位后仍优先原通道，见 docs/46。
+- T44 缺口7：executions HTTP API 已做（owner Bearer 鉴权、白名单、token 一次），launchpad 联动仍后置，见 docs/47（本轮）。

@@ -36,7 +36,7 @@ test("participate decision + execution order + one-time confirm + result", async
     amountUnit: "USDT", maxCost: 12, officialUrl: "https://app.example.com/join",
   });
   assert.equal(execution.status, "pending_confirm");
-  assert.equal(execution.confirm_token_hash, hashToken(confirmToken));
+  assert.equal(execution.confirm_token_hash, await hashToken(confirmToken));
   assert.notEqual(execution.confirm_token_hash, confirmToken); // plaintext never stored
   await assert.rejects(() => confirmExecution(repo, execution.id, "wrong"),
     (e) => e instanceof DecideError && e.reasons.includes("bad_confirm_token"));
@@ -162,7 +162,7 @@ test("T27 audit rows per action; confirm_rejected has no token; multi pending ok
   assert.equal(rejected.detail.reason, "bad_confirm_token");
   assert.ok(!JSON.stringify(auditsA).includes(a.confirmToken));
   assert.ok(!JSON.stringify(auditsA).includes("wrong-token"));
-  assert.ok(!JSON.stringify(auditsA).includes(hashToken(a.confirmToken)));
+  assert.ok(!JSON.stringify(auditsA).includes(await hashToken(a.confirmToken)));
   const auditsB = await repo.listExecutionAudits(b.execution.id);
   assert.deepEqual(auditsB.map((x) => x.action), ["created", "cancelled"]);
   assert.equal(repo._dump().executionAudits.length, 6);

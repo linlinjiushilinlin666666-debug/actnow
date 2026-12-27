@@ -4,7 +4,8 @@
 // produce an execution order (操作单) for manual confirmation in the
 // owner's own wallet. Confirm tokens are returned once in plaintext and
 // stored only as sha256 hashes; confirming consumes the token.
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+// WebCrypto only (T44): runs in Node >=19 and CF Pages Functions
+// without nodejs_compat. No node:crypto import.
 
 export class DecideError extends Error {
   constructor(reasons) {
@@ -26,8 +27,25 @@ async function audit(repo, ex, action, fromStatus, toStatus, detail = {}) {
 export const ACTION_TYPES = ["subscribe", "mint", "claim", "swap", "stake", "bridge", "other"];
 const TERMINAL = new Set(["EXPIRED", "CANCELLED", "REJECTED", "ARCHIVED"]);
 
-export const hashToken = (token) =>
-  createHash("sha256").update(String(token)).digest("hex");
+export async function hashToken(token) {
+  const buf = await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(String(token)));
+  return [...new Uint8Array(buf)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function randomToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+function timingSafeEqualStr(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
 
 function domainMatches(url, officialDomain) {
   if (!officialDomain) return false;
@@ -82,7 +100,7 @@ export async function createExecution(repo, eventId, opts = {}) {
   if (!(new Date(deadlineAt) > now)) reasons.push("deadline_in_past");
   if (reasons.length) throw new DecideError(reasons);
 
-  const confirmToken = randomBytes(24).toString("base64url");
+  const confirmToken = randomToken();
   const execution = await repo.addExecution({
     event_id: eventId, decision_id: decision.id, action_type: actionType,
     chain: opts.chain ?? event.chain ?? null,
@@ -94,7 +112,7 @@ export async function createExecution(repo, eventId, opts = {}) {
     max_cost: opts.maxCost ?? null,
     deadline_at: new Date(deadlineAt).toISOString(),
     status: "pending_confirm",
-    confirm_token_hash: hashToken(confirmToken),
+    confirm_token_hash: await hashToken(confirmToken),
   });
   await audit(repo, execution, "created", null, "pending_confirm",
     { action_type: actionType, deadline_at: execution.deadline_at });
@@ -114,9 +132,9 @@ export async function confirmExecution(repo, executionId, token, { now } = {}) {
       { reason: "deadline_passed_at_confirm" });
     throw new DecideError(["execution_expired"]);
   }
-  const given = Buffer.from(hashToken(token ?? ""));
-  const stored = Buffer.from(ex.confirm_token_hash ?? "");
-  if (given.length !== stored.length || !timingSafeEqual(given, stored)) {
+  const given = await hashToken(token ?? "");
+  const stored = ex.confirm_token_hash ?? "";
+  if (!timingSafeEqualStr(given, stored)) {
     await audit(repo, ex, "confirm_rejected", ex.status, ex.status,
       { reason: "bad_confirm_token" }); // never token plaintext/hash
     throw new DecideError(["bad_confirm_token"]);
