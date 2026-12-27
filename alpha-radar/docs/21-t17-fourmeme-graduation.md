@@ -27,10 +27,10 @@ Task Name: 阶段2 链上日志第四项（four.meme 毕业迁移）
 预期结果: 单测全绿；真实干跑 fetched=kept、created>0、复跑全 duplicate；CHECK OK；守卫 EXIT:0
 实际结果: tests 102 / pass 102 / fail 0（新增 4 + 既有 98）；真实干跑默认参数 PASS/ok：区间 141779377–141784376，fetched 1 / kept 1 / filtered 0 / created 1 / failed 0，同范围复跑 duplicate_raw 1 / created 0，health collector-chain-launchpad-grad=ok、cursor chain-launchpad-grad=141784376，内存 raw/events/projects 1/1/1；样本即核验据真实毕业日志（block 141783593，base 0x793d2051…4444，funds 约 16.70 BNB）。CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出与核验据 URL（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 见推送记录（随下个任务回填）
-状态: PASS（核验+适配器+单测+真实干跑通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T18。
+Git Commit: 94b1002
+状态: PASS（主管真库联调 PASS、验收通过，2026-12-27）：真库 run1 默认参数 --run 区间 141780074–141785073，PASS/ok，fetched 1 / kept 1 / filtered 0 / created 1 / duplicate_raw 0 / failed 0（唯一样本 base 0x793d2051dd1fa3399ae07e949e72cd0814bb4444、tokenAmountToLp 200000000000000000000000000、quote 零地址、funds 16695279999019999996、block 141783593、tx 0xc221c0bc0c80c5e5c11444f1af2f16f2ed3f2c0c3618edcb2cd63887d8bd5830）；run2 同范围 PASS/ok fetched 1 / kept 1 / created 0 / duplicate_raw 1 / failed 0，幂等通过；Supabase 实查 raw_items 49→50、events 48→49、projects 48→49、system_health 32→34（两条 collector-chain-launchpad-grad=ok，checked_at 11:33:39Z/11:34:10Z），source_cursors 新增 chain-launchpad-grad last_block=141785073；raw_items 新行 id 96，external_id=0xc221c0bc…:37，events id 57 event_type=migration，projects id 49 name=base 地址；云主机核对远端 94b1002，单测 102/102 pass。本轮到 T17 为止，T18 等主管/用户定范围。
 
-## 主管真库联调清单（代跑后回结果）
+## 主管真库联调清单（已执行，结果见状态段）
 
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY；BNB_RPC_HTTPS 建议 publicnode，值不回聊天。毕业稀疏，kept 可为 0 属真实无毕业。
 
