@@ -887,6 +887,7 @@ section.page{animation:lgFade .18s ease}
 .badge.tier-aggregator{background:rgba(143,179,255,.16);border-color:rgba(143,179,255,.35);color:#8fb3ff}
 .badge.risk-badge,.badge.promo-badge,.sig-chip.bad{background:rgba(251,113,133,.16);border-color:rgba(251,113,133,.35);color:#fda4af}
 .badge.free-badge{background:rgba(14,203,129,.22);border-color:rgba(14,203,129,.45);color:#6ee7b7}
+.badge.cash-badge{background:#f0b90b;border-color:#f0b90b;color:#1a1200;font-weight:900;font-size:13px}
 .risk-chip{background:rgba(251,113,133,.14);border-color:rgba(251,113,133,.35);color:#fda4af}
 .risk-chip.mid{background:rgba(251,191,36,.14);border-color:rgba(251,191,36,.35);color:#fde68a}
 .risk-chip.low{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.14);color:var(--muted)}

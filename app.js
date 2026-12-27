@@ -1326,9 +1326,13 @@ function renderDealOverview() {
 }
 function dealBadges(d) {
   const v = dealVerify(d);
+  // 现金线索徽标置于所有分支之前:电鸭等国内聚合接单源也走电商精简分支,
+  // 徽标不能被精简吞掉(首页首条须一眼看出是现金线索·须人工核/投递)
+  const cashBadge = dealCashJobRank(d) <= 1
+    ? '<span class="badge cash-badge">现金线索·须人工核/投递</span>' : "";
   // 电商好价卡精简:卡面只留实付价+优惠方式,类型/地区/门槛/可信度收折叠
   if (dealIsEcomAgg(d)) {
-    const eb = [];
+    const eb = cashBadge ? [cashBadge] : [];
     if (d.free) eb.push('<span class="badge free-badge">免费 / 0元</span>');
     else if (d.priceText) eb.push('<span class="badge price">' + esc(d.priceText) + "</span>");
     if (d.discountText) eb.push('<span class="badge warn">' + esc(d.discountText) + "</span>");
@@ -1338,7 +1342,7 @@ function dealBadges(d) {
   }
   // 卡片精简:首屏只留类型/地区/价格门槛/状态/强信号,明细收折叠
   const b = [];
-  if (dealCashJobRank(d) <= 1) b.push('<span class="badge warn">现金接单·需人工核投递</span>');
+  if (cashBadge) b.push(cashBadge);
   b.push('<span class="badge tier-badge tier-' + dealTier(d) + '">' + dealTierLabel(d) + "</span>");
   b.push('<span class="badge verify-badge ' + (v.verifyStatus === "官方可核" ? "verify-ok" : "verify-pending") + '">' + esc(v.verifyStatus) + "</span>");
   if (v.trustLevel) b.push('<span class="badge trust-badge">可信度' + ["","一级","二级","三级"][v.trustLevel] + "</span>");

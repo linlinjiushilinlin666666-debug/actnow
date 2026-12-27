@@ -21,5 +21,14 @@ test("confirmed排possible前,接单不受分类上限挤掉",()=>{
 });
 test("总览现金0如实文案在app.js",()=>{
   assert.ok(src.includes('stat("现金收入", "0 元", "0元权益非收入，未到账不计"'));
-  assert.ok(src.includes("现金接单·需人工核投递"));
+  assert.ok(src.includes("现金线索·须人工核/投递"));
+});
+test("国内聚合接单卡徽标不被电商精简分支吞掉",()=>{
+  // 电鸭=国内+aggregator 走 dealIsEcomAgg 精简分支,现金徽标须在分支前生成并注入
+  const i=src.indexOf("function dealBadges");
+  const seg=src.slice(i,src.indexOf("\n}\n",i));
+  assert.ok(seg.indexOf("cash-badge") < seg.indexOf("if (dealIsEcomAgg(d))"));
+  assert.ok(seg.includes("const eb = cashBadge ? [cashBadge] : []"));
+  const css=readFileSync(new URL("../../styles.css",import.meta.url),"utf8");
+  assert.ok(css.includes(".badge.cash-badge"));
 });
