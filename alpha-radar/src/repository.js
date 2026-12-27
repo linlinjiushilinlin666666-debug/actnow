@@ -23,6 +23,9 @@
 //   linkEventSource(row)          -> { inserted }
 //   addStateLog(row)              -> void
 //   transitionEvent({eventId, from, to, stateVersion, reason, actor}) -> boolean
+//   getEvent(id) -> event|null ; listEventSources(eventId) -> [{...link, raw}]
+//   addRiskCheck(row) -> row ; listRiskChecks(eventId) -> row[]
+//   addScore(row) -> row (unique event/version/score_version) ; listScores(eventId)
 
 export class RepositoryError extends Error {
   constructor(message, { status = null, code = null } = {}) {
@@ -38,14 +41,14 @@ const STRONG = new Set(["chain_contract", "domain_round"]);
 export function createMemoryRepository() {
   const rawByHash = new Map(), rawById = new Map();
   const projects = new Map(), events = new Map();
-  const keys = [], sources = [], stateLogs = [];
+  const keys = [], sources = [], stateLogs = [], riskChecks = [], scores = [];
   let seq = 0;
   const nextId = () => ++seq;
 
   return {
     kind: "memory",
     _dump: () => ({ raw: [...rawById.values()], projects: [...projects.values()],
-                     events: [...events.values()], keys, sources, stateLogs }),
+                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores }),
 
     async insertRawItem(row) {
       const existing = rawByHash.get(row.content_hash);
@@ -120,6 +123,27 @@ export function createMemoryRepository() {
       stateLogs.push({ id: nextId(), event_id: eventId, from_state: from, to_state: to,
                        reason: reason ?? null, actor: actor ?? "system" });
       return true;
+    },
+    async getEvent(id) { return events.get(id) ?? null; },
+    async listEventSources(eventId) {
+      return sources.filter((x) => x.event_id === eventId)
+        .map((x) => ({ ...x, raw: rawById.get(x.raw_item_id) ?? null }));
+    },
+    async addRiskCheck(row) {
+      const r = { id: nextId(), checked_at: new Date().toISOString(), flags: {}, ...row };
+      riskChecks.push(r); return r;
+    },
+    async listRiskChecks(eventId) { return riskChecks.filter((x) => x.event_id === eventId); },
+    async addScore(row) {
+      if (scores.some((x) => x.event_id === row.event_id &&
+          x.event_version === row.event_version && x.score_version === row.score_version))
+        throw new RepositoryError("score version clash", { code: "23505" });
+      const r = { id: nextId(), scored_at: new Date().toISOString(), ...row };
+      scores.push(r); return r;
+    },
+    async listScores(eventId) {
+      return scores.filter((x) => x.event_id === eventId)
+        .sort((a, b) => a.score_version - b.score_version);
     },
   };
 }
@@ -228,6 +252,31 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
                 p_actor: actor ?? "system" },
       });
       return out === true;
+    },
+    async getEvent(id) {
+      return first(await req("GET", `events?id=eq.${enc(id)}&select=*&limit=1`));
+    },
+    async listEventSources(eventId) {
+      const links = await req("GET",
+        `event_sources?event_id=eq.${enc(eventId)}&select=*&order=id.asc`);
+      if (!Array.isArray(links) || !links.length) return [];
+      const ids = links.map((l) => l.raw_item_id).join(",");
+      const raws = await req("GET", `raw_items?id=in.(${ids})&select=*`);
+      const byId = new Map((Array.isArray(raws) ? raws : []).map((r) => [r.id, r]));
+      return links.map((l) => ({ ...l, raw: byId.get(l.raw_item_id) ?? null }));
+    },
+    async addRiskCheck(row) {
+      return first(await req("POST", "risk_checks", { body: row, prefer: "return=representation" }));
+    },
+    async listRiskChecks(eventId) {
+      return await req("GET", `risk_checks?event_id=eq.${enc(eventId)}&select=*&order=id.asc`);
+    },
+    async addScore(row) {
+      return first(await req("POST", "scores", { body: row, prefer: "return=representation" }));
+    },
+    async listScores(eventId) {
+      return await req("GET",
+        `scores?event_id=eq.${enc(eventId)}&select=*&order=score_version.asc`);
     },
   };
 }

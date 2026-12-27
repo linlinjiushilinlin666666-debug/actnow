@@ -14,7 +14,7 @@ Task Name: 数据访问层/情报归并引擎最小可运行（阶段1 第 1 项
 预期结果: 单测全绿；db-smoke 无真实 env 时 dry-run 报 BLOCKED 列缺项且不触网；check 输出 CHECK OK
 实际结果: tests 40 / pass 40 / fail 0（T05 新增 11 + 既有 29）；db-smoke dry-run status=BLOCKED missing=[SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY]（本地沙箱无真实密钥属正常）；CHECK OK
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 待推 main 后回填
+Git Commit: ed9fef9（main；真库冒烟主管代跑 PASS，2026-12-27）
 状态: PASS（骨架与单测通过；真库联调未在本机执行，按下方清单由主管代跑，未伪造）。暂停等验收，不进 T06。
 
 ## 主管真库联调清单（代跑后回结果）
