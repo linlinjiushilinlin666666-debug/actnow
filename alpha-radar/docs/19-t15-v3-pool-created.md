@@ -22,10 +22,10 @@ Task Name: 阶段2 链上日志第二项（PancakeSwap V3 PoolCreated）
 预期结果: 单测全绿；真实干跑 fetched=kept、created>0、复跑全 duplicate；无池区间如实 0 条不编造；CHECK OK；守卫 EXIT:0
 实际结果: tests 94 / pass 94 / fail 0（新增 4 + 既有 90）；真实干跑 --lookback=5000 --chunk=1000 PASS/ok：区间 141777729–141782728，fetched 2 / kept 2 / filtered 0 / created 2 / failed 0，同范围复跑 duplicate_raw 2 / created 0，health collector-chain-v3-pools=ok、cursor chain-v3-pools=141782728，内存 raw/events/projects 2/2/2；样本同 tx 两池 fee=100 tickSpacing=1（pool 0x1b0b49e3…、0xb262634a…，block 141780678）。V3 建池远稀于 V2：先行 --lookback=1000 真实 0 池（fetched 0，如实记录），复跑末片 429 标 degraded；单次 5000 块范围 eth_getLogs 实测可通。CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出与核验据 URL（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 见推送记录（随下个任务回填）
-状态: PASS（核验+适配器+单测+真实干跑通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T16。
+Git Commit: 71814c7
+状态: PASS（主管验收通过，2026-12-27）：真库 run1 --lookback=5000 --chunk=1000 --run 区间 141778102–141783101，PASS/ok，fetched 3 / kept 3 / filtered 0 / created 3 / duplicate_raw 0 / failed 0（样本 pool 0x1b0b49e3… fee 100、0xb262634a… fee 100 同 block/tx 141780678，0x45ed38e3… fee 2500 tickSpacing 50 block 141782960）；run2 同范围 PASS/ok fetched 3 / kept 3 / created 0 / duplicate_raw 3 / failed 0，幂等通过；Supabase 实查 raw_items 40→43、events 39→42、projects 39→42、system_health 28→30（两条 collector-chain-v3-pools=ok，checked_at 11:18:54Z/11:19:24Z），source_cursors 新增 chain-v3-pools last_block=141783101；raw_items 新行 id 78/79/80，source_name=chain-v3-pools、external_id=<txHash>:<logIndex>（303/305/415）、payload 含原始与解码字段；云主机核对远端 71814c7，单测 94/94 pass。
 
-## 主管真库联调清单（代跑后回结果）
+## 主管真库联调清单（已执行，结果见状态段）
 
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY；BNB_RPC_HTTPS 建议 publicnode，值不回聊天。V3 建池稀疏，建议回看 5000 块：
 

@@ -69,7 +69,7 @@ export function decodePairCreatedLog(log) {
 export const sleepDefault = (ms) => new Promise((r) => setTimeout(r, ms));
 const retryable = (e) => e instanceof ChainProbeError &&
   (e.kind === "timeout" || e.status === 429 || e.code === -32005 ||
-   /rate limit|limit exceeded/i.test(e.message));
+   /rate limit|limit exceeded|beyond current head/i.test(e.message)); // head race: node lags blockNumber by 1
 
 export async function rpcWithRetry(fetchImpl, url, method, params,
   { timeoutMs, retries, backoffMs, sleep }) {

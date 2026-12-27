@@ -28,6 +28,7 @@ alpha-radar/
   src/chain.js               BNB Chain RPC 只读探针 chainId/head/getLogs/WSS重连->health/cursor（T13）
   src/pairs.js               PancakeSwap V2 PairCreated 新交易对采集 eth_getLogs->ingest（T14）
   src/v3pools.js             PancakeSwap V3 PoolCreated 新池子采集 eth_getLogs->ingest（T15）
+  src/launchpad.js           four.meme TokenCreate 新代币采集 eth_getLogs->ingest（T16）
   scripts/db-smoke.mjs       真库联调冒烟（主管注入 env 后 --run，默认 dry-run）
   test/alpha-radar.test.mjs  单测
   scripts/check.mjs          自检（文件/表/状态齐全）
@@ -49,6 +50,7 @@ node alpha-radar/scripts/collect-sources.mjs        # T11/T12 真实源采集 dr
 node alpha-radar/scripts/chain-probe.mjs            # T13 BNB RPC 只读探针 dry-run（--run 写真库 health/cursor）
 node alpha-radar/scripts/collect-pairs.mjs          # T14 PairCreated 采集 dry-run（--lookback=N；--run 真库）
 node alpha-radar/scripts/collect-v3-pools.mjs       # T15 V3 PoolCreated 采集 dry-run（--lookback=N；--run 真库）
+node alpha-radar/scripts/collect-launchpad.mjs      # T16 four.meme TokenCreate 采集 dry-run（--lookback=N；--run 真库）
 node alpha-radar/scripts/check.mjs                  # 自检
 ```
 
