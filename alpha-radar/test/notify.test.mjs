@@ -123,8 +123,44 @@ test("postgrest notification shape, key never in url/body", async () => {
   const r = await repo.addNotification({ event_id: 1, channel: "telegram",
     template: "new_actionable", payload: {}, dedup_key: "1:new_actionable:telegram:initial:1:1" });
   assert.equal(r.inserted, true);
-  assert.match(calls[0].url, /notifications\?on_conflict=dedup_key/);
+  // Partial unique index on dedup_key: on_conflict is NOT usable (42P10).
+  assert.match(calls[0].url, /\/notifications$/);
+  assert.ok(!calls[0].url.includes("on_conflict"));
+  assert.equal(calls[0].init.headers.Prefer, "return=representation");
   assert.ok(!calls[0].url.includes("SECRETKEY"));
   assert.ok(!calls[0].init.body.includes("SECRETKEY"));
   assert.equal(calls[0].init.headers["Content-Profile"], "alpha_radar");
+});
+
+test("postgrest notification 409/23505 conflict returns existing, no dup", async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init });
+    if (init.method === "POST")
+      return { ok: false, status: 409,
+        text: async () => JSON.stringify({ code: "23505", message: "duplicate key" }) };
+    return { ok: true, status: 200,
+      text: async () => JSON.stringify([{ id: 5, status: "queued",
+        dedup_key: "1:new_actionable:telegram:initial:1:1" }]) };
+  };
+  const repo = createPostgrestRepository({ url: "https://x.supabase.co",
+    serviceRoleKey: "SECRETKEY", fetchImpl });
+  const r = await repo.addNotification({ event_id: 1, channel: "telegram",
+    template: "new_actionable", payload: {}, dedup_key: "1:new_actionable:telegram:initial:1:1" });
+  assert.equal(r.inserted, false);
+  assert.equal(r.row.id, 5);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /notifications\?dedup_key=eq\./);
+  assert.ok(calls.every((c) => !c.url.includes("SECRETKEY")));
+});
+
+test("postgrest notification non-conflict error rethrown, key not leaked", async () => {
+  const fetchImpl = async () => ({ ok: false, status: 400,
+    text: async () => JSON.stringify({ code: "23503", message: "fk violation" }) });
+  const repo = createPostgrestRepository({ url: "https://x.supabase.co",
+    serviceRoleKey: "SECRETKEY", fetchImpl });
+  await assert.rejects(
+    () => repo.addNotification({ event_id: 1, channel: "telegram",
+      template: "t", payload: {}, dedup_key: "k" }),
+    (e) => e.code === "23503" && e.status === 400 && !e.message.includes("SECRETKEY"));
 });

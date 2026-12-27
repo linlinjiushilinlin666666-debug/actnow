@@ -301,13 +301,22 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
         `scores?event_id=eq.${enc(eventId)}&select=*&order=score_version.asc`);
     },
     async addNotification(row) {
-      const rows = await req("POST", "notifications?on_conflict=dedup_key",
-        { body: row, prefer: "resolution=ignore-duplicates,return=representation" });
-      const insertedRow = first(rows);
-      if (insertedRow) return { row: insertedRow, inserted: true };
-      const existing = first(await req("GET",
-        `notifications?dedup_key=eq.${enc(row.dedup_key)}&select=*&limit=1`));
-      return { row: existing, inserted: false };
+      // dedup_key unique index is PARTIAL (WHERE dedup_key IS NOT NULL), so
+      // PostgREST on_conflict cannot infer it (42P10). Plain POST; on a
+      // 409/23505 conflict fetch the existing row by dedup_key.
+      try {
+        const rows = await req("POST", "notifications",
+          { body: row, prefer: "return=representation" });
+        return { row: first(rows), inserted: true };
+      } catch (e) {
+        const conflict = e instanceof RepositoryError &&
+          (e.status === 409 || e.code === "23505");
+        if (!conflict || !row.dedup_key) throw e;
+        const existing = first(await req("GET",
+          `notifications?dedup_key=eq.${enc(row.dedup_key)}&select=*&limit=1`));
+        if (!existing) throw e;
+        return { row: existing, inserted: false };
+      }
     },
     async listNotifications(eventId) {
       return await req("GET",
