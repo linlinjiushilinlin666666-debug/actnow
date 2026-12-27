@@ -2,7 +2,7 @@
 
 - 日期: 2026-12-27
 - 状态: PASS（实现+单测+真实 dry-run 通过；真库烟测等主管应用 0002 后执行）。暂停等验收。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- Git Commit: ae69b76（主管已核对，T27 验收通过）
 - 主管拍板（docs/30 §9）：TTL 方案 A 24h；批准 execution_audit 进
   迁移 0002；token 维持 CLI stdout 一次明文；launchpad 联动后置；
   同 event 允许多张 pending；confirm 限流暂不做记后续。
@@ -65,3 +65,16 @@
 - dry-run create 校验 action-type/amount/max-cost/contract/
   official-url/deadline，非法 FAIL exit1；dry-run confirm 缺 token
   BLOCKED exit1。测试数更新见回报。
+
+## 主管真库验收摘要（2026-12-27T13:00Z 左右，T27 验收通过）
+
+- 0002 迁移已应用真库：execution_audit 表已建，service_role 无
+  update/delete 权限，PATCH/DELETE 均 403（append-only 生效）。
+- Windows 真库烟测：create --run→confirm（env token）→result→list，
+  execution id2 到 executed；id3 错误 token confirm 被拒
+  （confirm_rejected）后 cancel。
+- execution_audit 共 6 行：created/confirmed/result_executed +
+  created/confirm_rejected/cancelled，detail 无 token/hash；
+  list 白名单不含 confirm_token_hash。
+- 云主机 Node22/24 150/150，Windows 126/126，无参数 exit2、
+  非法 dry-run exit1。
