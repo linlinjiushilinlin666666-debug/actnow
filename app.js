@@ -1601,14 +1601,17 @@ function sqCapPostTags(text, primaryCoin) {
     const key = h.token.toUpperCase();
     if (!seenCoins.has(key)) { seenCoins.add(key); firstCoins.push(h); }
   }
+  // $BTC 必带优先保留，再选题币 cashtag；cashtag 最多 2 个、总标签≤4
   const orderedCoins = [
-    ...firstCoins.filter((h) => h.token.toUpperCase() === primary),
-    ...firstCoins.filter((h) => h.token.toUpperCase() !== primary),
+    ...firstCoins.filter((h) => h.token.toUpperCase() === "$BTC"),
+    ...firstCoins.filter((h) => h.token.toUpperCase() === primary && primary !== "$BTC"),
+    ...firstCoins.filter((h) => h.token.toUpperCase() !== "$BTC" && h.token.toUpperCase() !== primary),
   ];
-  const keep = new Set(orderedCoins.slice(0, 3));
+  const keep = new Set(orderedCoins.slice(0, 2));
   let topicBudget = Math.max(0, 4 - keep.size);
   const seenTopics = new Set();
-  for (const h of hits) {
+  const orderedHits = [...hits.filter((h) => h.token === "#蒸蚌看盘"), ...hits.filter((h) => h.token !== "#蒸蚌看盘")];
+  for (const h of orderedHits) {
     if (!h.token.startsWith("#") || topicBudget <= 0) continue;
     const key = h.token.toLowerCase();
     if (seenTopics.has(key)) continue;
@@ -1649,7 +1652,7 @@ function sqQueueAlert(msg) {
 function sqCardUrl(d) {
   if (!d || !d.card || !d.card.headline) return "";
   const q = new URLSearchParams();
-  for (const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias","mood"])
+  for (const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias","mood","track"])
     if (d.card[k] !== "" && d.card[k] != null) q.set(k, String(d.card[k]));
   return "/api/post-card?" + q.toString();
 }
@@ -5156,6 +5159,138 @@ function radarWatchlistHtml() {
   }).join("") + '<p class="source-line">按回撤深浅排序；触发档位待你定，不自动给买入结论。</p>';
 }
 
+
+/* ----- T35 Alpha 情报只读看板（/api/alpha/* 白名单） ----- */
+let radarAlphaDash = { loading: false, loaded: false, error: null,
+  events: [], nextCursor: null, generatedAt: null, health: [], cursors: [],
+  loadingMore: false };
+function radarAlphaDashBJ(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d)) return "—";
+  return d.toLocaleString("zh-CN", { timeZone: "Asia/Shanghai",
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    hour12: false }) + " BJ";
+}
+async function radarAlphaDashGet(path) {
+  const r = await fetchTimeout(path, null, 15000);
+  let j = null;
+  try { j = await r.json(); } catch (e) { /* fallthrough */ }
+  if (!r.ok || !j || j.status === "BLOCKED")
+    throw new Error((j && (j.error || j.status)) || ("http_" + r.status));
+  return j;
+}
+async function radarAlphaDashFetch() {
+  if (radarAlphaDash.loading) return;
+  radarAlphaDash.loading = true; radarAlphaDash.error = null;
+  if (radarTab === "alpha") radarRender();
+  try {
+    const [ev, he, cu] = await Promise.all([
+      radarAlphaDashGet("/api/alpha/events?limit=20"),
+      radarAlphaDashGet("/api/alpha/health"),
+      radarAlphaDashGet("/api/alpha/cursors"),
+    ]);
+    radarAlphaDash.events = Array.isArray(ev.items) ? ev.items : [];
+    radarAlphaDash.nextCursor = ev.next_cursor != null ? ev.next_cursor : null;
+    radarAlphaDash.generatedAt = ev.generated_at || null;
+    radarAlphaDash.health = Array.isArray(he.items) ? he.items : [];
+    radarAlphaDash.cursors = Array.isArray(cu.items) ? cu.items : [];
+    radarAlphaDash.loaded = true;
+  } catch (e) {
+    radarAlphaDash.error = String(e && e.message || e);
+  } finally {
+    radarAlphaDash.loading = false;
+    if (radarTab === "alpha") radarRender();
+  }
+}
+async function radarAlphaDashMore() {
+  if (radarAlphaDash.loadingMore || radarAlphaDash.nextCursor == null) return;
+  radarAlphaDash.loadingMore = true;
+  if (radarTab === "alpha") radarRender();
+  try {
+    const ev = await radarAlphaDashGet(
+      "/api/alpha/events?limit=20&cursor=" + encodeURIComponent(radarAlphaDash.nextCursor));
+    const seen = new Set(radarAlphaDash.events.map((x) => x.id));
+    (ev.items || []).forEach((x) => { if (!seen.has(x.id)) radarAlphaDash.events.push(x); });
+    radarAlphaDash.nextCursor = ev.next_cursor != null ? ev.next_cursor : null;
+  } catch (e) {
+    radarAlphaDash.error = String(e && e.message || e);
+  } finally {
+    radarAlphaDash.loadingMore = false;
+    if (radarTab === "alpha") radarRender();
+  }
+}
+function radarAlphaDashEventCard(e) {
+  const addr = e.contract_address || "";
+  const short = addr.length > 14 ? addr.slice(0, 8) + "…" + addr.slice(-6) : addr;
+  const url = /^https?:\/\//i.test(e.official_url || "") ? e.official_url : null;
+  const score = e.score
+    ? "可信 " + escHtml(e.score.credibility == null ? "—" : e.score.credibility) +
+      " · 价值 " + escHtml(e.score.value == null ? "—" : e.score.value) +
+      " · v" + escHtml(e.score.score_version)
+    : "未评分";
+  return '<article class="alpha-dash-card">' +
+    '<div class="alpha-dash-title">' + escHtml(e.title) + "</div>" +
+    '<div class="alpha-dash-badges">' +
+    [e.event_type, e.state, e.chain].filter(Boolean).map((x) =>
+      '<span class="alpha-dash-badge">' + escHtml(x) + "</span>").join("") +
+    "</div>" +
+    (addr ? '<div class="alpha-dash-row"><span>合约</span><code>' + escHtml(short) +
+      '</code><button type="button" class="alpha-dash-copy" data-alpha-copy="' +
+      escHtml(addr) + '">复制</button></div>' : "") +
+    (url ? '<div class="alpha-dash-row"><span>官方</span><a href="' + escHtml(url) +
+      '" target="_blank" rel="noopener noreferrer">' + escHtml(url) + "</a></div>" : "") +
+    '<div class="alpha-dash-row"><span>评分</span><strong>' + score + "</strong></div>" +
+    '<div class="alpha-dash-row"><span>发现</span>' + escHtml(radarAlphaDashBJ(e.created_at)) +
+    (e.deadline_at ? " · 截止 " + escHtml(radarAlphaDashBJ(e.deadline_at)) : "") +
+    "</div></article>";
+}
+function radarAlphaDashRender() {
+  const d = radarAlphaDash;
+  if (d.loading && !d.loaded)
+    return '<div class="alpha-dash"><p class="alpha-dash-loading">Alpha 情报加载中…（官方源事件 / 双评分 / 健康）</p></div>';
+  if (d.error && !d.loaded)
+    return '<div class="alpha-dash"><div class="alpha-dash-error">数据暂时不可用：' +
+      escHtml(d.error) + '（不显示假空列表）<button type="button" data-alpha-retry="1">重试</button></div></div>';
+  const counts = { ok: 0, degraded: 0, down: 0, stale: 0 };
+  d.health.forEach((h) => { if (counts[h.status] != null) counts[h.status]++;
+    if (h.stale) counts.stale++; });
+  const healthRows = d.health.map((h) =>
+    '<div class="alpha-dash-health-row"><span class="alpha-dash-dot alpha-dash-' +
+    escHtml(h.status) + '"></span><code>' + escHtml(h.component) + "</code>" +
+    '<span class="alpha-dash-badge">' + escHtml(h.status) + "</span>" +
+    (h.stale ? '<span class="alpha-dash-badge alpha-dash-stale">超时未更新</span>' : "") +
+    '<span class="alpha-dash-muted">最近正常 ' + escHtml(radarAlphaDashBJ(h.last_ok_at)) +
+    " · 错误 " + escHtml(h.last_error || "—") + "</span></div>").join("");
+  const cursorRows = d.cursors.map((c) =>
+    "<tr><td><code>" + escHtml(c.source_name) + "</code></td><td>" +
+    escHtml(c.last_block == null ? "—" : c.last_block) + "</td><td>" +
+    escHtml(radarAlphaDashBJ(c.updated_at)) + "</td></tr>").join("");
+  return '<div class="alpha-dash">' +
+    (d.error ? '<div class="alpha-dash-error">刷新失败：' + escHtml(d.error) +
+      '<button type="button" data-alpha-retry="1">重试</button></div>' : "") +
+    '<div class="alpha-dash-head"><strong>事件 ' + d.events.length + " 条</strong>" +
+    '<span class="alpha-dash-muted">生成 ' + escHtml(radarAlphaDashBJ(d.generatedAt)) + "</span>" +
+    '<button type="button" data-alpha-refresh="1"' + (d.loading ? " disabled" : "") + ">" +
+    (d.loading ? "刷新中…" : "刷新") + "</button></div>" +
+    '<div class="alpha-dash-events">' +
+    (d.events.length ? d.events.map(radarAlphaDashEventCard).join("")
+      : '<p class="alpha-dash-muted">暂无事件（API 返回空列表）</p>') + "</div>" +
+    (d.nextCursor != null
+      ? '<button type="button" class="alpha-dash-more" data-alpha-more="1"' +
+        (d.loadingMore ? " disabled" : "") + ">" +
+        (d.loadingMore ? "加载中…" : "加载更多") + "</button>" : "") +
+    '<details class="alpha-dash-fold" open><summary>采集健康：ok ' + counts.ok +
+    " · degraded " + counts.degraded + " · down " + counts.down +
+    " · 超时 " + counts.stale + "（共 " + d.health.length + " 组件）</summary>" +
+    healthRows + "</details>" +
+    '<details class="alpha-dash-fold"><summary>数据源游标（' + d.cursors.length +
+    '）</summary><div class="alpha-dash-table-wrap"><table class="alpha-dash-table">' +
+    "<thead><tr><th>source</th><th>last_block</th><th>updated</th></tr></thead><tbody>" +
+    cursorRows + "</tbody></table></div></details>" +
+    '<p class="alpha-dash-muted">只读白名单 API；评分缺输入如实为 0/未评分，不构成投资建议。</p></div>';
+}
+
 /* ----- 雷达渲染与事件 ----- */
 function radarRender() {
   const body = $("radarBody");
@@ -5163,7 +5298,7 @@ function radarRender() {
   // 板块顺序按决策优先级：打狗信号队列 > 打新窗口 > 套利事件 > 抄底观察 > 账本
   const tabsEl = $("radarTabs");
   if (tabsEl && !tabsEl.dataset.radarOrdered) {
-    ["dogs", "launch", "agentmint", "arbitrage", "dip", "strategy", "ledger"].forEach((k) => {
+    ["dogs", "launch", "alpha", "agentmint", "arbitrage", "dip", "strategy", "ledger"].forEach((k) => {
       const b = tabsEl.querySelector('[data-radar-tab="' + k + '"]');
       if (b) tabsEl.appendChild(b);
     });
@@ -5175,6 +5310,7 @@ function radarRender() {
   else if (radarTab === "arbitrage") body.innerHTML = radarRenderArbitrage();
   else if (radarTab === "dip") body.innerHTML = radarRenderDip();
   else if (radarTab === "launch") body.innerHTML = radarRenderLaunch();
+  else if (radarTab === "alpha") body.innerHTML = radarAlphaDashRender();
   else if (radarTab === "agentmint") body.innerHTML = radarRenderAgentMint();
   else if (radarTab === "strategy") body.innerHTML = radarRenderStrategy();
   else body.innerHTML = radarRenderLedger();
@@ -5214,6 +5350,17 @@ function radarRender() {
   }
 }
 function radarBind() {
+  document.querySelectorAll("[data-alpha-refresh],[data-alpha-retry]").forEach((b) =>
+    b.addEventListener("click", () => radarAlphaDashFetch()));
+  document.querySelectorAll("[data-alpha-more]").forEach((b) =>
+    b.addEventListener("click", () => radarAlphaDashMore()));
+  document.querySelectorAll("[data-alpha-copy]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const v = b.dataset.alphaCopy;
+      if (navigator.clipboard) navigator.clipboard.writeText(v).then(() => {
+        b.textContent = "已复制"; setTimeout(() => { b.textContent = "复制"; }, 1200);
+      }).catch(() => {});
+    }));
   document.querySelectorAll("[data-p1-sheet]").forEach((b) =>
     b.addEventListener("click", () => { const sh = $(b.dataset.p1Sheet); if (sh) sh.hidden = false; }));
   document.querySelectorAll("[data-p1-sheet-close]").forEach((b) =>
@@ -5510,6 +5657,7 @@ document.querySelectorAll("#radarTabs button").forEach((b) =>
     if (radarTab === "launch" && !radarAlpha) radarFetchAlpha();
     if (radarTab === "launch" && !radarBinance) radarFetchBinance();
     if (radarTab === "launch" && !radarMint) radarFetchMint();
+    if (radarTab === "alpha" && !radarAlphaDash.loaded && !radarAlphaDash.loading) radarAlphaDashFetch();
     if (radarTab === "agentmint" && !radarAgentMint) radarFetchAgentMint();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarEdgar) radarFetchEdgar();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarStats) radarFetchStats();

@@ -1364,3 +1364,44 @@ html,body{overflow-x:clip}
 #page-predict .p1-three .stat{grid-column:span 2;min-width:0}
 #page-predict .p1-three .stat:nth-child(4),#page-predict .p1-three .stat:nth-child(5){grid-column:span 3}
 .bark-toggle{font-size:0}
+
+/* T35 Alpha 情报只读看板 */
+.alpha-dash{display:flex;flex-direction:column;gap:10px;min-width:0}
+.alpha-dash-loading,.alpha-dash-muted{color:var(--muted);font-size:12px}
+.alpha-dash-error{display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+  border:1px solid var(--down);color:var(--down);border-radius:var(--r-s);
+  padding:10px 12px;font-size:13px;overflow-wrap:anywhere}
+.alpha-dash-error button,.alpha-dash-head button,.alpha-dash-more,.alpha-dash-copy{
+  background:var(--panel2);color:var(--text);border:1px solid var(--line);
+  border-radius:var(--pill);padding:4px 12px;font-size:12px;cursor:pointer;flex:none}
+.alpha-dash-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.alpha-dash-head button{margin-left:auto}
+.alpha-dash-events{display:grid;grid-template-columns:1fr;gap:10px;min-width:0}
+@media(min-width:760px){.alpha-dash-events{grid-template-columns:1fr 1fr}}
+.alpha-dash-card{background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-m);padding:12px;min-width:0;overflow-wrap:anywhere}
+.alpha-dash-title{font-weight:600;font-size:14px;line-height:1.45}
+.alpha-dash-badges{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.alpha-dash-badge{border:1px solid var(--line);border-radius:var(--pill);
+  padding:1px 8px;font-size:11px;color:var(--ink-2)}
+.alpha-dash-stale{color:var(--warn);border-color:var(--warn)}
+.alpha-dash-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+  font-size:12px;color:var(--muted);margin-top:4px;min-width:0}
+.alpha-dash-row span:first-child{flex:none}
+.alpha-dash-row code,.alpha-dash-health-row code,.alpha-dash-table code{
+  font-size:11px;overflow-wrap:anywhere}
+.alpha-dash-row a{color:var(--accent2);overflow-wrap:anywhere;min-width:0}
+.alpha-dash-more{align-self:center;padding:8px 22px}
+.alpha-dash-fold{background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-m);padding:10px 12px;min-width:0}
+.alpha-dash-fold summary{cursor:pointer;font-size:13px;font-weight:600}
+.alpha-dash-health-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+  font-size:12px;padding:6px 0;border-top:1px solid var(--line);min-width:0}
+.alpha-dash-dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--muted)}
+.alpha-dash-ok{background:var(--up)}
+.alpha-dash-degraded{background:var(--warn)}
+.alpha-dash-down{background:var(--down)}
+.alpha-dash-table-wrap{overflow-x:auto;max-width:100%}
+.alpha-dash-table{border-collapse:collapse;width:100%;font-size:12px}
+.alpha-dash-table th,.alpha-dash-table td{text-align:left;padding:6px 8px;
+  border-top:1px solid var(--line);white-space:nowrap}
