@@ -134,3 +134,60 @@ test("runChainProbe writes health+cursor only, no raw/Event/Project", async () =
   assert.match(r2.cursorError, /cursor_regression/);
   assert.equal(repo._dump().cursors[0].last_block, HEAD);
 });
+
+const noSleep = async () => {};
+function flakyFetch(failures) {
+  // failures: array of "timeout"|"429"|"500" consumed on eth_chainId
+  const base = rpcFetch();
+  return async (url, opts) => {
+    const { method } = JSON.parse(opts.body);
+    if (method === "eth_chainId" && failures.length) {
+      const f = failures.shift();
+      if (f === "timeout") { const e = new Error("aborted"); e.name = "AbortError"; throw e; }
+      return { ok: false, status: Number(f),
+        json: async () => ({ error: { code: f === "429" ? -32005 : -32603,
+          message: f === "429" ? "Rate limit exceeded" : "internal" } }) };
+    }
+    return base(url, opts);
+  };
+}
+
+test("T23 timeout then retry succeeds: ok attempts counted", async () => {
+  const r = await probeHttps("https://rpc.example.com",
+    { now: NOW, fetchImpl: flakyFetch(["timeout"]), sleep: noSleep });
+  assert.equal(r.status, "ok");
+  assert.equal(r.retries, 1);
+  assert.equal(r.attempts, 4); // chainId x2 + blockNumber + latest
+});
+
+test("T23 http 429 then retry succeeds", async () => {
+  const r = await probeHttps("https://rpc.example.com",
+    { now: NOW, fetchImpl: flakyFetch(["429"]), sleep: noSleep });
+  assert.equal(r.status, "ok");
+  assert.equal(r.retries, 1);
+  assert.equal(r.attempts, 4);
+});
+
+test("T23 twice timeout: blocked errorKind timeout attempts=2", async () => {
+  const r = await probeHttps("https://rpc.example.com",
+    { now: NOW, fetchImpl: flakyFetch(["timeout", "timeout"]), sleep: noSleep });
+  assert.equal(r.status, "blocked");
+  assert.equal(r.errorKind, "timeout");
+  assert.equal(r.attempts, 2);
+  assert.equal(r.retries, 1);
+});
+
+test("T23 http_500 and wrong_chain do not retry", async () => {
+  const r500 = await probeHttps("https://rpc.example.com",
+    { now: NOW, fetchImpl: flakyFetch(["500"]), sleep: noSleep });
+  assert.equal(r500.status, "blocked");
+  assert.equal(r500.attempts, 1);
+  assert.equal(r500.retries, 0);
+  const wrong = await probeHttps("https://rpc.example.com", { now: NOW,
+    fetchImpl: rpcFetch({ eth_chainId: (p, reply) => reply("0x1") }),
+    sleep: noSleep });
+  assert.equal(wrong.status, "blocked");
+  assert.equal(wrong.errorKind, "wrong_chain");
+  assert.equal(wrong.attempts, 1);
+  assert.equal(wrong.retries, 0);
+});

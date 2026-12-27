@@ -67,24 +67,52 @@ export async function rpcCall(fetchImpl, url, method, params = [], { timeoutMs =
   return { result: json.result, latencyMs };
 }
 
+// T23: one bounded retry for the main probe flow only, on timeout or
+// HTTP 429 / RPC rate-limit (-32005). wrong_chain/bad_shape/other http
+// or rpc errors never retry. Backoff injectable for tests.
+const sleepDefault = (ms) => new Promise((r) => setTimeout(r, ms));
+export function isRetryableProbeError(e) {
+  return e?.kind === "timeout" ||
+    (e?.kind === "http" && e?.status === 429) ||
+    e?.code === -32005;
+}
+async function rpcCallMain(fetchImpl, url, method, params,
+  { timeoutMs, retryBackoffMs, sleep, stats }) {
+  stats.attempts++;
+  try {
+    return await rpcCall(fetchImpl, url, method, params, { timeoutMs });
+  } catch (e) {
+    if (!isRetryableProbeError(e)) throw e;
+    stats.retries++;
+    await sleep(retryBackoffMs);
+    stats.attempts++;
+    return await rpcCall(fetchImpl, url, method, params, { timeoutMs });
+  }
+}
+
 export async function probeHttps(url, { fetchImpl = globalThis.fetch,
-  timeoutMs = 10000, now = Date.now(), expectedChainId = BNB_CHAIN_ID } = {}) {
+  timeoutMs = 10000, now = Date.now(), expectedChainId = BNB_CHAIN_ID,
+  retryBackoffMs = 400, sleep = sleepDefault } = {}) {
+  const stats = { attempts: 0, retries: 0 };
   const out = { host: hostOf(url), status: "blocked", chainId: null,
     headBlock: null, blockTime: null, blockAgeSec: null, finalizedBlock: null,
-    finalizedLagBlocks: null, latenciesMs: {}, getLogs: null, error: null };
+    finalizedLagBlocks: null, latenciesMs: {}, getLogs: null, error: null,
+    attempts: 0, retries: 0 };
+  const main = (method, params = []) => rpcCallMain(fetchImpl, url, method,
+    params, { timeoutMs, retryBackoffMs, sleep, stats });
   try {
-    const cid = await rpcCall(fetchImpl, url, "eth_chainId", [], { timeoutMs });
+    const cid = await main("eth_chainId");
     out.latenciesMs.chainId = cid.latencyMs;
     out.chainId = hexToInt(cid.result);
     if (out.chainId !== expectedChainId)
       throw new ChainProbeError("wrong_chain",
         `chainId_mismatch: got ${cid.result} (${out.chainId}) expected ${expectedChainId}`);
-    const bn = await rpcCall(fetchImpl, url, "eth_blockNumber", [], { timeoutMs });
+    const bn = await main("eth_blockNumber");
     out.latenciesMs.blockNumber = bn.latencyMs;
     out.headBlock = hexToInt(bn.result);
     if (out.headBlock == null)
       throw new ChainProbeError("bad_shape", `blockNumber ${bn.result}`);
-    const blk = await rpcCall(fetchImpl, url, "eth_getBlockByNumber", ["latest", false], { timeoutMs });
+    const blk = await main("eth_getBlockByNumber", ["latest", false]);
     out.latenciesMs.latestBlock = blk.latencyMs;
     const ts = hexToInt(blk.result?.timestamp);
     if (ts == null) throw new ChainProbeError("bad_shape", "latest block missing timestamp");
@@ -115,11 +143,13 @@ export async function probeHttps(url, { fetchImpl = globalThis.fetch,
       out.getLogs = { status: "blocked", rangeBlocks: 1,
         error: String(e.message).slice(0, 200), code: e.code ?? null };
     }
+    out.attempts = stats.attempts; out.retries = stats.retries;
     out.status = out.getLogs.status === "ok" && !out.finalizedError ? "ok" : "degraded";
     if (out.status === "degraded")
       out.error = [out.getLogs.error, out.finalizedError].filter(Boolean).join("; ") || null;
     return out;
   } catch (e) {
+    out.attempts = stats.attempts; out.retries = stats.retries;
     out.error = String(e?.message || e).slice(0, 300);
     out.errorKind = e?.kind ?? null;
     return out;
