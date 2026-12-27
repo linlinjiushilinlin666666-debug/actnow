@@ -35,6 +35,13 @@ export const V3_CHAINS = {
     component: "collector-eth-v3-pools",
     explorerTx: "https://etherscan.io/tx/",
     titlePrefix: "Ethereum Uniswap V3 新池子" },
+  // T48 Base Uniswap V3 factory (supervisor-provided).
+  base: { chain: "base", chainId: 8453,
+    factory: "0x33128a8fc17869897dce68ed026d694621f6fdfd",
+    sourceName: "base-v3-pools",
+    component: "collector-base-v3-pools",
+    explorerTx: "https://basescan.org/tx/",
+    titlePrefix: "Base Uniswap V3 新池子" },
 };
 
 const ADDR_RE = /^0x[0-9a-f]{40}$/;

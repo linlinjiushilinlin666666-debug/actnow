@@ -170,3 +170,30 @@ test("T42 eth v3: chainId 1, cross-chain rejection, independent cursor", async (
   assert.match(dump.events[0].title, /^Ethereum Uniswap V3 新池子/);
   assert.ok(dump.health.some((h) => h.component === "collector-eth-v3-pools"));
 });
+
+test("T48 base: chainId 8453, independent cursor, cross-chain reject", async () => {
+  assert.equal(V3_CHAINS.base.factory,
+    "0x33128a8fc17869897dce68ed026d694621f6fdfd");
+  const baseLog = poolLog({ address: V3_CHAINS.base.factory });
+  assert.equal(decodePoolCreatedLog(baseLog, "base").pool, POOL);
+  assert.equal(decodePoolCreatedLog(baseLog, "eth"), null);
+  const fetchImpl = async (url, opts) => {
+    const { method } = JSON.parse(opts.body);
+    const reply = (result) => ({ ok: true, status: 200,
+      json: async () => ({ jsonrpc: "2.0", id: 1, result }) });
+    if (method === "eth_chainId") return reply("0x2105");
+    if (method === "eth_blockNumber") return reply(hex(HEAD));
+    if (method === "eth_getBlockByNumber")
+      return reply({ number: hex(HEAD - 1) });
+    if (method === "eth_getLogs") return reply([baseLog]);
+    throw new Error(method);
+  };
+  const repo = createMemoryRepository();
+  const ok = await collectV3Pools(repo, { chain: "base", fetchImpl,
+    lookbackBlocks: 10, chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(ok.status, "ok");
+  assert.equal(ok.counts.created, 1);
+  assert.equal(ok.cursor.source_name, "base-v3-pools");
+  assert.equal(repo._dump().events[0].chain, "base");
+  assert.match(repo._dump().events[0].title, /^Base Uniswap V3 新池子/);
+});

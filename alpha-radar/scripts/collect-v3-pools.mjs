@@ -7,8 +7,8 @@
 import { loadConfig, redactConfig } from "../src/config.js";
 import { createMemoryRepository, createPostgrestRepository } from "../src/repository.js";
 import { collectV3Pools } from "../src/v3pools.js";
-import { DEFAULT_PAIRS_HTTPS_URL,
-  DEFAULT_ETH_PAIRS_HTTPS_URL } from "../src/pairs.js";
+import { DEFAULT_PAIRS_HTTPS_URL, DEFAULT_ETH_PAIRS_HTTPS_URL,
+  DEFAULT_BASE_PAIRS_HTTPS_URL } from "../src/pairs.js";
 
 const args = Object.fromEntries(process.argv.slice(2)
   .filter((a) => a.startsWith("--") && a.includes("=") && !a.startsWith("--chain="))
@@ -16,7 +16,7 @@ const args = Object.fromEntries(process.argv.slice(2)
 const run = process.argv.includes("--run");
 const chainArg = (process.argv.find((a) => a.startsWith("--chain=")) || "")
   .slice(8) || "bnb";
-if (!["bnb", "eth"].includes(chainArg)) {
+if (!["bnb", "eth", "base"].includes(chainArg)) {
   console.log(JSON.stringify({ status: "BLOCKED",
     error: `bad_chain ${chainArg}` }, null, 2));
   process.exit(2);
@@ -24,7 +24,9 @@ if (!["bnb", "eth"].includes(chainArg)) {
 const cfg = loadConfig(process.env);
 const httpsUrl = chainArg === "eth"
   ? cfg.values.ETH_RPC_HTTPS || DEFAULT_ETH_PAIRS_HTTPS_URL
-  : cfg.values.BNB_RPC_HTTPS || DEFAULT_PAIRS_HTTPS_URL;
+  : chainArg === "base"
+    ? cfg.values.BASE_RPC_HTTPS || DEFAULT_BASE_PAIRS_HTTPS_URL
+    : cfg.values.BNB_RPC_HTTPS || DEFAULT_PAIRS_HTTPS_URL;
 const opts = { chain: chainArg, httpsUrl,
   ...(args.lookback ? { lookbackBlocks: args.lookback } : {}),
   ...(args["from-block"] ? { fromBlock: args["from-block"] } : {}),
@@ -34,8 +36,11 @@ const opts = { chain: chainArg, httpsUrl,
 const endpointSource = chainArg === "eth"
   ? (cfg.values.ETH_RPC_HTTPS ? "env ETH_RPC_HTTPS"
     : "fallback ethereum-rpc.publicnode.com")
-  : (cfg.values.BNB_RPC_HTTPS ? "env BNB_RPC_HTTPS"
-    : "fallback bsc-rpc.publicnode.com");
+  : chainArg === "base"
+    ? (cfg.values.BASE_RPC_HTTPS ? "env BASE_RPC_HTTPS"
+      : "fallback base-rpc.publicnode.com")
+    : (cfg.values.BNB_RPC_HTTPS ? "env BNB_RPC_HTTPS"
+      : "fallback bsc-rpc.publicnode.com");
 
 if (!run) {
   const repo = createMemoryRepository();
