@@ -4607,9 +4607,10 @@ function radarSourcesStatusHtml() {
         (h.medianMaxGainPct != null ? " · 中位最大涨 " + fmtPct(h.medianMaxGainPct, 1) +
           "/回撤 " + fmtPct(h.medianMaxDrawdownPct, 1) : "");
     }).join("；");
-    html += '<p class="source-line">A/B 结果跟踪：已触发 ' + sm.triggered +
+    html += '<p class="source-line">A/B 结果跟踪：自然已触发 ' + sm.triggered +
       "（A " + ((sm.byGrade || {}).A || {}).triggered + " / B " + ((sm.byGrade || {}).B || {}).triggered +
-      "，未到期 " + sm.open + "）。" + hzText +
+      "，未到期 " + sm.open + "；付费推广单列 " + (sm.promotedTriggered || 0) +
+      " 不计自然 A/B）。" + hzText +
       "。采样口径（≥5分钟轮次、Dex主池价），非逐笔极值、非收益承诺。</p>";
   }
   return html + "</details>";

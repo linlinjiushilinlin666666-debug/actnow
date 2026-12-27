@@ -149,7 +149,7 @@ test("cron claim选当前A/B含推广去重,排除stale/masked/C/无价",()=>{
   assert.equal(r.added,0);
   assert.equal(r.records[outcomeKey("base",infi)].triggerPrice,1);
   const sm=summarizeOutcomes(r.records,t0+3600000);
-  assert.equal(sm.triggered,2); assert.equal(sm.promotedTriggered,1);
+  assert.equal(sm.triggered,1); assert.equal(sm.totalTriggered,2); assert.equal(sm.promotedTriggered,1); assert.equal(sm.byGrade.B.triggered,0); assert.equal(sm.byGrade.A.triggered,1);
   assert.deepEqual(selectOutcomeClaims([]),[]);
   assert.deepEqual(selectOutcomeClaims(null),[]);
 });

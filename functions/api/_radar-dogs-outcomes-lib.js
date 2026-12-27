@@ -98,12 +98,15 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
   return { records, changed, added };
 }
 
-/* 纯函数：汇总只算已到期窗口；命中率分母明示，未到期单列 open。 */
+/* 纯函数：汇总只算已到期窗口；命中率分母明示，未到期单列 open。
+   付费推广触发（promoted，如 INFI Boost B）单列 promotedTriggered，
+   不计入自然 A/B 的 triggered/byGrade/open/horizons 命中统计。 */
 export function summarizeOutcomes(recordsIn, nowMs) {
   const now = nowMs || Date.now();
-  const list = Object.values(recordsIn || {})
+  const all = Object.values(recordsIn || {})
     .filter((r) => r && r.triggerPrice > 0)
     .sort((a, b) => b.triggeredAt - a.triggeredAt);
+  const list = all.filter((r) => !r.promoted);
   const byGrade = {};
   ["A", "B"].forEach((g) => { byGrade[g] = { triggered: 0 }; });
   const horizons = {};
@@ -123,11 +126,14 @@ export function summarizeOutcomes(recordsIn, nowMs) {
   });
   list.forEach((r) => { if (byGrade[r.grade]) byGrade[r.grade].triggered++; });
   return { triggered: list.length,
-    promotedTriggered: list.filter((r) => r.promoted).length,
+    totalTriggered: all.length,
+    promotedTriggered: all.filter((r) => r.promoted).length,
+    promotedOpen: all.filter((r) => r.promoted &&
+      now - r.triggeredAt < 24 * 3600000).length,
     open: list.filter((r) => now - r.triggeredAt < 24 * 3600000).length,
     byGrade, horizons,
-    note: "触发价为首次 A/B（Dex主池价源）采样价，付费推广触发单列 promotedTriggered 可剔除；1/6/24h 最大涨/回撤为≥5分钟轮次采样口径，非逐笔极值；hit20=窗口内采样曾达+20%，只统计已到期窗口，未到期不进分母。复盘用，非收益承诺。",
-    recent: list.slice(0, 20) };
+    note: "触发价为首次 A/B（Dex主池价源）采样价；triggered/byGrade/horizons 只计自然 A/B，付费推广单列 promotedTriggered 不计入；1/6/24h 最大涨/回撤为≥5分钟轮次采样口径，非逐笔极值；hit20=窗口内采样曾达+20%，只统计已到期窗口，未到期不进分母。复盘用，非收益承诺。",
+    recent: all.slice(0, 20) };
 }
 
 async function kvFetch(url, init) {
