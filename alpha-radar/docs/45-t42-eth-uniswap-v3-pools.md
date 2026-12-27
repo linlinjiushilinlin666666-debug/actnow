@@ -1,9 +1,8 @@
 # T42 多链：Ethereum Uniswap V3 PoolCreated（缺口8）
 
 - 日期: 2026-12-27
-- 状态: PASS（代码+单测+真实 dry-run；真库 --run 待主管）。
-  暂停等验收。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- 状态: PASS（主管验收通过，真库已验收）。
+- Git Commit: 246b3e2（主管已核对，T42 验收通过）
 
 ## 主管已核验证据（非猜地址）
 
@@ -37,3 +36,13 @@ PoolCreated 日志 18 条可抓。
   0x46a74a4c… fee100、0x214e13c4… fee3000、0xf7736026…
   fee3000；同范围复跑 duplicate_raw 18 幂等；cursor
   eth-v3-pools=26722430。未写真库。
+
+## 主管真库验收（2026-12-27）
+
+--run --chain=eth --from-block=26717431 --to-block=26722430
+--chunk=1000 --limit=100 PASS/ok：head 26722438，fetched 18 /
+kept 18 / created 18 / failed 0，events id 106–123 chain=eth
+标题 Ethereum Uniswap V3 新池子，source eth-v3-pools；
+source_cursors eth-v3-pools/eth last_block=26722430；
+system_health id50/id51 collector-eth-v3-pools ok；同范围
+复跑 duplicate_raw 18 / created 0 幂等。
