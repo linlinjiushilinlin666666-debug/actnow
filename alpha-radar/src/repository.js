@@ -32,6 +32,8 @@
 //   addDecision(row) -> row ; listDecisions(eventId) -> row[]
 //   addExecution(row) -> row ; getExecution(id) ; listExecutions(eventId)
 //   updateExecution(id, patch) -> void
+//   addHealth(row) -> row ; listHealth(component) -> row[]
+//   getCursor(sourceName) -> row|null ; upsertCursor(row) -> row
 
 export class RepositoryError extends Error {
   constructor(message, { status = null, code = null } = {}) {
@@ -48,14 +50,14 @@ export function createMemoryRepository() {
   const rawByHash = new Map(), rawById = new Map();
   const projects = new Map(), events = new Map();
   const keys = [], sources = [], stateLogs = [], riskChecks = [], scores = [], notifications = [];
-  const decisions = [], executions = [];
+  const decisions = [], executions = [], health = [], cursors = new Map();
   let seq = 0;
   const nextId = () => ++seq;
 
   return {
     kind: "memory",
     _dump: () => ({ raw: [...rawById.values()], projects: [...projects.values()],
-                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores, notifications, decisions, executions }),
+                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores, notifications, decisions, executions, health, cursors: [...cursors.values()] }),
 
     async insertRawItem(row) {
       const existing = rawByHash.get(row.content_hash);
@@ -191,6 +193,18 @@ export function createMemoryRepository() {
     async updateExecution(id, patch) {
       const r = executions.find((x) => x.id === id);
       if (r) Object.assign(r, patch, { updated_at: new Date().toISOString() });
+    },
+    async addHealth(row) {
+      const r = { id: nextId(), checked_at: new Date().toISOString(), ...row };
+      health.push(r); return r;
+    },
+    async listHealth(component) {
+      return health.filter((x) => !component || x.component === component);
+    },
+    async getCursor(sourceName) { return cursors.get(sourceName) ?? null; },
+    async upsertCursor(row) {
+      const r = { updated_at: new Date().toISOString(), ...row };
+      cursors.set(row.source_name, r); return r;
     },
   };
 }
@@ -373,6 +387,23 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
     async updateExecution(id, patch) {
       await req("PATCH", `executions?id=eq.${enc(id)}`,
         { body: { ...patch, updated_at: new Date().toISOString() }, prefer: "return=minimal" });
+    },
+    async addHealth(row) {
+      return first(await req("POST", "system_health", { body: row, prefer: "return=representation" }));
+    },
+    async listHealth(component) {
+      const q = component ? `system_health?component=eq.${enc(component)}&select=*&order=id.asc`
+                          : "system_health?select=*&order=id.asc";
+      return await req("GET", q);
+    },
+    async getCursor(sourceName) {
+      return first(await req("GET",
+        `source_cursors?source_name=eq.${enc(sourceName)}&select=*&limit=1`));
+    },
+    async upsertCursor(row) {
+      // source_name is the primary key, so on_conflict inference is valid here.
+      return first(await req("POST", "source_cursors?on_conflict=source_name",
+        { body: row, prefer: "resolution=merge-duplicates,return=representation" }));
     },
   };
 }

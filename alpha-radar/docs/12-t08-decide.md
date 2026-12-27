@@ -14,7 +14,7 @@ Task Name: 人工决策与操作单引擎（阶段1 第 4 项；decisions→exec
 预期结果: 单测全绿；decide-smoke 无真实 env dry-run 报 BLOCKED 列缺项不触网；CHECK OK；守卫 EXIT:0
 实际结果: tests 63 / pass 63 / fail 0（新增 5 + 既有 58）；decide-smoke dry-run 本机无 env BLOCKED；CHECK OK
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 见推送记录（随下个任务回填）
+Git Commit: 6100ef4
 状态: PASS（引擎与单测通过；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T09。
 
 ## 主管真库联调清单（代跑后回结果）
