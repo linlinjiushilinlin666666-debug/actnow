@@ -6,14 +6,14 @@ const UA =
 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 const TIMEOUT_MS = 7000;
 
-async function fetchText(url, encoding, timeoutMs) {
+async function fetchText(url, encoding, timeoutMs, opts) {
 const ctrl = new AbortController();
 const timer = setTimeout(() => ctrl.abort(), timeoutMs || TIMEOUT_MS);
 try {
 const res = await fetch(url, {
-headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,application/json,*/*", "Accept-Language": "zh-CN,zh;q=0.9" },
+headers: { "User-Agent": UA, Accept: "application/json,text/html,application/xhtml+xml,*/*", "Accept-Language": "zh-CN,zh;q=0.9" },
 signal: ctrl.signal,
-cf: { cacheTtl: 600, cacheEverything: true},
+cf: { cacheTtl: opts && opts.cacheTtl != null ? opts.cacheTtl : 600, cacheEverything: true},
 });
 if (!res.ok) throw new Error("HTTP " + res.status);
 const buf = await res.arrayBuffer();
@@ -22,9 +22,23 @@ return new TextDecoder(encoding || "utf-8").decode(buf);
 clearTimeout(timer);
 }
 }
-async function fetchJson(url) {
-const text = await fetchText(url);
+async function fetchJson(url, opts) {
+const text = await fetchText(url, "utf-8", opts && opts.timeoutMs, opts);
 return JSON.parse(text);
+}
+// 慢源重试(2026-12-28电鸭CF出口超时):首试走边缘缓存,失败再试一次绕缓存;
+// attempts/timeout可注入便于单测,全部失败抛最后错误如实标failed不编条目。
+export async function fetchJsonRetry(url, opts = {}) {
+const attempts = Math.max(1, opts.attempts || 2);
+const fetchImpl = opts.fetchImpl || fetchJson;
+let lastErr;
+for (let i = 0; i < attempts; i++) {
+try {
+return await fetchImpl(url, { timeoutMs: (opts.timeoutMs || 8000) + i * 3000,
+cacheTtl: i === 0 ? 1800 : 0 });
+} catch (e) { lastErr = e; }
+}
+throw lastErr;
 }
 
 /* ---------- 文本工具 ---------- */
@@ -563,7 +577,7 @@ const tags = (p.tags || []).map((t) => t.name);
 const ts = Date.parse(p.published_at || "");
 return p.id && p.title && !p.closed && !p.deleted && isFinite(ts) && now - ts < 7 * 86400000 &&
 tags.some((t) => t === "线上兼职" || t === "外包零活");
-}).slice(0, 20).map((p) => {
+}).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at)).slice(0, 20).map((p) => {
 const tags = (p.tags || []).map((t) => t.name).join("/");
 const text = p.title + " " + (p.summary || "");
 const pay = (text.match(/\d+(?:\.\d+)?\s*[-~至]?\s*\d*\s*元\s*\/\s*(?:天|小时|条|人|月)|\d+(?:\.\d+)?\s*(?:元|人民币)\s*\/\s*(?:天|小时|条|人|月)|周结|月结|日结(?!束)/g) || []).filter((v,i,a)=>a.indexOf(v)===i).slice(0, 3).join(" · ");
@@ -576,7 +590,9 @@ tags: ["接单线索", "需投递竞争"] };
 });
 }
 async function srcEleduck(now) {
-const data = await fetchJson("https://svc.eleduck.com/api/v1/posts?category=5&page=1");
+// 本机实测2.1-2.7s/53KB,CF出口曾>7s超时:放宽到8s+重试11s,首试边缘缓存1800s
+const data = await fetchJsonRetry("https://svc.eleduck.com/api/v1/posts?category=5&page=1",
+{ attempts: 2, timeoutMs: 8000 });
 return mapEleduckPosts(data && data.posts, now);
 }
 // 反斗限免RSS(2026-12-28实测200,当天多条):正版软件/字体限时0元,真0元但非现金;
