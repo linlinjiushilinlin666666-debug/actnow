@@ -140,12 +140,16 @@ function voiceDevClips(dev) {
   return out;
 }
 let voicePlayToken = 0;
+let currentVoiceAudio = null;
+function stopVoiceAudio() { if (currentVoiceAudio) { try { currentVoiceAudio.pause(); } catch (e) {} currentVoiceAudio = null; } }
 function voicePlaySeq(keys) {
   const token = ++voicePlayToken;
   let i = 0;
   const next = () => {
     if (token !== voicePlayToken || i >= keys.length) return;
+    stopVoiceAudio();
     const au = new Audio(VOICE_CLIPS[keys[i++]]);
+    currentVoiceAudio = au;
     au.onended = next;
     const p = au.play(); if (p && p.catch) p.catch(() => {});
   };
@@ -179,7 +183,9 @@ async function edgeSpeak(text) {
           clearTimeout(timer); try { ws.close(); } catch (e) {}
           if (!chunks.length) return reject(new Error("empty"));
           const blob = new Blob(chunks, { type: "audio/mpeg" });
+          stopVoiceAudio();
           const au = new Audio(URL.createObjectURL(blob));
+          currentVoiceAudio = au;
           au.play().then(resolve).catch(reject);
         }
       } else {
