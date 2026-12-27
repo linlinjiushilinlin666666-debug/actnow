@@ -5,10 +5,12 @@
 // --run: candidates = recent events with contract_address (limit 5),
 //   write risk_checks (checker=goplus, idempotent per event).
 //   --run --address=0x... --event-id=N   write for one explicit event
+//   --batch=<key>            T25 explicit recheck batch (^[A-Za-z0-9_-]{1,40}$);
+//                            same batch duplicate, new batch appends a row
 // No anomaly found != safe. API failure = UNKNOWN, nothing written.
 import { loadConfig, redactConfig } from "../src/config.js";
 import { createMemoryRepository, createPostgrestRepository } from "../src/repository.js";
-import { runSecurityChecks } from "../src/goplus.js";
+import { runSecurityChecks, BATCH_KEY_RE } from "../src/goplus.js";
 
 const args = process.argv.slice(2);
 const run = args.includes("--run");
@@ -16,13 +18,20 @@ const arg = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split("=")[1
 const address = arg("address");
 const eventId = arg("event-id") ? Number(arg("event-id")) : null;
 const limit = Math.min(20, Math.max(1, Number(arg("limit") || 5)));
+const batchKey = arg("batch") ?? null;
+if (batchKey != null && !BATCH_KEY_RE.test(batchKey)) {
+  console.log(JSON.stringify({ mode: run ? "run" : "dry-run",
+    status: "BLOCKED", batchKey,
+    note: "bad batch key: must match ^[A-Za-z0-9_-]{1,40}$" }, null, 2));
+  process.exit(0);
+}
 const cfg = loadConfig(process.env);
 const USDT = "0x55d398326f99059ff775485246999027b3197955";
 
 if (!run) {
   const repo = createMemoryRepository();
   const candidates = [{ eventId, contractAddress: address || USDT }];
-  const results = await runSecurityChecks(repo, candidates, { write: false });
+  const results = await runSecurityChecks(repo, candidates, { write: false, batchKey });
   console.log(JSON.stringify({ mode: "dry-run",
     status: results[0].status === "failed" ? "BLOCKED" : "PASS",
     note: address ? "explicit address, no DB writes"
@@ -56,7 +65,7 @@ if (address) {
   candidates = (events || []).map((e) => ({ eventId: e.id,
     contractAddress: e.contract_address }));
 }
-const results = await runSecurityChecks(repo, candidates, { write: true });
+const results = await runSecurityChecks(repo, candidates, { write: true, batchKey });
 const written = results.filter((r) => r.status === "written" || r.status === "duplicate");
 console.log(JSON.stringify({ mode: "run",
   status: candidates.length && written.length ? "PASS" : "FAIL",

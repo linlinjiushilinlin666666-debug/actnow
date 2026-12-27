@@ -109,28 +109,40 @@ export async function fetchGoPlus(address, { fetchImpl = globalThis.fetch,
 // Check candidates [{eventId, contractAddress}] and optionally write
 // risk_checks. Idempotent per (event, checker='goplus'): existing row
 // skips insert. API failure writes nothing and reports UNKNOWN.
+export const BATCH_KEY_RE = /^[A-Za-z0-9_-]{1,40}$/;
+
+// T25: explicit batch recheck. batchKey=null keeps legacy behavior
+// (one goplus row per event). With batchKey, idempotency is per
+// event+checker+batchKey (stored in flags.batchKey, no new column);
+// a different batch appends a new row, old rows are never overwritten.
 export async function runSecurityChecks(repo, candidates, {
   fetchImpl = globalThis.fetch, write = false, now = Date.now(),
+  batchKey = null,
 } = {}) {
+  if (batchKey != null && !BATCH_KEY_RE.test(batchKey))
+    throw new Error(`bad_batch_key: ${String(batchKey).slice(0, 60)}`);
   const out = [];
   for (const c of candidates) {
     const address = String(c.contractAddress || "").toLowerCase();
     if (write && c.eventId != null) {
       const existing = await repo.listRiskChecks(c.eventId);
-      const dup = (existing || []).find((x) => x.checker === "goplus");
+      const dup = (existing || []).find((x) => x.checker === "goplus" &&
+        (batchKey == null || x.flags?.batchKey === batchKey));
       if (dup) { out.push({ eventId: c.eventId, address, status: "duplicate",
-        riskStatus: dup.risk_status, riskCheckId: dup.id }); continue; }
+        batchKey, riskStatus: dup.risk_status, riskCheckId: dup.id }); continue; }
     }
     let fetched;
     try {
       fetched = await fetchGoPlus(address, { fetchImpl });
     } catch (e) {
       out.push({ eventId: c.eventId ?? null, address, status: "failed",
-        riskStatus: "UNKNOWN", error: String(e.message).slice(0, 200) });
+        batchKey, riskStatus: "UNKNOWN",
+        error: String(e.message).slice(0, 200) });
       continue;
     }
     const mapped = mapGoPlusResult(fetched.result);
     const entry = { eventId: c.eventId ?? null, address, status: "checked",
+      batchKey,
       riskStatus: mapped.riskStatus, dangerFlags: mapped.dangerFlags,
       warningFlags: mapped.warningFlags, missingFields: mapped.missingFields,
       tokenName: fetched.result.token_name ?? null,
@@ -142,7 +154,9 @@ export async function runSecurityChecks(repo, candidates, {
       } else {
         const row = await repo.addRiskCheck({ event_id: c.eventId,
           contract_id: null, checker: "goplus",
-          risk_status: mapped.riskStatus, flags: mapped.flags,
+          risk_status: mapped.riskStatus,
+          flags: batchKey == null ? mapped.flags
+            : { ...mapped.flags, batchKey },
           evidence: fetched.evidence,
           checked_at: new Date(now).toISOString() });
         entry.riskCheckId = row.id;

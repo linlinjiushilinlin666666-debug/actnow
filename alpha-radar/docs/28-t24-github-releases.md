@@ -2,7 +2,7 @@
 
 - 日期: 2026-12-27
 - 状态: PASS（解析+缓存/304+降级单测+真实干跑通过；真库 --run 待主管）。暂停等验收。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- Git Commit: 965c7de（主管已核对，T24 验收通过）
 
 ## 固定清单（主管实测，禁止自行增删/猜测）
 
@@ -45,3 +45,12 @@
   venus-protocol kept 0（feed 可达但窗口内无新版本，如实 ok 非失败）。
 - 首跑 created 1；脚本第二轮 duplicate_raw 1、created 0。
 - health 2 行、cursor github-releases 已写（内存）；真库 --run 待主管。
+
+## 真库实测（2026-12-27 主管执行，T24 验收通过）
+
+- 云主机 Node 22/24 均 136/136 pass；dry-run 三仓 HTTP 200、fetched 30、
+  kept 1（bsc v1.8.3），二次全 duplicate_raw。
+- Windows 本机到 GitHub 超时，真库写入用云主机真实解析出的 v1.8.3 item
+  在 Windows 走真 PostgREST：raw_items 50→51、events 49→50、
+  projects 49→50（event id 58 created），二次 duplicate_raw；
+  health id39 collector-github-releases ok；cursor github-releases 已写。

@@ -86,3 +86,50 @@ test("write + idempotent: second run duplicate, one risk_checks row", async () =
   assert.equal(rows[0].flags.is_mintable, true);
   assert.equal(rows[0].evidence.code, 1);
 });
+
+test("T25 batch recheck: same batch duplicate, new batch appends, old row intact", async () => {
+  const repo = createMemoryRepository();
+  const cand = [{ eventId: 7, contractAddress: ADDR }];
+  const a1 = await runSecurityChecks(repo, cand,
+    { fetchImpl: mockFetch(clean), write: true, batchKey: "batchA" });
+  assert.equal(a1[0].status, "written");
+  assert.equal(a1[0].batchKey, "batchA");
+  const a2 = await runSecurityChecks(repo, cand,
+    { fetchImpl: mockFetch(clean), write: true, batchKey: "batchA" });
+  assert.equal(a2[0].status, "duplicate");
+  assert.equal((await repo.listRiskChecks(7)).length, 1);
+  const before = JSON.stringify((await repo.listRiskChecks(7))[0]);
+  const b1 = await runSecurityChecks(repo, cand,
+    { fetchImpl: mockFetch({ ...clean, is_mintable: "1" }),
+      write: true, batchKey: "batchB" });
+  assert.equal(b1[0].status, "written");
+  const rows = await repo.listRiskChecks(7);
+  assert.equal(rows.length, 2);
+  assert.equal(JSON.stringify(rows[0]), before); // old row untouched
+  assert.equal(rows[0].flags.batchKey, "batchA");
+  assert.equal(rows[1].flags.batchKey, "batchB");
+  assert.equal(rows[1].risk_status, "WARNING");
+});
+
+test("T25 no batchKey keeps legacy behavior; bad batchKey rejected; failure writes nothing", async () => {
+  const repo = createMemoryRepository();
+  const cand = [{ eventId: 8, contractAddress: ADDR }];
+  await runSecurityChecks(repo, cand,
+    { fetchImpl: mockFetch(clean), write: true, batchKey: "batchA" });
+  const legacy = await runSecurityChecks(repo, cand,
+    { fetchImpl: mockFetch(clean), write: true });
+  assert.equal(legacy[0].status, "duplicate"); // any goplus row blocks legacy
+  assert.equal(legacy[0].batchKey, null);
+  await assert.rejects(runSecurityChecks(repo, cand,
+    { fetchImpl: mockFetch(clean), write: true, batchKey: "bad key!" }),
+    /bad_batch_key/);
+  await assert.rejects(runSecurityChecks(repo, cand,
+    { fetchImpl: mockFetch(clean), write: true, batchKey: "x".repeat(41) }),
+    /bad_batch_key/);
+  const failed = await runSecurityChecks(repo,
+    [{ eventId: 9, contractAddress: ADDR }],
+    { fetchImpl: mockFetch(null), write: true, batchKey: "batchA" });
+  assert.equal(failed[0].status, "failed");
+  assert.equal(failed[0].riskStatus, "UNKNOWN");
+  assert.equal((await repo.listRiskChecks(9)).length, 0);
+});
