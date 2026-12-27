@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createMemoryRepository } from "../src/repository.js";
 import { decodePairCreatedLog, collectPairs,
-  PANCAKE_V2_FACTORY, PAIR_CREATED_TOPIC } from "../src/pairs.js";
+  PANCAKE_V2_FACTORY, PAIR_CREATED_TOPIC, BASE_PANCAKE_V2_FACTORY,
+  PAIR_CHAINS } from "../src/pairs.js";
 
 const NOW = Date.parse("2026-12-27T11:10:00Z");
 const HEAD = 141781000;
@@ -128,4 +129,46 @@ test("rate limit: retry with backoff succeeds; exhausted is blocked, no cursor",
   assert.equal(repo2._dump().raw.length, 0);
   assert.equal(repo2._dump().health.at(-1).component, "collector-chain-pairs");
   assert.equal(repo2._dump().health.at(-1).status, "down");
+});
+
+test("T40 base: factory isolation, wrong chainId, independent cursor/health", async () => {
+  assert.equal(PAIR_CHAINS.base.chainId, 8453);
+  assert.equal(PAIR_CHAINS.bnb.sourceName, "chain-pairs");
+  const baseLog = pairLog({ address: BASE_PANCAKE_V2_FACTORY });
+  assert.ok(decodePairCreatedLog(baseLog, "base"));
+  assert.equal(decodePairCreatedLog(baseLog, "bnb"), null);
+  assert.equal(decodePairCreatedLog(pairLog(), "base"), null);
+  assert.ok(decodePairCreatedLog(pairLog(), "bnb"));
+  const baseFetch = (chainIdHex) => async (url, opts) => {
+    const { method } = JSON.parse(opts.body);
+    const reply = (result) => ({ ok: true, status: 200,
+      json: async () => ({ jsonrpc: "2.0", id: 1, result }) });
+    if (method === "eth_chainId") return reply(chainIdHex);
+    if (method === "eth_blockNumber") return reply(hex(HEAD));
+    if (method === "eth_getBlockByNumber")
+      return reply({ number: hex(HEAD - 1) });
+    if (method === "eth_getLogs") return reply([baseLog]);
+    throw new Error(method);
+  };
+  const repo = createMemoryRepository();
+  const wrong = await collectPairs(repo, { chain: "base",
+    fetchImpl: baseFetch("0x38"), lookbackBlocks: 10,
+    chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(wrong.status, "blocked");
+  assert.match(wrong.error, /chainId 0x38 != 0x2105/);
+  const ok = await collectPairs(repo, { chain: "base",
+    fetchImpl: baseFetch("0x2105"), lookbackBlocks: 10,
+    chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(ok.status, "ok");
+  assert.equal(ok.counts.created, 1);
+  assert.equal(ok.cursor.source_name, "base-pairs");
+  const again = await collectPairs(repo, { chain: "base",
+    fetchImpl: baseFetch("0x2105"), fromBlock: ok.fromBlock,
+    toBlock: ok.toBlock, chunkDelayMs: 0, sleep: noSleep, now: NOW });
+  assert.equal(again.counts.duplicate_raw, 1);
+  const dump = repo._dump();
+  assert.equal(dump.events[0].chain, "base");
+  assert.match(dump.events[0].title, /^Base PancakeSwap V2 新交易对/);
+  assert.ok(dump.health.some((h) => h.component === "collector-base-pairs"));
+  assert.equal(dump.cursors[0].source_name, "base-pairs");
 });

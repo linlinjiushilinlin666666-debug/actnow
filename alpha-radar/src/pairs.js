@@ -20,6 +20,23 @@ export const PAIR_CREATED_SIGNATURE = "PairCreated(address,address,address,uint2
 export const PAIR_CREATED_TOPIC =
   "0x0d3648bd0f6ba80134a33ba9275ac585d9d315f0ad8355cddefde31afa28d0e9";
 export const DEFAULT_PAIRS_HTTPS_URL = "https://bsc-rpc.publicnode.com";
+export const BASE_CHAIN_ID = 8453;
+export const BASE_PANCAKE_V2_FACTORY =
+  "0x02a84c1b3bbd7401a5f7fa98a384ebc70bb5749e";
+export const DEFAULT_BASE_PAIRS_HTTPS_URL = "https://base-rpc.publicnode.com";
+// T40: per-chain config. Default bnb behavior unchanged; Base factory
+// supervisor-verified 2026-12-27 (docs/43), logs never cross chains.
+export const PAIR_CHAINS = {
+  bnb: { chain: "bnb", chainId: BNB_CHAIN_ID, factory: PANCAKE_V2_FACTORY,
+    sourceName: "chain-pairs", component: "collector-chain-pairs",
+    explorerTx: "https://bscscan.com/tx/",
+    titlePrefix: "PancakeSwap V2 新交易对" },
+  base: { chain: "base", chainId: BASE_CHAIN_ID,
+    factory: BASE_PANCAKE_V2_FACTORY, sourceName: "base-pairs",
+    component: "collector-base-pairs",
+    explorerTx: "https://basescan.org/tx/",
+    titlePrefix: "Base PancakeSwap V2 新交易对" },
+};
 
 const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const topicAddress = (t) => {
@@ -34,9 +51,10 @@ const hexInt = (v) => {
 };
 
 // Returns decoded pair or null for non-target/malformed logs.
-export function decodePairCreatedLog(log) {
+export function decodePairCreatedLog(log, chainKey = "bnb") {
   if (!log || typeof log !== "object" || log.removed) return null;
-  if (String(log.address || "").toLowerCase() !== PANCAKE_V2_FACTORY) return null;
+  if (String(log.address || "").toLowerCase() !==
+      (PAIR_CHAINS[chainKey] || PAIR_CHAINS.bnb).factory) return null;
   const topics = Array.isArray(log.topics) ? log.topics : [];
   if (topics.length !== 3) return null;
   if (String(topics[0]).toLowerCase() !== PAIR_CREATED_TOPIC) return null;
@@ -88,14 +106,19 @@ export async function rpcWithRetry(fetchImpl, url, method, params,
 }
 
 export async function collectPairs(repo, {
-  httpsUrl = DEFAULT_PAIRS_HTTPS_URL, fetchImpl = globalThis.fetch,
+  chain = "bnb",
+  httpsUrl = null, fetchImpl = globalThis.fetch,
   lookbackBlocks = 20, fromBlock = null, toBlock = null,
   chunkBlocks = 100, chunkDelayMs = 1100, limit = 100,
   timeoutMs = 15000, retries = 2, backoffMs = 2000,
   sleep = sleepDefault, now = Date.now(),
 } = {}) {
+  const cfgChain = PAIR_CHAINS[chain] || PAIR_CHAINS.bnb;
+  httpsUrl = httpsUrl || (cfgChain.chain === "base"
+    ? DEFAULT_BASE_PAIRS_HTTPS_URL : DEFAULT_PAIRS_HTTPS_URL);
   const host = (() => { try { return new URL(httpsUrl).host; } catch { return "invalid-url"; } })();
-  const base = { host, factory: PANCAKE_V2_FACTORY, topic: PAIR_CREATED_TOPIC,
+  const base = { host, chain: cfgChain.chain, chainId: cfgChain.chainId,
+    factory: cfgChain.factory, topic: PAIR_CREATED_TOPIC,
     fromBlock: null, toBlock: null, headBlock: null, fetched: 0, kept: 0,
     filtered: 0, counts: { created: 0, merged: 0, duplicate_raw: 0, manual_review: 0, failed: 0 },
     failures: [], sample: [], status: "blocked", error: null, cursor: null };
@@ -103,8 +126,9 @@ export async function collectPairs(repo, {
   let head, finalizedBlock = null;
   try {
     const cid = await rpcWithRetry(fetchImpl, httpsUrl, "eth_chainId", [], rpcOpts);
-    if (hexInt(cid.result) !== BNB_CHAIN_ID)
-      throw new ChainProbeError("wrong_chain", `chainId ${cid.result} != 0x38`);
+    if (hexInt(cid.result) !== cfgChain.chainId)
+      throw new ChainProbeError("wrong_chain",
+        `chainId ${cid.result} != 0x${cfgChain.chainId.toString(16)}`);
     const bn = await rpcWithRetry(fetchImpl, httpsUrl, "eth_blockNumber", [], rpcOpts);
     head = hexInt(bn.result);
     if (head == null) throw new ChainProbeError("bad_shape", `blockNumber ${bn.result}`);
@@ -115,7 +139,7 @@ export async function collectPairs(repo, {
     } catch { /* confirmation stays PENDING/CONFIRMED, not fatal */ }
   } catch (e) {
     base.error = String(e?.message || e).slice(0, 300);
-    await recordHealth(repo, { component: "collector-chain-pairs", status: "down",
+    await recordHealth(repo, { component: cfgChain.component, status: "down",
       error: base.error, now }).catch(() => null);
     return base;
   }
@@ -132,7 +156,7 @@ export async function collectPairs(repo, {
     try {
       const r = await rpcWithRetry(fetchImpl, httpsUrl, "eth_getLogs", [{
         fromBlock: `0x${start.toString(16)}`, toBlock: `0x${end.toString(16)}`,
-        address: [PANCAKE_V2_FACTORY], topics: [PAIR_CREATED_TOPIC],
+        address: [cfgChain.factory], topics: [PAIR_CREATED_TOPIC],
       }], rpcOpts);
       if (!Array.isArray(r.result))
         throw new ChainProbeError("bad_shape", "eth_getLogs non_array_result");
@@ -143,24 +167,24 @@ export async function collectPairs(repo, {
     }
     base.fetched += logs.length;
     for (const log of logs) {
-      const d = decodePairCreatedLog(log);
+      const d = decodePairCreatedLog(log, cfgChain.chain);
       if (!d) { base.filtered++; continue; }
       if (base.kept >= limit) { truncated = true; continue; }
       base.kept++;
       try {
         const r = await ingest(repo, {
-          sourceType: "onchain", sourceName: "chain-pairs", sourceGrade: "A",
+          sourceType: "onchain", sourceName: cfgChain.sourceName, sourceGrade: "A",
           externalId: `${d.txHash}:${d.logIndex}`,
-          sourceUrl: `https://bscscan.com/tx/${d.txHash}`,
-          chain: "bnb", contractAddress: d.pair,
+          sourceUrl: `${cfgChain.explorerTx}${d.txHash}`,
+          chain: cfgChain.chain, contractAddress: d.pair,
           blockNumber: d.blockNumber, blockHash: d.blockHash, logIndex: d.logIndex,
           blockTime: d.blockTime, sourceTime: d.blockTime,
           confirmation: confirmationLevel({ blockNumber: d.blockNumber,
             headBlock: head, finalizedBlock }),
           module: "onchain_radar", eventType: "liquidity",
           projectName: d.pair,
-          title: `PancakeSwap V2 新交易对 token0=${d.token0} token1=${d.token1} pair=${d.pair}`,
-          payload: { factory: PANCAKE_V2_FACTORY, event: "PairCreated",
+          title: `${cfgChain.titlePrefix} token0=${d.token0} token1=${d.token1} pair=${d.pair}`,
+          payload: { factory: cfgChain.factory, chain: cfgChain.chain, event: "PairCreated",
             signature: PAIR_CREATED_SIGNATURE, topic0: PAIR_CREATED_TOPIC,
             token0: d.token0, token1: d.token1, pair: d.pair,
             pairIndex: d.pairIndex, txHash: d.txHash, logIndex: d.logIndex,
@@ -185,14 +209,14 @@ export async function collectPairs(repo, {
     : (truncated || base.counts.failed ? "degraded" : "ok");
   base.error = chunkError || (truncated ? `limit ${limit} reached, range truncated` : null);
   base.truncated = truncated;
-  await recordHealth(repo, { component: "collector-chain-pairs",
+  await recordHealth(repo, { component: cfgChain.component,
     status: base.status === "blocked" ? "down" : base.status,
     lastBlock: contiguousTo >= from ? contiguousTo : null,
     ...(base.status === "ok" ? {} : { error: base.error || base.status }),
     now }).catch(() => null);
   if (contiguousTo >= from) {
     try {
-      const c = await advanceCursor(repo, { sourceName: "chain-pairs", chain: "bnb",
+      const c = await advanceCursor(repo, { sourceName: cfgChain.sourceName, chain: cfgChain.chain,
         lastBlock: contiguousTo, now });
       base.cursor = { source_name: c.source_name, last_block: c.last_block };
     } catch (e) { base.cursorError = String(e.message).slice(0, 200); }

@@ -7,6 +7,7 @@ export const CONFIG_SPEC = [
   { key: "ALPHA_RADAR_SCHEMA", required: false, secret: false, fallback: "alpha_radar" },
   { key: "BNB_RPC_WSS", required: true, secret: false },
   { key: "BNB_RPC_HTTPS", required: true, secret: false },
+  { key: "BASE_RPC_HTTPS", required: false, secret: false },
   { key: "GITHUB_TOKEN", required: false, secret: true },
   { key: "GOPLUS_API_KEY", required: false, secret: true },
   { key: "DASHSCOPE_API_KEY", required: false, secret: true },
