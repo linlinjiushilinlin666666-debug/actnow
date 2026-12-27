@@ -26,7 +26,8 @@ if (!run) {
     ? await collectSolanaPump(repo, opts) : null;
   const dump = repo._dump();
   console.log(JSON.stringify({ mode: "dry-run",
-    status: first.status === "blocked" ? "BLOCKED" : "PASS",
+    status: first.status === "blocked" ? "BLOCKED"
+      : first.status === "ok" ? "PASS" : "FAIL",
     note: "real RPC + memory ingest; no DB writes",
     endpointSource, first,
     secondRun: second && { status: second.status,
@@ -35,7 +36,7 @@ if (!run) {
     memory: { raw: dump.raw.length, events: dump.events.length,
       health: dump.health.map((h) => ({ component: h.component,
         status: h.status })), cursors: dump.cursors } }, null, 2));
-  process.exit(first.status === "blocked" ? 1 : 0);
+  process.exit(first.status === "ok" ? 0 : 1);
 }
 const missing = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]
   .filter((k) => !cfg.values[k]);
@@ -49,7 +50,7 @@ const repo = createPostgrestRepository({ url: cfg.values.SUPABASE_URL,
   serviceRoleKey: cfg.values.SUPABASE_SERVICE_ROLE_KEY,
   schema: cfg.values.ALPHA_RADAR_SCHEMA || "alpha_radar" });
 const r = await collectSolanaPump(repo, opts);
-const pass = r.status !== "blocked" && r.counts.failed === 0;
+const pass = r.status === "ok" && r.counts.failed === 0;
 console.log(JSON.stringify({ mode: "run",
   status: pass ? "PASS" : "FAIL", endpointSource, result: r }, null, 2));
 process.exit(pass ? 0 : 1);

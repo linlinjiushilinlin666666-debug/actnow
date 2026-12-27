@@ -232,7 +232,7 @@ export async function collectSolanaPump(repo, {
   base.status = fetchFailed || base.counts.failed || windowExhausted
     ? "degraded" : "ok";
   base.error = windowExhausted
-    ? `window_exhausted cursor_not_reached after ${pagesFetched} pages, cursor not advanced`
+    ? `window_exhausted cursor_not_reached gap_unrescanned after ${pagesFetched} pages, cursor advanced to newest`
     : fetchFailed
       ? `${fetchFailed} tx fetch failed, cursor not advanced` : null;
   await recordHealth(repo, { component: "collector-solana-pump",
@@ -240,7 +240,7 @@ export async function collectSolanaPump(repo, {
     ...(base.status === "ok" ? {} : { error: base.error || base.status }),
     now }).catch(() => null);
   // Cursor only after batch success (parse skips don't block).
-  if (!fetchFailed && !base.counts.failed && !windowExhausted && fresh.length) {
+  if (!fetchFailed && !base.counts.failed && fresh.length) {
     try {
       const newest = fresh[0];
       const c = await advanceCursor(repo, { sourceName: "solana-pump",

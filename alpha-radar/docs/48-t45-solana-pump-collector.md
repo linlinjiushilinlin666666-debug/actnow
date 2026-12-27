@@ -104,3 +104,15 @@ vm 199/199。修复窗口滑出丢数据：getSignaturesForAddress
 window_exhausted cursor_not_reached、不推进 cursor，
 保留窗口待下次/人工 backfill；cursor 为空只扫首屏。
 单测覆盖多页回溯与触顶不推进。
+
+## T45.2 窗口枯竭推进 cursor（2026-12-27）
+
+主管真库实跑 pages=10 fetched=1000 kept=1 created=1：
+真实新代币 Dog/DOG mint
+DnTfvmnFNKYrB9AA8uwbUT3G8xiYNkTmDbWJ18pZHt1Q 已入库
+（大小写修复端到端通过）。但窗口枯竭时 cursor 固定
+不推进会一直卡旧 cursor 且脚本仍 PASS。修复：
+windowExhausted 时仍推进 cursor 到本次 newest，
+error 明确 gap_unrescanned 与页数（承认缺口不静默），
+status=degraded；collect-solana-pump.mjs 仅 status=ok
+才 exit 0，degraded/failed 非零。单测已改断言。

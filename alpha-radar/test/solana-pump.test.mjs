@@ -130,7 +130,8 @@ test("T45.1 pagination: backtrack to cursor, exhausted holds cursor", async () =
   const r2 = await collectSolanaPump(repo2,
     { fetchImpl: paged(universe), signatureLimit: 2, maxPages: 2 });
   assert.equal(r2.status, "degraded");
-  assert.match(r2.error, /window_exhausted cursor_not_reached/);
-  assert.equal(r2.cursor, null);
-  assert.equal((await repo2.getCursor("solana-pump")).last_cursor, "sig1");
+  assert.match(r2.error, /window_exhausted cursor_not_reached gap_unrescanned/);
+  // T45.2: cursor advances to newest despite the acknowledged gap
+  assert.equal(r2.cursor.last_cursor, "sig10");
+  assert.equal((await repo2.getCursor("solana-pump")).last_cursor, "sig10");
 });
