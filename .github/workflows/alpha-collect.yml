@@ -48,7 +48,7 @@ jobs:
         run: node alpha-radar/scripts/collect-v3-pools.mjs --run --chain=eth --lookback=2500 --limit=100
       - name: GoPlus security checks bnb base eth
         continue-on-error: true
-        run: node alpha-radar/scripts/security-check.mjs --run --chain=all --limit=20
+        run: node alpha-radar/scripts/security-check.mjs --run --chain=all --limit=10 --pace-ms=1500 --retries=3
       - name: Orchestrate pending events
         run: node alpha-radar/scripts/orchestrate-pending.mjs --run --limit=50
       - name: Dispatch notifications ntfy fallback
