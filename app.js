@@ -1601,17 +1601,14 @@ function sqCapPostTags(text, primaryCoin) {
     const key = h.token.toUpperCase();
     if (!seenCoins.has(key)) { seenCoins.add(key); firstCoins.push(h); }
   }
-  // $BTC 必带优先保留，再选题币 cashtag；cashtag 最多 2 个、总标签≤4
   const orderedCoins = [
-    ...firstCoins.filter((h) => h.token.toUpperCase() === "$BTC"),
-    ...firstCoins.filter((h) => h.token.toUpperCase() === primary && primary !== "$BTC"),
-    ...firstCoins.filter((h) => h.token.toUpperCase() !== "$BTC" && h.token.toUpperCase() !== primary),
+    ...firstCoins.filter((h) => h.token.toUpperCase() === primary),
+    ...firstCoins.filter((h) => h.token.toUpperCase() !== primary),
   ];
-  const keep = new Set(orderedCoins.slice(0, 2));
+  const keep = new Set(orderedCoins.slice(0, 3));
   let topicBudget = Math.max(0, 4 - keep.size);
   const seenTopics = new Set();
-  const orderedHits = [...hits.filter((h) => h.token === "#蒸蚌看盘"), ...hits.filter((h) => h.token !== "#蒸蚌看盘")];
-  for (const h of orderedHits) {
+  for (const h of hits) {
     if (!h.token.startsWith("#") || topicBudget <= 0) continue;
     const key = h.token.toLowerCase();
     if (seenTopics.has(key)) continue;
@@ -1652,7 +1649,7 @@ function sqQueueAlert(msg) {
 function sqCardUrl(d) {
   if (!d || !d.card || !d.card.headline) return "";
   const q = new URLSearchParams();
-  for (const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias","mood","track"])
+  for (const k of ["coin","headline","event","impact","action","stance","px","chg24","funding","bias","mood"])
     if (d.card[k] !== "" && d.card[k] != null) q.set(k, String(d.card[k]));
   return "/api/post-card?" + q.toString();
 }
