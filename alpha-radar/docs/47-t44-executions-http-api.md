@@ -1,9 +1,8 @@
 # T44 executions 操作单 HTTP API（缺口7后半）
 
 - 日期: 2026-12-27
-- 状态: PASS（代码+单测；线上部署后由主管实测，本轮未调用
-  线上写接口）。暂停等验收。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- 状态: PASS（主管线上验收通过）。
+- Git Commit: 80b7fb8（主管已核对，T44 验收通过）
 
 ## 路由
 
@@ -59,3 +58,12 @@ create token 一次、confirm body 成功/错误/query 不认/重复
 409、result 前置 409、cancel/expire、终态 409、DB 失败
 503 no-store。未验证：线上部署后主管实测（鉴权 secret
 实际值、真库写路径）；launchpad 联动仍后置。
+
+## 主管线上验收（2026-12-27）
+
+actnow-cwi.pages.dev 实测：无 token/错 token=401；
+AGENT_TASK_TOKEN 回退可读 list/detail 且无
+confirm_token_hash；POST 创建 id=4（201，confirmToken
+明文仅 create 一次）；query token 不认=400 token_required；
+错 token=403；正确 confirm=200；重复 confirm=409；result
+failed=200；终态数据仅审计不删。

@@ -9,6 +9,8 @@ export const CONFIG_SPEC = [
   { key: "BNB_RPC_HTTPS", required: true, secret: false },
   { key: "BASE_RPC_HTTPS", required: false, secret: false },
   { key: "ETH_RPC_HTTPS", required: false, secret: false },
+  { key: "SOLANA_RPC_URL", required: false, secret: false },
+  { key: "SOLANA_SIGNATURE_LIMIT", required: false, secret: false },
   { key: "GITHUB_TOKEN", required: false, secret: true },
   { key: "GOPLUS_API_KEY", required: false, secret: true },
   { key: "DASHSCOPE_API_KEY", required: false, secret: true },
@@ -32,7 +34,7 @@ export function loadConfig(env = {}) {
       continue;
     }
     if ((spec.key.endsWith("_WSS") && !raw.startsWith("wss://")) ||
-        (["BNB_RPC_HTTPS", "BASE_RPC_HTTPS", "ETH_RPC_HTTPS"]
+        (["BNB_RPC_HTTPS", "BASE_RPC_HTTPS", "ETH_RPC_HTTPS", "SOLANA_RPC_URL"]
           .includes(spec.key) && !raw.startsWith("https://")) ||
         (spec.key === "SUPABASE_URL" && !raw.startsWith("https://"))) {
       blocked.push({ key: spec.key, reason: "invalid_format" }); continue;

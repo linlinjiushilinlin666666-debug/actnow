@@ -5,8 +5,12 @@
 
 export function normalizeAddress(addr) {
   if (typeof addr !== "string") return null;
-  const a = addr.trim().toLowerCase();
-  return /^0x[0-9a-f]{40}$/.test(a) ? a : null; // EVM 地址；Solana 等非 EVM 阶段6 再加校验器
+  const t = addr.trim();
+  const a = t.toLowerCase();
+  if (/^0x[0-9a-f]{40}$/.test(a)) return a; // EVM, lowercased
+  // Solana base58 pubkey (T45): case-sensitive, never lowercased.
+  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(t)) return t;
+  return null;
 }
 export function normalizeDomain(input) {
   if (typeof input !== "string" || !input.trim()) return null;

@@ -115,3 +115,5 @@ Git Commit: 见推送记录（随下个任务回填）
 - T42 缺口8：Ethereum Uniswap V3 PoolCreated 已做（eth-v3-pools，dry-run 18 条幂等），SOL 等待续，见 docs/45（真库已验收：events 106–123）。
 - T43 缺口1：ntfy 免费通道已真库验收（8 条 queued 全 sent、实际收到 4 条去重、queued 清空）；Telegram/WxPusher 凭证到位后仍优先原通道，见 docs/46。
 - T44 缺口7：executions HTTP API 已做（owner Bearer 鉴权、白名单、token 一次），launchpad 联动仍后置，见 docs/47（本轮）。
+- T44 缺口7：executions HTTP API 线上验收通过（401/回退 token/create id4/confirm/result failed），launchpad 联动后置，见 docs/47。
+- T45 缺口4：Solana Pump.fun 新代币采集已做（solana-pump，真实 CreateV2 fixture，dry-run 如实 0 create），真库待主管，见 docs/48（本轮）。
