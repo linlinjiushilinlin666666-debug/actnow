@@ -59,21 +59,11 @@ async function dexMainPools(chain, addrs) {
   return res;
 }
 
-export async function onRequest(context) {
-  if (context.request.method === "GET") {
-    try {
-      const records = await readOutcomeRecords();
-      return json({ ok: true, source: "kvdb radar-dogs-outcomes-v1",
-        summary: summarizeOutcomes(records) });
-    } catch (e) {
-      return json({ ok: false, error: String((e && e.message) || e), summary: null });
-    }
-  }
-  if (context.request.method !== "POST")
-    return json({ ok: false, error: "method-not-allowed" }, 405);
-  let raw = null;
-  try { raw = await context.request.json(); } catch (e) { /* 非 JSON 按空处理 */ }
-  const claimed = (raw && Array.isArray(raw.signals) ? raw.signals : [])
+/* 定时采样入口（hub-ingest 每 15 分钟 cron 搭车调用 + 前端 POST 共用）：
+   claimed 为本轮 A/B 候选声明（可空）；未到期记录一律按 Dex 主池价采样，
+   与信号是否还在队列无关，保证 1/6/24h 样本持续回写不只写触发一次。 */
+export async function syncOpenOutcomes(claimedIn) {
+  const claimed = (Array.isArray(claimedIn) ? claimedIn : [])
     .filter((x) => x && CHAINS.includes(x.chain) && outcomeKey(x.chain, x.address) &&
       (x.grade === "A" || x.grade === "B")).slice(0, 40);
   // 采样对象 = 本轮 A/B 候选 + 未到期记录（上限合计 60，按链分组查 Dex）
@@ -103,8 +93,25 @@ export async function onRequest(context) {
     });
   }
   const res = await syncOutcomes(triggers, prices);
-  return json({ ok: res.ok, added: res.added, skipped: !!res.skipped,
+  return { ok: res.ok, added: res.added, skipped: !!res.skipped,
     verified: triggers.length, sampled: prices.length,
     source: res.ok ? "kvdb radar-dogs-outcomes-v1" : null,
-    error: res.error || null, summary: res.summary });
+    error: res.error || null, summary: res.summary };
+}
+
+export async function onRequest(context) {
+  if (context.request.method === "GET") {
+    try {
+      const records = await readOutcomeRecords();
+      return json({ ok: true, source: "kvdb radar-dogs-outcomes-v1",
+        summary: summarizeOutcomes(records) });
+    } catch (e) {
+      return json({ ok: false, error: String((e && e.message) || e), summary: null });
+    }
+  }
+  if (context.request.method !== "POST")
+    return json({ ok: false, error: "method-not-allowed" }, 405);
+  let raw = null;
+  try { raw = await context.request.json(); } catch (e) { /* 非 JSON 按空处理 */ }
+  return json(await syncOpenOutcomes(raw && Array.isArray(raw.signals) ? raw.signals : []));
 }

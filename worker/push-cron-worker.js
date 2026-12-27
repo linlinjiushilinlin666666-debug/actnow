@@ -461,6 +461,14 @@ export default {
     ctx.waitUntil((async () => {
       console.log((await runScan(env)).join("\n"));
       console.log((await runHubIngest(env)).join("\n"));
+      // 打狗 outcomes 定时采样（hub-ingest 已搭车，此为冗余直调，服务端节流防重复采样）
+      try {
+        const r = await fetch(SITE + "/api/radar-dogs-outcomes", {
+          method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+        const d = await r.json().catch(() => ({}));
+        console.log("dogOutcomes采样 http " + r.status + " ok=" + !!d.ok +
+          " sampled=" + (d.sampled ?? "?") + " open=" + (d.summary ? d.summary.open : "?"));
+      } catch (e) { console.log("dogOutcomes采样失败：" + e.message); }
       console.log((await runAgentTasks(env)).join("\n"));
     })().catch((e) => console.error(e)));
   },

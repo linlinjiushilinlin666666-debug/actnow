@@ -6,6 +6,7 @@
 // 触发：现有 CF Worker scheduled 每轮调用（worker/push-cron-worker.js runHubIngest）。
 import { collectDeals } from "./deals.js";
 import { hubConfigured, hubRest, planIngest, sourceRunsFrom, toIso } from "./_hub-lib.js";
+import { syncOpenOutcomes } from "./radar-dogs-outcomes.js";
 
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -43,8 +44,19 @@ export async function onRequestPost(context) {
       updates: plan.updates,
       source_runs: sourceRunsFrom(sources, now),
     });
+    // 打狗 A/B 结果跟踪定时采样搭车：Worker scheduled 每 15 分钟调本接口，
+    // 顺带给未到期 outcomes 按 Dex 主池价回写 1/6/24h 样本（与信号是否
+    // 还在队列无关）；失败不阻断落库，如实回 dogOutcomes.ok=false。
+    let dogOutcomes = null;
+    try {
+      const o = await syncOpenOutcomes([]);
+      dogOutcomes = { ok: o.ok, sampled: o.sampled, skipped: o.skipped,
+        triggered: o.summary ? o.summary.triggered : null,
+        open: o.summary ? o.summary.open : null, error: o.error };
+    } catch (e) { dogOutcomes = { ok: false, error: String(e && e.message || e) }; }
     return json({
       ok: true,
+      dogOutcomes,
       ingestedAt: toIso(now),
       collected: deals.length,
       plannedInserts: plan.inserts.length,
