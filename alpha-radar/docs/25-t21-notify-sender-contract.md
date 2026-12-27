@@ -31,6 +31,7 @@ Task Name: docs/24 缺口1 免凭证部分（sender 契约 + dry-run + smoke 清
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1）
 Git Commit: 见推送记录（随下个任务回填）
 状态: PASS（契约+dry-run+清理脚本+单测通过；真库清理与真实发送按下方步骤由主管执行，未伪造）。暂停等验收，不进 T22。
+修复记录（2026-12-27，主管云主机复跑 senders.test.mjs 出现 1 fail + 4 cancelledByParent 后）：根因 execute 原用 AbortSignal.timeout，其定时器 unref，mock fetch 只监听 abort 时事件循环提前退出、Promise 永不 settle。已改显式 AbortController + ref 定时器 setTimeout + finally clearTimeout（timedOut 标志归类 kind=timeout）；本机 Node v24.22.1 单文件连跑 5 次 7/7、全量 120/120 pass 0 fail 0 cancelled，成功路径长超时下进程立即退出（无定时器泄漏）。待主管云主机 Node 24 与 Windows Node 22 复跑确认。
 
 ## dry-run 与真实发送边界
 

@@ -63,15 +63,21 @@ export function summarizeRequest(channel, req) {
 }
 
 async function execute(req, { fetchImpl, timeoutMs, channel }) {
+  // Explicit AbortController + ref'd setTimeout: AbortSignal.timeout's
+  // timer is unref'd, so with a mock/hanging fetch the event loop can
+  // drain before it fires and the promise never settles (T21 fix).
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
   let res;
   try {
     res = await fetchImpl(req.url, { method: req.method, headers: req.headers,
-      body: JSON.stringify(req.body), signal: AbortSignal.timeout(timeoutMs) });
+      body: JSON.stringify(req.body), signal: ctrl.signal });
   } catch (e) {
-    const timeout = e?.name === "TimeoutError" || e?.name === "AbortError";
+    const timeout = timedOut || e?.name === "TimeoutError" || e?.name === "AbortError";
     throw new SenderError(timeout ? "timeout" : "fetch_failed",
       `${channel} ${timeout ? "timeout" : "fetch_failed"}: ${String(e?.message || e).slice(0, 140)}`);
-  }
+  } finally { clearTimeout(timer); }
   let json = null;
   try { json = await res.json(); } catch { /* below */ }
   if (!res.ok)
