@@ -104,3 +104,4 @@ Git Commit: 见推送记录（随下个任务回填）
 - T31 缺口6+10 只读 API（Pages Functions 白名单路由，本轮），等主管配 CF env 线上实测。
 - T32 缺口3后半：snapshot 变更入 raw→Event+health+小时 workflow（本轮），等主管配 secrets 验收真跑。
 - T33 snapshot ingest 语义修正：去 projectName、每次变更新 Event 复用 Project（本轮）。
+- T34 缺口4后段：snapshot 变更接 orchestratePending 自动编排，集成测试通过，workflow 步骤待主管网页添加（本轮）。

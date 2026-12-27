@@ -4,6 +4,8 @@ import { createMemoryRepository, createPostgrestRepository }
   from "../src/repository.js";
 import { SNAPSHOT_TARGETS } from "../src/snapshot-targets.js";
 import { collectTarget } from "../src/snapshot-collect.js";
+import { orchestratePending } from "../src/orchestrate.js";
+import { ingest } from "../src/ingest.js";
 
 const target = SNAPSHOT_TARGETS[0];
 const html = (body) =>
@@ -189,4 +191,57 @@ test("T33 real ingest: two consecutive changes both created, project reused", as
   assert.equal(again.ingest, null);
   assert.equal(repo._dump().events.length, 2);
   assert.equal(repo._dump().raw.length, 2);
+});
+
+test("T34 snapshot changes auto-orchestrate: score+queue, idempotent", async () => {
+  const repo = createMemoryRepository();
+  // unrelated pending event from another source must stay untouched
+  const other = await ingest(repo, { sourceType: "github",
+    sourceName: "github-releases", externalId: "other-1",
+    sourceUrl: "https://github.com/x/y/releases/tag/v1",
+    module: "launch", eventType: "other", title: "Other pending event",
+    payload: { note: "unrelated" } });
+  const pages = [
+    "Alpha launch announcement paragraph one is here.",
+    "Beta launch announcement paragraph changed now.",
+    "Gamma launch announcement paragraph changed again.",
+  ];
+  for (const page of pages)
+    await collectTarget(repo, target, { fetchFn: fetchOk(page) });
+  const source = `snapshot:${target.id}`;
+  const r = await orchestratePending(repo, { source, write: true,
+    senderMissing: { telegram: ["TELEGRAM_BOT_TOKEN"],
+      wxpusher: ["WXPUSHER_SPT"] } });
+  assert.equal(r.scanned, 2);
+  assert.equal(r.evaluated, 2);
+  assert.equal(r.send.status, "BLOCKED");
+  const dump = repo._dump();
+  assert.equal(dump.scores.length, 2);
+  assert.ok(dump.scores.every((s) => s.score_version === 1));
+  assert.equal(new Set(dump.scores.map((s) => s.event_id)).size, 2);
+  assert.ok(dump.notifications.length >= 2);
+  assert.ok(dump.notifications.every((n) =>
+    ["queued", "suppressed"].includes(n.status)));
+  assert.ok(!dump.notifications.some((n) => n.status === "sent"));
+  // source filter: other event not scored, still pending
+  assert.ok(!dump.scores.some((s) => s.event_id === other.eventId));
+  const otherEvent = dump.events.find((e) => e.id === other.eventId);
+  assert.equal(otherEvent.state, "DETECTED");
+  // rerun: no new score/notification
+  const before = { s: dump.scores.length, n: dump.notifications.length };
+  const r2 = await orchestratePending(repo, { source, write: true });
+  assert.equal(r2.notificationsInserted, 0);
+  assert.equal(repo._dump().scores.length, before.s);
+  assert.equal(repo._dump().notifications.length, before.n);
+});
+
+test("T34 no pending snapshot events: scanned 0, zero writes, not error", async () => {
+  const repo = createMemoryRepository();
+  const r = await orchestratePending(repo,
+    { source: "snapshot:bnb-chain-blog", write: false });
+  assert.equal(r.scanned, 0);
+  assert.equal(r.evaluated, 0);
+  assert.equal(r.notificationsInserted, 0);
+  assert.equal(repo._dump().scores.length, 0);
+  assert.equal(repo._dump().notifications.length, 0);
 });

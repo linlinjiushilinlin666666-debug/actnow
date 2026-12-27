@@ -62,3 +62,10 @@ secrets.SUPABASE_SERVICE_ROLE_KEY 注入，禁止硬编码/打印；
 4. 页面真实变更后一轮：changed=true、raw+1、event+1，
    payload 仅摘要；below_threshold 变更不入 raw。
 5. 任一目标 blocked 时 workflow 红灯且 health down 可见。
+
+## 采集后自动编排（T34）
+
+workflow 采集后对三个 target 分别跑 orchestrate-pending.mjs
+--run --source=snapshot:<id> --limit=20（由主管网页改 workflow，
+Muse 不改该文件）：变更事件自动 evaluate/双评分/通知入队，
+只入队不发送，幂等复跑零新增。详见 docs/37。
