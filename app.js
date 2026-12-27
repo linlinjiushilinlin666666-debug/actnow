@@ -206,8 +206,12 @@ function voiceSentence(dec, stake) {
   const numTxt = n <= 10 ? cn[n] : n < 20 ? "十" + cn[n - 10] : n < 100 ? cn[Math.floor(n / 10)] + "十" + (n % 10 ? cn[n % 10] : "") : String(n);
   return "本局建议" + (dec.dir === "up" ? "押涨" : "押跌") + "，模拟押" + numTxt + "分。";
 }
+let lastVoiceAt = 0, lastVoiceText = "";
 function voiceAnnounceDecision(dec, stake) {
   if (!dec || barkMuted()) return;
+  const txt = voiceSentence(dec, stake);
+  if (txt === lastVoiceText && Date.now() - lastVoiceAt < 8000) return;
+  lastVoiceText = txt; lastVoiceAt = Date.now();
   const token = ++voicePlayToken;
   edgeSpeak(voiceSentence(dec, stake)).catch(() => { if (token === voicePlayToken) voiceAnnounceClips(dec, stake); });
 }
