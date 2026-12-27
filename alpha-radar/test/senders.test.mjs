@@ -92,8 +92,9 @@ test("dispatch writeback: sent/failed/blocked_no_sender per channel", async () =
       : { ok: false, status: 500, json: async () => ({ msg: "boom" }) } });
   const r = await dispatchNotifications(repo,
     { senders: { telegram: senders.telegram, wxpusher: senders.wxpusher } });
+  // T52: site isolated from external dispatch, stays queued untouched
   assert.deepEqual(r.results.map((x) => [x.channel, x.outcome]),
-    [["telegram", "sent"], ["wxpusher", "failed"], ["site", "blocked_no_sender"]]);
+    [["telegram", "sent"], ["wxpusher", "failed"]]);
   const rows = repo._dump().notifications;
   assert.deepEqual(rows.map((x) => x.status), ["sent", "failed", "queued"]);
 });
