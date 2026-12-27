@@ -68,7 +68,7 @@ export async function rpcCall(fetchImpl, url, method, params = [], { timeoutMs =
 }
 
 export async function probeHttps(url, { fetchImpl = globalThis.fetch,
-  timeoutMs = 10000, now = Date.now() } = {}) {
+  timeoutMs = 10000, now = Date.now(), expectedChainId = BNB_CHAIN_ID } = {}) {
   const out = { host: hostOf(url), status: "blocked", chainId: null,
     headBlock: null, blockTime: null, blockAgeSec: null, finalizedBlock: null,
     finalizedLagBlocks: null, latenciesMs: {}, getLogs: null, error: null };
@@ -76,8 +76,9 @@ export async function probeHttps(url, { fetchImpl = globalThis.fetch,
     const cid = await rpcCall(fetchImpl, url, "eth_chainId", [], { timeoutMs });
     out.latenciesMs.chainId = cid.latencyMs;
     out.chainId = hexToInt(cid.result);
-    if (out.chainId !== BNB_CHAIN_ID)
-      throw new ChainProbeError("wrong_chain", `chainId ${cid.result} != 0x38`);
+    if (out.chainId !== expectedChainId)
+      throw new ChainProbeError("wrong_chain",
+        `chainId_mismatch: got ${cid.result} (${out.chainId}) expected ${expectedChainId}`);
     const bn = await rpcCall(fetchImpl, url, "eth_blockNumber", [], { timeoutMs });
     out.latenciesMs.blockNumber = bn.latencyMs;
     out.headBlock = hexToInt(bn.result);
