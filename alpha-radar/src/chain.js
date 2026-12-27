@@ -52,7 +52,10 @@ export async function rpcCall(fetchImpl, url, method, params = [], { timeoutMs =
   let json = null;
   try { json = await res.json(); } catch { /* handled below */ }
   if (!res.ok)
-    throw new ChainProbeError("http", `${method} http_${res.status}`, { status: res.status });
+    throw new ChainProbeError("http",
+      `${method} http_${res.status}` + (json?.error
+        ? ` rpc_error ${json.error.code ?? ""}: ${String(json.error.message || "").slice(0, 140)}` : ""),
+      { status: res.status, code: json?.error?.code ?? null });
   if (!json || typeof json !== "object")
     throw new ChainProbeError("bad_shape", `${method} non_json_response`);
   if (json.error)

@@ -13,8 +13,8 @@ Task Name: 阶段2 链上前置：BNB Chain RPC 只读核验与最小探针
 预期结果: 单测全绿；真实探针 chainId=56、head 与块龄有值、health/cursor 写入内存、raw/Event/Project 恒 0；getLogs/WSS 失败如实 degraded/blocked 带错误；--run 无 env BLOCKED；CHECK OK；守卫 EXIT:0
 实际结果: tests 86 / pass 86 / fail 0（新增 5 + 既有 81）；默认备选端点真实探针 PASS/degraded：bsc-dataseed chainId 56、head 141780358、块龄 0 秒、finalized lag 1 块、延迟 chainId 593ms/blockNumber 89ms/latestBlock 90ms，eth_getLogs 单块零地址过滤被拒（-32005 limit exceeded，该端点 getLogs 不可用）；WSS publicnode 两次连接+请求均 ok（open 331/479ms）；health chain-probe=degraded、cursor chain-bnb=141780358，raw/events/projects 0/0/0。publicnode HTTPS 对照：间隔调用时 getLogs 能力实测通（地址数组过滤单块返回 0 条、topics 过滤单块返回 877 条），但连续调用触发限流（http_429、WSS 单次 error、再跑整源 blocked），公共端点限流是真实约束，探针均如实标 degraded/blocked 未掩盖；--run 本机无 env BLOCKED；CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1；两 HTTPS 端点先行实测 chainId 均为 0x38、head 约 141,780,217–141,780,374、块龄约 0–1 秒）
-Git Commit: 见推送记录（随下个任务回填）
-状态: PASS（探针+单测+真实干跑通过，getLogs/限流约束已如实记录；真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T14。
+Git Commit: 58ce540
+状态: PASS（主管真库联调验收通过，2026-12-27）：Windows 本机 chain-probe.mjs --run 两次——第 1 次 env BNB_RPC_HTTPS=bsc-dataseed 本机直连超时，如实写入 chain-probe=down 留审计，WSS publicnode 两次 ok；第 2 次覆盖 BNB_RPC_HTTPS=https://bsc-rpc.publicnode.com，探针 status=ok：chainId=56、head=141780920、blockTime=2026-12-27T11:02:35Z、块龄 0s、finalized lag 0、eth_getLogs 单块零地址过滤 ok（count=0）、延迟 chainId 2236/blockNumber 2056/latestBlock 363/getLogs 369ms，WSS 两次 ok（open 473/493ms、latency 794/834ms）；health chain-probe=ok、cursor chain-bnb last_block=141780920；Supabase 实查 raw_items 32、events 31、projects 31 均不变，system_health 26（含探针 2 行与此前 X 源健康行）；单测 86/86，提交 58ce540 已核对。
 
 ## 对 T14 的输入（不预设结论）
 
@@ -23,7 +23,7 @@ Git Commit: 见推送记录（随下个任务回填）
 - WSS publicnode：连接与重连可用，偶发限流错误，订阅实现须带重连与补扫（游标 chain-bnb 已就位）。
 - 工厂地址/ABI 仍待 T14 按已核验合约逐个接入，本轮未写死任何地址。
 
-## 主管真库联调清单（代跑后回结果）
+## 主管真库联调清单（已执行，结果见状态段）
 
 前提：注入 SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY（及 BNB_RPC_HTTPS/BNB_RPC_WSS，如用备选端点可不注入），值不回聊天。
 
