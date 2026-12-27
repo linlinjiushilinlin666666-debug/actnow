@@ -199,13 +199,27 @@ return Date.UTC(yy, mo - 1, day, 23 - 8, 59);
 }
 return null;
 }
-function isFree(d) {
-// 有明确售价(>0)的不是免费,哪怕标题/摘要里提到"免费领券"等字样;
-// 免费只认:价格为0,或标题明确写免费领/限免/0元(摘要提及不算,防资讯文误标)
+const FREE_DISCUSS=/怎么|为什么|讨论|求助|请教|闲聊|吐槽|这么多|是不是|有没有人|避雷|曝光/;
+const FREE_CLAIM=/领取方式|点击领取|点此领取|扫码领取|口令|兑换码|激活码|参与方式|活动入口|领取链接|下单链接|0元下单|免费下单|直接领|领券|领取|兑换|参与活动|报名|申请试用|免费试用|限免|喜加一/;
+export function freeMeta(d) {
+// 可执行正文领取方式+门槛标注:垫资/实名/名额/截止原文提取,没有不编
+const text=[d.title,d.summary,d.note].filter(Boolean).join(" ");
+const claim=(text.match(FREE_CLAIM)||[])[0]||null;
+return { actionable: !!claim && !FREE_DISCUSS.test(d.title||""),
+claimMethod: claim,
+advance: /垫资|押金|代付|先付|充值|凑单|满\d+/.test(text)?"疑似垫资/凑单":"原文未提",
+realName: /实名|绑卡|KYC|人脸|身份证/.test(text)?"需实名/绑卡":"原文未提",
+quota: (text.match(/(?:限量|名额|仅限|前)\s*\d+\s*(?:个|名|份|人)?/)||[])[0]||"原文未提",
+deadlineText: (text.match(/(?:截止|结束|有效期至|至)\s*\d{1,2}[月.\/-]\d{1,2}[日号]?/)||[])[0]||"原文未提" };
+}
+export function isFree(d) {
+// free=可执行领取:讨论吐槽排除(NodeSeek post-1162012「闲鱼上怎么这么多白嫖的?」反例);
+// 标题免费词不够,正文/标题须有领取方式;源标0元同样过讨论+可执行门
 if (d.priceValue!= null && d.priceValue > 0) return false;
-if (d.priceValue === 0) return true;
-if (/怎么|为什么|讨论|求助|请教|闲聊|吐槽/.test(d.title)) return false; // 讨论帖含白嫖≠免费单(Round4实测NodeSeek误标)
-return /免费领|免费领取|限免|0元|零元|免费送|喜加一/.test(d.title);
+if (FREE_DISCUSS.test(d.title||"")) return false;
+const freeWord=/免费领|免费领取|限免|0元|零元|免费送|喜加一|免费试用|免费额度/.test(d.title||"")||d.priceValue===0;
+if (!freeWord) return false;
+return freeMeta(d).actionable;
 }
 
 // 即时现金任务识别(2026-12-27):与价值分/风险/可信度分开的独立轴,不合成总分。
@@ -322,6 +336,7 @@ mintMonitor: !!raw.mintMonitor,
 };
 d.instantCash = classifyInstantCash(d);
 d.free = isFree(d);
+d.freeMeta = freeMeta(d);
 // Round4 时间线/0撸轴(值得买式):年龄/倒计时/垫资风险明示,不合成总分
 d.ageHours = d.publishedAt ? Math.max(0, Math.round((now - d.publishedAt) / 360000) / 10) : null;
 d.countdownHours = d.expiresAt ? Math.round((d.expiresAt - now) / 360000) / 10 : null;
