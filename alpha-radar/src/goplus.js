@@ -10,6 +10,8 @@ import { classifyRisk } from "./scoring.js";
 
 export const GOPLUS_BASE = "https://api.gopluslabs.io/api/v1/token_security";
 export const BSC_CHAIN_ID = 56;
+// T46 multi-chain GoPlus chainIds.
+export const GOPLUS_CHAIN_IDS = { bnb: 56, base: 8453, eth: 1 };
 
 const BOOL_FIELDS = [
   "is_honeypot", "cannot_sell_all", "cannot_buy", "selfdestruct",
@@ -194,26 +196,34 @@ export async function runSecurityChecks(repo, candidates, {
     throw new Error(`bad_batch_key: ${String(batchKey).slice(0, 60)}`);
   const out = [];
   for (const c of candidates) {
+    const chain = String(c.chain || "bnb").toLowerCase();
+    const chainId = GOPLUS_CHAIN_IDS[chain];
     const address = String(c.contractAddress || "").toLowerCase();
+    if (!chainId) {
+      out.push({ eventId: c.eventId ?? null, address, chain,
+        status: "unsupported_chain", batchKey,
+        error: `unsupported_chain: ${chain}` });
+      continue;
+    }
     if (write && c.eventId != null) {
       const existing = await repo.listRiskChecks(c.eventId);
       const dup = (existing || []).find((x) => x.checker === "goplus" &&
         (batchKey == null || x.flags?.batchKey === batchKey));
-      if (dup) { out.push({ eventId: c.eventId, address, status: "duplicate",
+      if (dup) { out.push({ eventId: c.eventId, address, chain, chainId, status: "duplicate",
         batchKey, riskStatus: dup.risk_status, riskCheckId: dup.id }); continue; }
     }
     let fetched;
     try {
-      fetched = await fetchGoPlus(address, { fetchImpl });
+      fetched = await fetchGoPlus(address, { fetchImpl, chainId });
     } catch (e) {
-      out.push({ eventId: c.eventId ?? null, address, status: "failed",
+      out.push({ eventId: c.eventId ?? null, address, chain, chainId, status: "failed",
         batchKey, riskStatus: "UNKNOWN",
         error: String(e.message).slice(0, 200) });
       continue;
     }
     const mapped = mapGoPlusResult(fetched.result);
-    const entry = { eventId: c.eventId ?? null, address, status: "checked",
-      batchKey,
+    const entry = { eventId: c.eventId ?? null, address, chain, chainId,
+      status: "checked", batchKey,
       riskStatus: mapped.riskStatus, dangerFlags: mapped.dangerFlags,
       warningFlags: mapped.warningFlags, missingFields: mapped.missingFields,
       concentration: mapped.concentration,
@@ -227,9 +237,9 @@ export async function runSecurityChecks(repo, candidates, {
         const row = await repo.addRiskCheck({ event_id: c.eventId,
           contract_id: null, checker: "goplus",
           risk_status: mapped.riskStatus,
-          flags: batchKey == null ? mapped.flags
-            : { ...mapped.flags, batchKey },
-          evidence: fetched.evidence,
+          flags: { ...mapped.flags, chain, chainId,
+            ...(batchKey == null ? {} : { batchKey }) },
+          evidence: { ...fetched.evidence, chain, chainId },
           checked_at: new Date(now).toISOString() });
         entry.riskCheckId = row.id;
         entry.status = "written";

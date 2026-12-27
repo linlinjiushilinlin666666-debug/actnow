@@ -19,6 +19,15 @@ const address = arg("address");
 const eventId = arg("event-id") ? Number(arg("event-id")) : null;
 const limit = Math.min(20, Math.max(1, Number(arg("limit") || 5)));
 const batchKey = arg("batch") ?? null;
+const chainArg = (arg("chain") || "bnb").toLowerCase();
+const CHAINS = { bnb: ["bnb"], base: ["base"], eth: ["eth"],
+  all: ["bnb", "base", "eth"] };
+if (!CHAINS[chainArg]) {
+  console.log(JSON.stringify({ mode: run ? "run" : "dry-run",
+    status: "BLOCKED", chain: chainArg,
+    note: "chain must be bnb|base|eth|all" }, null, 2));
+  process.exit(1);
+}
 if (batchKey != null && !BATCH_KEY_RE.test(batchKey)) {
   console.log(JSON.stringify({ mode: run ? "run" : "dry-run",
     status: "BLOCKED", batchKey,
@@ -30,7 +39,8 @@ const USDT = "0x55d398326f99059ff775485246999027b3197955";
 
 if (!run) {
   const repo = createMemoryRepository();
-  const candidates = [{ eventId, contractAddress: address || USDT }];
+  const candidates = [{ eventId, contractAddress: address || USDT,
+    chain: chainArg === "all" ? "bnb" : chainArg }];
   const results = await runSecurityChecks(repo, candidates, { write: false, batchKey });
   console.log(JSON.stringify({ mode: "dry-run",
     status: results[0].status === "failed" ? "BLOCKED" : "PASS",
@@ -59,11 +69,12 @@ if (address) {
       note: "risk_checks schema requires event_id or contract_id; pass --event-id=N with --address, or omit --address to use recent contract events" }, null, 2));
     process.exit(0);
   }
-  candidates = [{ eventId, contractAddress: address }];
+  candidates = [{ eventId, contractAddress: address,
+    chain: chainArg === "all" ? "bnb" : chainArg }];
 } else {
-  const events = await repo.listRecentContractEvents(limit);
+  const events = await repo.listRecentContractEvents(limit, CHAINS[chainArg]);
   candidates = (events || []).map((e) => ({ eventId: e.id,
-    contractAddress: e.contract_address }));
+    contractAddress: e.contract_address, chain: e.chain || "bnb" }));
 }
 const results = await runSecurityChecks(repo, candidates, { write: true, batchKey });
 const written = results.filter((r) => r.status === "written" || r.status === "duplicate");

@@ -259,3 +259,42 @@ test("T39 postgrest candidates query filters event_type and chain", async () => 
     seenUrl);
   assert.ok(seenUrl.includes("chain=eq.bnb"), seenUrl);
 });
+
+test("T46 multichain: base/eth URLs, write, solana unsupported", async () => {
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    return { ok: true, status: 200, json: async () => ({ code: 1,
+      message: "OK", result: { [ADDR]: clean } }) };
+  };
+  const repo = createMemoryRepository();
+  const out = await runSecurityChecks(repo, [
+    { eventId: 1, contractAddress: ADDR, chain: "base" },
+    { eventId: 2, contractAddress: ADDR, chain: "eth" },
+    { eventId: 3, contractAddress: "DnTfvmnFNKYrB9AA8uwbUT3G8xiYNkTmDbWJ18pZHt1Q",
+      chain: "solana" },
+  ], { fetchImpl, write: true });
+  assert.match(urls[0], /token_security\/8453\?/);
+  assert.match(urls[1], /token_security\/1\?/);
+  assert.equal(urls.length, 2); // solana never fetched
+  assert.equal(out[0].status, "written");
+  assert.equal(out[1].status, "written");
+  assert.equal(out[2].status, "unsupported_chain");
+  const rows = repo._dump().riskChecks;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].flags.chain, "base");
+  assert.equal(rows[0].flags.chainId, 8453);
+  assert.equal(rows[1].evidence.chain, "eth");
+  // repository chain filter
+  repo._dump(); // noop
+  const evRepo = createMemoryRepository();
+  await evRepo.createEvent({ chain: "base", event_type: "token_create",
+    contract_address: ADDR, title: "b" });
+  await evRepo.createEvent({ chain: "solana", event_type: "token_create",
+    contract_address: "DnTfvmnFNKYrB9AA8uwbUT3G8xiYNkTmDbWJ18pZHt1Q",
+    title: "s" });
+  assert.equal((await evRepo.listRecentContractEvents(5)).length, 0);
+  assert.equal((await evRepo.listRecentContractEvents(5, ["base"])).length, 1);
+  assert.equal((await evRepo.listRecentContractEvents(5,
+    ["bnb", "base", "eth"])).length, 1);
+});
