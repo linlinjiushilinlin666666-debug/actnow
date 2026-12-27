@@ -1,9 +1,8 @@
 # T31 Alpha Radar 只读 API（缺口6+10，Pages Functions）
 
 - 日期: 2026-12-27
-- 状态: PASS（代码+单测；部署随 main 自动，线上实测等主管配 env）。
-  暂停等验收。
-- Git Commit: 待下一任务回填（本轮提交号见回报）
+- 状态: PASS（主管验收通过 796d87a，线上实测完成）。
+- Git Commit: 796d87a（主管已核对，T31 验收通过）
 
 ## 路由（仅 GET/HEAD/OPTIONS，其他 405）
 
@@ -58,3 +57,17 @@
 3. 负例：limit=abc 400、events/999999 404、POST 405；
    响应全文 grep 无 service key / confirm_token_hash / payload。
 4. 临时移除 env 验证 503 BLOCKED（可选，验后恢复）。
+
+## 主管线上实测记录（2026-12-27）
+
+- CF Pages Production 已配 SUPABASE_URL 与 SUPABASE_SERVICE_ROLE_KEY。
+- events 200 返回 50 条、字段严格白名单无泄露、limit/cursor 分页
+  正确（cursor=57→56,55,54）；events/58 与列表一致。
+- limit 非法 400、id 非法 400、不存在 404、POST/DELETE 405、
+  OPTIONS 204、HEAD 200；缓存 events 60、health/cursors 30、
+  错误 no-store。
+- health 14 组件、last_error 仅类别、全部 stale=true
+  （最近采集约 1 小时前，口径真实）；cursors 13 条仅三字段。
+- 全量 167/167 pass。Four.meme Docs 云主机补跑 --run：
+  snapshot_runs id5 baseline、id6 unchanged，hash 5a0d064c 一致，
+  三目标基线齐。

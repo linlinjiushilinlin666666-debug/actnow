@@ -102,3 +102,4 @@ Git Commit: 见推送记录（随下个任务回填）
 - T29 受阻缺口设计文档 docs/33（缺口1/3/5/6/8/10/11/14 契约与验收，只写文档）。
 - T30 缺口3前半：首批3目标签核入固定清单+snapshot_runs 0003提案+collect CLI（本轮），等主管应用0003真库两轮。
 - T31 缺口6+10 只读 API（Pages Functions 白名单路由，本轮），等主管配 CF env 线上实测。
+- T32 缺口3后半：snapshot 变更入 raw→Event+health+小时 workflow（本轮），等主管配 secrets 验收真跑。

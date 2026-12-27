@@ -59,9 +59,14 @@ async function main() {
     serviceRoleKey: cfg.values.SUPABASE_SERVICE_ROLE_KEY,
     schema: cfg.values.ALPHA_RADAR_SCHEMA || "alpha_radar" });
   const results = [];
-  for (const t of targets) results.push(await collectTarget(repo, t));
+  for (const t of targets) { // one target failing never stops the rest
+    try { results.push(await collectTarget(repo, t)); }
+    catch (e) { results.push({ target_id: t.id, status: "blocked",
+      error: String(e?.name || "collect_error").slice(0, 80) }); }
+  }
   console.log(JSON.stringify({ mode: "run", results }, null, 2));
-  process.exit(results.some((r) => r.status === "blocked") ? 1 : 0);
+  process.exit(results.some((r) =>
+    r.status === "blocked" || r.ingest_error) ? 1 : 0);
 }
 
 if (process.argv[1] &&

@@ -59,3 +59,4 @@ hash/长度/key，不存正文、不存原始 HTML。
 - fourmeme-docs 签核 hash 在云主机 dry-run 一致，但 Windows 本地
   出口到 gitbook 连接重置（ECONNRESET），未在本地落 baseline，
   后续放云端调度，不算代码问题。
+- Four.meme 已由云主机补跑：baseline id5 与 unchanged id6，hash 5a0d064c 一致，三目标基线齐（2026-12-27 主管记录）。

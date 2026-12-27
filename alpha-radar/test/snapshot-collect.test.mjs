@@ -81,3 +81,85 @@ test("postgrest snapshot calls shape", async () => {
   assert.match(calls[1].url, /order=id\.desc&limit=1/);
   assert.match(calls[2].url, /limit=5/);
 });
+
+test("T32 changed over threshold ingests once, payload summary only", async () => {
+  const repo = createMemoryRepository();
+  const calls = [];
+  const ingestFn = async (r, input) => { calls.push(input);
+    return { status: "created", rawItemId: 11, eventId: 22 }; };
+  await collectTarget(repo, target,
+    { fetchFn: fetchOk("Alpha launch announcement paragraph one is here."),
+      ingestFn });
+  assert.equal(calls.length, 0); // baseline no ingest
+  const r = await collectTarget(repo, target,
+    { fetchFn: fetchOk("Beta launch announcement paragraph changed now."),
+      ingestFn });
+  assert.equal(calls.length, 1);
+  const input = calls[0];
+  assert.equal(input.sourceType, "official_api");
+  assert.equal(input.sourceName, `snapshot:${target.id}`);
+  assert.equal(input.externalId, `${target.id}:${r.hash}`);
+  assert.equal(input.roundId, `snapshot-${r.hash.slice(0, 16)}`);
+  assert.equal(input.module, "launch");
+  assert.equal(input.eventType, "other");
+  assert.deepEqual(Object.keys(input.payload).sort(),
+    ["changed_counts", "hash", "paragraphs", "prev_hash", "target_id",
+     "target_name", "truncated", "url"]);
+  assert.ok(!JSON.stringify(input.payload).includes("Beta launch"));
+  assert.deepEqual(r.ingest, { status: "created", rawItemId: 11, eventId: 22 });
+  // rerun same hash: zero new ingest
+  const r2 = await collectTarget(repo, target,
+    { fetchFn: fetchOk("Beta launch announcement paragraph changed now."),
+      ingestFn });
+  assert.equal(r2.changed, false);
+  assert.equal(calls.length, 1);
+  const health = await repo.listHealth(`collector-snapshot-${target.id}`);
+  assert.ok(health.length >= 3);
+  assert.ok(health.every((h) => h.status === "ok"));
+  assert.ok(health.every((h) => h.collect_latency_ms != null));
+});
+
+test("T32 below-threshold change: no ingest, health ok", async () => {
+  const repo = createMemoryRepository();
+  let calls = 0;
+  const ingestFn = async () => { calls++;
+    return { status: "created", rawItemId: 1, eventId: 1 }; };
+  await collectTarget(repo, target,
+    { fetchFn: fetchOk("Short one."), ingestFn });
+  const r = await collectTarget(repo, target,
+    { fetchFn: fetchOk("Short two."), ingestFn });
+  assert.equal(r.changed, true);
+  assert.equal(r.changed_counts.total, 0);
+  assert.equal(r.below_threshold, true);
+  assert.equal(calls, 0);
+  const health = await repo.listHealth(`collector-snapshot-${target.id}`);
+  assert.equal(health[health.length - 1].status, "ok");
+});
+
+test("T32 blocked: health down, no ingest", async () => {
+  const repo = createMemoryRepository();
+  let calls = 0;
+  const r = await collectTarget(repo, target, {
+    fetchFn: async () => ({ ok: false, status: 503,
+      text: async () => "down" }),
+    ingestFn: async () => { calls++; } });
+  assert.equal(r.status, "blocked");
+  assert.equal(calls, 0);
+  const health = await repo.listHealth(`collector-snapshot-${target.id}`);
+  assert.equal(health[health.length - 1].status, "down");
+  assert.ok(health[health.length - 1].error.length <= 80);
+});
+
+test("T32 ingest error: degraded health, result returned not thrown", async () => {
+  const repo = createMemoryRepository();
+  await collectTarget(repo, target,
+    { fetchFn: fetchOk("Alpha launch announcement paragraph one is here.") });
+  const r = await collectTarget(repo, target, {
+    fetchFn: fetchOk("Beta launch announcement paragraph changed now."),
+    ingestFn: async () => { throw new Error("db exploded with details"); } });
+  assert.ok(r.ingest_error);
+  assert.equal(r.ingest, null);
+  const health = await repo.listHealth(`collector-snapshot-${target.id}`);
+  assert.equal(health[health.length - 1].status, "degraded");
+  assert.ok(!health[health.length - 1].error.includes("exploded"));
+});
