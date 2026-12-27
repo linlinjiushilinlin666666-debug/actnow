@@ -139,13 +139,14 @@ function voiceDevClips(dev) {
   for (const c of parts[1]) out.push(d[+c]);
   return out;
 }
+let voicePlayToken = 0;
 function voicePlaySeq(keys) {
+  const token = ++voicePlayToken;
   let i = 0;
   const next = () => {
-    if (i >= keys.length) return;
+    if (token !== voicePlayToken || i >= keys.length) return;
     const au = new Audio(VOICE_CLIPS[keys[i++]]);
     au.onended = next;
-    au.ontimeupdate = () => { if (au.duration && au.currentTime > au.duration - 0.06) { au.ontimeupdate = null; next(); } };
     const p = au.play(); if (p && p.catch) p.catch(() => {});
   };
   next();
@@ -198,7 +199,8 @@ function voiceSentence(dec, stake) {
 }
 function voiceAnnounceDecision(dec, stake) {
   if (!dec || barkMuted()) return;
-  edgeSpeak(voiceSentence(dec, stake)).catch(() => voiceAnnounceClips(dec, stake));
+  const token = ++voicePlayToken;
+  edgeSpeak(voiceSentence(dec, stake)).catch(() => { if (token === voicePlayToken) voiceAnnounceClips(dec, stake); });
 }
 function voiceAnnounceClips(dec, stake) {
   if (dec.dir === "skip") {
