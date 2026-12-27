@@ -23,7 +23,7 @@ if (batchKey != null && !BATCH_KEY_RE.test(batchKey)) {
   console.log(JSON.stringify({ mode: run ? "run" : "dry-run",
     status: "BLOCKED", batchKey,
     note: "bad batch key: must match ^[A-Za-z0-9_-]{1,40}$" }, null, 2));
-  process.exit(0);
+  process.exit(1); // BLOCKED must not look like success to scripts/CI
 }
 const cfg = loadConfig(process.env);
 const USDT = "0x55d398326f99059ff775485246999027b3197955";

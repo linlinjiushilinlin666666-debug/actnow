@@ -22,9 +22,12 @@
   同用，dry-run 也带 batch；非法直接 BLOCKED。
 - 测试新增 2 条：同 batch 二次 duplicate 仅 1 行；不同 batch 追加第 2 行
   且旧行 flags/evidence 逐字不变；无 batch 回归；非法 batchKey 拒绝；
-  失败不写。全量结果见回报。
-- 真实干跑：--batch="bad key" → BLOCKED；--batch=t25dry 查毕业样本 →
-  PASS checked batchKey=t25dry SAFE_INDICATORS_FOUND（无异常≠安全）。
+  失败不写。初验全量 138/138 pass（Node 22/24 主管复跑一致）。
+- 真实干跑：--batch=t25dry 查毕业样本 → PASS checked batchKey=t25dry
+  SAFE_INDICATORS_FOUND（无异常≠安全），主管云主机复跑一致。
+- 初验修复（0c90f64 后）：非法 batchKey 原输出 BLOCKED 但 exit(0) 会误导
+  脚本/CI，改 exit(1)；新增 CLI 级测试 spawnSync 断言 status=1 且 stdout
+  含 BLOCKED（不依赖 env）；修后全量 139/139 pass。
 
 ## 集中度证据采集（2026-12-27 云主机真实请求，只记观察值不拍阈值）
 

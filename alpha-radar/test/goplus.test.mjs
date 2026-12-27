@@ -133,3 +133,15 @@ test("T25 no batchKey keeps legacy behavior; bad batchKey rejected; failure writ
   assert.equal(failed[0].riskStatus, "UNKNOWN");
   assert.equal((await repo.listRiskChecks(9)).length, 0);
 });
+
+test("T25 CLI: bad batchKey exits 1 with BLOCKED (no env needed)", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const script = fileURLToPath(new URL("../scripts/security-check.mjs",
+    import.meta.url));
+  const r = spawnSync(process.execPath, [script, "--batch=bad key"],
+    { encoding: "utf8", env: { PATH: process.env.PATH } });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /BLOCKED/);
+  assert.match(r.stdout, /bad batch key/);
+});
