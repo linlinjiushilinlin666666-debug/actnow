@@ -1511,7 +1511,7 @@ function renderDeals() {
     (failSrc.length ? "部分数据源异常" : "数据源") + " " + okCount + " 正常" +
     (emptyCount ? " · " + emptyCount + " 零命中" : "") +
     (failSrc.length ? " · " + failSrc.length + " 失败" : "") +
-    (staleCount ? " · " + staleCount + " stale快照兜底" : "") +
+    ((dealsData.summary?.staleItems||staleCount) ? " · stale条目 " + (dealsData.summary?.staleItems ?? staleCount) + " 条快照兜底" : "") +
     (filteredCount ? " · " + filteredCount + " 已过滤" : "") +
     " · 共 " + allDeals.length + " 条" +
     " · 更新于北京时间 " + p(upd.getUTCHours()) + ":" + p(upd.getUTCMinutes());

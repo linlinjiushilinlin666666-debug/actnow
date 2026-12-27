@@ -320,6 +320,14 @@ if (/Epic|Steam|GamerPower/i.test(raw.source || "")) return "海外";
 if (/^(Epic|Steam)$/i.test(platform || "")) return "海外";
 return "国内";
 }
+// 公开联系方式登记(只登记不自动投递):原文公开邮箱/表单链接,无需注册即可联系
+export function extractPublicContact(text) {
+  const t = String(text || "");
+  const email = (t.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [])[0] || null;
+  const form = (t.match(/https?:\/\/(?:docs\.qq\.com\/[^\s)]*form[^\s)]*|tally\.so\/[^\s)]+|[^\s)]*typeform\.com\/[^\s)]+|jinshuju\.net\/[^\s)]+)/i) || [])[0] || null;
+  if (!email && !form) return null;
+  return { email, form, channel: email ? "公开邮箱" : "公开表单", note: "只登记线索·未自动投递·投递前人工核" };
+}
 export function normalize(raw, now) {
 const text = raw.title + " " + (raw.summary || "") + " " + (raw.priceText || "");
 const price = raw.priceText? sanitizePrice(raw.priceText, raw.priceValue): extractPrice(raw.title);
@@ -369,6 +377,7 @@ if (!d.free && d.category === "免费领") d.category = "电商好价";
 d.dealMeta = dealMeta(d, d.freeMeta);
 // 接单线索结构化字段/快照兜底标记透传:源里没有就不加,不拿空值凑字段
 if (raw.jobMeta) d.jobMeta = raw.jobMeta;
+const pc = extractPublicContact(text); if (pc) d.publicContact = pc;
 if (raw.stale) d.stale = true;
 return d;
 }
@@ -1299,6 +1308,9 @@ const summary = { total: out.length,
 free: out.filter((d) => d.free).length,
 instantConfirmed: out.filter((d) => d.instantCash?.level === "confirmed").length,
 instantPossible: out.filter((d) => d.instantCash?.level === "possible").length,
+staleItems: out.filter((d) => d.stale).length,
+staleSources: sources.filter((x) => x.state === "stale").length,
+publicContact: out.filter((d) => d.publicContact).length,
 note: "free=标题/源标0元待核实门槛;instantConfirmed=原文写明当天结算且无垫资/实名红线,possible须人工核,不承诺到账" };
 return { updatedAt: now, sources, summary, deals: out};
 }

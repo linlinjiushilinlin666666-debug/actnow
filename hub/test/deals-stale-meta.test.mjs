@@ -134,6 +134,8 @@ test("collectDeals集成:manmanbuy失败用快照兜底进流,无快照如实fai
     const stale = out.deals.filter((d) => d.stale);
     assert.equal(stale.length, 1);
     assert.equal(stale[0].dealMeta.finalPrice, "9.9元");
+    assert.equal(out.summary.staleItems, 1);
+    assert.equal(out.summary.staleSources, 1);
   } finally {
     globalThis.fetch = origFetch;
     resetManmanbuySnapshot();
@@ -146,4 +148,13 @@ test("seed from old payload extracts manmanbuy only", () => {
     { title: "b", source: "电鸭", url: "https://eleduck.com/posts/x" }] });
   assert.equal(seed.at, 123); assert.equal(seed.items.length, 1);
   assert.equal(manmanbuySeedFromPayload({ deals: [] }), null);
+});
+
+import { extractPublicContact } from "../../functions/api/deals.js";
+test("故障注入summary:staleItems计数+公开联系只登记", async () => {
+  assert.deepEqual(extractPublicContact("投递邮箱 hr@example.com 兼职"), {email:"hr@example.com",form:null,channel:"公开邮箱",note:"只登记线索·未自动投递·投递前人工核"});
+  assert.equal(extractPublicContact("表单 https://tally.so/r/abc123").channel, "公开表单");
+  assert.equal(extractPublicContact("无联系方式"), null);
+  const d = normalize({title:"兼职 100元",url:"https://example.com/j",source:"V2EX外包",publishedAt:now-3600000,summary:"邮箱 hr@example.com"}, now);
+  assert.equal(d.publicContact.email, "hr@example.com");
 });
