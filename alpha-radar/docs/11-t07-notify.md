@@ -14,7 +14,7 @@ Task Name: 通知引擎（阶段1 第 3 项；分级→入队→去重→派发�
 预期结果: 单测全绿；notify-smoke 无真实 env dry-run 报 BLOCKED 列缺项不触网；CHECK OK；守卫 EXIT:0
 实际结果: 初版 tests 56/56，真库 notify-smoke --run 失败 42P10（notifications dedup_key 为部分唯一索引，on_conflict 无法推断）；修复后 tests 58 / pass 58 / fail 0（新增冲突/非冲突 2 项）；notify-smoke dry-run 本机无 env BLOCKED；CHECK OK；守卫 EXIT:0
 证据: 上述命令原始输出（2026-12-27 本机实测，Node v24.22.1）
-Git Commit: 初版 fad4eb2；修复提交见推送记录（随下个任务回填）
+Git Commit: 初版 fad4eb2；修复 80d7667（主管复验真库 notify-smoke --run PASS）
 状态: PASS（引擎与单测通过；真实 Telegram/WxPusher 发送未接、真库联调按下方清单由主管代跑，未伪造）。暂停等验收，不进 T08。
 
 ## 主管真库联调清单（代跑后回结果）

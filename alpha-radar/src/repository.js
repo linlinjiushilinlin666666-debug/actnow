@@ -29,6 +29,9 @@
 //   addNotification(row) -> {row, inserted} (dup dedup_key: inserted=false)
 //   listNotifications(eventId) ; listQueuedNotifications(limit)
 //   updateNotification(id, patch) -> void
+//   addDecision(row) -> row ; listDecisions(eventId) -> row[]
+//   addExecution(row) -> row ; getExecution(id) ; listExecutions(eventId)
+//   updateExecution(id, patch) -> void
 
 export class RepositoryError extends Error {
   constructor(message, { status = null, code = null } = {}) {
@@ -45,13 +48,14 @@ export function createMemoryRepository() {
   const rawByHash = new Map(), rawById = new Map();
   const projects = new Map(), events = new Map();
   const keys = [], sources = [], stateLogs = [], riskChecks = [], scores = [], notifications = [];
+  const decisions = [], executions = [];
   let seq = 0;
   const nextId = () => ++seq;
 
   return {
     kind: "memory",
     _dump: () => ({ raw: [...rawById.values()], projects: [...projects.values()],
-                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores, notifications }),
+                     events: [...events.values()], keys, sources, stateLogs, riskChecks, scores, notifications, decisions, executions }),
 
     async insertRawItem(row) {
       const existing = rawByHash.get(row.content_hash);
@@ -166,6 +170,27 @@ export function createMemoryRepository() {
     async updateNotification(id, patch) {
       const r = notifications.find((x) => x.id === id);
       if (r) Object.assign(r, patch);
+    },
+    async addDecision(row) {
+      const r = { id: nextId(), decided_by: "owner",
+                  created_at: new Date().toISOString(), ...row };
+      decisions.push(r); return r;
+    },
+    async listDecisions(eventId) {
+      return decisions.filter((x) => x.event_id === eventId);
+    },
+    async addExecution(row) {
+      const now = new Date().toISOString();
+      const r = { id: nextId(), status: "draft", created_at: now, updated_at: now, ...row };
+      executions.push(r); return r;
+    },
+    async getExecution(id) { return executions.find((x) => x.id === id) ?? null; },
+    async listExecutions(eventId) {
+      return executions.filter((x) => x.event_id === eventId);
+    },
+    async updateExecution(id, patch) {
+      const r = executions.find((x) => x.id === id);
+      if (r) Object.assign(r, patch, { updated_at: new Date().toISOString() });
     },
   };
 }
@@ -329,6 +354,25 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
     async updateNotification(id, patch) {
       await req("PATCH", `notifications?id=eq.${enc(id)}`,
         { body: patch, prefer: "return=minimal" });
+    },
+    async addDecision(row) {
+      return first(await req("POST", "decisions", { body: row, prefer: "return=representation" }));
+    },
+    async listDecisions(eventId) {
+      return await req("GET", `decisions?event_id=eq.${enc(eventId)}&select=*&order=id.asc`);
+    },
+    async addExecution(row) {
+      return first(await req("POST", "executions", { body: row, prefer: "return=representation" }));
+    },
+    async getExecution(id) {
+      return first(await req("GET", `executions?id=eq.${enc(id)}&select=*&limit=1`));
+    },
+    async listExecutions(eventId) {
+      return await req("GET", `executions?event_id=eq.${enc(eventId)}&select=*&order=id.asc`);
+    },
+    async updateExecution(id, patch) {
+      await req("PATCH", `executions?id=eq.${enc(id)}`,
+        { body: { ...patch, updated_at: new Date().toISOString() }, prefer: "return=minimal" });
     },
   };
 }
