@@ -1,8 +1,10 @@
 // 打狗信号结果跟踪（A/B 命中记录）：复用 kvdb.io 同 bucket（与 firstseen/
 // snapshot 同一 bucket），新 key radar-dogs-outcomes-v1，不新绑 Cloudflare KV。
 // 设计口径（写死、前端同文案）：
-// - 触发：信号首次以 A/B（非推广、非 stale、Dex 主池价源）出现记触发价/时间/等级；
+// - 触发：信号首次以 A/B（非 stale、Dex 主池价源）出现记触发价/时间/等级；
 //   GT 单池未跨源复核不触发（价源口径不一致，FCR 教训），复核成 Dex 主池后才记。
+//   cron claim 含付费推广 A/B（如 INFI Boost B）但 record.promoted=true 明示、
+//   summary 单列 promotedTriggered，复盘可剔除，不与自然信号混算。
 // - 采样：后续每轮（后端 radar-dogs 或前端 POST /api/radar-dogs-outcomes，
 //   服务端用 Dex 主池价复核）同合约价格回写；单记录采样间隔 ≥5 分钟，
 //   是轮次采样不是逐笔/K线极值，最大涨/回撤为「采样口径」如实标注。
@@ -57,7 +59,8 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
     if (cur && now - cur.triggeredAt <= 24 * 3600000) return;
     records[k] = { key: k, chain: t.chain, address: t.address,
       symbol: t.symbol || "?", pairAddress: t.pairAddress || null,
-      grade: t.grade, triggerPrice: t.priceUsd, triggeredAt: now,
+      grade: t.grade, promoted: !!t.promoted,
+      triggerPrice: t.priceUsd, triggeredAt: now,
       lastPrice: t.priceUsd, lastSampledAt: now, samples: 1,
       episode: cur ? (cur.episode || 1) + 1 : 1, horizons: blankHorizons() };
     changed = true; added++;
@@ -120,9 +123,10 @@ export function summarizeOutcomes(recordsIn, nowMs) {
   });
   list.forEach((r) => { if (byGrade[r.grade]) byGrade[r.grade].triggered++; });
   return { triggered: list.length,
+    promotedTriggered: list.filter((r) => r.promoted).length,
     open: list.filter((r) => now - r.triggeredAt < 24 * 3600000).length,
     byGrade, horizons,
-    note: "触发价为首次 A/B（Dex主池价源）采样价；1/6/24h 最大涨/回撤为≥5分钟轮次采样口径，非逐笔极值；hit20=窗口内采样曾达+20%，只统计已到期窗口，未到期不进分母。复盘用，非收益承诺。",
+    note: "触发价为首次 A/B（Dex主池价源）采样价，付费推广触发单列 promotedTriggered 可剔除；1/6/24h 最大涨/回撤为≥5分钟轮次采样口径，非逐笔极值；hit20=窗口内采样曾达+20%，只统计已到期窗口，未到期不进分母。复盘用，非收益承诺。",
     recent: list.slice(0, 20) };
 }
 
@@ -177,6 +181,24 @@ export async function syncOutcomes(triggers, prices, opts) {
     return { ok: false, added: 0, error: String((e && e.message) || e),
       summary: null };
   }
+}
+
+/* 纯函数（单测覆盖）：cron 每轮从当前信号队列选 A/B claim 候选。
+   含付费推广（promoted 明示透传），排除 stale/metricsMasked/无价/C 级；
+   按 outcomeKey 去重（同合约多池只 claim 一次）。价格仅作声明，
+   服务端 Dex 主池复核后才记触发价（syncOpenOutcomes）。 */
+export function selectOutcomeClaims(signals) {
+  const seen = new Set(), out = [];
+  (signals || []).forEach((s) => {
+    if (!s || s.stale || s.metricsMasked || !(s.priceUsd > 0)) return;
+    if (s.grade !== "A" && s.grade !== "B") return;
+    const k = outcomeKey(s.chain, s.address);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    out.push({ chain: s.chain, address: s.address, grade: s.grade,
+      promoted: !!s.promoted });
+  });
+  return out;
 }
 
 /* 后端 radar-dogs 直用：只认 Dex 主池价源信号触发/采样（GT 单池不记，

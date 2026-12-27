@@ -81,6 +81,8 @@ export async function syncOpenOutcomes(claimedIn) {
   });
   const byChain = {};
   wanted.forEach((x) => { (byChain[x.chain] = byChain[x.chain] || []).push(x.address); });
+  const claimedByKey = new Map(claimed.map((x) =>
+    [outcomeKey(x.chain, x.address), x]));
   const triggers = [], prices = [];
   for (const chain of Object.keys(byChain)) {
     const pools = await dexMainPools(chain, byChain[chain]);
@@ -89,11 +91,13 @@ export async function syncOpenOutcomes(claimedIn) {
       if (!p || !(p.priceUsd > 0)) return;
       prices.push({ chain, address: addr, priceUsd: p.priceUsd });
       if (p.grade) triggers.push({ chain, address: addr, symbol: p.symbol,
-        pairAddress: p.pairAddress, grade: p.grade, priceUsd: p.priceUsd });
+        pairAddress: p.pairAddress, grade: p.grade, priceUsd: p.priceUsd,
+        promoted: !!(claimedByKey.get(outcomeKey(chain, addr)) || {}).promoted });
     });
   }
   const res = await syncOutcomes(triggers, prices);
   return { ok: res.ok, added: res.added, skipped: !!res.skipped,
+    claimed: claimed.length,
     verified: triggers.length, sampled: prices.length,
     source: res.ok ? "kvdb radar-dogs-outcomes-v1" : null,
     error: res.error || null, summary: res.summary };

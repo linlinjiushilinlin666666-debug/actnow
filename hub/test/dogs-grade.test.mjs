@@ -124,3 +124,32 @@ test("crossVerified后anomaly缺口文案改市值流动性>100x人工复核",()
   const u=gradeSignal(fcr,{gtNewPool:true});
   assert.ok(u.watch.nearLabel.includes("待Dex主池值")); // 未核实才提示待主池
 });
+
+import { selectOutcomeClaims } from "../../functions/api/_radar-dogs-outcomes-lib.js";
+test("cron claim选当前A/B含推广去重,排除stale/masked/C/无价",()=>{
+  const infi="0x9f4c76F421f47b3C234f841F477897f1D895177D";
+  const claims=selectOutcomeClaims([
+    {chain:"base",address:infi,symbol:"INFI",grade:"B",promoted:true,stale:false,priceUsd:0.0115},
+    {chain:"base",address:infi.toLowerCase(),symbol:"INFI",grade:"B",promoted:true,stale:false,priceUsd:0.0115},
+    {chain:"solana",address:"A".repeat(32),symbol:"X",grade:"A",promoted:false,stale:false,priceUsd:1},
+    {chain:"solana",address:"B".repeat(32),symbol:"S",grade:"B",stale:true,priceUsd:1},
+    {chain:"solana",address:"C".repeat(32),symbol:"M",grade:"B",metricsMasked:true,priceUsd:1},
+    {chain:"solana",address:"D".repeat(32),symbol:"C1",grade:"C",priceUsd:1},
+    {chain:"solana",address:"E".repeat(32),symbol:"Z",grade:"B",priceUsd:0},
+  ]);
+  assert.equal(claims.length,2);
+  assert.deepEqual(claims[0],{chain:"base",address:infi,grade:"B",promoted:true});
+  assert.equal(claims[1].promoted,false);
+  // claim入outcomes:推广标记落record,重复claim不新增不重置
+  const t0=Date.now();
+  let r=applyOutcomeSamples({},claims.map(c=>({...c,symbol:"S",priceUsd:1})),[],t0);
+  assert.equal(r.added,2);
+  assert.equal(r.records[outcomeKey("base",infi)].promoted,true);
+  r=applyOutcomeSamples(r.records,claims.map(c=>({...c,symbol:"S",priceUsd:2})),[],t0+3600000);
+  assert.equal(r.added,0);
+  assert.equal(r.records[outcomeKey("base",infi)].triggerPrice,1);
+  const sm=summarizeOutcomes(r.records,t0+3600000);
+  assert.equal(sm.triggered,2); assert.equal(sm.promotedTriggered,1);
+  assert.deepEqual(selectOutcomeClaims([]),[]);
+  assert.deepEqual(selectOutcomeClaims(null),[]);
+});
