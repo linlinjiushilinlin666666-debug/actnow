@@ -64,7 +64,7 @@ const repo = createPostgrestRepository({ url: cfg.values.SUPABASE_URL,
 const active = {};
 for (const ch of ["telegram", "wxpusher"])
   if (!missing[ch].length) active[ch] = senders[ch];
-const result = await dispatchNotifications(repo, { senders: active, limit: 50 });
+const result = await dispatchNotifications(repo, { senders: active, limit: 500 });
 console.log(JSON.stringify({ mode: "run",
   status: Object.keys(active).length ? "PASS" : "BLOCKED",
   missingCredentials: missing, transports,

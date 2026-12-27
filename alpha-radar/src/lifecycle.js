@@ -30,6 +30,9 @@ export function evidenceContext(sources = []) {
     hasOfficialSource: sources.some((s) =>
       s.source_grade === "S" || s.source_grade === "A" ||
       (s.raw && OFFICIAL_TYPES.has(s.raw.source_type))),
+    // T52: true official channel only (grade A onchain is not).
+    hasOfficialChannel: raws.some((r) => OFFICIAL_TYPES.has(r.source_type)),
+    sourceTypes: [...new Set(raws.map((r) => r.source_type))],
     hasOnchainEvidence: raws.some((r) =>
       r.source_type === "onchain" && r.confirmation !== "PENDING"),
     withdrawn: raws.some((r) => r.payload && r.payload.withdrawn === true),

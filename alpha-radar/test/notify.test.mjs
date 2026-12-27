@@ -164,3 +164,59 @@ test("postgrest notification non-conflict error rethrown, key not leaked", async
       template: "t", payload: {}, dedup_key: "k" }),
     (e) => e.code === "23503" && e.status === 400 && !e.message.includes("SECRETKEY"));
 });
+
+test("T52 onchain-only WATCHING site only; official/multi A; risk/actionable keep", async () => {
+  const repo = createMemoryRepository();
+  const { eventId } = await seed(repo, { sourceType: "onchain",
+    sourceName: "chain-pairs", sourceGrade: "A" });
+  const ev = await repo.getEvent(eventId);
+  ev.state = "WATCHING";
+  const r = await enqueueNotifications(repo, eventId, {});
+  assert.equal(r.priority, "B");
+  assert.deepEqual(r.rows.map((x) => x.channel), ["site"]);
+  // official channel WATCHING still A dual
+  assert.equal(classifyPriority({ event: { state: "WATCHING" },
+    evidence: { hasOfficialChannel: true, sourceCount: 1 } }).priority, "A");
+  // multi-source WATCHING still A
+  assert.equal(classifyPriority({ event: { state: "WATCHING" },
+    evidence: { hasOfficialChannel: false, sourceCount: 2 } }).priority, "A");
+  // onchain grade A alone B
+  assert.equal(classifyPriority({ event: { state: "CONFIRMED" },
+    evidence: { hasOfficialSource: true, hasOfficialChannel: false,
+      sourceCount: 1 } }).priority, "B");
+  // SUSPICIOUS / ACTIONABLE unchanged
+  assert.equal(classifyPriority({ event: { state: "SUSPICIOUS" },
+    evidence: {} }).template, "risk_alert");
+  assert.equal(classifyPriority({ event: { state: "ACTIONABLE" },
+    evidence: { hasOfficialChannel: false, sourceCount: 1 } }).priority, "A");
+});
+
+test("T52 dispatch drains >50 external, site isolated, missing sender kept", async () => {
+  const repo = createMemoryRepository();
+  for (let i = 0; i < 60; i++)
+    await repo.addNotification({ event_id: 1, channel: "telegram",
+      template: "state_change", payload: { title: `t${i}` },
+      status: "queued", alert_reason: "initial", event_version: 1,
+      dedup_key: `k${i}` });
+  for (let i = 0; i < 30; i++)
+    await repo.addNotification({ event_id: 1, channel: "site",
+      template: "state_change", payload: { title: `s${i}` },
+      status: "queued", alert_reason: "initial", event_version: 1,
+      dedup_key: `site${i}` });
+  let sent = 0;
+  const d = await dispatchNotifications(repo,
+    { senders: { telegram: async () => { sent++; } } });
+  assert.equal(sent, 60);
+  assert.equal(d.processed, 60);
+  assert.equal(d.remaining, 0);
+  const site = (await repo.listQueuedNotifications(100, ["site"]));
+  assert.equal(site.length, 30); // untouched, never sent
+  // missing sender stays queued
+  await repo.addNotification({ event_id: 1, channel: "wxpusher",
+    template: "state_change", payload: { title: "w" },
+    status: "queued", alert_reason: "initial", event_version: 1,
+    dedup_key: "w1" });
+  const d2 = await dispatchNotifications(repo, { senders: {} });
+  assert.equal(d2.remaining, 1);
+  assert.equal(d2.results[0].outcome, "blocked_no_sender");
+});

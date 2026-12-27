@@ -187,8 +187,10 @@ export function createMemoryRepository() {
     async listNotifications(eventId) {
       return notifications.filter((x) => x.event_id === eventId);
     },
-    async listQueuedNotifications(limit = 50) {
-      return notifications.filter((x) => x.status === "queued").slice(0, limit);
+    async listQueuedNotifications(limit = 50, channels = null) {
+      return notifications.filter((x) => x.status === "queued" &&
+        (!channels?.length || channels.includes(x.channel)))
+        .slice(0, limit);
     },
     async updateNotification(id, patch) {
       const r = notifications.find((x) => x.id === id);
@@ -441,9 +443,12 @@ export function createPostgrestRepository({ url, serviceRoleKey, schema = "alpha
       return await req("GET",
         `notifications?event_id=eq.${enc(eventId)}&select=*&order=id.asc`);
     },
-    async listQueuedNotifications(limit = 50) {
+    async listQueuedNotifications(limit = 50, channels = null) {
+      const ch = channels?.length
+        ? `&channel=in.(${channels.filter((c) =>
+            /^[a-z]+$/.test(c)).join(",")})` : "";
       return await req("GET",
-        `notifications?status=eq.queued&select=*&order=id.asc&limit=${enc(limit)}`);
+        `notifications?status=eq.queued${ch}&select=*&order=id.asc&limit=${enc(limit)}`);
     },
     async updateNotification(id, patch) {
       await req("PATCH", `notifications?id=eq.${enc(id)}`,

@@ -42,21 +42,26 @@ export function classifyPriority({ event, evidence = {}, score = null,
   const shortWindow = actionWindowOpen === true ||
     (Number.isFinite(deadlineMs) && deadlineMs - now.getTime() <= 72 * 3600e3 &&
      deadlineMs >= now.getTime());
+  // T52: grade-A onchain alone is not an official channel.
+  const official = evidence.hasOfficialChannel ??
+    evidence.hasOfficialSource;
   if (event.state === "ACTIONABLE") {
-    if (evidence.hasOfficialSource && shortWindow)
+    if (official && shortWindow)
       return { priority: "S", template: "new_actionable",
                reasons: ["actionable", "official_source", "short_window"] };
     reasons.push("actionable");
-    if (!evidence.hasOfficialSource) reasons.push("no_official_source");
+    if (!official) reasons.push("no_official_source");
     if (!shortWindow) reasons.push("window_not_short");
     return { priority: "A", template: "new_actionable", reasons };
   }
   if ((event.state === "CONFIRMED" || event.state === "WATCHING" ||
        event.state === "SCORING") &&
-      (evidence.hasOfficialSource || (evidence.sourceCount ?? 0) >= 2))
+      (official || (evidence.sourceCount ?? 0) >= 2))
     return { priority: "A", template: "state_change",
              reasons: [`state:${event.state}`,
-                       evidence.hasOfficialSource ? "official_source" : "multi_source"] };
+                       official ? "official_source" : "multi_source"] };
+  // onchain-only / single weak source: B -> site queue only,
+  // no telegram+wxpusher dual push, no ntfy trigger.
   return { priority: "B", template: "state_change",
            reasons: [`state:${event.state}`, "single_or_weak_source"] };
 }
@@ -147,9 +152,16 @@ export async function enqueueNotifications(repo, eventId, opts = {}) {
 // Missing sender -> row stays queued, channel reported blocked (not sent,
 // not failed). Sender throw -> that row failed with truncated error; other
 // channels/rows continue. Returns per-row outcomes + latency anchor.
-export async function dispatchNotifications(repo, { senders = {}, limit = 50,
+export async function dispatchNotifications(repo, { senders = {}, limit = 500,
                                                    now = new Date() } = {}) {
-  const queued = await repo.listQueuedNotifications(limit);
+  const cap = Math.min(500, Math.max(1, Number(limit) || 500));
+  // Site rows never occupy external dispatch slots / never sent.
+  const fetched = await repo.listQueuedNotifications(cap + 1,
+    ["telegram", "wxpusher"]);
+  const queued = (fetched || []).filter((r) => r.channel !== "site")
+    .slice(0, cap);
+  const overflow = Math.max(0,
+    (fetched || []).filter((r) => r.channel !== "site").length - cap);
   const results = [];
   for (const row of queued) {
     const send = senders[row.channel];
@@ -170,5 +182,9 @@ export async function dispatchNotifications(repo, { senders = {}, limit = 50,
                      outcome: "failed", error });
     }
   }
-  return { dispatchedAt: now.toISOString(), total: queued.length, results };
+  const processed = results.filter((r) => r.outcome !== "blocked_no_sender").length;
+  const blocked = results.length - processed;
+  return { dispatchedAt: now.toISOString(),
+    total: processed + blocked + overflow,
+    processed, remaining: blocked + overflow, results };
 }
