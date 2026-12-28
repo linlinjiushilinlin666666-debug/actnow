@@ -5,7 +5,16 @@
 
 export const EVENT_FIELDS = ["id", "title", "event_type", "state", "chain",
   "contract_address", "official_url", "deadline_at", "created_at",
-  "detected_at", "published_at", "published_source", "score"];
+  "detected_at", "published_at", "published_source", "module", "score"];
+// 链上新币/新池事件(PumpPortal/four.meme token_create、PancakeSwap
+// liquidity)每秒刷屏,不是 Alpha 内容:默认 scope=alpha 在 DB 层隔离,
+// 不进列表、不算 content_age/latest_published(假新鲜),只单列
+// onchain_latest_* 明示;?scope=all 才混排查看。
+export const ONCHAIN_EVENT_TYPES = ["token_create", "liquidity"];
+export function isOnchainEvent(row) {
+  return ONCHAIN_EVENT_TYPES.includes(row?.event_type) ||
+    /token_create|新交易对|新代币创建|PumpPortal/i.test(String(row?.title || ""));
+}
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -88,6 +97,7 @@ export function pickEvent(row, scoreRow) {
     deadline_at: row.deadline_at ?? null,
     created_at: row.created_at,
     detected_at: row.detected_at ?? null,
+    module: row.module ?? null,
     ...eventPublishedAt(row),
     score: scoreRow ? {
       credibility: scoreRow.credibility_score ?? null,
@@ -98,7 +108,7 @@ export function pickEvent(row, scoreRow) {
 }
 
 const EVENT_SELECT =
-  "id,title,event_type,state,chain,contract_address,official_domain,deadline_at,created_at,detected_at";
+  "id,title,event_type,state,chain,contract_address,official_domain,deadline_at,created_at,detected_at,module";
 const SCORE_SELECT =
   "event_id,credibility_score,value_score,score_version,scored_at";
 
@@ -130,12 +140,17 @@ export async function handleEvents({ request, env, fetchImpl }) {
       { status: "FAIL", error: "bad_cursor" }, 400);
     cursor = Number(cursorRaw);
   }
+  const scope = u.searchParams.get("scope") || "alpha";
+  if (!["alpha", "all"].includes(scope)) return json(
+    { status: "FAIL", error: "bad_scope" }, 400);
   const db = dbClient(env, fetchImpl);
   if (!db) return blocked("db_not_configured");
   try {
+    const scopeFilter = scope === "alpha"
+      ? `&event_type=not.in.(${ONCHAIN_EVENT_TYPES.join(",")})` : "";
     const q = cursor != null
-      ? `events?id=lt.${cursor}&select=${EVENT_SELECT}&order=id.desc&limit=${limit + 1}`
-      : `events?select=${EVENT_SELECT}&order=id.desc&limit=${limit + 1}`;
+      ? `events?id=lt.${cursor}${scopeFilter}&select=${EVENT_SELECT}&order=id.desc&limit=${limit + 1}`
+      : `events?select=${EVENT_SELECT}${scopeFilter}&order=id.desc&limit=${limit + 1}`;
     const rows = await db(q);
     const page = rows.slice(0, limit);
     const scores = await latestScores(db, page.map((r) => r.id));
@@ -163,14 +178,41 @@ export async function handleEvents({ request, env, fetchImpl }) {
     const collectAgeSec = collectAt
       ? Math.max(0, Math.round((Date.now() - Date.parse(collectAt)) / 1000)) : null;
     const pipelineStale = collectAgeSec == null || collectAgeSec > 1800;
+    const contentStale = ageSec == null || ageSec > 900;
+    // 链上隔离事件的最新时刻单列,不参与 Alpha 新鲜度
+    let onchainLatest = null;
+    if (scope === "alpha") {
+      try {
+        const oc = await db(`events?event_type=in.(${ONCHAIN_EVENT_TYPES.join(",")})` +
+          "&select=id,event_type,created_at&order=id.desc&limit=1");
+        if (oc && oc[0]) onchainLatest = oc[0];
+      } catch { /* 隔离计数读失败不阻断 Alpha 列表 */ }
+    }
     return json({
       generated_at: new Date().toISOString(),
-      stale: pipelineStale,
-      stale_reason: pipelineStale
-        ? "collect_overdue:CF采集(期望900s+grace900s)距今" + (collectAgeSec ?? "未知") + "s"
-        : "collect_ok:采集管道在期望周期内;内容年龄见content_age_sec",
+      scope,
+      // stale 按 Alpha 真实发布时间判:12-24 APR 公告在 12-28 即
+      // content_age≈92h=stale,即使采集管道与链上新币都在刷也不假新鲜。
+      stale: pipelineStale || contentStale,
+      pipeline_stale: pipelineStale,
+      alpha_content_stale: contentStale,
+      stale_reason: [
+        pipelineStale
+          ? "collect_overdue:CF采集(期望900s+grace900s)距今" + (collectAgeSec ?? "未知") + "s"
+          : "collect_ok:采集管道在期望周期内",
+        contentStale
+          ? "alpha_content_stale:最新Alpha内容发布于" +
+            (latestPublished ? latestPublished.published_at : "未知") +
+            ",content_age≈" + (ageSec == null ? "未知" : Math.round(ageSec / 360) / 10 + "h")
+          : "alpha_content_fresh",
+        scope === "alpha"
+          ? "onchain_isolated:token_create/liquidity已隔离,不算Alpha内容新鲜"
+          : "scope=all含链上事件",
+      ].join(";"),
       last_collect_at: collectAt, collect_age_sec: collectAgeSec,
-      content_stale: ageSec == null || ageSec > 900,
+      content_stale: contentStale,
+      onchain_latest_at: onchainLatest ? onchainLatest.created_at : null,
+      onchain_latest_type: onchainLatest ? onchainLatest.event_type : null,
       latest_published_at: latestPublished ? latestPublished.published_at : null,
       latest_published_source: latestPublished ? latestPublished.published_source : null,
       content_age_hours: ageSec == null ? null : Math.round(ageSec / 360) / 10,

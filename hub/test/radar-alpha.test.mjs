@@ -136,3 +136,17 @@ test("AlphaCoinLab SSR future listing upcoming + cost", () => {
   assert.equal(items[0].extracted.pointsCost, 15);
   assert.equal(deriveStatus({ ...items[0], claimStartAt: items[0].claimStartAt }, Date.parse("2026-12-28T00:00:00Z")), "upcoming");
 });
+
+test("actionable口径:Foresight无时刻预告/跨年预告/未来listingTime=upcoming", () => {
+  const pub = Date.parse("2026-12-28T10:00:00+08:00");
+  // 只写日期不写时刻:按当天00:00 BJ推算,不掉成listed
+  assert.equal(parseClaimStart("币安 Alpha 将于 12 月 29 日上线 XYZ 空投", "", pub),
+    Date.parse("2026-12-29T00:00:00+08:00"));
+  // 跨年预告:12月发文预告1月2日
+  assert.equal(parseClaimStart("币安 Alpha 将于 1 月 2 日 18:00 上线 XYZ", "", pub),
+    Date.parse("2027-01-02T18:00:00+08:00"));
+  // AlphaCoinLab 未来 listingTime(publishedAt=claimStartAt=未来)
+  const future = { title: "币安 Alpha 即将上线 XYZ 空投", publishedAt: pub + 3 * 86400000,
+    claimStartAt: pub + 3 * 86400000, extracted: { amount: "10 XYZ" } };
+  assert.equal(deriveStatus(future, pub), "upcoming");
+});

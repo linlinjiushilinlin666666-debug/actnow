@@ -5864,6 +5864,9 @@ async function radarAlphaDashFetch() {
     radarAlphaDash.generatedAt = ev.generated_at || null;
     radarAlphaDash.evStale = !!ev.stale;
     radarAlphaDash.evAgeSec = ev.latest_age_sec != null ? ev.latest_age_sec : null;
+    radarAlphaDash.evContentStale = !!ev.alpha_content_stale;
+    radarAlphaDash.evLatestPublishedAt = ev.latest_published_at || null;
+    radarAlphaDash.evOnchainLatestAt = ev.onchain_latest_at || null;
     radarAlphaDash.health = Array.isArray(he.items) ? he.items : [];
     radarAlphaDash.healthSummary = he.summary || null;
     radarAlphaDash.cursors = Array.isArray(cu.items) ? cu.items : [];
@@ -5913,7 +5916,10 @@ function radarAlphaDashEventCard(e) {
     (url ? '<div class="alpha-dash-row"><span>官方</span><a href="' + escHtml(url) +
       '" target="_blank" rel="noopener noreferrer">' + escHtml(url) + "</a></div>" : "") +
     '<div class="alpha-dash-row"><span>评分</span><strong>' + score + "</strong></div>" +
-    '<div class="alpha-dash-row"><span>发现</span>' + escHtml(radarAlphaDashBJ(e.created_at)) +
+    '<div class="alpha-dash-row"><span>发布</span>' +
+    escHtml(radarAlphaDashBJ(e.published_at || e.created_at)) +
+    (e.published_at && e.created_at && e.published_at.slice(0, 10) !== e.created_at.slice(0, 10)
+      ? " · 发现 " + escHtml(radarAlphaDashBJ(e.created_at)) : "") +
     (e.deadline_at ? " · 截止 " + escHtml(radarAlphaDashBJ(e.deadline_at)) : "") +
     "</div></article>";
 }
@@ -5958,9 +5964,11 @@ function radarAlphaDashRender() {
       '<button type="button" data-alpha-retry="1">重试</button></div>' : "") +
     '<div class="alpha-dash-head"><strong>事件 ' + d.events.length + " 条</strong>" +
     '<span class="alpha-dash-muted">生成 ' + escHtml(radarAlphaDashBJ(d.generatedAt)) + "</span>" +
-    (d.evStale ? '<span class="alpha-dash-badge alpha-dash-stale">事件流已 stale' +
-      (d.evAgeSec != null ? " · 最新事件 " + Math.round(d.evAgeSec / 60) + " 分钟前" : "") +
-      "，采集非常驻，勿当实时</span>" : "") +
+    (d.evContentStale ? '<span class="alpha-dash-badge alpha-dash-stale">Alpha 内容已 stale' +
+      (d.evAgeSec != null ? " · 最新发布约 " + Math.round(d.evAgeSec / 360) / 10 + " 小时前" : "") +
+      (d.evLatestPublishedAt ? "（" + escHtml(radarAlphaDashBJ(d.evLatestPublishedAt)) + "）" : "") +
+      "；链上新币/新池已隔离不算新鲜</span>"
+      : d.evStale ? '<span class="alpha-dash-badge alpha-dash-stale">采集已 stale，勿当实时</span>' : "") +
     '<button type="button" data-alpha-refresh="1"' + (d.loading ? " disabled" : "") + ">" +
     (d.loading ? "刷新中…" : "刷新") + "</button></div>" +
     '<div class="alpha-dash-events">' +

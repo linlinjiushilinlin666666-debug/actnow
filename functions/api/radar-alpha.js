@@ -383,9 +383,18 @@ export function parseClaimStart(title, summary, publishedAt) {
     y = t.getUTCFullYear(); mo = t.getUTCMonth() + 1; d = t.getUTCDate();
   }
   const timeM = text.match(/(\d{1,2}):(\d{2})/);
-  if (!timeM) return null;
-  const start = Date.parse(y + "-" + String(mo).padStart(2, "0") + "-" +
-    String(d).padStart(2, "0") + "T" + String(timeM[1]).padStart(2, "0") + ":" + timeM[2] + ":00" + BJ);
+  // Foresight 预告常只写日期不写时刻(「将于12月29日上线」):按当天
+  // 00:00 BJ 作开放起点推算 upcoming,不因缺时刻掉成 listed/expired;
+  // 跨年预告(12月发文预告1月)年份+1。
+  const hhmm = timeM ? String(timeM[1]).padStart(2, "0") + ":" + timeM[2] : "00:00";
+  if (!timeM && !dateM && !/明日|明天/.test(text)) return null;
+  let start = Date.parse(y + "-" + String(mo).padStart(2, "0") + "-" +
+    String(d).padStart(2, "0") + "T" + hhmm + ":00" + BJ);
+  if (dateM && Number.isFinite(start) && start <= publishedAt &&
+      mo < pubBJ.getUTCMonth() + 1) {
+    start = Date.parse((y + 1) + "-" + String(mo).padStart(2, "0") + "-" +
+      String(d).padStart(2, "0") + "T" + hhmm + ":00" + BJ);
+  }
   return Number.isFinite(start) && start > publishedAt ? start : null;
 }
 
@@ -503,12 +512,14 @@ export async function onRequest(context) {
     if (!results.some((r) => r.ok)) throw new Error("全部 Alpha 源抓取失败：" +
       results.map((r) => r.name + " " + (r.error || "?")).join("；"));
 
-    // 时间门：近 30 天（预告类开放时间可在未来 2 天内）；占位币种只留 2 天内
+    // 时间门：近 30 天；actionable 预告窗口放宽到未来 7 天(Foresight
+    // 预告+AlphaCoinLab 未来 listingTime 都算 upcoming,>2天不丢弃);
+    // 占位币种过去只留 2 天、未来 listing 7 天内保留。
     const inWindow = (it) => {
       const start = parseClaimStart(it.title, it.summary, it.publishedAt);
       it.claimStartAt = it.claimStartAt || start || it.publishedAt;
-      if (it.placeholder && Math.abs(now - it.publishedAt) > 2 * 86400000) return false;
-      return now - it.publishedAt <= WINDOW_MS && it.claimStartAt - now <= 2 * 86400000;
+      if (it.placeholder && now - it.publishedAt > 2 * 86400000) return false;
+      return now - it.publishedAt <= WINDOW_MS && it.claimStartAt - now <= 7 * 86400000;
     };
     // 去重：符号+北京日期（正式事件）优先于同日无符号预告；其余标题指纹。
     // 源优先级即 results 顺序：AlphaCoinLab > Foresight > MarsBit > 官方公告 > RSS。
@@ -535,6 +546,7 @@ export async function onRequest(context) {
         matched++;
         const status = deriveStatus(it, now);
         items.push({ ...it, placeholder: undefined, status, statusLabel: STATUS_LABEL[status],
+          actionable: status === "claimable" || status === "upcoming",
           unverifiedFields: Object.keys(it.extracted).filter((k) => it.extracted[k] == null) });
       }
       sources.push({ name: r.name, ok: r.ok, scanned: r.scanned, matched,
@@ -547,8 +559,13 @@ export async function onRequest(context) {
     for (const it of items) counts[it.status]++;
     // 新鲜申领/即将口径(2026-12-28):actionable只含claimable+upcoming,
     // freshness明示最新条目年龄;无新鲜申领如实0,不拿listed/expired凑。
-    const latestPublishedAt = items.reduce((m, i) => Math.max(m, i.publishedAt || 0), 0) || null;
-    const actionable = items.filter((i) => i.status === "claimable" || i.status === "upcoming");
+    // freshness 只算已发布条目:未来 listingTime 是 upcoming 不是已发布
+    // 新鲜度,不许把 latestAgeSec 压成 0 假新鲜;nextUpcomingAt 单列。
+    const latestPublishedAt = items.reduce((m, i) =>
+      i.publishedAt && i.publishedAt <= now ? Math.max(m, i.publishedAt) : m, 0) || null;
+    const actionable = items.filter((i) => i.actionable);
+    const nextUpcomingAt = actionable.filter((i) => i.status === "upcoming")
+      .reduce((m, i) => m == null ? i.claimStartAt : Math.min(m, i.claimStartAt), null);
     const body = {
       ok: true, source: SOURCE_LABEL, fetchedAt: new Date().toISOString(),
       windowDays: 30, counts, items: items.slice(0, MAX_ITEMS), sources, note: NOTE,
@@ -556,6 +573,9 @@ export async function onRequest(context) {
       freshness: { latestPublishedAt: latestPublishedAt ? new Date(latestPublishedAt).toISOString() : null,
         latestAgeSec: latestPublishedAt ? Math.max(0, Math.round((now - latestPublishedAt) / 1000)) : null,
         actionableCount: actionable.length,
+        actionableByStatus: { claimable: counts.claimable, upcoming: counts.upcoming },
+        nextUpcomingAt: nextUpcomingAt ? new Date(nextUpcomingAt).toISOString() : null,
+        actionableBasis: "actionable=claimable(开放后24h内推算)+upcoming(Foresight预告开放时间/AlphaCoinLab未来listingTime在未来7天内);listed/expired仅资讯不算;当前0即如实0",
         note: actionable.length ? "有可领取/即将开放(推算口径,以币安App为准)"
           : "当前无可领取/即将开放Alpha事件,listed/expired仅资讯不算机会" },
     };

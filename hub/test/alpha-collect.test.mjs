@@ -219,7 +219,9 @@ test("events content_age按真实发布日期:12-24公告不按12-28建事件时
   assert.equal(fb.published_at, "2026-12-23T16:00:00.000Z"); // 12-24 00:00+08
   const fetchImpl = async (url) => {
     const u = String(url);
-    const body = u.includes("events?") ? [row]
+    const body = u.includes("event_type=in.") ? [{ id: 9999, event_type: "token_create",
+          created_at: new Date().toISOString() }]
+      : u.includes("events?") ? [row]
       : u.includes("scores?") ? []
       : u.includes("system_health?") ? [{ component: "collector-cf-binance-cms",
           checked_at: new Date().toISOString() }] : [];
@@ -234,4 +236,11 @@ test("events content_age按真实发布日期:12-24公告不按12-28建事件时
   // 12-28 当天 content_age≈92h+(随真实时间增长),绝不是 created_at 的几小时
   assert.ok(body.content_age_sec > 92 * 3600, "content_age_sec=" + body.content_age_sec);
   assert.equal(body.items[0].published_at, "2026-12-24T11:00:00.000Z");
+  // token_create 假新鲜隔离:stale 按 Alpha 发布时间判,链上最新单列
+  assert.equal(body.scope, "alpha");
+  assert.equal(body.stale, true);
+  assert.equal(body.alpha_content_stale, true);
+  assert.equal(body.pipeline_stale, false);
+  assert.equal(body.onchain_latest_type, "token_create");
+  assert.match(body.stale_reason, /onchain_isolated/);
 });
