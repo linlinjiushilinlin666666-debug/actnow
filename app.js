@@ -4690,7 +4690,7 @@ function radarSourcesStatusHtml() {
       (pl.costPct ?? 2) + "%假设）：已结算 " + (pl.settled || 0) + " 笔" +
       (pl.settledWinRate != null ? "·胜率" + Math.round(pl.settledWinRate * 100) + "%" : "") +
       "·已实现 " + (pl.settledPnlUsd ?? 0) + "U，未到期盯市 " + (pl.open || 0) +
-      " 笔·盯市合计 " + (pl.markToMarketPnlUsd ?? 0) + "U（样本<100不谈策略正收益）。" +
+      " 笔·盯市合计 " + (pl.markToMarketPnlUsd ?? 0) + "U（样本<100不谈策略正收益）。严格门槛：B 暂不加仓/只观察，等 A 或新样本。" +
       ((pl.recentTrades || []).filter((t) => t.stoppedOut).length
         ? "止损复盘：" + (pl.recentTrades || []).filter((t) => t.stoppedOut)
           .map((t) => t.symbol + "(" + ({ liquidity_zero_rug: "流动性归零·疑似撤池/rug", price_zero: "价归零", liquidity_crash: "流动性骤降", drawdown_20: "回撤-20%" }[t.stopReason] || "回撤-20%") +

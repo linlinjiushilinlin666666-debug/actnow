@@ -306,3 +306,16 @@ test("量子狗掉出:B触发后量跌破门槛转C,非误杀",()=>{
     txns:{h1:{buys:100,sells:150}},priceChange:{h1:-16.7,h24:20},marketCap:350000}));
   assert.equal(later.grade,"C"); assert.equal(later.primaryReason,"成交量不足·防假流动性");
 });
+
+test("deadPool回测-100压力口径+gradeBreakdown", async () => {
+  const { paperStopBacktest, summarizeOutcomes } = await import("../../functions/api/_radar-dogs-outcomes-lib.js");
+  const now = Date.now();
+  const rec = { symbol:"DEAD", grade:"B", triggeredAt: now-3600000, triggerPrice:1, lastPrice:1.67, lastLiquidityUsd:0, horizons:{h24:{lastPct:67,maxDrawdownPct:-5,maxGainPct:70}} };
+  const bt = paperStopBacktest([rec], now);
+  bt.forEach((b)=>{ assert.equal(b.pnlUsd,-10); assert.equal(b.stoppedOut,1); });
+  const pl = summarizeOutcomes({k:rec}, now).paperLedger;
+  assert.equal(pl.deadPoolCount,1);
+  assert.equal(pl.deadPoolWorstCasePnlUsd,-10);
+  assert.equal(pl.gradeBreakdown.B.trades,1);
+  assert.equal(pl.gradeBreakdown.A.trades,0);
+});

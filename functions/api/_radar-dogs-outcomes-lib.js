@@ -138,9 +138,10 @@ export function paperStopBacktest(list, nowMs, stops) {
         ? r.horizons.h24.lastPct
         : (r.lastPrice > 0 ? (r.lastPrice / r.triggerPrice - 1) * 100 : -100);
       const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
-      const hit = stopPct != null && (dd <= stopPct || r.liquidityCrash || r.priceZero || (stopPct === -20 && isStoppedOutRecord(r))); // -20档与paperLedger同口径(含lastLiquidityUsd<=1死池),此前backtest少算Chndrg/HAVSTOP
+      const deadPool = r.lastLiquidityUsd != null && r.lastLiquidityUsd <= 1; // 死池:撤池无法成交,冻结价+67%是假象
+      const hit = deadPool || (stopPct != null && (dd <= stopPct || r.liquidityCrash || r.priceZero || (stopPct === -20 && isStoppedOutRecord(r))));
       if (hit) stoppedOut++;
-      const eff = hit ? stopPct : Math.max(-100, exitPct); // 触发即离场
+      const eff = deadPool ? -100 : hit ? stopPct : Math.max(-100, exitPct); // 死池一律-100压力口径,不按stopPct/冻结价
       const net = Math.max(-100, eff - 2);
       pnl += 10 * net / 100;
       if (isSettled) { settled++; settledPnl += 10 * net / 100; if (net > 0) wins++; }
@@ -224,8 +225,18 @@ export function summarizeOutcomes(recordsIn, nowMs) {
     markToMarketPnlUsd: +paperTrades.reduce((s, t) => s + t.pnlUsd, 0).toFixed(4),
     settledWinRate: paperSettled.length
       ? paperSettled.filter((t) => t.pnlUsd > 0).length / paperSettled.length : null,
+    deadPoolCount: paperTrades.filter((t) => t.lastLiquidityUsd != null && t.lastLiquidityUsd <= 1).length,
+    // 死池按净-100%重算的最坏盯市(其余笔同paperLedger口径)
+    deadPoolWorstCasePnlUsd: +paperTrades.reduce((sum, t) => sum + ((t.lastLiquidityUsd != null && t.lastLiquidityUsd <= 1) ? -PAPER_STAKE : t.pnlUsd), 0).toFixed(4),
+    gradeBreakdown: Object.fromEntries(["A", "B"].map((g) => {
+      const ts = paperTrades.filter((t) => t.grade === g);
+      return [g, { trades: ts.length,
+        stopped: ts.filter((t) => t.stoppedOut).length,
+        open: ts.filter((t) => !t.settled && !t.stoppedOut).length,
+        mtmPnlUsd: +ts.reduce((sum, t) => sum + t.pnlUsd, 0).toFixed(4) }];
+    })),
     backtest: paperStopBacktest(list, now),
-    note: "模拟账本:每笔10U触发价入场,h24末采样价结算,往返成本2%假设(费+滑点,非实测);止损-20%(采样回撤触及/流动性骤降≥70%/价归零按-20%结算,假设能成交,撤池跳空实际可能亏满-100%);净亏封顶-100%;backtest为同批记录无止损/-20%/-50%三档对照(采样口径,-20档止损判定与paperLedger一致含流动性归零死池);未到期为盯市不算已实现;样本<100不谈策略正收益",
+    note: "模拟账本:每笔10U触发价入场,h24末采样价结算,往返成本2%假设(费+滑点,非实测);止损-20%(采样回撤触及/流动性骤降≥70%/价归零按-20%结算,假设能成交,撤池跳空实际可能亏满-100%);净亏封顶-100%;backtest为同批记录无止损/-20%/-50%三档对照(采样口径;死池lastLiquidityUsd<=1一律按-100%压力口径计,撤池无法成交,不按冻结价/止损档美化;deadPoolWorstCasePnlUsd同口径);未到期为盯市不算已实现;样本<100不谈策略正收益",
     recentTrades: paperTrades.slice(0, 20) };
   return { triggered: list.length, paperLedger,
     totalTriggered: all.length,
