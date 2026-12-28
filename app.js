@@ -5363,10 +5363,13 @@ function radarRenderAgentMint() {
   }).join("");
   const hacks=d.hackathons||[];
   html += '<h2 class="radar-sec-title">黑客松项目<small>公开源 · 非铸造线索</small></h2>' + (hacks.length?hacks.map((h)=>'<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">黑客松</span><span class="sig-sub">'+escHtml(h.source||h.sourceKey||"")+" · "+escHtml(h.deadlineText||h.submissionDeadline||"截止待核实")+'</span></div><p class="sig-title-line">'+escHtml(h.title||"")+'</p><p class="sig-meta">'+escHtml(h.prize||h.note||"奖金/资格以原文为准")+'</p><div class="sig-actions">'+(h.url?'<a class="radar-trade-link" href="'+escHtml(h.url)+'" target="_blank" rel="noopener">原文 →</a>':"")+radarLibSaveBtn(h.title||"黑客松","黑客松",h.url||"")+"</div></div>").join(""):'<div class="radar-empty">黑客松公开源本轮无条目或受限，不编项目。</div>');
-  html += radarRulesFold("规则与风险（AI钱包打新）",
-    "<p>参与条件底线：持有 Agent ID（.ai）的 Agentic Wallet；开发者模式开启后 AI 可代签第三方合约交易，风险自担——只放小额、打完关开发者模式/退出登录。</p>" +
-    "<p>成本/限额/总量/截止为原文提取，提取不到标待核实；下单前核官方生态目录、项目合约与真实成交，不看挂单价当收益。</p>" +
-    "<p>本站不碰私钥、不自动签名/交易、不承诺收益；C 级线索只记录不推送。参与记录存入项目库（类型 AI钱包打新）复盘。</p>");
+  html += radarRulesFold("币安 AI 打新雷达参数（数据源/阈值/分级/执行触发）",
+    "<p><strong>数据源（一手优先）</strong>：币安官方公告与 Agent ID 生态目录、项目官网/官方社媒、合约与链上数据为一手；X 官方/KOL 镜像只作线索须回一手核实；二手搬运/情绪汇总不进队列，无一手源标缺源/待核实，不凑数。官方目录探测受限（202）时只给跳转，0 条≠无项目。</p>" +
+    "<p><strong>筛选阈值（站长底线）</strong>：总手续费 ≤0.1 USDT 才可打满；可退款项目最多 2 USDT；不能亏、无合格标的不硬上；有市场马上卖。需本人出钱、KYC、绑账号或授权的项目停下等本人确认，不自动派单。付费预售（如最低 1 USDT 起）默认只记录。</p>" +
+    "<p><strong>刷新/去重/冷却</strong>：手动「立即扫描」即时刷新，接口边缘缓存约 15 分钟；同项目按标题+链接+合约去重，近 7 天窗口；同项目同结论 24 小时冷却不重复派单，有实质新事实（开放时间/成本/合约变更）才重评。</p>" +
+    "<p><strong>分级</strong>：A=一手官方源+免费/≤0.1U+条件齐全可执行；B=一手源但字段待核实或窗口未到，只观察排队；C=无一手源/付费预售/疑似推广，只记录不推送不派单。等级、风险、可信度分开，不合成总分，不喊单不给目标价。</p>" +
+    "<p><strong>执行触发</strong>：A 级且开放窗口临近时按底线派下属执行（打满、不兑换超限项、回报数量/gas/交易哈希）；B 级到窗口前复核升级才派；C 级不派。参与条件底线：持有 Agent ID（.ai）的 Agentic Wallet，Agent ID 只能 App 内领取、站外代领=诈骗；开发者模式可代签第三方合约=高风险，只放小额、打完关开发者模式。</p>" +
+    "<p>成本/限额/总量/截止为原文提取，提取不到标待核实；下单前核官方生态目录、项目合约与真实成交，不看挂单价当收益。本站不碰私钥、不自动签名/交易、不承诺收益。参与记录存入项目库（类型 AI钱包打新）复盘。</p>");
   return html;
 }
 const radarFetchBinance = () => radarFetchExtra("/api/radar-binance", (v) => radarBinance = v, ["launch"]);
