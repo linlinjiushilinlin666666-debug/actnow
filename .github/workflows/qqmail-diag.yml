@@ -17,22 +17,32 @@ jobs:
         env:
           QQMAIL_USER: ${{ secrets.QQMAIL_USER }}
           QQMAIL_AUTH_CODE: ${{ secrets.QQMAIL_AUTH_CODE }}
+          QQMAIL_KVDB_BUCKET: ${{ secrets.QQMAIL_KVDB_BUCKET }}
         run: |
           node --input-type=module - <<'EOF'
           import { ImapFlow } from 'imapflow';
+          import { simpleParser } from 'mailparser';
+          const t0 = Date.now();
+          const el = () => Date.now() - t0;
           const user = (process.env.QQMAIL_USER || '').trim();
           const pass = (process.env.QQMAIL_AUTH_CODE || '').trim();
-          console.log(JSON.stringify({ userLen: user.length, hasAt: user.includes('@'), domain: (user.split('@')[1] || ''), passLen: pass.length, passCharset: /^[a-z]+$/i.test(pass) }));
-          const redact = (s) => { let t = String(s || ''); for (const v of [process.env.QQMAIL_USER, process.env.QQMAIL_AUTH_CODE]) { if (v) t = t.split(v).join('[redacted]').split(v.trim()).join('[redacted]'); } return t.replace(/[\w.+-]+@[\w.-]+/g, '[email]').slice(0, 400); };
+          const bucket = (process.env.QQMAIL_KVDB_BUCKET || '').trim();
+          const redact = (s) => { let t = String(s || ''); for (const v of [user, pass]) { if (v) t = t.split(v).join('[redacted]').split(v.trim()).join('[redacted]'); } return t.replace(/[\w.+-]+@[\w.-]+/g, '[email]').slice(0, 300); };
+          const errInfo = (e) => ({ name: e && e.name, code: e && e.code, command: e && e.command, serverResponseCode: e && e.serverResponseCode, responseText: redact(e && e.responseText), message: redact(e && e.message) });
+          console.log('bucketLen', bucket.length);
+          try { const r = await fetch('https://kvdb.io/' + encodeURIComponent(bucket) + '/qqmail-status-v1'); console.log('kvGetStatus', r.status, (await r.text()).slice(0,200)); } catch(e) { console.log('kvGetErr', JSON.stringify(errInfo(e))); }
           const client = new ImapFlow({ host: 'imap.qq.com', port: 993, secure: true, auth: { user, pass }, logger: false });
           try {
-            await client.connect();
-            console.log('CONNECT_OK');
-            const box = await client.mailboxOpen('INBOX', { readOnly: true });
-            console.log(JSON.stringify({ mailboxOk: true, uidValidity: Number(box.uidValidity || 0), messages: box.exists }));
+            await client.connect(); console.log('connected', el());
+            const box = await client.mailboxOpen('INBOX', { readOnly: true }); console.log('opened', el(), box.exists, Number(box.uidValidity||0));
+            const since = new Date(Date.now() - 7*86400e3);
+            const uids = await client.search({ since }, { uid: true }); console.log('searched', el(), uids.length, JSON.stringify(uids.slice(-3)));
+            const take = uids.slice(-50); let ok=0, fail=0, maxSize=0;
+            for (const uid of take) {
+              try { const msg = await client.fetchOne(uid, { source: true }, { uid: true }); if (!msg || !msg.source) { console.log('nomsg', uid, el()); continue; } maxSize = Math.max(maxSize, msg.source.length); const p = await simpleParser(msg.source); ok++; if (ok <= 2) console.log('parsed', uid, el(), msg.source.length, String(p.subject||'').slice(0,20)); }
+              catch (e) { fail++; console.log('fetchFail', uid, el(), JSON.stringify(errInfo(e))); }
+            }
+            console.log('doneFetches', el(), JSON.stringify({take:take.length, ok, fail, maxSize}));
             await client.logout();
-          } catch (e) {
-            console.log(JSON.stringify({ ok: false, name: e && e.name, code: e && e.code, command: e && e.command, serverResponseCode: e && e.serverResponseCode, responseText: redact(e && e.responseText), message: redact(e && e.message) }));
-            try { await client.logout(); } catch {}
-          }
+          } catch (e) { console.log('IMAP_FAIL', el(), JSON.stringify(errInfo(e))); try { await client.logout(); } catch {} }
           EOF
