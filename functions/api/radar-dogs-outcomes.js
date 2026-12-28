@@ -32,12 +32,12 @@ export function dexBackoffMs(attempt, retryAfterSec) {
   return [700, 1600, 2800][Math.min(attempt, 2)] +
     Math.floor(Math.random() * 400); // 指数退避+抖动,防同出口齐步重试
 }
-const DEX_BUDGET_MS = 18000;
+const DEX_BUDGET_MS = 16000; // 全局价源预算,hub硬超时20s留4s写库
 export async function dexMainPools(chain, addrs, stats, opts) {
   const fetchImpl = (opts && opts.fetchImpl) || globalThis.fetch;
   const sleep = (opts && opts.sleepImpl) ||
     ((ms) => new Promise((r) => setTimeout(r, ms)));
-  const deadline = Date.now() + ((opts && opts.budgetMs) || DEX_BUDGET_MS);
+  const deadline = (opts && opts.deadline) || Date.now() + ((opts && opts.budgetMs) || DEX_BUDGET_MS);
   const out = new Map();
   const wantedSet = new Set(addrs.map((a) =>
     chain === "solana" ? a : a.toLowerCase()));
@@ -63,7 +63,7 @@ export async function dexMainPools(chain, addrs, stats, opts) {
     try {
       r = await fetchImpl(url,
         { headers: { "user-agent": "ActNow-Radar/1.0", accept: "application/json" },
-          signal: AbortSignal.timeout(6000) });
+          signal: AbortSignal.timeout(Math.max(500, Math.min(4000, deadline - Date.now()))) });
     } catch (e) {
       if (stats) stats.dexErr = label + "_" + String(e && e.message || e);
       return { retry: true, waitMs: dexBackoffMs(0) };
@@ -164,6 +164,50 @@ export async function dexMainPools(chain, addrs, stats, opts) {
   return res;
 }
 
+// 备用价源(2026-12-28 12:31轮多链串行各18s叠加超时):Dex缺价时
+// Jupiter(solana lite-api v3批量)+GeckoTerminal simple批量并行打,谁先
+// 回谁补;只补采样价不判grade(无池流动性/量不冒充A/B复核)。
+const GT_NET = { solana: "solana", bsc: "bsc", base: "base", ethereum: "eth" };
+export async function backupPrices(chain, addrs, stats, opts) {
+  const fetchImpl = (opts && opts.fetchImpl) || globalThis.fetch;
+  const deadline = (opts && opts.deadline) || Date.now() + 6000;
+  const out = new Map();
+  if (!addrs.length || Date.now() >= deadline) return out;
+  const timeout = () => AbortSignal.timeout(Math.max(500, Math.min(5000, deadline - Date.now())));
+  const jobs = [];
+  if (chain === "solana") jobs.push((async () => {
+    try {
+      const r = await fetchImpl("https://lite-api.jup.ag/price/v3?ids=" + addrs.join(","),
+        { headers: { accept: "application/json" }, signal: timeout() });
+      if (!r.ok) throw new Error("http_" + r.status);
+      const d = await r.json();
+      addrs.forEach((a) => { const v = d && d[a];
+        if (v && Number(v.usdPrice) > 0 && !out.has(a))
+          out.set(a, { priceUsd: Number(v.usdPrice), grade: null, symbol: "?",
+            liquidityUsd: Number(v.liquidity) || null, pairAddress: null, priceSource: "jupiter" }); });
+      if (stats) stats.backupHit = (stats.backupHit || 0) + out.size;
+    } catch (e) { if (stats) stats.dexErr = "jupiter_" + String(e && e.message || e); }
+  })());
+  if (GT_NET[chain]) jobs.push((async () => {
+    try {
+      const r = await fetchImpl("https://api.geckoterminal.com/api/v2/simple/networks/" +
+        GT_NET[chain] + "/token_price/" + addrs.join(","),
+        { headers: { accept: "application/json" }, signal: timeout() });
+      if (!r.ok) throw new Error("http_" + r.status);
+      const d = await r.json();
+      const tp = d && d.data && d.data.attributes && d.data.attributes.token_prices || {};
+      let hit = 0;
+      addrs.forEach((a) => { const v = tp[a] != null ? tp[a] : tp[a.toLowerCase()];
+        if (Number(v) > 0 && !out.has(a)) { hit++;
+          out.set(a, { priceUsd: Number(v), grade: null, symbol: "?",
+            liquidityUsd: null, pairAddress: null, priceSource: "geckoterminal" }); } });
+      if (stats) stats.backupHit = (stats.backupHit || 0) + hit;
+    } catch (e) { if (stats && !stats.dexErr) stats.dexErr = "gt_" + String(e && e.message || e); }
+  })());
+  await Promise.all(jobs);
+  return out;
+}
+
 /* 定时采样入口（hub-ingest 每 15 分钟 cron 搭车调用 + 前端 POST 共用）：
    claimed 为本轮 A/B 候选声明（可空）；未到期记录一律按 Dex 主池价采样，
    与信号是否还在队列无关，保证 1/6/24h 样本持续回写不只写触发一次。 */
@@ -191,8 +235,14 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
   const triggers = [], prices = [];
   const dexStats = { dexErr: null, fallbackHit: 0, dexAttempts: 0,
     dex429: 0, endpointHits: {} };
-  for (const chain of Object.keys(byChain)) {
-    const pools = await dexMainPools(chain, byChain[chain], dexStats);
+  const priceDeadline = Date.now() + DEX_BUDGET_MS;
+  await Promise.all(Object.keys(byChain).map(async (chain) => {
+    let pools = await dexMainPools(chain, byChain[chain], dexStats, { deadline: priceDeadline });
+    const missing = byChain[chain].filter((a) => !pools.has(a));
+    if (missing.length && Date.now() < priceDeadline) {
+      const bak = await backupPrices(chain, missing, dexStats, { deadline: priceDeadline });
+      bak.forEach((v, k) => pools.set(k, v));
+    }
     byChain[chain].forEach((addr) => {
       const p = pools.get(addr);
       if (!p || p.priceUsd == null || !(p.priceUsd >= 0)) return;
@@ -203,7 +253,7 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
         liquidityUsd: p.liquidityUsd,
         promoted: !!(claimedByKey.get(outcomeKey(chain, addr)) || {}).promoted });
     });
-  }
+  }));
   const res = await syncOutcomes(triggers, prices, { env, waitUntil, force: !!(opts && opts.force) });
   // prices<wanted(尤其=0)是采样降级,不得标健康:degraded/partial 明示,
   // hub steps 据此标 failed/degraded,不被 savedAt 心跳掩盖(12:01轮教训)。
@@ -213,7 +263,7 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     verified: triggers.length, sampled: prices.length,
     wanted: wanted.size, fetched: prices.length, prices: prices.length,
     partial, dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
-    dexAttempts: dexStats.dexAttempts, dex429: dexStats.dex429,
+    dexAttempts: dexStats.dexAttempts, dex429: dexStats.dex429, backupHit: dexStats.backupHit || 0,
     endpointHits: dexStats.endpointHits,
     source: res.source || null, stale: !!res.stale,
     degraded: !!res.degraded || partial,

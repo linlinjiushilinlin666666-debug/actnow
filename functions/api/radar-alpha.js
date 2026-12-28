@@ -110,7 +110,7 @@ function extractAmount(text) {
     /\d[\d,]*(?:\.\d+)?\s*(?:个)?\s*\$[A-Z]{2,10}\b/,
     /\d[\d,]*(?:\.\d+)?\s*(?:枚|个)?\s*[A-Z]{2,10}\s*(?:代币|tokens?)\b/i,
     // 空投382 UB / 领取382 UB（大写代币符号紧跟数字）
-    /(?:空投|领取|申领|airdrop\s+of|claim)\s*\d[\d,]*(?:\.\d+)?\s*[A-Z]{2,10}\b/i,
+    /(?:空投|领取|申领|airdrop\s+of|claim(?:\s+an?\s+airdrop\s+of)?)\s*\d[\d,]*(?:\.\d+)?\s*[A-Z]{2,10}\b/i,
     // 382 UB tokens
     /\d[\d,]*(?:\.\d+)?\s+[A-Z]{2,10}\s+tokens?\b/,
   ];

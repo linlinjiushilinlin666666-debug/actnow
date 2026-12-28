@@ -67,8 +67,8 @@ export async function onRequestPost(context) {
       } catch (e) { claimError = String(e && e.message || e); }
       const o = await withTimeout(syncOpenOutcomes(claims, env,
         context.waitUntil ? context.waitUntil.bind(context) : null,
-        { force: true }), 25000, "dogOutcomes");
-      dogOutcomes = { ok: o.ok, claimed: o.claimed, added: o.added,
+        { force: true }), 20000, "dogOutcomes");
+      dogOutcomes = { ok: o.ok, claimed: o.claimed, added: o.added, backupHit: o.backupHit,
         verified: o.verified, sampled: o.sampled, skipped: o.skipped,
         source: o.source, stale: o.stale, degraded: o.degraded,
         savedAt: o.savedAt,
@@ -94,7 +94,7 @@ export async function onRequestPost(context) {
       note: "ms=" + (Date.now() - tD) + " claimed=" + (dogOutcomes.claimed ?? "?") +
         " wanted=" + (dogOutcomes.wanted ?? "?") + " fetched=" + (dogOutcomes.fetched ?? "?") +
         " prices=" + (dogOutcomes.prices ?? "?") + " sampled=" + (dogOutcomes.sampled ?? "?") +
-        " fallbackHit=" + (dogOutcomes.fallbackHit ?? 0) +
+        " fallbackHit=" + (dogOutcomes.fallbackHit ?? 0) + " backupHit=" + (dogOutcomes.backupHit ?? 0) +
         " attempts=" + (dogOutcomes.dexAttempts ?? "?") +
         " dex429=" + (dogOutcomes.dex429 ?? 0) +
         " degraded=" + (dogDegraded ? 1 : 0) +

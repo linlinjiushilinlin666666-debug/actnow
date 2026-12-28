@@ -69,3 +69,16 @@ test("全429:prices空+attempts/dex429统计,不假成功", async () => {
   assert.equal(stats.dex429, stats.dexAttempts);
   assert.match(stats.dexErr, /429/);
 });
+
+import { backupPrices } from "../../functions/api/radar-dogs-outcomes.js";
+test("备用价源Jupiter+GT并行补价不判grade", async () => {
+  const fetchImpl = async (url) => url.includes("jup.ag")
+    ? res({ [A]: { usdPrice: 0.02, liquidity: 50000 } })
+    : res({ data: { attributes: { token_prices: { [B]: "0.03" } } } });
+  const stats = {};
+  const out = await backupPrices("solana", [A, B], stats, { fetchImpl });
+  assert.equal(out.size, 2);
+  assert.equal(out.get(A).priceSource, "jupiter");
+  assert.equal(out.get(B).priceUsd, 0.03);
+  assert.equal(out.get(A).grade, null);
+});
