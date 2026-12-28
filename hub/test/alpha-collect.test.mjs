@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert";
 import { collectAlphaCf, collectCfSource, CF_SOURCES }
   from "../../functions/api/_alpha-collect-lib.js";
-import { handleHealth } from "../../functions/api/_alpha-read-lib.js";
+import { handleHealth, handleEvents, eventPublishedAt } from "../../functions/api/_alpha-read-lib.js";
 
 // Alpha 换源单测（2026-12-28）：Actions 停跑 fresh 0/16 后，hub-ingest 搭车
 // 采 CF 公开源写 health+raw_items。夹具结构取自线上实测源形状（同
@@ -202,4 +202,36 @@ test("币安 CMS 首端点403时换 catalog 备用端点,OKX源进CF_SOURCES", a
   assert.equal(r.scanned, 1);
   assert.equal(r.matched, 1);
   assert.equal(n, 2);
+});
+
+test("events content_age按真实发布日期:12-24公告不按12-28建事件时刻算", async () => {
+  // detected_at=原文时间(12-24 19:00 CST),created_at=12-28 回填建事件时刻
+  const row = { id: 1304, title: "Binance Alpha Trading Competition: Trade Capricorn (APR) and Share $200K Worth of Rewards (2026-12-24)",
+    event_type: "points", state: "DETECTED", chain: "bnb", contract_address: null,
+    official_domain: "www.binance.com", deadline_at: null,
+    created_at: "2026-12-28T03:32:33.563207+00:00",
+    detected_at: "2026-12-24T11:00:00+00:00" };
+  assert.deepEqual(eventPublishedAt(row),
+    { published_at: "2026-12-24T11:00:00.000Z", published_source: "detected_at" });
+  // detected_at 与 created_at 贴近(checkedAt回退)时改用标题日期
+  const fb = eventPublishedAt({ ...row, detected_at: row.created_at });
+  assert.equal(fb.published_source, "title_date");
+  assert.equal(fb.published_at, "2026-12-23T16:00:00.000Z"); // 12-24 00:00+08
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    const body = u.includes("events?") ? [row]
+      : u.includes("scores?") ? []
+      : u.includes("system_health?") ? [{ component: "collector-cf-binance-cms",
+          checked_at: new Date().toISOString() }] : [];
+    return { ok: true, json: async () => body };
+  };
+  const resp = await handleEvents({ request: new Request("https://x/api/alpha/events?limit=5"),
+    env: ENV, fetchImpl });
+  const body = await resp.json();
+  assert.equal(body.latest_published_at, "2026-12-24T11:00:00.000Z");
+  assert.equal(body.latest_published_source, "detected_at");
+  assert.equal(body.latest_created_at, row.created_at);
+  // 12-28 当天 content_age≈92h+(随真实时间增长),绝不是 created_at 的几小时
+  assert.ok(body.content_age_sec > 92 * 3600, "content_age_sec=" + body.content_age_sec);
+  assert.equal(body.items[0].published_at, "2026-12-24T11:00:00.000Z");
 });

@@ -76,7 +76,8 @@ export async function onRequestPost(context) {
         promotedTriggered: o.summary ? o.summary.promotedTriggered : null,
         open: o.summary ? o.summary.open : null,
         wanted: o.wanted, fetched: o.fetched, prices: o.prices, excludedStopped: o.excludedStopped,
-        partial: !!o.partial, dexAttempts: o.dexAttempts, dex429: o.dex429,
+        partial: !!o.partial, partialReason: o.partialReason || null,
+        dexAttempts: o.dexAttempts, dex429: o.dex429,
         endpointHits: o.endpointHits,
         dexErr: o.dexErr, fallbackHit: o.fallbackHit,
         claimError, error: o.error };
@@ -97,8 +98,9 @@ export async function onRequestPost(context) {
         " fallbackHit=" + (dogOutcomes.fallbackHit ?? 0) + " backupHit=" + (dogOutcomes.backupHit ?? 0) +
         " attempts=" + (dogOutcomes.dexAttempts ?? "?") +
         " dex429=" + (dogOutcomes.dex429 ?? 0) +
-        " degraded=" + (dogDegraded ? 1 : 0) +
+        " degraded=" + (dogOutcomes.degraded || dogDegraded ? 1 : 0) +
         " partial=" + (dogOutcomes.partial ? 1 : 0) +
+        (dogOutcomes.partialReason ? " partialReason=" + dogOutcomes.partialReason : "") +
         " excludedStopped=" + (dogOutcomes.excludedStopped ?? 0) +
         " throttled=" + (dogOutcomes.throttled ?? 0) + " carry=" + (dogOutcomes.carry ?? 0) +
         (dogOutcomes.dexErr ? " dexErr=" + dogOutcomes.dexErr : "") +

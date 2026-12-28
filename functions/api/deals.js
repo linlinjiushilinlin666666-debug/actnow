@@ -1507,14 +1507,14 @@ return CONTRACT_ADDR.test(text) || SOL_ADDR_CTX.test(text) || CRYPTO_LAUNCH_KW.t
 // applyStatus: not_contacted未联系/applied已投递/replied已回执/paid已到账
 export const CASH_EVIDENCE_LEDGER = [
  { matchEmail: "grace@joinbrix.com", applyStatus: "applied",
-   applyNote: "已投递2封(Muse邮箱 2026-12-26 首信+样例跟进,抄送gloria),截至2026-12-28查邮箱无回执;原文要1-3条脱敏JSONL样例+简介/档位/单价,无实名/押金要求",
-   evidenceUrl: "https://www.v2ex.com/t/1266674", appliedAt: "2026-12-26", repliedAt: null, paidAt: null, paidAmount: null },
+   applyNote: "已投递2封(Muse邮箱 首信2026-12-27 03:19 CST 邮件ID 1539619525899706 主题「Fetching数据合作-V2EX」;跟进2026-12-27 04:58 CST 邮件ID 1539771229217869 主题「Agent Fetching样例」含3轮样例链接,样例已附链接,抄送gloria),截至2026-12-28查邮箱无回执;原文要1-3条脱敏JSONL样例+简介/档位/单价,无实名/押金要求",
+   evidenceUrl: "https://www.v2ex.com/t/1266674", appliedAt: "2026-12-27", repliedAt: null, paidAt: null, paidAmount: null },
  { matchEmail: "jamesdohn@protonmail.com", applyStatus: "not_contacted",
    applyNote: "未投递:原文要5+年全栈Lead(TS/Next.js)+CV+代表作,full-time contractor USD3000/m,与现有资料不匹配,不编简历硬投",
    evidenceUrl: "https://news.ycombinator.com/item?id=50785111", appliedAt: null, repliedAt: null, paidAt: null, paidAmount: null },
  { matchEmail: "peachlandai@gmail.com", applyStatus: "applied",
-   applyNote: "已投递2封(2026-12-26试稿咨询+12-27跟进附demo),截至2026-12-28无回执",
-   evidenceUrl: "https://www.v2ex.com/t/1267870", appliedAt: "2026-12-26", repliedAt: null, paidAt: null, paidAmount: null },
+   applyNote: "已投递2封(2026-12-27试稿咨询 邮件ID 1539677072560618+跟进附demo 邮件ID 1539722522556073),截至2026-12-28无回执",
+   evidenceUrl: "https://www.v2ex.com/t/1267870", appliedAt: "2026-12-27", repliedAt: null, paidAt: null, paidAmount: null },
 ];
 export function applyEvidenceFor(d) {
  const email = d && d.publicContact && d.publicContact.email;
@@ -1552,12 +1552,21 @@ staleSources: sources.filter((x) => x.state === "stale").length,
 publicContact: out.filter((d) => d.publicContact).length,
 jobGig: out.filter((d) => jobTypeOf(d) === "gig").length,
 jobFulltime: out.filter((d) => jobTypeOf(d) === "fulltime" || jobTypeOf(d) === "headhunter").length,
-applyApplied: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "applied").length,
-applyReplied: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "replied").length,
-applyPaid: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "paid" && x.paidAt).length,
+// apply* = 当前可见条目(out)计数,与卡面 applyStatus 对得上;
+// applyLedger*/cashEvidence.ledger* = 现金证据台账全量(含已不在可见流
+// 的投递,如 peach 条目已掉出流但台账仍 applied),两口径分开不混报。
+applyApplied: out.filter((d) => d.applyStatus === "applied").length,
+applyReplied: out.filter((d) => d.applyStatus === "replied").length,
+applyPaid: out.filter((d) => d.applyStatus === "paid" && d.paidAt).length,
+applyLedgerApplied: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "applied").length,
+applyLedgerReplied: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "replied").length,
+applyLedgerPaid: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "paid" && x.paidAt).length,
 cashEvidence: { confirmedCash: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "paid" && x.paidAt).length,
  paidAmountTotal: CASH_EVIDENCE_LEDGER.reduce((sum, x) => sum + (x.paidAmount || 0), 0),
- note: "confirmedCash只在有到账/提现证据(paid+paidAt)时才>0;已投递/已回执不算现金" },
+ ledgerApplied: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "applied").length,
+ ledgerReplied: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "replied").length,
+ ledgerPaid: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "paid" && x.paidAt).length,
+ note: "applyApplied/Replied/Paid=当前可见条目计数;applyLedger*/ledger*=台账全量(含已不在可见流的投递);confirmedCash只在有到账/提现证据(paid+paidAt)时才>0;已投递/已回执不算现金" },
 note: "free=可执行0元领取(真0元非现金,真领条件见卡面);sourceItems=各源条数合计,deduped=跨源去重条数,total=sourceItems-deduped;instantConfirmed=原文写明当天结算且无垫资/实名红线;possible=现金线索非即时到账(到账时效/卡点未明写,须人工核,不承诺到账),拆分外包/兼职/按单+全职/猎头+其他=instantPossible" };
 }
 

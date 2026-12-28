@@ -4,7 +4,8 @@
 // 503 BLOCKED, never an empty list pretending no data.
 
 export const EVENT_FIELDS = ["id", "title", "event_type", "state", "chain",
-  "contract_address", "official_url", "deadline_at", "created_at", "score"];
+  "contract_address", "official_url", "deadline_at", "created_at",
+  "detected_at", "published_at", "published_source", "score"];
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -50,6 +51,34 @@ export function officialUrl(domain) {
   return `https://${d}`;
 }
 
+// 真实发布日期:created_at 是建事件时刻(回填旧公告时≈采集时刻),拿它算
+// 内容年龄会把 12-24 的公告报成几小时新。published_at 优先 detected_at
+// (采集时写入的原文 source_time,须明显早于 created_at 才算原文时间,
+// 与 created_at 贴近的是无 source_time 时的 checkedAt 回退,不采信);
+// 其次标题尾部日期 (YYYY-MM-DD)(只有日期精度,按 +08:00 当天零点);
+// 都没有才回退 created_at 并明示 source。
+export function eventPublishedAt(row) {
+  const createdMs = Date.parse(row?.created_at || "");
+  const detectedMs = Date.parse(row?.detected_at || "");
+  if (Number.isFinite(detectedMs) &&
+      (!Number.isFinite(createdMs) || createdMs - detectedMs > 3600000))
+    return { published_at: new Date(detectedMs).toISOString(),
+      published_source: "detected_at" };
+  const m = String(row?.title || "").match(/(\d{4}-\d{2}-\d{2})\D*$/);
+  if (m) {
+    const titleMs = Date.parse(m[1] + "T00:00:00+08:00");
+    if (Number.isFinite(titleMs))
+      return { published_at: new Date(titleMs).toISOString(),
+        published_source: "title_date" };
+  }
+  if (Number.isFinite(detectedMs))
+    return { published_at: new Date(detectedMs).toISOString(),
+      published_source: "detected_at" };
+  return { published_at: Number.isFinite(createdMs)
+      ? new Date(createdMs).toISOString() : null,
+    published_source: "created_at_fallback" };
+}
+
 export function pickEvent(row, scoreRow) {
   return {
     id: row.id, title: row.title, event_type: row.event_type,
@@ -58,6 +87,8 @@ export function pickEvent(row, scoreRow) {
     official_url: officialUrl(row.official_domain),
     deadline_at: row.deadline_at ?? null,
     created_at: row.created_at,
+    detected_at: row.detected_at ?? null,
+    ...eventPublishedAt(row),
     score: scoreRow ? {
       credibility: scoreRow.credibility_score ?? null,
       value: scoreRow.value_score ?? null,
@@ -67,7 +98,7 @@ export function pickEvent(row, scoreRow) {
 }
 
 const EVENT_SELECT =
-  "id,title,event_type,state,chain,contract_address,official_domain,deadline_at,created_at";
+  "id,title,event_type,state,chain,contract_address,official_domain,deadline_at,created_at,detected_at";
 const SCORE_SELECT =
   "event_id,credibility_score,value_score,score_version,scored_at";
 
@@ -112,8 +143,18 @@ export async function handleEvents({ request, env, fetchImpl }) {
     // latest_event 年龄必然>900s,按事件年龄判=结构性恒stale。stale 改判
     // 采集管道:collector-cf-* 最近 checked_at 超期望900s+900s grace;
     // 内容年龄单列 content_age_sec/content_stale,不冒充内容新鲜。
+    // content_age 按真实发布日期(latest_published_at=本页 published_at
+    // 最大值)算,不按 created_at(回填建事件时刻):12-24 公告在 12-28
+    // 回填时年龄≈92h+而非 created_at 的几小时。latest_event_at 保留
+    // 建事件时刻口径,latest_created_at 同值明示。
+    const published = page.map((r) => eventPublishedAt(r))
+      .filter((p) => p.published_at)
+      .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
+    const latestPublished = published[0] || null;
     const latestAt = page.length ? page[0].created_at : null;
-    const ageSec = latestAt ? Math.max(0, Math.round((Date.now() - Date.parse(latestAt)) / 1000)) : null;
+    const ageSec = latestPublished
+      ? Math.max(0, Math.round((Date.now() - Date.parse(latestPublished.published_at)) / 1000))
+      : null;
     let collectAt = null;
     try {
       const h = await db("system_health?select=component,checked_at&component=like.collector-cf-*&order=checked_at.desc&limit=1");
@@ -130,7 +171,12 @@ export async function handleEvents({ request, env, fetchImpl }) {
         : "collect_ok:采集管道在期望周期内;内容年龄见content_age_sec",
       last_collect_at: collectAt, collect_age_sec: collectAgeSec,
       content_stale: ageSec == null || ageSec > 900,
-      latest_event_at: latestAt, latest_age_sec: ageSec, content_age_sec: ageSec,
+      latest_published_at: latestPublished ? latestPublished.published_at : null,
+      latest_published_source: latestPublished ? latestPublished.published_source : null,
+      content_age_hours: ageSec == null ? null : Math.round(ageSec / 360) / 10,
+      latest_event_at: latestAt, latest_created_at: latestAt,
+      latest_age_sec: ageSec, content_age_sec: ageSec,
+      content_age_note: "content_age按latest_published_at(真实发布日期:detected_at原文时间优先,其次标题日期)算;latest_event_at/latest_created_at是建事件时刻,不代表内容新鲜",
       items: page.map((r) => pickEvent(r, scores.get(r.id))),
       next_cursor: rows.length > limit ? page[page.length - 1].id : null,
     }, 200, 60);

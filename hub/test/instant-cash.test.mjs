@@ -44,3 +44,15 @@ test("summary possible拆分:外包兼职/全职猎头/其他互斥且合计=ins
  const empty=buildDealSummary([]);
  assert.deepEqual([empty.instantPossible,empty.instantPossibleGig,
   empty.instantPossibleFulltime,empty.instantPossibleOther],[0,0,0,0]);});
+test("summary apply口径:visible与ledger分开(visible=1 ledger=2)",()=>{
+ // 可见流只有 grace 一条 applied;peach 已掉出可见流但台账仍 applied。
+ const s=buildDealSummary([
+  {applyStatus:"applied",publicContact:{email:"grace@joinbrix.com"}},
+  {applyStatus:"not_contacted"},
+ ]);
+ assert.equal(s.applyApplied,1); // 可见条目计数
+ assert.equal(s.applyLedgerApplied,2); // 台账全量 grace+peach
+ assert.equal(s.cashEvidence.ledgerApplied,2);
+ assert.equal(s.applyReplied,0); assert.equal(s.applyLedgerReplied,0);
+ assert.equal(s.applyPaid,0); assert.equal(s.cashEvidence.confirmedCash,0); // 现金0不编
+ assert.match(s.cashEvidence.note,/可见条目计数/);});

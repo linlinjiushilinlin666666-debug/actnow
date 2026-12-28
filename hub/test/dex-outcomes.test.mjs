@@ -176,3 +176,15 @@ test("死池同价carry_stale不刷时间,活池同价真采样", () => {
   assert.equal(infi.lastSampledAt, t0 + 10 * 60000);
   assert.equal(infi.lastPriceSource, "dex");
 });
+
+test("throttled计入partial:价抓全但冷却未采样=partial并说明冷却", async () => {
+  const { outcomesPartialState } = await import("../../functions/api/radar-dogs-outcomes.js");
+  const cooled = outcomesPartialState({ wanted: 3, prices: 3, sampled: 2, throttled: 1 });
+  assert.equal(cooled.partial, true);
+  assert.match(cooled.partialReason, /throttled_cooldown:1条在5分钟采样冷却内/);
+  const full = outcomesPartialState({ wanted: 3, prices: 3, sampled: 3, throttled: 0 });
+  assert.equal(full.partial, false); assert.equal(full.partialReason, null);
+  const missing = outcomesPartialState({ wanted: 3, prices: 1, sampled: 1, throttled: 0 });
+  assert.equal(missing.partial, true);
+  assert.match(missing.partialReason, /prices_missing:1\/3/);
+});

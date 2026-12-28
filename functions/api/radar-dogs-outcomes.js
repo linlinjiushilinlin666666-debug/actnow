@@ -9,6 +9,21 @@ import { isStoppedOutRecord, outcomeKey, readOutcomeSnapshot, summarizeOutcomes,
   from "./_radar-dogs-outcomes-lib.js";
 
 const CHAINS = ["solana", "bsc", "base", "ethereum"];
+// partial 口径:价没抓全(prices<wanted)是降级;throttled>0 同样计 partial
+// ——5分钟冷却内未写入新采样(sampled 不含 throttled),本轮采样不完整,
+// hub steps 须 partial=1 并说明冷却,不被 prices 抓全掩盖成完整采样。
+// sampled<wanted 且未被 added/throttled/carry 解释的缺口同样 partial。
+export function outcomesPartialState({ wanted = 0, prices = 0, sampled = 0,
+    added = 0, throttled = 0, carry = 0 } = {}) {
+  const reasons = [];
+  if (wanted > 0 && prices < wanted) reasons.push("prices_missing:" + prices + "/" + wanted);
+  if (throttled > 0) reasons.push("throttled_cooldown:" + throttled +
+    "条在5分钟采样冷却内未写入新采样");
+  const accounted = sampled + added + throttled + carry;
+  if (wanted > 0 && sampled < wanted && accounted < wanted)
+    reasons.push("sampled_gap:sampled=" + sampled + "/wanted=" + wanted);
+  return { partial: reasons.length > 0, partialReason: reasons.join(";") || null };
+}
 function json(body, status) {
   return new Response(JSON.stringify(body), {
     status: status || 200,
@@ -374,13 +389,15 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     const sym = Object.keys(priceSources).find((s2) =>
       priceSources[s2] && x.address.startsWith(s2)) || x.address.slice(0, 6);
     priceSources[sym] = (priceSources[sym] || "dex") + "_carry_stale"; });
-  const partial = wanted.size > 0 && prices.length < wanted.size;
+  const { partial, partialReason } = outcomesPartialState({
+    wanted: wanted.size, prices: prices.length, sampled: res.sampled ?? 0,
+    added: res.added ?? 0, throttled: res.throttled ?? 0, carry: res.carry ?? 0 });
   return { ok: res.ok, added: res.added, skipped: !!res.skipped,
     claimed: claimed.length,
     verified: triggers.length, sampled: res.sampled ?? 0,
     throttled: res.throttled ?? 0, carry: res.carry ?? 0,
     wanted: wanted.size, fetched: prices.length, prices: prices.length,
-    partial, dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
+    partial, partialReason, dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
     dexAttempts: dexStats.dexAttempts, dex429: dexStats.dex429, backupHit: dexStats.backupHit || 0,
     endpointHits: dexStats.endpointHits, priceSources, excludedStopped,
     missReasons: dexStats.missReasons || {},
