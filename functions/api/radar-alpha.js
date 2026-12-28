@@ -12,6 +12,8 @@
 // - 币安官方公告 CMS（只含 Alpha 交易竞赛/下架类，空投申领公告不进目录，
 //   标 kind=announcement 与空投事件分开，不冒充可领取）
 // - 原 5 个新闻 RSS 保留抓新鲜 TGE/空投。
+// 2026-12-28 补官方 TG 频道 t.me/s/binance_wallet_announcements（预告条
+// 提前约 2h 给 upcoming；实测最新 Alpha 空投条 12-23，圣诞后无新轮次）。
 // 实测未接：xcopy 镜像 @BinanceWallet/@binancezh 返回 200 但 0 条（空镜像）；
 // BlockBeats RSS 超时、Odaily /rss 404，均不接、不编。
 // 窗口放宽到近 30 天，按 status 展示最近事件不全空：upcoming 即将开放 /
@@ -84,7 +86,7 @@ function extractPointsThreshold(text) {
     // 242积分及以上 / 242个Alpha积分用户
     /(\d[\d,]*)\s*(?:个)?\s*(?:alpha\s*)?积分\s*(?:及以上|以上|门槛|用户|持有者)/i,
     // at least 242 Alpha Points / hold 242+ Alpha Points / threshold of 242 points
-    /(?:at\s+least|minimum(?:\s+of)?|threshold(?:\s+of)?|hold(?:ing)?|requires?)\s*(?:of\s*)?(\d[\d,]*)\+?\s*(?:alpha\s+)?points?/i,
+    /(?:at\s+least|minimum(?:\s+of)?|threshold(?:\s+of)?|hold(?:ing)?|requires?)\s*(?:of\s*)?(\d[\d,]*)\+?\s*(?:binance\s+)?(?:alpha\s+)?points?/i,
     /(\d[\d,]*)\+?\s*(?:alpha\s+)?points?\s+(?:or\s+(?:more|above)|threshold|required|holders?)/i,
   ];
   for (const re of patterns) {
@@ -364,6 +366,47 @@ export function parseBinanceCms(payload, now) {
   return out.sort((x, y) => y.publishedAt - x.publishedAt).slice(0, 6);
 }
 
+// 币安钱包官方 TG 频道公开预览(t.me/s/binance_wallet_announcements):
+// Alpha 空投申领公告不进 CMS 目录,首发在 X/Square 与此频道——预告条
+// (约提前 2h,「today at 10:00 (UTC)」+积分门槛)是 upcoming 的真正来源,
+// 开放条是 claimable 起点。2026-12-28 实测:200/20 条,最新消息
+// 2026-12-28T07:01Z(港股代币化,非 Alpha),最新 Alpha 空投条
+// 2026-12-23T10:00Z(DGAI 轮)——圣诞后确无新空投,不是源没接上。
+// 只收 airdrop/claim/pre-tge 条(交易竞赛 CMS 已有,不重复);引用回复块
+// (js-message_reply_text)是旧条引用,必须排除只取 js-message_text。
+export function parseBinanceWalletTg(html) {
+  const out = [];
+  let scanned = 0, newestAt = null;
+  const chunks = String(html || "").split(/data-post="binance_wallet_announcements\/(\d+)"/);
+  for (let i = 1; i + 1 < chunks.length; i += 2) {
+    const id = chunks[i], chunk = chunks[i + 1];
+    const timeM = chunk.match(/<time datetime="([^"]+)"/);
+    const textM = chunk.match(/class="tgme_widget_message_text js-message_text"[^>]*>([\s\S]*?)<\/div>/);
+    if (!timeM || !textM) continue;
+    const publishedAt = Date.parse(timeM[1]);
+    if (!Number.isFinite(publishedAt)) continue;
+    scanned++;
+    if (!newestAt || publishedAt > newestAt) newestAt = publishedAt;
+    const text = stripTags(textM[1].replace(/<br\s*\/?>/gi, " "));
+    if (!/airdrop|pre[-\s]?tge/i.test(text)) continue;
+    const line = classify(text, text);
+    if (!line) continue;
+    const title = text.slice(0, 120);
+    out.push({
+      title, link: "https://t.me/binance_wallet_announcements/" + id,
+      source: "币安钱包官方 TG 频道", publishedAt, line,
+      symbol: [extractSymbol(text),
+        (text.match(/\$([A-Z][A-Z0-9]{1,9})\b/) || [])[1]]
+        .find((x) => x && !/^(UTC|GMT)$/.test(x)) || null,
+      summary: text.slice(0, 240),
+      extracted: extractFields(text).extracted,
+    });
+  }
+  out.scanned = scanned;
+  out.newestAt = newestAt;
+  return out;
+}
+
 export function extractSymbol(title) {
   const m = String(title || "").match(/[（(]([A-Z][A-Z0-9]{0,9})[）)]/);
   return m ? m[1] : null;
@@ -373,6 +416,16 @@ export function extractSymbol(title) {
 // 须晚于发布时间才采信；推不出返回 null（用发布时间作起点）。
 export function parseClaimStart(title, summary, publishedAt) {
   const text = String(title || "") + " " + String(summary || "");
+  // 官方 TG 英文预告:「claim ... today at 10:00 (UTC)」/tomorrow,按 UTC 日推算,
+  // 须晚于发布时间才采信(10:00 已开放的那条不算 upcoming)。
+  const enM = text.match(/\b(today|tomorrow)\b[^.;]{0,24}?(\d{1,2}):(\d{2})\s*\(?\s*UTC/i);
+  if (enM) {
+    const base = new Date(publishedAt);
+    const start = Date.UTC(base.getUTCFullYear(), base.getUTCMonth(),
+      base.getUTCDate() + (enM[1].toLowerCase() === "tomorrow" ? 1 : 0),
+      Number(enM[2]), Number(enM[3]));
+    return start > publishedAt ? start : null;
+  }
   if (!/将于|即将|今日|今天|明日|明天/.test(text)) return null;
   const pubBJ = new Date(publishedAt + 8 * 3600000);
   let y = pubBJ.getUTCFullYear(), mo = pubBJ.getUTCMonth() + 1, d = pubBJ.getUTCDate();
@@ -442,9 +495,11 @@ const NOTE = "近 30 天 Alpha 空投/钱包 TGE 事件聚合：AlphaCoinLab 第
   "可领取窗口按开放后 24 小时估算、奖池可能提前领完；积分门槛/扣分/数量/截止为原文提取，" +
   "提取不到标 unverifiedFields；领取资格与规则以币安 App Alpha/钱包页面为准，确认领取须本人点；" +
   "本接口只扫描记录，不自动申购、不自动领取。";
-const SOURCE_LABEL = "AlphaCoinLab 聚合 + Foresight 时间线 + PANews/火星财经/Cointelegraph/Decrypt/The Block/CryptoSlate 新闻 + 币安官方公告";
+const SOURCE_LABEL = "币安钱包官方 TG 频道 + AlphaCoinLab 聚合 + Foresight 时间线 + PANews/火星财经/Cointelegraph/Decrypt/The Block/CryptoSlate 新闻 + 币安官方公告";
 
 const EXTRA_SOURCES = [
+  { name: "币安钱包官方 TG", url: "https://t.me/s/binance_wallet_announcements",
+    parse: (html) => parseBinanceWalletTg(html) },
   { name: "AlphaCoinLab 聚合", url: "https://alphacoinlab.com/", parse: (html) => parseAlphaCoinLabAll(html) },
   { name: "Foresight 时间线", url: "https://foresightnews.pro/timeline/detail/250",
     parse: (html, now) => parseForesight(html, now) },

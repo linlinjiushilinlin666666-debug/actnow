@@ -16,6 +16,7 @@
 //   本批真实采集的 collector-cf-*（期望周期 900s，见 _alpha-read-lib）。
 import {
   parseAlphaCoinLab, parseForesight, parseMarsBit, parseBinanceCms,
+  parseBinanceWalletTg,
   parseFeedItems, classify, extractSymbol, extractFields,
 } from "./radar-alpha.js";
 
@@ -57,6 +58,15 @@ export const CF_SOURCES = [
         if (t && (!newestAt || t > newestAt)) newestAt = t;
       }
       return { scanned, items: parseBinanceCms({ data: { catalogs } }, now), newestAt };
+    } },
+  { component: "collector-cf-binance-wallet-tg", sourceName: "cf-binance-wallet-tg",
+    sourceType: "exchange", url: "https://t.me/s/binance_wallet_announcements",
+    parse(text) {
+      const items = parseBinanceWalletTg(text);
+      // newestAt=频道最新消息(不限 Alpha),lag 真实反映官方频道活跃度;
+      // matched 只含 Alpha 空投/Pre-TGE 条,无新轮次时 matched 旧条去重不灌水。
+      return { scanned: items.scanned ?? items.length, items: [...items],
+        newestAt: items.newestAt ?? null };
     } },
   { component: "collector-cf-alphacoinlab", sourceName: "cf-alphacoinlab",
     sourceType: "social", url: "https://alphacoinlab.com/",
@@ -261,7 +271,13 @@ export async function collectAlphaCf({ env, fetchImpl = globalThis.fetch, now = 
     if (todo.length) {
       const evRows = todo.map((r) => {
         let domain = null;
-        try { domain = new URL(r.source_url || r.payload.link).hostname.toLowerCase(); } catch {}
+        try {
+          const u = new URL(r.source_url || r.payload.link);
+          domain = u.hostname.toLowerCase();
+          // 官方 TG 频道精确标记(裸 t.me 是任意频道,不算官方)
+          if (domain === "t.me" && u.pathname.startsWith("/binance_wallet_announcements"))
+            domain = "t.me/binance_wallet_announcements";
+        } catch {}
         return { module: "launch",
           event_type: r.payload.line === "tge" ? "ido" : "points",
           title: String(r.payload.title).slice(0, 300), chain: "bnb",

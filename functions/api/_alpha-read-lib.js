@@ -17,7 +17,8 @@ export const ONCHAIN_EVENT_TYPES = ["token_create", "liquidity"];
 export function isOfficialEvent(row) {
   const d = String(row?.official_domain || "").trim().toLowerCase();
   return d === "binance.com" || d.endsWith(".binance.com") ||
-    d === "okx.com" || d.endsWith(".okx.com");
+    d === "okx.com" || d.endsWith(".okx.com") ||
+    d === "t.me/binance_wallet_announcements";
 }
 export function isOnchainEvent(row) {
   return ONCHAIN_EVENT_TYPES.includes(row?.event_type) ||
@@ -179,7 +180,7 @@ export async function handleEvents({ request, env, fetchImpl }) {
     let officialRows = page.filter(isOfficialEvent);
     try {
       const oq = await db("events?official_domain=in." +
-        "(www.binance.com,binance.com,www.okx.com,okx.com)" +
+        "(www.binance.com,binance.com,www.okx.com,okx.com,t.me%2Fbinance_wallet_announcements)" +
         `&event_type=not.in.(${ONCHAIN_EVENT_TYPES.join(",")})` +
         `&select=${EVENT_SELECT}&order=id.desc&limit=20`);
       if (Array.isArray(oq) && oq.length) officialRows = oq;
@@ -236,7 +237,7 @@ export async function handleEvents({ request, env, fetchImpl }) {
       latest_published_source: latestPublished ? latestPublished.published_source : null,
       official_latest_published_at: latestPublished ? latestPublished.published_at : null,
       latest_alpha_item_at: latestAlphaItem ? latestAlphaItem.published_at : null,
-      freshness_basis: "Alpha新鲜度只认官方公告(binance.com/okx.com)原文发布时间latest_published_at;转述聚合最新条目见latest_alpha_item_at,不算官方新鲜;token_create/liquidity建池已隔离",
+      freshness_basis: "Alpha新鲜度只认官方公告(binance.com/okx.com/币安钱包官方TG频道)原文发布时间latest_published_at;转述聚合最新条目见latest_alpha_item_at,不算官方新鲜;token_create/liquidity建池已隔离",
       content_age_hours: ageSec == null ? null : Math.round(ageSec / 360) / 10,
       latest_event_at: latestAt, latest_created_at: latestAt,
       latest_age_sec: ageSec, content_age_sec: ageSec,
