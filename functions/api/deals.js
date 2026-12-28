@@ -555,6 +555,34 @@ export function manmanbuySeedFromPayload(payload){
   const items=(payload.deals||[]).filter(d=>d&&/慢慢买|manmanbuy/.test(String(d.source||"")+" "+String(d.url||"")));
   return items.length?{at:payload.updatedAt||Date.now(),items}:null;
 }
+// v2ex-jobs缓存备用(2026-12-28补充):V2EX云端出口403/限流时possible gig
+// 一次掉6条,同慢慢买口径内存快照+边缘种子兜底,条目标stale不冒充新鲜。
+let lastGoodV2exJobs = null;
+export function rememberV2exJobsSnapshot(items, now) {
+if (!Array.isArray(items) || !items.length) return null;
+lastGoodV2exJobs = { at: now, items: JSON.parse(JSON.stringify(items)) };
+return lastGoodV2exJobs;
+}
+export function resetV2exJobsSnapshot() { lastGoodV2exJobs = null; }
+export function v2exJobsSnapshotFallback(snapshot, now, errorReason) {
+if (!snapshot || !Array.isArray(snapshot.items) || !snapshot.items.length) return null;
+const usable = snapshot.items.filter((raw) =>
+(!raw.expiresAt || raw.expiresAt > now) &&
+(!raw.publishedAt || now - raw.publishedAt < 7 * 86400000));
+if (!usable.length) return null;
+const age = formatSnapshotAge(now - snapshot.at);
+return { items: usable.map((raw) => ({ ...JSON.parse(JSON.stringify(raw)), stale: true })),
+source: { key: "v2ex-jobs", name: "V2EX外包(现金任务线索)", status: "快照兜底", state: "stale",
+count: usable.length, error: errorReason || "",
+note: "本轮抓取失败" + (errorReason ? "(" + errorReason + ")" : "") +
+",已用上轮成功快照兜底·快照" + age + "·条目标stale,投递前人工核帖未关闭" } };
+}
+export function v2exJobsSeedFromPayload(payload){
+  if(!payload||typeof payload!=="object")return null;
+  if(Array.isArray(payload.items)&&payload.at)return payload;
+  const items=(payload.deals||[]).filter(d=>d&&/V2EX外包/.test(String(d.source||"")));
+  return items.length?{at:payload.updatedAt||Date.now(),items}:null;
+}
 function rssSource(name, url, encoding, filter, category) {
 return async () => {
 const xml = await fetchText(url, encoding);
@@ -666,11 +694,13 @@ tags: ["接单线索", "公开邮箱", jobType === "gig" ? "外包/兼职/按单
 }).filter(Boolean).slice(0, 20);
 }
 async function srcV2exJobs(now) {
-const [outsourcing, jobs] = await Promise.all([
+// 双节点独立容错:一节点403/超时不拖垮整源;双失败才抛错走快照兜底
+const rs = await Promise.allSettled([
 fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=outsourcing"),
 fetchJson("https://www.v2ex.com/api/topics/show.json?node_name=jobs")]);
-return mapV2exJobTopics([...(Array.isArray(outsourcing) ? outsourcing : []),
-...(Array.isArray(jobs) ? jobs : [])], now);
+const ok = rs.filter((r) => r.status === "fulfilled");
+if (!ok.length) throw rs[0].reason;
+return mapV2exJobTopics(ok.flatMap((r) => Array.isArray(r.value) ? r.value : []), now);
 }
 
 // 电鸭接单线索(2026-12-28 WorkBuddy线索,svc公开API实测200):只收线上兼职/外包零活
@@ -1448,6 +1478,7 @@ note: [r.value._note || "", tradeFiltered ? "账号交易类已过滤 " + tradeF
 guideFiltered ? "导购科普类已过滤 " + guideFiltered + " 条" : "",
 cryptoFiltered ? "币圈打新/合约类已过滤 " + cryptoFiltered + " 条" : ""].filter(Boolean).join("；")});
 if (s.key === "manmanbuy" && kept.length) rememberManmanbuySnapshot(kept, now);
+if (s.key === "v2ex-jobs" && kept.length) rememberV2exJobsSnapshot(kept, now);
 deals.push(...kept.map((raw) => normalize(raw, now)));
 } else {
 const rawErr = String(r.reason && r.reason.message || r.reason || "抓取失败");
@@ -1456,7 +1487,8 @@ const reason = /429/.test(rawErr) ? "429 限流(云端出口被限,稍后重试)
 : /abort|timeout/i.test(rawErr) ? "抓取超时"
 : rawErr.slice(0, 80);
 // 慢慢买失败不塌板块:有上轮快照用快照兜底(state=stale,条目标stale),无快照如实failed
-const fallback = s.key === "manmanbuy" ? manmanbuySnapshotFallback(lastGoodManmanbuy || options.manmanbuySnapshot, now, reason) : null;
+const fallback = s.key === "manmanbuy" ? manmanbuySnapshotFallback(lastGoodManmanbuy || options.manmanbuySnapshot, now, reason)
+: s.key === "v2ex-jobs" ? v2exJobsSnapshotFallback(lastGoodV2exJobs || options.v2exJobsSnapshot, now, reason) : null;
 if (fallback) {
 sources.push(fallback.source);
 deals.push(...fallback.items.map((raw) => normalize(raw, now)));
@@ -1491,15 +1523,24 @@ if (hit) return hit;
 }
 let payload;
 try {
-let seed=null;
+let seed=null, v2seed=null;
 if(cache){try{
  const snapHit=await cache.match(new Request(url.origin+"/api/deals-manmanbuy-snapshot"));
  if(snapHit)seed=manmanbuySeedFromPayload(await snapHit.clone().json().catch(()=>null));
- if(!seed){const oldHit=await cache.match(cacheKey); if(oldHit)seed=manmanbuySeedFromPayload(await oldHit.clone().json().catch(()=>null));}
+ const v2Hit=await cache.match(new Request(url.origin+"/api/deals-v2ex-jobs-snapshot"));
+ if(v2Hit)v2seed=v2exJobsSeedFromPayload(await v2Hit.clone().json().catch(()=>null));
+ if(!seed||!v2seed){const oldHit=await cache.match(cacheKey);
+  if(oldHit){const oldPayload=await oldHit.clone().json().catch(()=>null);
+   if(!seed)seed=manmanbuySeedFromPayload(oldPayload);
+   if(!v2seed)v2seed=v2exJobsSeedFromPayload(oldPayload);}}
 }catch(e){}}
-const data = await collectDeals(Date.now(), { skipCrypto: true, manmanbuySnapshot: seed });
+const data = await collectDeals(Date.now(), { skipCrypto: true, manmanbuySnapshot: seed, v2exJobsSnapshot: v2seed });
 payload = { ok: true,...data};
 const mm=(data.sources||[]).find(x=>x.key==="manmanbuy");
+const v2j=(data.sources||[]).find(x=>x.key==="v2ex-jobs");
+if(cache&&v2j&&v2j.state==="ok"){const items=data.deals.filter(d=>/V2EX外包/.test(d.source||""));
+ if(items.length)context.waitUntil(cache.put(new Request(url.origin+"/api/deals-v2ex-jobs-snapshot"),
+  new Response(JSON.stringify({at:Date.now(),items}),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=604800"}})));}
 if(cache&&mm&&mm.state==="ok"){const items=data.deals.filter(d=>/慢慢买/.test(d.source||""));
  if(items.length)context.waitUntil(cache.put(new Request(url.origin+"/api/deals-manmanbuy-snapshot"),
   new Response(JSON.stringify({at:Date.now(),items}),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=604800"}})));}

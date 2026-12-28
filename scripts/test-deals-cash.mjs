@@ -1,7 +1,7 @@
 // 任务C回归:GOTD真领字段 / Freelancer公开项目源 / 电鸭投递包露出
 // 运行:node scripts/test-deals-cash.mjs
 import { readFileSync } from "node:fs";
-import { mapGotdItems, mapFreelancerProjects, mapHimalayasJobs, buildDealSummary, normalize } from "../functions/api/deals.js";
+import { mapGotdItems, mapFreelancerProjects, mapHimalayasJobs, buildDealSummary, normalize, rememberV2exJobsSnapshot, resetV2exJobsSnapshot, v2exJobsSnapshotFallback, v2exJobsSeedFromPayload } from "../functions/api/deals.js";
 
 let fail = 0;
 const check = (name, cond, extra = "") => {
@@ -104,6 +104,21 @@ check("summary free1 possible2 gig2 full0 other0合计一致",
   sm.instantPossibleGig + sm.instantPossibleFulltime + sm.instantPossibleOther === sm.instantPossible,
   JSON.stringify(sm));
 check("app总览按明细现算+去重说明", /页面计数一律按 deals 明细现算/.test(app) && /跨源去重/.test(app));
+
+// 5) v2ex-jobs缓存备用:快照兜底标stale/过期不兜/种子提取
+resetV2exJobsSnapshot();
+const v2item = { title: "外包做个小程序", url: "https://www.v2ex.com/t/1",
+  source: "V2EX外包/酷工作(公开邮箱线索)", publishedAt: now - 3600000, jobType: "gig" };
+rememberV2exJobsSnapshot([v2item], now - 1800000);
+const fb = v2exJobsSnapshotFallback({ at: now - 1800000, items: [v2item] }, now, "403 被拦");
+check("v2ex-jobs兜底stale+条目标stale", !!fb && fb.source.state === "stale" &&
+  fb.source.key === "v2ex-jobs" && fb.items[0].stale === true && /快照兜底/.test(fb.source.note), fb && fb.source.note);
+check("v2ex-jobs快照全过期不兜底", v2exJobsSnapshotFallback(
+  { at: now, items: [{ ...v2item, publishedAt: now - 8 * 86400000 }] }, now, "403") === null);
+check("v2ex-jobs无快照不编造", v2exJobsSnapshotFallback(null, now, "403") === null);
+const seed2 = v2exJobsSeedFromPayload({ updatedAt: now, deals: [v2item, gd] });
+check("v2ex-jobs种子只取V2EX外包条目", !!seed2 && seed2.items.length === 1);
+resetV2exJobsSnapshot();
 
 console.log(fail ? `\n${fail} FAIL` : "\nALL PASS");
 process.exit(fail ? 1 : 0);

@@ -229,7 +229,7 @@ test("崩盘/价归零/池龄<10m/卖单洪流降C,正常B/A不变",()=>{
     const g=f(pair({priceUsd:0})); assert.equal(g.rugRisk,true);
     assert.ok(g.watch.bMissing.includes("noRug"));
   }});
-test("价归零采样记-100且账本止损-50封顶不亏超本金",()=>{
+test("价归零采样记-100且账本止损-20封顶不亏超本金(RUSHPAD回测)",()=>{
   const t0=Date.now()-25*3600000;
   const addr="So11111111111111111111111111111111111111112";
   let r=applyOutcomeSamples({},
@@ -241,8 +241,13 @@ test("价归零采样记-100且账本止损-50封顶不亏超本金",()=>{
   assert.equal(rec.priceZero,true); assert.equal(rec.liquidityCrash,true);
   assert.equal(rec.horizons.h24.maxDrawdownPct,-100);
   const pl=summarizeOutcomes(r,Date.now()).paperLedger;
-  assert.equal(pl.stopLossPct,-50); assert.equal(pl.stoppedOut,1);
+  assert.equal(pl.stopLossPct,-20); assert.equal(pl.stoppedOut,1);
   assert.equal(pl.recentTrades[0].rawExitPct,-100);
-  assert.equal(pl.recentTrades[0].exitPct,-50);
+  assert.equal(pl.recentTrades[0].exitPct,-20);
   assert.ok(pl.recentTrades[0].pnlUsd>=-10);
+  // RUSHPAD回测:10U raw-100% 无止损-10U / -20%止损-2.2U / -50%止损-5.2U
+  const bt=Object.fromEntries(pl.backtest.map((x)=>[String(x.stopPct),x]));
+  assert.equal(bt["null"].settledPnlUsd,-10);
+  assert.equal(bt["-20"].settledPnlUsd,-2.2); assert.equal(bt["-20"].stoppedOut,1);
+  assert.equal(bt["-50"].settledPnlUsd,-5.2);
 });

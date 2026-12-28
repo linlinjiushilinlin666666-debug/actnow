@@ -114,6 +114,31 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
 /* 纯函数：汇总只算已到期窗口；命中率分母明示，未到期单列 open。
    付费推广触发（promoted，如 INFI Boost B）单列 promotedTriggered，
    不计入自然 A/B 的 triggered/byGrade/open/horizons 命中统计。 */
+/* 纯函数:止损档位回测对照(同批自然A/B记录,每笔10U,成本2%)。
+   stopPct=null无止损;-20/-50为采样回撤触及即按该档结算(假设能成交,
+   撤池跳空实际可能亏满-100%,RUSHPAD rawExit=-100即此例)。 */
+export function paperStopBacktest(list, nowMs, stops) {
+  const now = nowMs || Date.now();
+  return (stops || [null, -20, -50]).map((stopPct) => {
+    let pnl = 0, settledPnl = 0, settled = 0, stoppedOut = 0, wins = 0;
+    (list || []).forEach((r) => {
+      const isSettled = now - r.triggeredAt >= 24 * 3600000;
+      const exitPct = isSettled && r.horizons && r.horizons.h24
+        ? r.horizons.h24.lastPct
+        : (r.lastPrice > 0 ? (r.lastPrice / r.triggerPrice - 1) * 100 : -100);
+      const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
+      const hit = stopPct != null && (dd <= stopPct || r.liquidityCrash || r.priceZero);
+      if (hit) stoppedOut++;
+      const eff = hit ? Math.max(Math.max(-100, exitPct), stopPct) : Math.max(-100, exitPct);
+      const net = Math.max(-100, eff - 2);
+      pnl += 10 * net / 100;
+      if (isSettled) { settled++; settledPnl += 10 * net / 100; if (net > 0) wins++; }
+    });
+    return { stopPct, trades: (list || []).length, settled, stoppedOut,
+      pnlUsd: +pnl.toFixed(4), settledPnlUsd: +settledPnl.toFixed(4),
+      settledWinRate: settled ? wins / settled : null };
+  });
+}
 export function summarizeOutcomes(recordsIn, nowMs) {
   const now = nowMs || Date.now();
   const all = Object.values(recordsIn || {})
@@ -140,13 +165,13 @@ export function summarizeOutcomes(recordsIn, nowMs) {
   list.forEach((r) => { if (byGrade[r.grade]) byGrade[r.grade].triggered++; });
   // 模拟盘逐笔扣成本账本:自然A/B每笔固定10U,触发价入场,
   // h24到期按窗口末采样价结算,未到期盯市;往返成本2%(费+滑点假设,明示非实测)。
-  const PAPER_STAKE = 10, PAPER_COST_PCT = 2, PAPER_STOP_PCT = -50;
+  const PAPER_STAKE = 10, PAPER_COST_PCT = 2, PAPER_STOP_PCT = -20;
   const paperTrades = list.map((r) => {
     const settled = now - r.triggeredAt >= 24 * 3600000;
     const exitPct = settled && r.horizons && r.horizons.h24
       ? r.horizons.h24.lastPct
       : (r.lastPrice > 0 ? (r.lastPrice / r.triggerPrice - 1) * 100 : 0);
-    // 止损规则:采样回撤触及-50%或流动性骤降≥70%/价归零即按-50%止损结算
+    // 止损规则:采样回撤触及-20%或流动性骤降≥70%/价归零即按-20%止损结算
     // (采样口径假设能成交;撤池跳空实际可能无法成交、亏满-100%,明示不美化)。
     // 未止损的归零样本exit=-100,净亏封顶-100%(不亏超本金,旧版-102%已修)。
     const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
@@ -170,7 +195,8 @@ export function summarizeOutcomes(recordsIn, nowMs) {
     markToMarketPnlUsd: +paperTrades.reduce((s, t) => s + t.pnlUsd, 0).toFixed(4),
     settledWinRate: paperSettled.length
       ? paperSettled.filter((t) => t.pnlUsd > 0).length / paperSettled.length : null,
-    note: "模拟账本:每笔10U触发价入场,h24末采样价结算,往返成本2%假设(费+滑点,非实测);止损-50%(采样回撤触及/流动性骤降≥70%/价归零按-50%结算,假设能成交,撤池跳空实际可能亏满-100%);净亏封顶-100%;未到期为盯市不算已实现;样本<100不谈策略正收益",
+    backtest: paperStopBacktest(list, now),
+    note: "模拟账本:每笔10U触发价入场,h24末采样价结算,往返成本2%假设(费+滑点,非实测);止损-20%(采样回撤触及/流动性骤降≥70%/价归零按-20%结算,假设能成交,撤池跳空实际可能亏满-100%);净亏封顶-100%;backtest为同批记录无止损/-20%/-50%三档对照(采样口径);未到期为盯市不算已实现;样本<100不谈策略正收益",
     recentTrades: paperTrades.slice(0, 20) };
   return { triggered: list.length, paperLedger,
     totalTriggered: all.length,
