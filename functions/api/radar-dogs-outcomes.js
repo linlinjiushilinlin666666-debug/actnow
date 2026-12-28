@@ -27,7 +27,8 @@ async function dexMainPools(chain, addrs) {
     let r;
     try {
       r = await fetch("https://api.dexscreener.com/tokens/v1/" + chain + "/" + batch.join(","),
-        { headers: { "user-agent": "ActNow-Radar/1.0", accept: "application/json" } });
+        { headers: { "user-agent": "ActNow-Radar/1.0", accept: "application/json" },
+          signal: AbortSignal.timeout(8000) });
     } catch (e) { continue; }
     if (!r.ok) continue;
     const data = await r.json().catch(() => null);

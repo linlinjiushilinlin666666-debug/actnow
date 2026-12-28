@@ -669,7 +669,7 @@ export async function syncOutcomes(triggers, prices, opts) {
       summary: summarizeOutcomes(before, now) };
   const { records, changed, added } = applyOutcomeSamples(before, triggers, prices, now);
   lastTrackAt = now;
-  if (!changed && !needSeed)
+  if (!changed && !needSeed && !(opts && opts.force))
     return { ok: true, added, skipped: false, source: snap.source,
       stale: snap.stale, degraded: snap.degraded, savedAt: snap.savedAt,
       snapshotAgeSec: snap.snapshotAgeSec, error: snap.error,
