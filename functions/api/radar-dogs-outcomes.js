@@ -20,7 +20,7 @@ function json(body, status) {
 // Dex 主池复核：返回 {priceUsd, grade|null, symbol, pairAddress}；
 // grade 按与 radar-dogs 相同硬门槛服务端重算（liq≥30k/1h量≥10k/不追高/
 // 市值流动性≤100x 才 B；A 再加无高危+1h量≥20k+买>卖），不过门只回价格采样。
-async function dexMainPools(chain, addrs) {
+async function dexMainPools(chain, addrs, stats) {
   const out = new Map();
   for (let i = 0; i < addrs.length; i += 30) {
     const batch = addrs.slice(i, i + 30);
@@ -29,8 +29,8 @@ async function dexMainPools(chain, addrs) {
       r = await fetch("https://api.dexscreener.com/tokens/v1/" + chain + "/" + batch.join(","),
         { headers: { "user-agent": "ActNow-Radar/1.0", accept: "application/json" },
           signal: AbortSignal.timeout(8000) });
-    } catch (e) { continue; }
-    if (!r.ok) continue;
+    } catch (e) { if (stats) stats.dexErr = String(e && e.message || e); continue; }
+    if (!r.ok) { if (stats) stats.dexErr = "dex_http_" + r.status; continue; }
     const data = await r.json().catch(() => null);
     (Array.isArray(data) ? data : []).forEach((p) => {
       if (!p.baseToken || !p.baseToken.address) return;
@@ -38,6 +38,26 @@ async function dexMainPools(chain, addrs) {
       const liq = (p.liquidity && p.liquidity.usd) || 0;
       if (!cur || liq > cur._liq) out.set(p.baseToken.address, Object.assign({}, p, { _liq: liq }));
     });
+  }
+  // 备用端点:批量 tokens/v1 在 CF 出口 429 时 prices=0,samples 不增长
+  // (2026-12-28 11:32轮 savedAt 心跳但 FCR samples 停4)。缺价地址逐个
+  // 走 latest/dex/tokens(同 pairs 形状),上限12防子请求爆炸。
+  const missing = addrs.filter((a) => !out.has(a)).slice(0, 12);
+  for (const addr of missing) {
+    try {
+      const r = await fetch("https://api.dexscreener.com/latest/dex/tokens/" + addr,
+        { headers: { "user-agent": "ActNow-Radar/1.0", accept: "application/json" },
+          signal: AbortSignal.timeout(6000) });
+      if (!r.ok) { if (stats) stats.dexErr = "dex_fallback_http_" + r.status; continue; }
+      const data = await r.json().catch(() => null);
+      (data && Array.isArray(data.pairs) ? data.pairs : []).forEach((pp) => {
+        if (!pp.baseToken || pp.baseToken.address !== addr) return;
+        const cur = out.get(addr);
+        const liq = (pp.liquidity && pp.liquidity.usd) || 0;
+        if (!cur || liq > cur._liq) out.set(addr, Object.assign({}, pp, { _liq: liq }));
+      });
+      if (stats && out.has(addr)) stats.fallbackHit = (stats.fallbackHit || 0) + 1;
+    } catch (e) { if (stats) stats.dexErr = String(e && e.message || e); }
   }
   const res = new Map();
   out.forEach((p, addr) => {
@@ -91,8 +111,9 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
   const claimedByKey = new Map(claimed.map((x) =>
     [outcomeKey(x.chain, x.address), x]));
   const triggers = [], prices = [];
+  const dexStats = { dexErr: null, fallbackHit: 0 };
   for (const chain of Object.keys(byChain)) {
-    const pools = await dexMainPools(chain, byChain[chain]);
+    const pools = await dexMainPools(chain, byChain[chain], dexStats);
     byChain[chain].forEach((addr) => {
       const p = pools.get(addr);
       if (!p || p.priceUsd == null || !(p.priceUsd >= 0)) return;
@@ -108,6 +129,8 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
   return { ok: res.ok, added: res.added, skipped: !!res.skipped,
     claimed: claimed.length,
     verified: triggers.length, sampled: prices.length,
+    wanted: wanted.size, fetched: prices.length, prices: prices.length,
+    dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
     source: res.source || null, stale: !!res.stale, degraded: !!res.degraded,
     savedAt: res.savedAt ? new Date(res.savedAt).toISOString() : null,
     snapshotAgeSec: res.snapshotAgeSec ?? null,

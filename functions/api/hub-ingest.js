@@ -75,6 +75,8 @@ export async function onRequestPost(context) {
         triggered: o.summary ? o.summary.triggered : null,
         promotedTriggered: o.summary ? o.summary.promotedTriggered : null,
         open: o.summary ? o.summary.open : null,
+        wanted: o.wanted, fetched: o.fetched, prices: o.prices,
+        dexErr: o.dexErr, fallbackHit: o.fallbackHit,
         claimError, error: o.error };
     } catch (e) { dogOutcomes = { ok: false, error: String(e && e.message || e) }; }
     stepRuns.push({ run_at: toIso(now), source_key: "dog-outcomes",
@@ -82,7 +84,11 @@ export async function onRequestPost(context) {
       item_count: dogOutcomes.sampled ?? 0,
       error: dogOutcomes.ok ? "" : String(dogOutcomes.error || "dog_outcomes_failed"),
       note: "ms=" + (Date.now() - tD) + " claimed=" + (dogOutcomes.claimed ?? "?") +
-        " sampled=" + (dogOutcomes.sampled ?? "?") + " savedAt=" + (dogOutcomes.savedAt || "?") });
+        " wanted=" + (dogOutcomes.wanted ?? "?") + " fetched=" + (dogOutcomes.fetched ?? "?") +
+        " prices=" + (dogOutcomes.prices ?? "?") + " sampled=" + (dogOutcomes.sampled ?? "?") +
+        " fallbackHit=" + (dogOutcomes.fallbackHit ?? 0) +
+        (dogOutcomes.dexErr ? " dexErr=" + dogOutcomes.dexErr : "") +
+        " savedAt=" + (dogOutcomes.savedAt || "?") });
     // steps 即时落库（不等 deals）：11:32轮 alpha/outcomes 已刷新但 deals
     // 久未完成，steps 若随 applyIngest 写则 hub-status 仍看不到。
     const db = hubRest(env);
