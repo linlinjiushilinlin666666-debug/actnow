@@ -22,7 +22,7 @@ test("退避:Retry-After封顶5s,指数递增", () => {
   assert.ok(dexBackoffMs(2) >= 1200 && dexBackoffMs(0) < 700); // 短退避
 });
 
-test("批量429后轮换latest批量恢复,不逐个打", async () => {
+test("首429停DEX不轮换,靠备用价源", async () => {
   const urls = [];
   const fetchImpl = async (url) => {
     urls.push(url);
@@ -32,18 +32,16 @@ test("批量429后轮换latest批量恢复,不逐个打", async () => {
   const stats = { dexErr: null, fallbackHit: 0 };
   const pools = await dexMainPools("solana", [A, B], stats,
     { fetchImpl, sleepImpl: noSleep });
-  assert.equal(pools.size, 2);
-  assert.equal(pools.get(A).priceUsd, 0.01);
+  assert.equal(pools.size, 0); // 首429即停,不自激
   assert.equal(stats.dex429, 1);
-  assert.equal(stats.endpointHits.dex_latest_batch, 1);
-  assert.equal(urls.length, 2); // 批量轮换一次成功,不进半批/逐个
+  assert.equal(urls.length, 1);
 });
 
-test("双批量失败后逐个单发恢复;串链pair被过滤", async () => {
+test("批量5xx后逐个单发恢复;串链pair被过滤", async () => {
   let singleCalls = 0;
   const fetchImpl = async (url) => {
     const last = url.split("/").pop();
-    if (last.includes(",")) return res("rate", 429); // 批量全429
+    if (last.includes(",")) return res("err", 500); // 批量5xx才轮换
     singleCalls++;
     return res({ pairs: [pair(last),
       { ...pair(last), chainId: "bsc", liquidity: { usd: 999999 } }] }); // 串链高流动性不收
@@ -64,7 +62,7 @@ test("全429:prices空+attempts/dex429统计,不假成功", async () => {
   const pools = await dexMainPools("solana", [A, B], stats,
     { fetchImpl, sleepImpl: noSleep });
   assert.equal(pools.size, 0);
-  assert.ok(stats.dexAttempts >= 4); // 批量+latest批量+半批+逐个都试过
+  assert.equal(stats.dexAttempts, 1); // 首429停,只打一次
   assert.equal(stats.dex429, stats.dexAttempts);
   assert.match(stats.dexErr, /429/);
 });

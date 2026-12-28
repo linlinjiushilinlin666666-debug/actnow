@@ -75,8 +75,8 @@ export async function dexMainPools(chain, addrs, stats, opts) {
       }
       const ra = Number(r.headers && r.headers.get &&
         r.headers.get("retry-after"));
-      return { retry: r.status === 429 || r.status >= 500,
-        waitMs: dexBackoffMs(0, ra > 0 ? ra : 0) };
+      return { retry: r.status >= 500, rateLimited: r.status === 429,
+        waitMs: dexBackoffMs(0, ra > 0 ? ra : 0) }; // 首429停DEX不轮换自激
     }
     const data = await r.json().catch(() => null);
     ingest(parse(data));
@@ -97,7 +97,7 @@ export async function dexMainPools(chain, addrs, stats, opts) {
       "https://api.dexscreener.com/tokens/v1/" + chain + "/" + batch.join(","),
       (d) => Array.isArray(d) ? d : []);
     // 2) latest/dex/tokens 批量轮换(同 pairs 形状,逗号多地址)
-    if (missingOf(batch).length && Date.now() < deadline) {
+    if (!r.rateLimited && missingOf(batch).length && Date.now() < deadline) {
       await wait(r.retry ? r.waitMs : 150);
       r = await attempt("dex_latest_batch",
         "https://api.dexscreener.com/latest/dex/tokens/" +
@@ -105,7 +105,7 @@ export async function dexMainPools(chain, addrs, stats, opts) {
         (d) => d && Array.isArray(d.pairs) ? d.pairs : []);
     }
     // 3) latest 逐个兜底:并发1+间隔400ms,上限12(13:15轮14次attempts自激429,砍半批阶段降频)
-    const missing = missingOf(batch).slice(0, 12);
+    const missing = r.rateLimited ? [] : missingOf(batch).slice(0, 12);
     if (missing.length && Date.now() < deadline) {
       await wait(dexBackoffMs(2));
       let idx = 0;
@@ -241,6 +241,67 @@ export async function backupPrices(chain, addrs, stats, opts) {
     };
     await Promise.all([worker(), worker()]);
   }
+  // EVM RPC池价兜底(INFI Base: Dex/CG/GT在CF出口全429/403时):
+  // pair getReserves+token0/decimals,quote为稳定币才折USD价。
+  const RPCS = { base: ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"],
+    bsc: ["https://bsc-dataseed.binance.org"], ethereum: ["https://eth-rpc.publicnode.com"] };
+  const STABLES = new Set(["0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", // base USDC
+    "0x55d398326f99059ff775485246999027b3197955", "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+    "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "0xdac17f958d2ee523a2206206994597c13d831ec7"]);
+  const stillMissing = addrs.filter((a) => !out.has(a));
+  if (stillMissing.length && RPCS[chain] && opts && opts.pairByAddr && Date.now() < deadline) {
+    const call = async (rpc, to, data) => {
+      const r = await fetchImpl(rpc, { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call",
+          params: [{ to, data }, "latest"] }), signal: timeout() });
+      if (!r.ok) throw new Error("rpc_http_" + r.status);
+      const d = await r.json();
+      if (!d || d.error || !d.result || d.result === "0x")
+        throw new Error("rpc_" + ((d && d.error && d.error.message) || "empty"));
+      return d.result;
+    };
+    for (const a of stillMissing) {
+      const pair = opts.pairByAddr[a] || opts.pairByAddr[a.toLowerCase()];
+      if (!pair) { miss(a, "rpc_no_pair"); continue; }
+      let done = false;
+      for (const rpc of RPCS[chain]) {
+        if (done || Date.now() >= deadline) break;
+        try {
+          const t0hex = await call(rpc, pair, "0x0dfe1681");
+          const resHex = await call(rpc, pair, "0x0902f1ac").catch(() => null);
+          const token0 = "0x" + t0hex.slice(-40).toLowerCase();
+          const is0 = token0 === a.toLowerCase();
+          const quote = is0 ? null : token0;
+          // quote地址需token1确认:token0不是目标则quote=token0;是目标则查token1
+          const quoteAddr = is0
+            ? "0x" + (await call(rpc, pair, "0xd21220a7")).slice(-40).toLowerCase()
+            : quote;
+          if (!STABLES.has(quoteAddr)) { miss(a, "rpc_quote_not_stable"); break; }
+          const [decA, decQ] = await Promise.all([
+            call(rpc, a, "0x313ce567"), call(rpc, quoteAddr, "0x313ce567")]);
+          let price, liqUsd = null;
+          if (resHex) {
+            const r0 = Number(BigInt("0x" + resHex.slice(2, 66)));
+            const r1 = Number(BigInt("0x" + resHex.slice(66, 130)));
+            const reserveA = is0 ? r0 : r1, reserveQ = is0 ? r1 : r0;
+            price = (reserveQ / 10 ** parseInt(decQ, 16)) /
+              (reserveA / 10 ** parseInt(decA, 16));
+            liqUsd = reserveQ / 10 ** parseInt(decQ, 16) * 2;
+          } else {
+            // Aerodrome/Uniswap CL池无getReserves:slot0 sqrtPriceX96折价
+            const slot0 = await call(rpc, pair, "0x3850c7bd");
+            const sqrt = Number(BigInt("0x" + slot0.slice(2, 66))) / 2 ** 96;
+            const ratio = sqrt * sqrt; // raw token1/token0
+            price = is0 ? ratio * 10 ** (parseInt(decA, 16) - parseInt(decQ, 16))
+              : 1 / (ratio * 10 ** (parseInt(decQ, 16) - parseInt(decA, 16)));
+          }
+          if (put(a, price, "base-rpc", liqUsd)) done = true;
+          else miss(a, "rpc_null_price");
+        } catch (e) { miss(a, "rpc_" + String(e && e.message || e)); }
+      }
+    }
+  }
   return out;
 }
 
@@ -263,7 +324,7 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
       .filter((r) => { const stopped = isStoppedOutRecord(r) &&
           !claimedKeys.has(outcomeKey(r.chain, r.address));
         if (stopped) excludedStopped++; return !stopped; })
-      .map((r) => ({ chain: r.chain, address: r.address }));
+      .map((r) => ({ chain: r.chain, address: r.address, pairAddress: r.pairAddress }));
   } catch (e) { /* 快照读失败 syncOutcomes 会如实回 ok:false */ }
   const wanted = new Map();
   claimed.concat(open).forEach((x) => {
@@ -283,7 +344,9 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     // Dex优先(带池复核判grade),备用只填缺价采样。
     const [pools, bak] = await Promise.all([
       dexMainPools(chain, byChain[chain], dexStats, { deadline: Math.min(priceDeadline, Date.now() + 8000) }),
-      backupPrices(chain, byChain[chain], dexStats, { deadline: priceDeadline }),
+      backupPrices(chain, byChain[chain], dexStats, { deadline: priceDeadline,
+        pairByAddr: Object.fromEntries([...wanted.values()]
+          .filter((x) => x.pairAddress).map((x) => [x.address, x.pairAddress])) }),
     ]);
     bak.forEach((v, k) => { const cur = pools.get(k);
       if (!cur || !(cur.priceUsd > 0)) pools.set(k, v); }); // Dex池在但价空也用备用价
