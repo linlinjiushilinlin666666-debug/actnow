@@ -175,6 +175,49 @@ test("无cron三源manual不进分母:线上0/19同构 -> 0/16,不造新鲜", as
   assert.equal(body2.summary.fresh_ok, 0);
 });
 
+test("双口径分母:CF5新鲜+Actions16停跑标overdue保留分母,不改判manual", async () => {
+  // 线上同构2026-12-28:CF 5源02:16Z刚写health,Actions 16组件停在
+  // 00:23-01:03Z。fresh全prod口径5/21如实FAIL,CF口径5/5,Actions 0/16。
+  const cf = ["collector-cf-binance-cms", "collector-cf-alphacoinlab",
+    "collector-cf-foresight", "collector-cf-marsbit", "collector-cf-panews"]
+    .map((component) => ({ component, status: "ok", error: null,
+      checked_at: "2026-12-28T02:16:25Z" }));
+  const evm = ["collector-chain-launchpad", "collector-chain-launchpad-grad",
+    "collector-chain-pairs", "collector-chain-v3-pools", "collector-base-pairs",
+    "collector-base-v3-pools", "collector-eth-pairs", "collector-eth-v3-pools",
+    "collector-base-clanker"].map((component) => ({ component, status: "ok",
+      error: null, checked_at: "2026-12-28T00:28:00Z" }));
+  const snap = ["bnb-chain-blog", "bnbchain-docs", "docs-base",
+    "fourmeme-docs", "opbnb-docs", "venus-docs-v4"]
+    .map((id) => ({ component: `collector-snapshot-${id}`, status: "ok",
+      error: null, checked_at: "2026-12-27T22:57:00Z" }));
+  const pump = [{ component: "collector-solana-pumpportal", status: "ok",
+    error: null, checked_at: "2026-12-28T01:03:55Z" }];
+  const res = await handleHealth({ request: req("/api/alpha/health"),
+    env: ENV, fetchImpl: stub(() => [...cf, ...evm, ...snap, ...pump]),
+    now: Date.parse("2026-12-28T02:20:00Z") });
+  const body = await res.json(); const sum = body.summary;
+  assert.equal(sum.prod_total, 21);
+  assert.equal(sum.fresh_ok, 5);
+  assert.equal(sum.fresh_rate, 0.2381);
+  assert.equal(sum.cf_total, 5); assert.equal(sum.cf_fresh_ok, 5);
+  assert.equal(sum.cf_fresh_rate, 1);
+  assert.equal(sum.actions_total, 16); assert.equal(sum.actions_fresh_ok, 0);
+  assert.equal(sum.actions_fresh_rate, 0);
+  assert.equal(sum.actions_overdue, 16);
+  assert.equal(sum.actions_overdue_components.length, 16);
+  assert.match(sum.actions_overdue_reason, /actions_stopped:16\/16/);
+  assert.match(sum.actions_overdue_reason, /不改判manual/);
+  assert.equal(sum.manual, 0);
+  const pp = body.items.find((i) => i.component === "collector-solana-pumpportal");
+  assert.equal(pp.kind, "prod"); assert.equal(pp.runner, "github-actions");
+  assert.equal(pp.workflow, "alpha-solana-ws.yml");
+  assert.equal(pp.expected_sec, 300); assert.equal(pp.overdue, true);
+  assert.match(pp.overdue_reason, /actions_overdue:alpha-solana-ws\.yml/);
+  const cfItem = body.items.find((i) => i.component === "collector-cf-panews");
+  assert.equal(cfItem.runner, "cf-hub-ingest"); assert.equal(cfItem.stale, false);
+});
+
 test("cursors whitelist and non-GET 405 / OPTIONS", async () => {
   const res = await handleCursors({ request: req("/api/alpha/cursors"),
     env: ENV, fetchImpl: stub(() => [{ source_name: "chain-bnb",

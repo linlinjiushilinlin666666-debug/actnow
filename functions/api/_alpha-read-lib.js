@@ -181,43 +181,88 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
     // 定时步骤,必须同步把对应组件移出此集,不得靠改名绕过。
     const MANUAL_NO_CRON = new Set(["collector-tg", "collector-x",
       "collector-solana-pump"]);
+    // 2026-12-28 如实分母(双口径,不掩盖):prod分母=CF hub-ingest 5源+
+    // GitHub Actions 16组件,两者分开报fresh率。Actions组件有真cron
+    // (workflow仍active),停跑只能标overdue+原因,绝不因stale自动改判
+    // manual踢出分母造假新鲜;manual只给真无cron步骤的源。
+    const ACTIONS_EVM = new Set(["collector-chain-launchpad",
+      "collector-chain-launchpad-grad", "collector-chain-pairs",
+      "collector-chain-v3-pools", "collector-base-pairs",
+      "collector-base-v3-pools", "collector-eth-pairs",
+      "collector-eth-v3-pools", "collector-base-clanker"]);
     const expectOf = (c) => {
       const n = String(c).toLowerCase();
-      // 2026-12-28 Alpha 换源:collector-cf-* 由 hub-ingest 搭车采集
-      // (Worker scheduled 每15分钟),是真 prod 源,期望900s;旧 Actions
-      // 16 组件不改名不隐藏,停跑期间继续 stale 明示。
-      if (/^collector-cf-/.test(n)) return { kind: "prod", expected_sec: 900 };
-      if (MANUAL_NO_CRON.has(n)) return { kind: "manual", expected_sec: null };
-      if (/probe|smoke|test|t0\d|selfcheck/.test(n)) return { kind: "probe", expected_sec: null };
-      if (/snapshot/.test(n)) return { kind: "prod", expected_sec: 3600 };
-      if (/pump/.test(n)) return { kind: "prod", expected_sec: 1800 };
-      if (/ann|telegram|twitter|github/.test(n)) return { kind: "manual", expected_sec: null };
-      return { kind: "prod", expected_sec: 1800 };
+      // collector-cf-* 由 hub-ingest 搭车采集(Worker scheduled 每15分钟)
+      if (/^collector-cf-/.test(n)) return { kind: "prod", expected_sec: 900,
+        runner: "cf-hub-ingest", workflow: "hub-ingest", schedule: "*/15 * * * *" };
+      if (MANUAL_NO_CRON.has(n)) return { kind: "manual", expected_sec: null,
+        runner: "manual", workflow: null, schedule: null };
+      if (/probe|smoke|test|t0\d|selfcheck/.test(n)) return { kind: "probe",
+        expected_sec: null, runner: "probe", workflow: null, schedule: null };
+      if (ACTIONS_EVM.has(n)) return { kind: "prod", expected_sec: 1800,
+        runner: "github-actions", workflow: "alpha-collect.yml",
+        schedule: "7,37 * * * *" };
+      if (/^collector-snapshot-/.test(n)) return { kind: "prod",
+        expected_sec: 3600, runner: "github-actions",
+        workflow: "alpha-snapshot.yml", schedule: "23 * * * *" };
+      // pumpportal真cron是alpha-solana-ws.yml每5分钟(旧期望1800s写宽了)
+      if (n === "collector-solana-pumpportal") return { kind: "prod",
+        expected_sec: 300, runner: "github-actions",
+        workflow: "alpha-solana-ws.yml",
+        schedule: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *" };
+      if (/ann|telegram|twitter|github/.test(n)) return { kind: "manual",
+        expected_sec: null, runner: "manual", workflow: null, schedule: null };
+      return { kind: "prod", expected_sec: 1800, runner: "unknown-prod",
+        workflow: null, schedule: null };
     };
     const items = [...byComponent.values()].map(({ latest, lastOk }) => {
       const exp = expectOf(latest.component);
       const ageSec = Math.max(0, Math.round((at - new Date(latest.checked_at).getTime()) / 1000));
       const stale = exp.kind === "prod" && ageSec > exp.expected_sec + 900;
+      const overdueReason = stale
+        ? exp.runner === "github-actions"
+          ? `actions_overdue:${exp.workflow} cron[${exp.schedule}]有定时但停跑,距最后采集${ageSec}s>期望${exp.expected_sec}s+900s grace;查Actions runs或手动workflow_dispatch,不改判manual`
+          : `overdue:runner=${exp.runner}距最后采集${ageSec}s>期望周期${exp.expected_sec}s+900s grace`
+        : null;
       return { component: latest.component, status: latest.status,
         last_checked_at: latest.checked_at ?? null,
         last_ok_at: lastOk, last_error: errorCategory(latest.error),
-        kind: exp.kind, expected_sec: exp.expected_sec, age_sec: ageSec, stale,
-        stale_reason: stale
-          ? `overdue:距最后采集${ageSec}s>期望周期${exp.expected_sec}s+900s grace`
+        kind: exp.kind, runner: exp.runner, workflow: exp.workflow,
+        schedule: exp.schedule, expected_sec: exp.expected_sec,
+        age_sec: ageSec, stale, overdue: stale,
+        overdue_reason: overdueReason,
+        stale_reason: stale ? overdueReason
           : exp.kind === "manual" ? "manual_no_cron:无定时步骤,不判stale"
           : null };
     }).sort((a, b) => a.component.localeCompare(b.component));
     const prod = items.filter((i) => i.kind === "prod");
     const staleProd = prod.filter((i) => i.stale);
-    // 最后采集时间只看prod:manual偶尔手跑不能掩盖定时采集已停。
-    const lastCollectAt = prod.reduce((m, i) =>
+    const freshOf = (list) => list.filter((i) => !i.stale && i.status === "ok").length;
+    const rateOf = (list) => list.length
+      ? Math.round(freshOf(list) / list.length * 10000) / 10000 : null;
+    const cf = prod.filter((i) => i.runner === "cf-hub-ingest");
+    const actions = prod.filter((i) => i.runner === "github-actions");
+    const actionsOverdue = actions.filter((i) => i.stale);
+    const lastOf = (list) => list.reduce((m, i) =>
       i.last_checked_at && (!m || Date.parse(i.last_checked_at) > Date.parse(m))
         ? i.last_checked_at : m, null);
+    // 最后采集时间只看prod:manual偶尔手跑不能掩盖定时采集已停。
+    const lastCollectAt = lastOf(prod);
     const summary = { total: items.length,
       prod_total: prod.length,
       manual: items.filter((i) => i.kind === "manual").length,
       probe: items.filter((i) => i.kind === "probe").length,
-      fresh_ok: prod.filter((i) => !i.stale && i.status === "ok").length,
+      fresh_ok: freshOf(prod),
+      fresh_rate: rateOf(prod),
+      cf_total: cf.length, cf_fresh_ok: freshOf(cf), cf_fresh_rate: rateOf(cf),
+      actions_total: actions.length, actions_fresh_ok: freshOf(actions),
+      actions_fresh_rate: rateOf(actions),
+      actions_overdue: actionsOverdue.length,
+      actions_overdue_components: actionsOverdue.map((i) => i.component),
+      actions_last_collect_at: lastOf(actions),
+      actions_overdue_reason: actionsOverdue.length
+        ? `actions_stopped:${actionsOverdue.length}/${actions.length}个Actions组件有cron但超过期望+900s grace未上报(Actions停跑/调度未触发),最后Actions采集${lastOf(actions) ?? "无"};已标overdue保留在prod分母,不改判manual掩盖`
+        : null,
       stale: staleProd.length,
       degraded: prod.filter((i) => i.status !== "ok").length,
       stale_threshold_sec: staleSec,
@@ -230,6 +275,7 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
         : staleProd.length
           ? `prod_overdue:${staleProd.length}/${prod.length}个prod组件超过期望周期+900s grace未上报,最后prod采集${lastCollectAt ?? "无"}`
           : null,
+      denominator_note: "prod分母=cf-hub-ingest源+github-actions组件;fresh_rate为全prod口径,cf_fresh_rate/actions_fresh_rate分开报;Actions停跑标overdue保留分母,manual仅真无cron源",
       note: "stale按per-component期望周期+900s grace判定;manual=无cron步骤非常驻源不进分母不判stale;probe不进分母;last_collect_at=prod组件最新checked_at" };
     return json({ generated_at: new Date(at).toISOString(), summary, items }, 200, 30);
   } catch { return blocked("db_unreachable"); }
