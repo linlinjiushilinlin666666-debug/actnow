@@ -26,7 +26,7 @@ test("接近达标差流动性:liq17.5k vol90k不追高仍C只标注",()=>{
   }});
 test("接近达标差1h量/差不追高/远未达标不标",()=>{
   const gv=gradeSignal(pair({volume:{h1:6500}}));
-  assert.equal(gv.grade,"C"); assert.equal(gv.watch.near,true);
+  assert.equal(gv.grade,"B"); assert.equal(gv.bRelaxed,true); // 2026-12-28 B跨源放宽
   assert.deepEqual(gv.watch.bMissing,["volume"]);
   const gc=gradeSignal(pair({liquidity:{usd:150000},volume:{h1:50000},priceChange:{h1:80,h24:280},marketCap:1500000}));
   assert.equal(gc.grade,"C"); assert.equal(gc.watch.near,true);
@@ -259,4 +259,50 @@ test("止损触发后反弹不回补(PERC实样)",()=>{
   assert.equal(pl.recentTrades[0].stoppedOut,true);
   assert.equal(pl.recentTrades[0].exitPct,-20);
   assert.equal(pl.recentTrades[0].pnlUsd,-2.2);
+});
+
+// --- 2026-12-28 误杀拆分:新池复核/真撤池/大跌/B跨源放宽 ---
+test("新池<10m拆出崩盘:Trump vs Cuba进复核队列,满10m重评B",()=>{
+  for(const f of [gradeSignal,radarGradeDog]){
+    const young=f(pair({liquidity:{usd:87201},volume:{h1:120087},
+      txns:{h1:{buys:500,sells:300}},priceChange:{m5:5,h1:47,h24:47},
+      pairCreatedAt:Date.now()-8*60000,marketCap:900000}));
+    assert.equal(young.grade,"C"); assert.equal(young.newPoolWatch,true);
+    assert.equal(young.trueRug,false); assert.equal(young.rugRisk,false);
+    assert.equal(young.primaryReason,"新池观察·待10分钟复核");
+    assert.ok(young.recheckAt>Date.now()&&young.recheckAt<Date.now()+3*60000);
+    const mature=f(pair({liquidity:{usd:87201},volume:{h1:120087},
+      txns:{h1:{buys:500,sells:300}},priceChange:{m5:5,h1:47,h24:47},
+      pairCreatedAt:Date.now()-11*60000,marketCap:900000}));
+    assert.equal(mature.grade,"B"); assert.equal(mature.newPoolWatch,false);
+  }});
+test("真崩盘/卖单洪流仍崩盘主因,Souper大跌-56%回撤C不进B",()=>{
+  for(const f of [gradeSignal,radarGradeDog]){
+    const crash=f(pair({priceChange:{m5:-60,h1:-65,h24:-65}}));
+    assert.equal(crash.primaryReason,"崩盘/撤池风险"); assert.equal(crash.trueRug,true);
+    const souper=f(pair({liquidity:{usd:16431},volume:{h1:94457},
+      txns:{h1:{buys:800,sells:900}},priceChange:{m5:-5,h1:-56,h24:-56},
+      marketCap:200000}));
+    assert.equal(souper.grade,"C"); assert.equal(souper.drawdownRisk,true);
+    assert.equal(souper.primaryReason,"短时大跌·回撤风险"); assert.equal(souper.bRelaxed,false);
+    const flood=f(pair({txns:{h1:{buys:10,sells:40}},priceChange:{h1:-5,h24:0}}));
+    assert.equal(flood.primaryReason,"崩盘/撤池风险"); assert.equal(flood.rugLabel,"卖单洪流");
+  }});
+test("B跨源放宽:liq20k/vol10k或liq30k/vol5k,硬条件不放",()=>{
+  for(const f of [gradeSignal,radarGradeDog]){
+    assert.equal(f(pair({liquidity:{usd:21000},volume:{h1:30000},marketCap:210000})).grade,"B");
+    const g=f(pair({volume:{h1:6500}})); assert.equal(g.grade,"B"); assert.equal(g.bRelaxed,true);
+    assert.equal(f(pair({liquidity:{usd:17507},volume:{h1:90908},marketCap:200000})).grade,"C");
+    assert.equal(f(pair({liquidity:{usd:21000},volume:{h1:30000},
+      priceChange:{h1:80,h24:280},marketCap:210000})).grade,"C"); // 追高不放
+    assert.equal(f(pair({liquidity:{usd:21000},volume:{h1:30000},
+      pairCreatedAt:Date.now()-300000,marketCap:210000})).grade,"C"); // 新池不放
+  }});
+test("量子狗掉出:B触发后量跌破门槛转C,非误杀",()=>{
+  const atTrigger=gradeSignal(pair({liquidity:{usd:38298},volume:{h1:25000},
+    txns:{h1:{buys:300,sells:200}},priceChange:{h1:10,h24:60},marketCap:400000}));
+  assert.equal(atTrigger.grade,"B");
+  const later=gradeSignal(pair({liquidity:{usd:34970},volume:{h1:4000},
+    txns:{h1:{buys:100,sells:150}},priceChange:{h1:-16.7,h24:20},marketCap:350000}));
+  assert.equal(later.grade,"C"); assert.equal(later.primaryReason,"成交量不足·防假流动性");
 });
