@@ -1587,7 +1587,9 @@ sources.push({ key: s.key, name: s.name, status: "失败", state: "failed", coun
 deals = deals.filter((d) =>
 d.category !== "游戏限免" &&
 (!d.expiresAt || d.expiresAt > now) &&
-(!d.publishedAt || now - d.publishedAt < 7 * 86400000)
+(!d.publishedAt || now - d.publishedAt < 7 * 86400000 ||
+// HN月度招聘帖公开邮箱gig保留35天(卡面年龄明示,投递前人工核未关闭)
+(d.jobType === "gig" && d.publicContact?.email && now - d.publishedAt < 35 * 86400000))
 );
 deals.forEach((d) => { d.score = scoreDeal(d, now);});
 deals = dedupe(deals);

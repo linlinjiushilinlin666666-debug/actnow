@@ -448,7 +448,7 @@ export async function onRequest(context) {
   let cache = null, cacheKey = null, hit = null;
   try {
     cache = caches.default;
-    cacheKey = new Request("https://actnow-cache.local/radar-alpha-v2");
+    cacheKey = new Request("https://actnow-cache.local/radar-alpha-v3");
     hit = await cache.match(cacheKey);
     if (hit) {
       const age = Date.now() - Number(hit.headers.get("x-cached-at") || 0);
