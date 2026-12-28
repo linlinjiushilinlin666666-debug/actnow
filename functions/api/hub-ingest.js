@@ -47,6 +47,15 @@ export async function onRequestPost(context) {
       updates: plan.updates,
       source_runs: sourceRunsFrom(sources, now),
     });
+    // Alpha 换源搭车（2026-12-28）：Actions 采集停跑，改由本接口每轮轻量采
+    // CF 公开源（币安 CMS/AlphaCoinLab/Foresight/MarsBit/PANews）写
+    // alpha_radar health+raw_items，口径见 _alpha-collect-lib。必须排在打狗
+    // 搭车之前：2026-12-28 02:30 轮 hub 已落库(lastRun 02:30:50)但打狗步
+    // 久未返回，排其后的 alphaCollect 4分钟+未写 health，fresh险些过期。
+    // 失败不阻断落库，如实回 alphaCollect.ok=false 与各源状态。
+    let alphaCollect = null;
+    try { alphaCollect = await collectAlphaCf({ env, now }); }
+    catch (e) { alphaCollect = { ok: false, error: String(e && e.message || e) }; }
     // 打狗 A/B 结果跟踪搭车：Worker scheduled 每 15 分钟调本接口，每轮先
     // 拉当前信号队列自动 claim A/B（含付费推广、promoted 明示）入 outcomes
     // 去重建 episode（服务端 Dex 主池复核价/硬门槛，INFI 类 Boost B 不再
@@ -74,13 +83,6 @@ export async function onRequestPost(context) {
         open: o.summary ? o.summary.open : null,
         claimError, error: o.error };
     } catch (e) { dogOutcomes = { ok: false, error: String(e && e.message || e) }; }
-    // Alpha 换源搭车（2026-12-28）：Actions 采集停跑 fresh_ok 0/16，改由本接口
-    // 每轮轻量采 CF 可直跑公开源（币安 CMS/AlphaCoinLab/Foresight/MarsBit/
-    // PANews）写 alpha_radar health+raw_items，口径见 _alpha-collect-lib；
-    // 失败不阻断落库，如实回 alphaCollect.ok=false 与各源状态。
-    let alphaCollect = null;
-    try { alphaCollect = await collectAlphaCf({ env, now }); }
-    catch (e) { alphaCollect = { ok: false, error: String(e && e.message || e) }; }
     return json({
       ok: true,
       dogOutcomes,
