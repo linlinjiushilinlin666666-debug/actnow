@@ -252,7 +252,8 @@ export async function onRequest(context) {
   const waitUntil = context.waitUntil ? context.waitUntil.bind(context) : null;
   if (context.request.method === "GET") {
     try {
-      const snap = await readOutcomeSnapshot(env);
+      // GET 绕 isolate 缓存直读 Supabase,连读 savedAt 一致(响应已 no-store)
+      const snap = await readOutcomeSnapshot(env, { noCache: true });
       const body = { ok: true, source: snap.source,
         stale: snap.stale, degraded: snap.degraded,
         savedAt: snap.savedAt ? new Date(snap.savedAt).toISOString() : null,

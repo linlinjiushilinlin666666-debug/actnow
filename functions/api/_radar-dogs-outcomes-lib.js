@@ -447,7 +447,13 @@ async function readKvSnapshot(fetchImpl) {
 export async function readOutcomeSnapshot(env, opts) {
   const now = (opts && opts.now) || Date.now();
   const fetchImpl = (opts && opts.fetchImpl) || globalThis.fetch;
-  if (cacheRecords && now - cacheAt < OUTCOMES_CACHE_MS)
+  // GET 一致性(2026-12-28主管核验):不同 isolate 的 240s 缓存版本不同,
+  // 连读在新旧 savedAt 间跳动。opts.noCache 绕 isolate 快照缓存直读
+  // Supabase(缓存只留写入/内部读);opts.cacheTtlMs 可缩 TTL(如15000)。
+  const cacheTtlMs = opts && opts.noCache ? 0
+    : (opts && Number.isFinite(opts.cacheTtlMs) ? opts.cacheTtlMs
+      : OUTCOMES_CACHE_MS);
+  if (cacheRecords && cacheTtlMs > 0 && now - cacheAt < cacheTtlMs)
     return snapshotMeta(cacheRecords, cacheSource, cacheSavedAt, now,
       { mergePending: cacheMergePending, merged: cacheMerged,
         seeded: cacheSeeded, empty: cacheEmpty,
@@ -455,7 +461,8 @@ export async function readOutcomeSnapshot(env, opts) {
   const errors = [];
   let supaSnap = null;
   if (supabaseConfigured(env)) {
-    if (now < supaFailUntil) errors.push("supabase-negative-cache");
+    if (now < supaFailUntil && !(opts && opts.noCache))
+      errors.push("supabase-negative-cache");
     else {
       try {
         supaSnap = await readSupabaseSnapshot(env, fetchImpl, now);

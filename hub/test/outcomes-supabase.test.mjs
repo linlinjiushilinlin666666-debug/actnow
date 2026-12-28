@@ -447,3 +447,30 @@ test("mergePending且Supabase写失败: 不直写kvdb覆盖旧账本", async () 
   assert.match(res.error, /kvdb-write-skipped-merge-pending/);
   assert.equal(kvPuts, 0);
 });
+
+test("GET noCache绕isolate缓存: 主存更新后连读同savedAt", async () => {
+  _resetOutcomesStoreForTest(); _setOutcomesSeedForTest(null);
+  const t0 = Date.now();
+  let savedAt = t0 - 60000;
+  const rec = applyOutcomeSamples({}, trig(), [], t0 - 3600000).records;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes("kvdb.io")) return jsonRes("rate", 429);
+    if (u.includes("/rest/v1/snapshots"))
+      return jsonRes([{ payload: { v: 1, savedAt, records: rec },
+        updated_at: new Date(savedAt).toISOString() }]);
+    throw new Error("unexpected " + u);
+  };
+  const s1 = await readOutcomeSnapshot(ENV, { fetchImpl, now: t0 });
+  assert.equal(s1.savedAt, savedAt);
+  savedAt = t0 - 1000; // cron 落新快照
+  const sCached = await readOutcomeSnapshot(ENV, { fetchImpl, now: t0 + 5000 });
+  assert.equal(sCached.savedAt, t0 - 60000); // 内部读仍走240s缓存
+  const s2 = await readOutcomeSnapshot(ENV,
+    { fetchImpl, now: t0 + 5000, noCache: true });
+  assert.equal(s2.savedAt, t0 - 1000); // GET绕缓存拿最新
+  const s3 = await readOutcomeSnapshot(ENV,
+    { fetchImpl, now: t0 + 6000, cacheTtlMs: 0 });
+  assert.equal(s3.savedAt, t0 - 1000);
+  _resetOutcomesStoreForTest();
+});

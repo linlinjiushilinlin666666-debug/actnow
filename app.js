@@ -5345,7 +5345,22 @@ function radarAlphaCardsHtml() {
   if (!radarAlpha.ok) return '<div class="radar-empty">Alpha 事件源暂不可达（' + escHtml(radarAlpha.error || "") + '），如实标注，不编项目。领取以币安 App Alpha 活动页为准。</div>';
   const items = radarAlpha.items || [];
   const c = radarAlpha.counts || {};
-  const srcLine = '<p class="source-line" style="margin-top:0">近 ' + (radarAlpha.windowDays || 30) +
+  const fr = radarAlpha.freshness || {};
+  const latestMs = fr.latestPublishedAt ? Date.parse(fr.latestPublishedAt)
+    : items.reduce((m, i) => Math.max(m, i.publishedAt || 0), 0);
+  const ageMin = latestMs ? Math.max(0, Math.round((Date.now() - latestMs) / 60000)) : null;
+  const ageText = ageMin == null ? "未知" : ageMin < 60 ? ageMin + " 分钟前"
+    : ageMin < 1440 ? Math.round(ageMin / 60) + " 小时前"
+    : Math.round(ageMin / 1440) + " 天前";
+  const actionableN = fr.actionableCount != null ? fr.actionableCount
+    : (c.claimable || 0) + (c.upcoming || 0);
+  const freshLine = '<p class="source-line" style="margin-top:0"><strong>' +
+    (actionableN > 0 ? "当前有可申领/即将开放 " + actionableN + " 条（推算口径，以币安 App 为准）"
+      : "当前无可申领/即将开放 Alpha 事件") +
+    '</strong> · 最近事件 ' + ageText +
+    (latestMs ? "（北京时间 " + bjDateTime(latestMs) + "）" : "") +
+    '；已上线/已过期仅资讯，不算机会。</p>';
+  const srcLine = freshLine + '<p class="source-line" style="margin-top:0">近 ' + (radarAlpha.windowDays || 30) +
     ' 天事件 ' + items.length + ' 条：可领取窗口内 ' + (c.claimable || 0) + ' · 即将开放 ' + (c.upcoming || 0) +
     ' · 已上线 ' + (c.listed || 0) + ' · 已过期 ' + (c.expired || 0) +
     '。状态按发布时间与原文窗口推算（可领取按开放后 24 小时估算，奖池可能提前领完），非官方状态；' +
