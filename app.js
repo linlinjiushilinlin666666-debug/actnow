@@ -5234,6 +5234,8 @@ let radarAlpha = null, radarBinance = null, radarBloggers = null, radarEdgar = n
 let radarMint = null; // 铸造/Mint 组：复用 deals X 源 mint 分类字段
 let radarAgentMint = null; // AI钱包打新：/api/radar-agentmint（Agentic Wallet+Agent ID 生态，与 Alpha 分开）
 let radarAgentMintScanning = false;
+let radarQqLaunch = null; // QQ邮箱打新/预售/launchpad 线索（口令解锁，与羊毛页同 token）
+let radarQqLaunchLoading = false;
 let radarWalletTx = {};       // chain:address -> {ok, items, error}
 let radarLedgerPrices = {};   // chain:address -> priceUsd
 const RADAR_HOLDINGS_KEY = "actnow-radar-holdings-v1";
@@ -5311,6 +5313,87 @@ async function radarFetchAgentMint(fresh) {
   } catch (e) { radarAgentMint = { ok: false, error: String(e && e.message || e), items: [], sources: [] }; }
   if (radarTab === "agentmint") radarRender();
 }
+
+/* QQ邮箱打新线索整合：只取打新/预售/launchpad 相关，口令解锁（与羊毛页同 token，
+   不公开泄漏邮箱内容）；保留来源/时间/原始链接+「邮箱订阅·待核实」，去重后展示。
+   邮箱是二手线索：一律待一手核实，付费预售只记录，符合底线才派下属。 */
+const QQ_LAUNCH_RE = /打新|预售|presale|pre-sale|launchpad|launch|mint|铸造|铭文|空投|airdrop|\btge\b|\bido\b|\bieo\b|申购|认购|agent\s*id|agentic|birc|jagent|羊羊得亿/i;
+const QQ_LAUNCH_EXCLUDE_RE = /no new .*signals|暂无新|无新信号/i;
+function radarQqLaunchFilter(items) {
+  const seen = new Map();
+  for (const it of items || []) {
+    const text = String(it.subject || "") + " " + String(it.snippet || "") + " " + (it.tags || []).join(" ");
+    if (!QQ_LAUNCH_RE.test(text) || QQ_LAUNCH_EXCLUDE_RE.test(text)) continue;
+    const key = String(it.subject || "").toLowerCase().replace(/^(rk[:：]?\s*)+/, "")
+      .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "").slice(0, 80) || text.slice(0, 80);
+    const prev = seen.get(key);
+    if (prev) { prev.dupCount = (prev.dupCount || 1) + 1; continue; }
+    seen.set(key, Object.assign({}, it, { dupCount: 1 }));
+  }
+  return [...seen.values()];
+}
+function radarQqLaunchGrade(it) {
+  const t = String(it.subject || "") + " " + String(it.snippet || "");
+  if (/jagent|羊羊得亿/i.test(t)) return { grade: "C", label: "C·付费预售只记录", dispatch: "最低 1 USDT 需本人出钱，已停等本人确认，不派单" };
+  if (/birc/i.test(t)) return { grade: "B", label: "B·免费铭文待窗口", dispatch: "符合 ≤0.1U 底线，已派下属打满（严禁兑换超限项）" };
+  if (/free\s*mint|免费铸造|免费.*铭文|0\s*gas/i.test(t)) return { grade: "B", label: "B·免费线索待一手核实", dispatch: "一手核实官方来源+成本 ≤0.1U 后按规则派下属" };
+  if (/预售|presale|认购|申购/i.test(t)) return { grade: "C", label: "C·付费/成本待核实", dispatch: "只记录；需本人出钱/KYC/授权停下确认" };
+  return { grade: "C", label: "C·线索待核实", dispatch: "只记录，待一手官方源核实后再评级派单" };
+}
+async function radarFetchQqLaunch(pass) {
+  if (radarQqLaunchLoading) return;
+  const token = (() => { try { return sessionStorage.getItem("qqmail-token") || ""; } catch (e) { return ""; } })();
+  if (!pass && !token) { radarQqLaunch = { locked: true, items: [] }; if (radarTab === "agentmint") radarRender(); return; }
+  radarQqLaunchLoading = true;
+  try {
+    const r = await fetchTimeout("/api/qqmail-items", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(pass ? { pass } : { token }) }, 15000);
+    const d = await r.json().catch(() => null);
+    if (!d || !d.ok) throw new Error((d && d.message) || ("http " + r.status));
+    if (d.token) try { sessionStorage.setItem("qqmail-token", d.token); } catch (e) {}
+    const all = Array.isArray(d.items) ? d.items : [];
+    radarQqLaunch = { ok: true, items: radarQqLaunchFilter(all), total: all.length, sync: d.sync || null };
+  } catch (e) { radarQqLaunch = { ok: false, error: String(e && e.message || e), items: [] }; }
+  radarQqLaunchLoading = false;
+  if (radarTab === "agentmint") radarRender();
+}
+function radarQqLaunchHtml() {
+  const wrap = 'style="min-width:0;overflow-wrap:anywhere"';
+  let html = '<h2 class="radar-sec-title" ' + wrap + '>QQ邮箱打新线索<small>预售/launchpad · 邮箱订阅 · 待核实</small></h2>';
+  const d = radarQqLaunch;
+  if (!d || radarQqLaunchLoading) return html + '<div class="radar-empty">正在读取邮箱打新线索…</div>';
+  if (d.locked) return html + '<div class="radar-empty" ' + wrap + '>邮箱线索需口令解锁（与羊毛页同一口令，不公开内容）。' +
+    '<span style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">' +
+    '<input type="password" id="radarQqPass" placeholder="邮箱线索口令" autocomplete="off" style="flex:1 1 160px;min-width:0">' +
+    '<button type="button" class="btn btn-ghost" data-radar-qq-unlock="1">解锁查看</button></span></div>';
+  if (!d.ok) return html + '<div class="radar-empty" ' + wrap + '>邮箱线索暂不可用（' + escHtml(d.error || "") + '），标待接入，不编项目。</div>';
+  const sync = d.sync && d.sync.lastRunAt
+    ? "上次同步 " + new Date(d.sync.lastRunAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) +
+      " · 本轮新增 " + (d.sync.added || 0) + " 条 · " : "";
+  html += '<p class="source-line" ' + wrap + '>' + escHtml(sync) + "邮箱共 " + d.total + " 条，去重后打新相关 " +
+    d.items.length + " 条。二手线索一律待一手官方源核实；二手三手搬运不展示不凑数。" +
+    '<button type="button" class="btn btn-ghost" data-radar-qq-refresh="1" style="margin-left:8px">刷新邮箱线索</button></p>';
+  if (!d.items.length) return html + '<div class="radar-empty">本轮邮箱无打新/预售/launchpad 线索，不等于没有项目。</div>';
+  return html + d.items.map((it) => {
+    const g = radarQqLaunchGrade(it);
+    const links = (it.links || []).map((l) => l.suspicious
+      ? '<span class="qqmail-warn">' + escHtml(l.host || "") + "（链接域名待核实，不直达）</span>"
+      : '<a class="radar-trade-link" href="' + escHtml(l.url) + '" target="_blank" rel="noopener noreferrer nofollow">' + escHtml(l.host || "原始链接") + " →</a>").join(" ");
+    return '<div class="sig-card" ' + wrap + '><div class="sig-head" style="display:flex;flex-wrap:wrap;gap:6px;min-width:0">' +
+      '<span class="risk-chip' + (g.grade === "B" ? " mid" : "") + '">' + escHtml(g.label) + "</span>" +
+      '<span class="sig-sub">' + escHtml(it.sourceLabel || "邮箱订阅 · 待核实") + " · " +
+      escHtml([it.fromName, it.fromAddrMasked].filter(Boolean).join(" ")) + "</span>" +
+      '<span class="sig-window">' + (it.date ? "北京时间 " + bjDateTime(Date.parse(it.date)) : "时间待核实") + "</span></div>" +
+      '<p class="sig-title-line" ' + wrap + ">" + escHtml(it.subject || "（无主题）") + "</p>" +
+      '<p class="sig-meta" ' + wrap + ">派单：" + escHtml(g.dispatch) +
+      (it.dupCount > 1 ? " · 同主题去重合并 " + it.dupCount + " 封" : "") + "</p>" +
+      '<details class="radar-subfold"><summary>邮件摘要与原始链接（细则）</summary>' +
+      '<p class="sig-meta" ' + wrap + ">" + escHtml(it.snippet || "（无摘要）") + "</p>" +
+      (links ? '<div class="sig-actions" style="display:flex;flex-wrap:wrap;gap:8px;min-width:0">' + links + "</div>" : "") +
+      "</details></div>";
+  }).join("");
+}
 function radarRenderAgentMint() {
   const d = radarAgentMint;
   const off = (d && d.official) || {};
@@ -5323,15 +5406,15 @@ function radarRenderAgentMint() {
     '这里扫只有持有 Agent ID（xxx.ai）的 Agentic Wallet 才能参与的第三方铭文铸造/打新币。' +
     'Agent ID 只能在币安 App 内领取（Web3 Wallet → Agent ID），任何站外「领取/代领」都是诈骗。' +
     '本站只做信息聚合与提醒，不碰私钥、不自动签名/交易。</p>';
-  html += '<div class="cards">' +
+  html += '<div class="cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px;min-width:0">' +
     '<a class="card" href="' + escHtml(off.directoryUrl || "https://web3.binance.com/en/agent-id") + '" target="_blank" rel="noopener"><h2>官方生态目录</h2>' +
     '<p>Built on Agent ID：币安官方列出的第三方项目（官方明示仅展示、不背书）。</p><span class="card-go">去官方目录 →</span></a>' +
     '<a class="card" href="' + escHtml(off.faqUrl || "https://www.binance.com/en/support/faq/detail/3ff00e2d488a41c4aaa4aabb6fc36763") + '" target="_blank" rel="noopener"><h2>Agentic Wallet 官方 FAQ</h2>' +
     '<p>钱包规则、限额与安全边界以币安官方说明为准。</p><span class="card-go">看官方 FAQ →</span></a>' +
     '<a class="card" href="' + escHtml(off.aiProUrl || "https://ai.binance.com/") + '" target="_blank" rel="noopener"><h2>Binance AI Pro</h2>' +
     '<p>官方 AI 入口；是否参与、签什么交易由你本人确认。</p><span class="card-go">去 AI Pro →</span></a></div>';
-  if (!d) return html + '<div class="radar-empty">正在扫描 AI钱包打新线索（X 官方/KOL + 官方目录探测）…</div>';
-  if (!d.ok) return html + '<div class="radar-empty">扫描源暂不可达（' + escHtml(d.error || "") + '），标 BLOCKED，不编项目。官方入口见上方卡片。</div>';
+  if (!d) return html + '<div class="radar-empty">正在扫描 AI钱包打新线索（X 官方/KOL + 官方目录探测）…</div>' + radarQqLaunchHtml();
+  if (!d.ok) return html + '<div class="radar-empty">扫描源暂不可达（' + escHtml(d.error || "") + '），标 BLOCKED，不编项目。官方入口见上方卡片。</div>' + radarQqLaunchHtml();
   const srcLine = (d.sources || []).map((x) =>
     escHtml(x.name) + "：" + (x.state === "ok" ? "正常 " + x.count + " 条"
       : x.state === "empty" ? "源通·本轮 0 条命中"
@@ -5361,6 +5444,7 @@ function radarRenderAgentMint() {
       (it.projectUrl ? '<a class="radar-trade-link" href="' + escHtml(it.projectUrl) + '" target="_blank" rel="noopener">项目链接（第三方·未核实）→</a>' : "") +
       radarLibSaveBtn(it.title || "AI钱包打新线索", "AI钱包打新", it.url || "") + "</div></div>";
   }).join("");
+  html += radarQqLaunchHtml();
   const hacks=d.hackathons||[];
   html += '<h2 class="radar-sec-title">黑客松项目<small>公开源 · 非铸造线索</small></h2>' + (hacks.length?hacks.map((h)=>'<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">黑客松</span><span class="sig-sub">'+escHtml(h.source||h.sourceKey||"")+" · "+escHtml(h.deadlineText||h.submissionDeadline||"截止待核实")+'</span></div><p class="sig-title-line">'+escHtml(h.title||"")+'</p><p class="sig-meta">'+escHtml(h.prize||h.note||"奖金/资格以原文为准")+'</p><div class="sig-actions">'+(h.url?'<a class="radar-trade-link" href="'+escHtml(h.url)+'" target="_blank" rel="noopener">原文 →</a>':"")+radarLibSaveBtn(h.title||"黑客松","黑客松",h.url||"")+"</div></div>").join(""):'<div class="radar-empty">黑客松公开源本轮无条目或受限，不编项目。</div>');
   html += radarRulesFold("币安 AI 打新雷达参数（数据源/阈值/分级/执行触发）",
@@ -6284,9 +6368,14 @@ function radarBind() {
     b.addEventListener("click", async () => {
       if (radarAgentMintScanning) return;
       radarAgentMintScanning = true; radarRender();
-      await radarFetchAgentMint(true);
+      await Promise.allSettled([radarFetchAgentMint(true), radarFetchQqLaunch()]);
       radarAgentMintScanning = false; radarRender();
     }));
+
+  document.querySelectorAll("[data-radar-qq-unlock]").forEach((b) =>
+    b.addEventListener("click", () => { const i = $("radarQqPass"); if (i && i.value) radarFetchQqLaunch(i.value); }));
+  document.querySelectorAll("[data-radar-qq-refresh]").forEach((b) =>
+    b.addEventListener("click", () => radarFetchQqLaunch()));
   document.querySelectorAll("[data-radar-launch-scan]").forEach((b) =>
     b.addEventListener("click", async () => {
       if (radarLaunchScanning) return;
@@ -6405,6 +6494,7 @@ document.querySelectorAll("#radarTabs button").forEach((b) =>
     if (radarTab === "launch" && !radarMint) radarFetchMint();
     if (radarTab === "alpha" && !radarAlphaDash.loaded && !radarAlphaDash.loading) radarAlphaDashFetch();
     if (radarTab === "agentmint" && !radarAgentMint) radarFetchAgentMint();
+    if (radarTab === "agentmint" && !radarQqLaunch) radarFetchQqLaunch();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarEdgar) radarFetchEdgar();
     if ((radarTab === "arbitrage" || radarTab === "dip") && !radarStats) radarFetchStats();
     if (radarTab === "arbitrage" && !radarSpread) radarFetchSpread();
