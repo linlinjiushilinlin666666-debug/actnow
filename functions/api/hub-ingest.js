@@ -83,18 +83,30 @@ export async function onRequestPost(context) {
       error: dogOutcomes.ok ? "" : String(dogOutcomes.error || "dog_outcomes_failed"),
       note: "ms=" + (Date.now() - tD) + " claimed=" + (dogOutcomes.claimed ?? "?") +
         " sampled=" + (dogOutcomes.sampled ?? "?") + " savedAt=" + (dogOutcomes.savedAt || "?") });
-    const { sources, deals } = await collectDeals(now, { skipCrypto: true });
+    // steps 即时落库（不等 deals）：11:32轮 alpha/outcomes 已刷新但 deals
+    // 久未完成，steps 若随 applyIngest 写则 hub-status 仍看不到。
     const db = hubRest(env);
+    let stepsPersisted = false;
+    try { await withTimeout(db.insertSourceRuns(stepRuns), 10000, "stepRuns"); stepsPersisted = true; }
+    catch { /* 落库失败则随 applyIngest 兜底写 */ }
+    let sources = [], deals = [], dealsError = null;
+    try {
+      ({ sources, deals } = await withTimeout(
+        collectDeals(now, { skipCrypto: true }), 90000, "collectDeals"));
+    } catch (e) { dealsError = String(e && e.message || e); }
+    if (dealsError) return json({ ok: true, partial: true, stepsPersisted,
+      dealsError, dogOutcomes, alphaCollect, ingestedAt: toIso(now) });
     const existing = await db.listExisting(1000);
     const plan = await planIngest(existing, deals, now);
     const result = await db.applyIngest({
       now: toIso(now),
       inserts: plan.inserts,
       updates: plan.updates,
-      source_runs: [...stepRuns, ...sourceRunsFrom(sources, now)],
+      source_runs: [...(stepsPersisted ? [] : stepRuns), ...sourceRunsFrom(sources, now)],
     });
     return json({
       ok: true,
+      stepsPersisted, dealsError,
       dogOutcomes,
       alphaCollect,
       ingestedAt: toIso(now),
