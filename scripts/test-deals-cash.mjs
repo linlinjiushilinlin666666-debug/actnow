@@ -1,0 +1,71 @@
+// 任务C回归:GOTD真领字段 / Freelancer公开项目源 / 电鸭投递包露出
+// 运行:node scripts/test-deals-cash.mjs
+import { readFileSync } from "node:fs";
+import { mapGotdItems, mapFreelancerProjects, normalize } from "../functions/api/deals.js";
+
+let fail = 0;
+const check = (name, cond, extra = "") => {
+  if (!cond) fail++;
+  console.log((cond ? "PASS" : "FAIL") + " " + name + (extra ? " " + extra : ""));
+};
+const now = Date.parse("2026-12-28T02:00:00Z");
+
+// 1) GOTD Turbo Play 实样(pubDate 2026-12-27 08:00 UTC,<24h)
+const gotd = mapGotdItems([{ title: "Turbo Play 3.1014",
+  url: "https://www.giveawayoftheday.com/turbo-play-3-1014/",
+  publishedAt: Date.parse("2026-12-27T08:00:00Z"), summary: "all-in-one editor" }], now);
+check("gotd 1条", gotd.length === 1);
+check("gotd joinWay邮箱或分享换下载", /填邮箱或社交分享换下载/.test(gotd[0].joinWay), gotd[0].joinWay);
+check("gotd joinWay窗口内装+激活", /窗口内下载安装并注册激活/.test(gotd[0].joinWay));
+check("gotd note无需付款/银行卡/注册账号", /无需付款\/银行卡\/注册账号/.test(gotd[0].note), gotd[0].note);
+const gd = normalize(gotd[0], now);
+check("gotd normalize free=true", gd.free === true);
+check("gotd 不误判垫资/实名", gd.freeMeta.advance === "原文未提" && gd.freeMeta.realName === "原文未提",
+  gd.freeMeta.advance + "/" + gd.freeMeta.realName);
+check("gotd instantCash=no(非现金)", gd.instantCash.level === "no");
+check("gotd 过期>24h掉出", mapGotdItems([{ title: "X", url: "https://e.com",
+  publishedAt: now - 25 * 3600000 }], now).length === 0);
+
+// 2) Freelancer:严门+只登记+possible不confirmed
+const base = { status: "active", deleted: false, nonpublic: false,
+  time_submitted: now / 1000 - 3600, seo_url: "web/Foo", title: "Build a landing page",
+  description: "Need a page", type: "fixed", currency: { code: "USD" },
+  budget: { minimum: 250, maximum: 750 }, bid_stats: { bid_count: 12 },
+  jobs: [{ name: "HTML" }] };
+const fl = mapFreelancerProjects([base,
+  { ...base, seo_url: "web/cheap", budget: { minimum: 10, maximum: 30 } },
+  { ...base, seo_url: "web/inr", currency: { code: "INR" }, budget: { minimum: 600, maximum: 1500 } },
+  { ...base, seo_url: "web/hot", bid_stats: { bid_count: 127 } },
+  { ...base, seo_url: "web/off", description: "contact me on telegram" },
+  { ...base, seo_url: "web/old", time_submitted: now / 1000 - 72 * 3600 },
+  { ...base, seo_url: "web/cap", title: "Bypass captcha for me" },
+  { ...base, seo_url: "web/hr", type: "hourly", budget: { minimum: 15, maximum: 25 },
+    bid_stats: { bid_count: 3 } },
+], now);
+check("freelancer 严门后2条", fl.length === 2, fl.map((x) => x.url).join(","));
+check("freelancer 按竞标数升序", /web\/hr$/.test(fl[0].url));
+check("freelancer 时薪预算原币种", /时薪预算 USD 15–25\/小时/.test(fl[0].jobMeta.pay), fl[0].jobMeta.pay);
+check("freelancer 公开表单登记", fl[1].publicContact.form === fl[1].url &&
+  /投递需注册/.test(fl[1].publicContact.channel));
+check("freelancer joinWay未自动投递", /未自动投递/.test(fl[1].joinWay));
+const fd = normalize(fl[1], now);
+check("freelancer normalize possible非confirmed", fd.instantCash.level === "possible", fd.instantCash.level);
+check("freelancer jobType gig+海外", fd.jobType === "gig" && fd.region === "海外");
+check("freelancer publicContact透传", !!fd.publicContact && !!fd.publicContact.form);
+
+// 3) 电鸭投递包:首页+羊毛页各一,标80元当天结算/本人登录/未入账
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+check("投递包出现2处", (html.match(/class="cash-pack"/g) || []).length === 2);
+check("投递包标80元当天结算", (html.match(/80 元当天结算/g) || []).length >= 2);
+check("投递包标本人登录+电量", /只差本人登录电鸭投递（电量≥5）/.test(html));
+check("投递包标未入账现金0", /未投递、未入账，现金仍为 0/.test(html));
+check("投递包链YgfrNd", (html.match(/eleduck\.com\/posts\/YgfrNd/g) || []).length === 2);
+const homeIdx = html.indexOf('class="cash-pack"'), dealsIdx = html.indexOf('id="homeDeals"');
+check("首页投递包在今日必薅之前", homeIdx > 0 && homeIdx < dealsIdx);
+const woolIdx = html.indexOf('class="cash-pack"', homeIdx + 1), tabsIdx = html.indexOf('id="woolTabs"');
+check("羊毛页投递包在tabs之前", woolIdx > 0 && woolIdx < tabsIdx);
+const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+check("复制按钮逻辑在app.js", /data-copy-target/.test(app) && /不自动投递/.test(app));
+
+console.log(fail ? `\n${fail} FAIL` : "\nALL PASS");
+process.exit(fail ? 1 : 0);

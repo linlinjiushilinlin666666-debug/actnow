@@ -740,13 +740,67 @@ return mapApprcnItems(parseRss(await fetchText("https://free.apprcn.com/feed/"))
 }
 // Giveaway of the Day:每日一款正版软件限免(2026-12-28实测feedburner RSS 200),
 // 当日窗口约24h,只收<24h条目,过期自动掉出;真0元非现金,领取在原文页。
+// 真领条件核实(2026-12-28 Turbo Play 3.1014 原文页200):原价$99→限时免费、
+// Licence:Lifetime、613MB、Win10/11,倒计时至当日08:00 UTC;下载走分享表单
+// (页面含 /ajax/posts/download/email 与 /vsocial 两入口)=填邮箱或社交分享换
+// 下载链接,页面无付款/银行卡/注册账号环节(0垫资0绑卡);须在窗口内下载+
+// 安装+注册激活,过期不能激活。字段文案避开「垫资/绑卡/实名」字面,防
+// freeMeta/cashProfile 误判成需垫资/需实名。
 export function mapGotdItems(items, now) {
 return (Array.isArray(items) ? items : []).filter((i) =>
 i.publishedAt && now - i.publishedAt < 24 * 3600000 && i.title && i.url
 ).slice(0, 3).map((i) => ({ ...i, title: "限免软件 " + i.title, source: "GOTD每日限免(真0元)",
 category: "免费领", categoryStrong: true, priceText: "免费", priceValue: 0,
-joinWay: "原文页当日领取入口(窗口约24h,以原文倒计时为准)",
-note: "真0元限免·非现金·当日窗口过期作废", tags: ["真0元", "限免"] }));
+joinWay: "原文页填邮箱或社交分享换下载链接→窗口内下载安装并注册激活(约24h,以原文倒计时为准)",
+note: "真0元限免·非现金·已核:无需付款/银行卡/注册账号,填邮箱或分享换下载,须窗口内装+激活,过期作废·授权以原文为准",
+tags: ["真0元", "限免"] }));
+}
+// Freelancer 公开项目(2026-12-28实测公开API 200,免登录可看):真按单预算的
+// 海外接单线索,只登记不自动投递;投递须本人注册后站内竞标表单,竞争/平台费
+// 以原文为准,不保证中选、未入账,instantCash 只到 possible(无到账时效明写)。
+// 严门:48h内+主流货币+预算下限(fixed≥30/hourly≥10)+竞标≤60,站外联系/
+// 绕过人机验证/账号申诉买卖/刷评类不进流;预算保留原币种不换算不编汇率。
+const FREELANCER_CUR = new Set(["USD", "EUR", "GBP", "AUD", "CAD", "NZD", "SGD", "HKD"]);
+const FREELANCER_BAD = /telegram|whatsapp|skype|contact\s*(me\s*)?(outside|off)|email\s*me|account\s*reinstatement|buy\s+.*account|fake\s+review|adult\s+(talent|content|industry)|porn|onlyfans|escort|bypass\s+captcha|captcha\s+(solver|solving|bypass)|刷单|刷评/i;
+export function mapFreelancerProjects(projects, now) {
+return (Array.isArray(projects) ? projects : []).filter((p) => {
+const cur = p.currency && p.currency.code;
+const min = p.budget && p.budget.minimum;
+const bids = p.bid_stats && Number.isFinite(p.bid_stats.bid_count) ? p.bid_stats.bid_count : null;
+const ts = p.time_submitted ? p.time_submitted * 1000 : null;
+return p.title && p.seo_url && p.status === "active" && !p.deleted && !p.nonpublic && !p.local &&
+ts && now - ts < 48 * 3600000 && FREELANCER_CUR.has(cur) && Number.isFinite(min) &&
+(p.type === "hourly" ? min >= 10 : min >= 30) && bids != null && bids <= 60 &&
+!FREELANCER_BAD.test(p.title + " " + (p.description || "")) &&
+!isCaptchaBypassPost({ title: p.title, summary: p.description || "" });
+}).sort((a, b) => (a.bid_stats.bid_count - b.bid_stats.bid_count) ||
+(b.time_submitted - a.time_submitted)).slice(0, 10).map((p) => {
+const cur = p.currency.code;
+const max = p.budget.maximum;
+const range = cur + " " + p.budget.minimum + (Number.isFinite(max) && max > p.budget.minimum ? "–" + max : "+");
+const pay = p.type === "hourly" ? "时薪预算 " + range + "/小时" : "项目预算 " + range;
+const bids = p.bid_stats.bid_count;
+const url = "https://www.freelancer.com/projects/" + p.seo_url;
+const skills = (p.jobs || []).map((j) => j.name).filter(Boolean).slice(0, 4).join("/");
+return { title: p.title, url, source: "Freelancer公开项目(接单线索)", region: "海外",
+publishedAt: p.time_submitted * 1000,
+summary: (pay + " · 已竞标" + bids + "人" + (skills ? " · " + skills : "") + " · " +
+stripTags(p.description || "")).slice(0, 200),
+hot: 0, category: "其他",
+joinWay: "公开项目页登记·投递须本人注册后站内竞标表单(只登记·未自动投递)",
+note: "海外外包接单线索·需竞标竞争·不保证中选·未入账 · 原文" + pay + " · 平台费/结算以原文为准",
+jobType: "gig",
+jobMeta: { jobType: "gig", pay, duration: "原文未明写", comments: null, views: null,
+competition: bids <= 5 ? "竞争低·竞标" + bids : bids <= 20 ? "竞争中·竞标" + bids : "竞争高·竞标" + bids },
+publicContact: { email: null, form: url, channel: "公开竞标表单(投递需注册)",
+note: "只登记线索·未自动投递·投递前人工核" },
+tags: ["接单线索", "需竞标竞争", "外包/兼职/按单"] };
+});
+}
+async function srcFreelancer(now) {
+const data = await fetchJson(
+"https://www.freelancer.com/api/projects/0.1/projects/active/?limit=50&full_description=true");
+return mapFreelancerProjects(data && data.result && data.result.projects, now);
 }
 async function srcGotd(now) {
 return mapGotdItems(parseRss(await fetchText("https://feeds.feedburner.com/giveawayoftheday/feed")), now);
@@ -1228,6 +1282,7 @@ const SOURCES = [
 { key: "eleduck-jobs", name: "电鸭社区(接单线索)", run: srcEleduck},
 { key: "apprcn-free", name: "反斗限免(真0元)", run: srcApprcn},
 { key: "gotd-free", name: "GOTD每日限免(真0元)", run: srcGotd},
+{ key: "freelancer-jobs", name: "Freelancer公开项目(接单线索)", run: srcFreelancer},
 { key: "nodeseek", name: "NodeSeek(福利过滤)", run: rssSource("NodeSeek", "https://www.nodeseek.com/rss.xml", "utf-8", true)},
 { key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn, crypto: true},
 { key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn, crypto: true},

@@ -24,6 +24,10 @@ import { trackDogOutcomes } from "./_radar-dogs-outcomes-lib.js";
 const CHAINS = ["solana", "bsc", "base", "ethereum"];
 const GT_NET = { solana: "solana", bsc: "bsc", base: "base", ethereum: "eth" };
 const UA = { "user-agent": "ActNow-Radar/1.0", accept: "application/json" };
+// 2026-12-28 429攻坚:CF出口共享限流+Cache API按colo不共享,成功缓存180s->600s降频;
+// 全源失败写120s负缓存,窗口内不再打上游(回stale/降级),防429自我维持。
+export const DOGS_CACHE_TTL_MS = 600000;
+export const DOGS_NEG_TTL_MS = 120000;
 
 function json(body, status) {
   return new Response(JSON.stringify(body), {
@@ -233,7 +237,7 @@ export async function onRequest(context) {
   if (hit) {
     prevCachedAt = Number(hit.headers.get("x-cached-at") || 0);
     prevBody = await hit.clone().json().catch(() => null);
-    if (prevBody && Date.now() - prevCachedAt < 180000) {
+    if (prevBody && Date.now() - prevCachedAt < DOGS_CACHE_TTL_MS) {
       // 快路径直接返回旧 body（其 chainStatus 已带 count）；只按截断后队列
       // 在旧 chainStatus 上重算 count 对齐，不引用下方尚未声明的 chainStatus（TDZ）。
       prevBody.cached = true; prevBody.cachedAt = new Date(prevCachedAt).toISOString();
@@ -243,6 +247,27 @@ export async function onRequest(context) {
       });
       return json(prevBody);
     }
+  }
+  const negKey = new Request("https://actnow-cache.local/radar-dogs-neg");
+  if (cache) {
+    try {
+      const neg = await cache.match(negKey);
+      const negAt = neg ? Number(neg.headers.get("x-neg-at") || 0) : 0;
+      if (negAt && Date.now() - negAt < DOGS_NEG_TTL_MS) {
+        const retryAfterSec = Math.ceil((DOGS_NEG_TTL_MS - (Date.now() - negAt)) / 1000);
+        if (prevBody && Date.now() - prevCachedAt <= 3600000) {
+          prevBody.stale = true; prevBody.negativeCache = true; prevBody.retryAfterSec = retryAfterSec;
+          prevBody.cachedAt = new Date(prevCachedAt).toISOString();
+          (prevBody.signals || []).forEach((x) => (x.stale = true));
+          prevBody.signals = (prevBody.signals || []).slice(0, 80);
+          prevBody.note = (prevBody.note || "") + "（上游限流负缓存中，显示缓存信号标stale，" + retryAfterSec + "s后重试上游）";
+          return json(prevBody);
+        }
+        return json({ ok: false, degraded: true, negativeCache: true, retryAfterSec,
+          error: "upstream-rate-limited-negative-cache", signals: [],
+          fetchedAt: new Date().toISOString() }, 200);
+      }
+    } catch (e) { /* 负缓存读失败不阻断正常抓取 */ }
   }
   const bjHm = (ms) => { const d = new Date(ms + 8 * 3600 * 1000), p = (x) => String(x).padStart(2, "0");
     return p(d.getUTCHours()) + ":" + p(d.getUTCMinutes()); };
@@ -312,12 +337,27 @@ export async function onRequest(context) {
     // 全网端点1次按pool id网络前缀分链,失败只记源状态不拖垮Dex信号)
     const seenKey = new Set(signals.map((s) => s.chain + ":" + String(s.address).toLowerCase()));
     const NET_CHAIN = { solana: "solana", bsc: "bsc", base: "base", eth: "ethereum" };
-    const gtR = await fetchJsonStatus(
+    let gtR = await fetchJsonStatus(
       "https://api.geckoterminal.com/api/v2/networks/new_pools?include=base_token&page=1",
       0, { "user-agent": "ActNow-Radar/1.0", accept: "application/json;version=20230302" });
-    const gtPools = gtR.ok && gtR.data && Array.isArray(gtR.data.data) ? gtR.data.data : [];
+    let gtLabel = "GeckoTerminal new_pools 新池流";
     sourcesStatus.push({ source: "GeckoTerminal new_pools·全网", ok: gtR.ok, status: gtR.status,
-      count: gtPools.length, error: gtR.error, fetchedAt });
+      count: gtR.ok && gtR.data && Array.isArray(gtR.data.data) ? gtR.data.data.length : 0,
+      error: gtR.error, fetchedAt });
+    // 备用端点(2026-12-28实测200/20池,同new_pools结构):仅Dex本轮0信号且
+    // new_pools失败时才打trending_pools,不增加常态上游量;trending候选强制
+    // Dex主池复核才可A/B(见下),复核不到降C隐藏大数,不造A/B。
+    if (!gtR.ok && signals.length === 0) {
+      const trR = await fetchJsonStatus(
+        "https://api.geckoterminal.com/api/v2/networks/trending_pools?include=base_token&page=1",
+        0, { "user-agent": "ActNow-Radar/1.0", accept: "application/json;version=20230302" });
+      sourcesStatus.push({ source: "GeckoTerminal trending_pools·备用", ok: trR.ok,
+        status: trR.status,
+        count: trR.ok && trR.data && Array.isArray(trR.data.data) ? trR.data.data.length : 0,
+        error: trR.error, fetchedAt });
+      if (trR.ok) { gtR = trR; gtLabel = "GeckoTerminal trending_pools 热门池（备用端点）"; }
+    }
+    const gtPools = gtR.ok && gtR.data && Array.isArray(gtR.data.data) ? gtR.data.data : [];
     gtRawCount += gtPools.length;
     if (!gtR.ok) {
       CHAINS.forEach((chain) => { const cs = csOf(chain);
@@ -369,13 +409,13 @@ export async function onRequest(context) {
           liqLow: g.liqLow, volLow: g.volLow, anomaly: g.anomaly, unverified: g.unverified,
           watch: g.watch, primaryReason: g.primaryReason, metricsMasked: g.metricsMasked,
           promoted: false,
-          sources: ["GeckoTerminal new_pools 新池流"], grade: g.grade, risk: g.risk, reasons: g.reasons,
+          sources: [gtLabel], grade: g.grade, fromTrending: /trending/.test(gtLabel), risk: g.risk, reasons: g.reasons,
         };
         gtCandidates.push(cand);
       });
       // 跨源复核：GT 未复核/异常候选查 Dex 同代币主池，查到整卡换主池值重分级
       // （FCR 大数不再上屏）；查不到/源失败隐藏大数标待复核，等级保持 C。
-      const needCheck = gtCandidates.filter((x) => x.metricsMasked);
+      const needCheck = gtCandidates.filter((x) => x.metricsMasked || x.fromTrending);
       if (needCheck.length) {
         const byChainCheck = {};
         needCheck.forEach((x) => { (byChainCheck[x.chain] = byChainCheck[x.chain] || []).push(x.address); });
@@ -398,16 +438,19 @@ export async function onRequest(context) {
         }
         for (let i = 0; i < gtCandidates.length; i++) {
           const cand = gtCandidates[i];
-          if (!cand.metricsMasked) continue;
+          if (!cand.metricsMasked && !cand.fromTrending) continue;
           const pair = dexBest.get(cand.chain + ":" + String(cand.address).toLowerCase());
           if (pair) {
             const replaced = dexDogSignal(cand.chain, pair,
-              { sources: new Set(["GeckoTerminal new_pools 新池流"]), icon: cand.icon, links: [] },
+              { sources: new Set([gtLabel]), icon: cand.icon, links: [] },
               fetchedAt, ["DexScreener 主池复核"], { crossVerified: true });
             replaced.fromNewPools = true; replaced.crossVerified = true;
             gtCandidates[i] = replaced;
           } else {
             maskUnverifiedMetrics(cand);
+            if (cand.fromTrending) { cand.grade = "C";
+              cand.reasons = (cand.reasons || []).concat(
+                ["trending备用端点单池未获Dex主池复核，降C只记录不进A/B"]); }
           }
         }
       }
@@ -529,6 +572,8 @@ export async function onRequest(context) {
     if (freshSignals.length) context.waitUntil(saveDogsSnapshot(body).catch(() => {}));
     return resp;
   } catch (e) {
+    if (cache) context.waitUntil(cache.put(negKey, new Response("neg",
+      { headers: { "x-neg-at": String(Date.now()) } })).catch(() => {}));
     if (hit && Date.now() - prevCachedAt <= 3600000) {
       const stale = prevBody;
       if (stale) {

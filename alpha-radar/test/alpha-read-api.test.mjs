@@ -99,6 +99,8 @@ test("health latest per component, error category, stale", async () => {
       checked_at: "2026-12-27T10:00:00Z" },
     { component: "collector-y", status: "ok", error: null,
       checked_at: "2026-12-27T11:59:00Z" },
+    { component: "collector-chain-pairs", status: "ok", error: null,
+      checked_at: "2026-12-27T10:00:00Z" },
   ];
   const res = await handleHealth({ request: req("/api/alpha/health"),
     env: ENV, fetchImpl: stub(() => rows), now });
@@ -108,12 +110,69 @@ test("health latest per component, error category, stale", async () => {
   const x = body.items.find((i) => i.component === "collector-x");
   assert.equal(x.status, "down");
   assert.equal(x.last_ok_at, "2026-12-27T10:00:00Z");
+  assert.equal(x.last_checked_at, "2026-12-27T11:00:00Z");
   assert.equal(x.last_error, "network");
-  assert.equal(x.stale, true);
+  // collector-x无cron步骤=manual,不判stale、不进prod分母
+  assert.equal(x.kind, "manual");
+  assert.equal(x.expected_sec, null);
+  assert.equal(x.stale, false);
+  assert.match(x.stale_reason, /manual_no_cron/);
+  const pairs = body.items.find((i) => i.component === "collector-chain-pairs");
+  assert.equal(pairs.kind, "prod");
+  assert.equal(pairs.stale, true);
+  assert.match(pairs.stale_reason, /overdue/);
+  assert.equal(body.summary.prod_total, 2);
+  assert.equal(body.summary.manual, 1);
+  assert.equal(body.summary.fresh_ok, 1);
+  assert.equal(body.summary.last_collect_at, "2026-12-27T11:59:00Z");
+  assert.deepEqual(body.summary.stale_components, ["collector-chain-pairs"]);
+  assert.match(body.summary.stale_reason, /prod_overdue:1\/2/);
   assert.ok(!text.includes("secret detail"));
   const empty = await handleHealth({ request: req("/api/alpha/health"),
     env: ENV, fetchImpl: stub(() => []), now });
   assert.deepEqual((await empty.json()).items, []);
+});
+
+test("无cron三源manual不进分母:线上0/19同构 -> 0/16,不造新鲜", async () => {
+  // 采集停2026-12-28T00:31Z、02:00Z查询:16个prod全超时,
+  // collector-tg/x/solana-pump无workflow定时步骤只标manual。
+  const at = "2026-12-28T00:31:00Z";
+  const rows = [
+    ...Array.from({ length: 16 }, (_, i) => ({
+      component: `collector-prod-${i}`, status: "ok", error: null,
+      checked_at: at })),
+    ...["collector-tg", "collector-x", "collector-solana-pump"].map(
+      (component) => ({ component, status: "ok", error: null,
+        checked_at: at })),
+  ];
+  const res = await handleHealth({ request: req("/api/alpha/health"),
+    env: ENV, fetchImpl: stub(() => rows),
+    now: Date.parse("2026-12-28T02:00:00Z") });
+  const body = await res.json();
+  assert.equal(body.summary.total, 19);
+  assert.equal(body.summary.prod_total, 16);
+  assert.equal(body.summary.manual, 3);
+  assert.equal(body.summary.fresh_ok, 0);
+  assert.equal(body.summary.stale, 16);
+  assert.equal(body.summary.last_collect_at, at);
+  assert.equal(body.summary.last_collect_age_sec, 5340);
+  assert.match(body.summary.stale_reason, /prod_overdue:16\/16/);
+  assert.ok(body.summary.stale_reason.includes(at));
+  for (const name of ["collector-tg", "collector-x", "collector-solana-pump"]) {
+    const i = body.items.find((x) => x.component === name);
+    assert.equal(i.kind, "manual", name);
+    assert.equal(i.stale, false, name);
+    assert.equal(i.last_checked_at, at, name);
+  }
+  // manual手跑更新也不能掩盖prod停采:last_collect_at仍取prod
+  const rows2 = rows.map((r) => r.component === "collector-tg"
+    ? { ...r, checked_at: "2026-12-28T01:59:00Z" } : r);
+  const body2 = await (await handleHealth({
+    request: req("/api/alpha/health"), env: ENV,
+    fetchImpl: stub(() => rows2),
+    now: Date.parse("2026-12-28T02:00:00Z") })).json();
+  assert.equal(body2.summary.last_collect_at, at);
+  assert.equal(body2.summary.fresh_ok, 0);
 });
 
 test("cursors whitelist and non-GET 405 / OPTIONS", async () => {

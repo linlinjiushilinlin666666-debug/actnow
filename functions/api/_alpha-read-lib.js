@@ -171,13 +171,23 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
     const at = now ? new Date(now).getTime() : Date.now();
     // Round4 per-component期望表:统一600s与30/60m调度脱节致结构性恒stale。
     // expected=调度周期,grace=容忍迟到;探针/冒烟不进prod summary分母;
-    // 无定时源(ann/tg/x/github手动)标manual不判stale,如实明示非常驻。
+    // 无定时源标manual不判stale,如实明示非常驻,不造heartbeat假新鲜。
+    // 2026-12-28核workflow:alpha-collect.yml(*/30)只有EVM
+    // pairs/v3/launchpad/clanker/security/orchestrate/notify步骤,
+    // alpha-snapshot.yml(hourly)只有snapshot;collect-sources的
+    // tg/x与collect-solana-pump无任何cron步骤,旧正则tg-/^x-锚不住
+    // collector-tg/collector-x、pump规则又抢先把solana-pump判prod,
+    // 三者误入分母(线上fresh_ok 0/19)。精确集排最前;将来真加了
+    // 定时步骤,必须同步把对应组件移出此集,不得靠改名绕过。
+    const MANUAL_NO_CRON = new Set(["collector-tg", "collector-x",
+      "collector-solana-pump"]);
     const expectOf = (c) => {
       const n = String(c).toLowerCase();
+      if (MANUAL_NO_CRON.has(n)) return { kind: "manual", expected_sec: null };
       if (/probe|smoke|test|t0\d|selfcheck/.test(n)) return { kind: "probe", expected_sec: null };
       if (/snapshot/.test(n)) return { kind: "prod", expected_sec: 3600 };
       if (/pump/.test(n)) return { kind: "prod", expected_sec: 1800 };
-      if (/ann|telegram|tg-|twitter|^x[-_]|github/.test(n)) return { kind: "manual", expected_sec: null };
+      if (/ann|telegram|twitter|github/.test(n)) return { kind: "manual", expected_sec: null };
       return { kind: "prod", expected_sec: 1800 };
     };
     const items = [...byComponent.values()].map(({ latest, lastOk }) => {
@@ -185,19 +195,38 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
       const ageSec = Math.max(0, Math.round((at - new Date(latest.checked_at).getTime()) / 1000));
       const stale = exp.kind === "prod" && ageSec > exp.expected_sec + 900;
       return { component: latest.component, status: latest.status,
+        last_checked_at: latest.checked_at ?? null,
         last_ok_at: lastOk, last_error: errorCategory(latest.error),
-        kind: exp.kind, expected_sec: exp.expected_sec, age_sec: ageSec, stale };
+        kind: exp.kind, expected_sec: exp.expected_sec, age_sec: ageSec, stale,
+        stale_reason: stale
+          ? `overdue:距最后采集${ageSec}s>期望周期${exp.expected_sec}s+900s grace`
+          : exp.kind === "manual" ? "manual_no_cron:无定时步骤,不判stale"
+          : null };
     }).sort((a, b) => a.component.localeCompare(b.component));
     const prod = items.filter((i) => i.kind === "prod");
+    const staleProd = prod.filter((i) => i.stale);
+    // 最后采集时间只看prod:manual偶尔手跑不能掩盖定时采集已停。
+    const lastCollectAt = prod.reduce((m, i) =>
+      i.last_checked_at && (!m || Date.parse(i.last_checked_at) > Date.parse(m))
+        ? i.last_checked_at : m, null);
     const summary = { total: items.length,
       prod_total: prod.length,
       manual: items.filter((i) => i.kind === "manual").length,
       probe: items.filter((i) => i.kind === "probe").length,
       fresh_ok: prod.filter((i) => !i.stale && i.status === "ok").length,
-      stale: prod.filter((i) => i.stale).length,
+      stale: staleProd.length,
       degraded: prod.filter((i) => i.status !== "ok").length,
       stale_threshold_sec: staleSec,
-      note: "stale按per-component期望周期+900s grace判定;manual=无定时非常驻源不判stale;probe不进分母" };
+      last_collect_at: lastCollectAt,
+      last_collect_age_sec: lastCollectAt
+        ? Math.max(0, Math.round((at - Date.parse(lastCollectAt)) / 1000))
+        : null,
+      stale_components: staleProd.map((i) => i.component),
+      stale_reason: !prod.length ? "no_prod_components:无prod组件上报"
+        : staleProd.length
+          ? `prod_overdue:${staleProd.length}/${prod.length}个prod组件超过期望周期+900s grace未上报,最后prod采集${lastCollectAt ?? "无"}`
+          : null,
+      note: "stale按per-component期望周期+900s grace判定;manual=无cron步骤非常驻源不进分母不判stale;probe不进分母;last_collect_at=prod组件最新checked_at" };
     return json({ generated_at: new Date(at).toISOString(), summary, items }, 200, 30);
   } catch { return blocked("db_unreachable"); }
 }

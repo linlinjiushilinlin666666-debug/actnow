@@ -1465,3 +1465,15 @@ html,body{overflow-x:clip}
 
 .badge.jobtype-badge{background:#123524;border-color:#2f9e6e;color:#7ee2b8;font-weight:800}
 .badge.jobtype-fulltime{background:#2a2f3a;border-color:#6b7280;color:#cbd5e1}
+
+/* 电鸭投递包显眼卡(首页/羊毛页):等本人登录,不冒充已投递/已入账 */
+.cash-pack{border:1.5px solid #f0b90b;border-radius:var(--radius);background:linear-gradient(160deg,rgba(240,185,11,.16),rgba(255,255,255,.03)),var(--panel);padding:14px;margin:18px 0 12px;min-width:0;max-width:100%}
+.cash-pack-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+.cash-pack-head strong{font-size:17px;font-weight:900;overflow-wrap:anywhere}
+.cash-pack-line{color:var(--ink-2);font-size:13px;line-height:1.65;margin-top:8px;overflow-wrap:anywhere}
+.cash-pack-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:11px}
+.cash-pack-go,.cash-pack-copy{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.cash-pack-fold{margin-top:10px}
+.cash-pack-fold summary{min-height:40px;display:flex;align-items:center;cursor:pointer;font-weight:700}
+.cash-pack-fold .fold-body p{font-size:13.5px;line-height:1.7;overflow-wrap:anywhere}
+@media(max-width:560px){.cash-pack-actions>*{flex:1 1 100%}}

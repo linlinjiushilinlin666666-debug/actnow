@@ -1244,6 +1244,8 @@ function dealFields(d) {
     rows.push(["类型", dealJobTypeLabel(d) || "外包/兼职/按单"]);
     if (d.publicContact && d.publicContact.email)
       rows.push(["公开邮箱", d.publicContact.email + "（只登记·未自动投递）", true]);
+    if (d.publicContact && d.publicContact.form)
+      rows.push(["投递入口", (d.publicContact.channel || "公开表单") + "（只登记·未自动投递）", true]);
     const notePay = ((d.note || "").match(/原文报酬信号[:：]\s*([^·]+)/) || [])[1];
     const pay = metaPick(jm, ["pay", "reward", "salary", "budget", "amount", "payText", "rewardText", "报酬", "预算"]) ||
       metaText(ic.amountText) || (notePay ? notePay.trim() : "");
@@ -5759,7 +5761,7 @@ function radarWatchlistHtml() {
 /* ----- T35 Alpha 情报只读看板（/api/alpha/* 白名单） ----- */
 let radarAlphaDash = { loading: false, loaded: false, error: null,
   events: [], nextCursor: null, generatedAt: null, health: [], cursors: [],
-  loadingMore: false };
+  healthSummary: null, loadingMore: false };
 function radarAlphaDashBJ(iso) {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -5792,6 +5794,7 @@ async function radarAlphaDashFetch() {
     radarAlphaDash.evStale = !!ev.stale;
     radarAlphaDash.evAgeSec = ev.latest_age_sec != null ? ev.latest_age_sec : null;
     radarAlphaDash.health = Array.isArray(he.items) ? he.items : [];
+    radarAlphaDash.healthSummary = he.summary || null;
     radarAlphaDash.cursors = Array.isArray(cu.items) ? cu.items : [];
     radarAlphaDash.loaded = true;
   } catch (e) {
@@ -5850,15 +5853,28 @@ function radarAlphaDashRender() {
   if (d.error && !d.loaded)
     return '<div class="alpha-dash"><div class="alpha-dash-error">数据暂时不可用：' +
       escHtml(d.error) + '（不显示假空列表）<button type="button" data-alpha-retry="1">重试</button></div></div>';
-  const counts = { ok: 0, degraded: 0, down: 0, stale: 0 };
-  d.health.forEach((h) => { if (counts[h.status] != null) counts[h.status]++;
-    if (h.stale) counts.stale++; });
+  // 分母只算prod(有cron步骤);manual=无定时源不判stale,probe不进分母。
+  // 优先用后端summary,旧API无summary时按items.kind现算(kind缺失按prod)。
+  const hs = d.healthSummary || {};
+  const prodItems = d.health.filter((h) => !h.kind || h.kind === "prod");
+  const prodTotal = hs.prod_total != null ? hs.prod_total : prodItems.length;
+  const freshOk = hs.fresh_ok != null ? hs.fresh_ok
+    : prodItems.filter((h) => !h.stale && h.status === "ok").length;
+  const staleCount = hs.stale != null ? hs.stale
+    : prodItems.filter((h) => h.stale).length;
+  const manualCount = hs.manual != null ? hs.manual
+    : d.health.filter((h) => h.kind === "manual").length;
+  const lastCollectAt = hs.last_collect_at || null;
   const healthRows = d.health.map((h) =>
     '<div class="alpha-dash-health-row"><span class="alpha-dash-dot alpha-dash-' +
     escHtml(h.status) + '"></span><code>' + escHtml(h.component) + "</code>" +
     '<span class="alpha-dash-badge">' + escHtml(h.status) + "</span>" +
+    (h.kind === "manual"
+      ? '<span class="alpha-dash-badge">手动·无定时</span>' : "") +
     (h.stale ? '<span class="alpha-dash-badge alpha-dash-stale">超时未更新</span>' : "") +
-    '<span class="alpha-dash-muted">最近正常 ' + escHtml(radarAlphaDashBJ(h.last_ok_at)) +
+    '<span class="alpha-dash-muted">最后采集 ' +
+    escHtml(radarAlphaDashBJ(h.last_checked_at)) +
+    " · 最近正常 " + escHtml(radarAlphaDashBJ(h.last_ok_at)) +
     " · 错误 " + escHtml(h.last_error || "—") + "</span></div>").join("");
   const cursorRows = d.cursors.map((c) =>
     "<tr><td><code>" + escHtml(c.source_name) + "</code></td><td>" +
@@ -5881,9 +5897,13 @@ function radarAlphaDashRender() {
       ? '<button type="button" class="alpha-dash-more" data-alpha-more="1"' +
         (d.loadingMore ? " disabled" : "") + ">" +
         (d.loadingMore ? "加载中…" : "加载更多") + "</button>" : "") +
-    '<details class="alpha-dash-fold" open><summary>采集健康：ok ' + counts.ok +
-    " · degraded " + counts.degraded + " · down " + counts.down +
-    " · 超时 " + counts.stale + "（共 " + d.health.length + " 组件）</summary>" +
+    '<details class="alpha-dash-fold" open><summary>采集健康：新鲜 ok ' +
+    freshOk + "/" + prodTotal + " prod · 超时 " + staleCount +
+    " · 手动无定时 " + manualCount + "（共 " + d.health.length +
+    " 组件）· 最后采集 " + escHtml(radarAlphaDashBJ(lastCollectAt)) +
+    "</summary>" +
+    (hs.stale_reason ? '<p class="alpha-dash-muted">stale原因：' +
+      escHtml(hs.stale_reason) + "</p>" : "") +
     healthRows + "</details>" +
     '<details class="alpha-dash-fold"><summary>数据源游标（' + d.cursors.length +
     '）</summary><div class="alpha-dash-table-wrap"><table class="alpha-dash-table">' +
@@ -7088,3 +7108,25 @@ woolRenderLedger();
   render();
   setInterval(render, 1000);
 })();
+
+/* 电鸭投递包复制文案(首页/羊毛页共用):只复制到剪贴板,不自动投递 */
+document.addEventListener("click", async (e) => {
+  const btn = e.target.closest ? e.target.closest("[data-copy-target]") : null;
+  if (!btn) return;
+  const el = document.getElementById(btn.dataset.copyTarget);
+  if (!el) return;
+  const text = el.textContent.trim();
+  const orig = btn.textContent;
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(text);
+    else throw new Error("no clipboard");
+    btn.textContent = "已复制 ✓";
+  } catch (err) {
+    const ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); btn.textContent = "已复制 ✓"; }
+    catch (e2) { btn.textContent = "复制失败·长按文案复制"; }
+    ta.remove();
+  }
+  setTimeout(() => { btn.textContent = orig; }, 2000);
+});

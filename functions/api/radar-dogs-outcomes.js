@@ -103,19 +103,56 @@ export async function syncOpenOutcomes(claimedIn) {
     error: res.error || null, summary: res.summary };
 }
 
+// Cache API镜像兜底(2026-12-28 kvdb 429):GET/POST成功把summary(含
+// paperLedger)镜像进colo缓存;kvdb 429/不可达时回stale镜像并明示
+// cachedAt+error,不编新命中率。镜像最长沿用6h,超期如实ok:false。
+export const OUTCOMES_MIRROR_MAX_MS = 6 * 3600000;
+const MIRROR_KEY = () => new Request("https://actnow-cache.local/radar-dogs-outcomes-summary");
+function mirrorCache() { try { return caches.default; } catch (e) { return null; } }
+async function mirrorPut(context, body) {
+  const cache = mirrorCache(); if (!cache || !body || !body.summary) return;
+  const resp = new Response(JSON.stringify(body), { headers: {
+    "content-type": "application/json; charset=utf-8",
+    "x-cached-at": String(Date.now()) } });
+  const put = cache.put(MIRROR_KEY(), resp).catch(() => {});
+  if (context && context.waitUntil) context.waitUntil(put); else await put;
+}
+async function mirrorGet() {
+  const cache = mirrorCache(); if (!cache) return null;
+  try {
+    const hit = await cache.match(MIRROR_KEY()); if (!hit) return null;
+    const at = Number(hit.headers.get("x-cached-at") || 0);
+    if (!at || Date.now() - at > OUTCOMES_MIRROR_MAX_MS) return null;
+    const body = await hit.clone().json().catch(() => null);
+    return body && body.summary ? { body, at } : null;
+  } catch (e) { return null; }
+}
+
 export async function onRequest(context) {
   if (context.request.method === "GET") {
     try {
       const records = await readOutcomeRecords();
-      return json({ ok: true, source: "kvdb radar-dogs-outcomes-v1",
-        summary: summarizeOutcomes(records) });
+      const body = { ok: true, source: "kvdb radar-dogs-outcomes-v1",
+        summary: summarizeOutcomes(records) };
+      await mirrorPut(context, body);
+      return json(body);
     } catch (e) {
-      return json({ ok: false, error: String((e && e.message) || e), summary: null });
+      const err = String((e && e.message) || e);
+      const mirror = await mirrorGet();
+      if (mirror) return json({ ok: true, degraded: true, stale: true,
+        source: "cache-mirror radar-dogs-outcomes-summary",
+        cachedAt: new Date(mirror.at).toISOString(), error: err,
+        note: "kvdb限流/不可达,显示Cache镜像stale summary(含paperLedger),非实时结算",
+        summary: mirror.body.summary });
+      return json({ ok: false, error: err, summary: null });
     }
   }
   if (context.request.method !== "POST")
     return json({ ok: false, error: "method-not-allowed" }, 405);
   let raw = null;
   try { raw = await context.request.json(); } catch (e) { /* 非 JSON 按空处理 */ }
-  return json(await syncOpenOutcomes(raw && Array.isArray(raw.signals) ? raw.signals : []));
+  const res = await syncOpenOutcomes(raw && Array.isArray(raw.signals) ? raw.signals : []);
+  if (res.ok && res.summary) await mirrorPut(context,
+    { ok: true, source: res.source, summary: res.summary });
+  return json(res);
 }

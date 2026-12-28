@@ -170,3 +170,48 @@ test("paper ledger per-trade cost deducted, promoted excluded",()=>{
  assert.equal(sm.paperLedger.settledPnlUsd,4.8);
  assert.equal(sm.paperLedger.settledWinRate,1);
 });
+
+// --- 2026-12-28 429攻坚:600s缓存/负缓存/trending备用/outcomes镜像 ---
+test("dogs缓存TTL600s负缓存120s常量",async()=>{
+  const m=await import("../../functions/api/radar-dogs.js");
+  assert.equal(m.DOGS_CACHE_TTL_MS,600000);
+  assert.equal(m.DOGS_NEG_TTL_MS,120000);
+  const lib=await import("../../functions/api/_radar-dogs-outcomes-lib.js");
+  assert.equal(lib.OUTCOMES_CACHE_MS,240000);
+  assert.equal(lib.OUTCOMES_NEG_MS,120000);
+});
+test("dogs负缓存窗口内不打上游回降级",async()=>{
+  let fetches=0; const oldFetch=globalThis.fetch, oldCaches=globalThis.caches;
+  globalThis.fetch=async()=>{fetches++; throw new Error("should-not-fetch");};
+  globalThis.caches={default:{
+    match:async(req)=>String(req.url).includes("radar-dogs-neg")
+      ? new Response("neg",{headers:{"x-neg-at":String(Date.now())}}) : null,
+    put:async()=>{}}};
+  try{
+    const {onRequest}=await import("../../functions/api/radar-dogs.js");
+    const r=await onRequest({request:new Request("https://x/api/radar-dogs"),waitUntil:()=>{}});
+    const d=await r.json();
+    assert.equal(d.ok,false); assert.equal(d.negativeCache,true);
+    assert.ok(d.retryAfterSec>0&&d.retryAfterSec<=120);
+    assert.equal(fetches,0);
+  } finally { globalThis.fetch=oldFetch; globalThis.caches=oldCaches; }
+});
+test("outcomes kvdb429回Cache镜像stale summary含paperLedger",async()=>{
+  const oldFetch=globalThis.fetch, oldCaches=globalThis.caches;
+  const summary={triggered:2,paperLedger:{trades:2,settled:0,settledPnlUsd:0,recentTrades:[]}};
+  globalThis.fetch=async()=>new Response("rate",{status:429});
+  globalThis.caches={default:{
+    match:async()=>new Response(JSON.stringify({ok:true,summary}),
+      {headers:{"x-cached-at":String(Date.now()-60000)}}),
+    put:async()=>{}}};
+  try{
+    const {onRequest}=await import("../../functions/api/radar-dogs-outcomes.js");
+    const r=await onRequest({request:new Request("https://x/api/radar-dogs-outcomes"),
+      waitUntil:(p)=>p});
+    const d=await r.json();
+    assert.equal(d.ok,true); assert.equal(d.stale,true); assert.equal(d.degraded,true);
+    assert.equal(d.error,"kvdb-http-429");
+    assert.equal(d.summary.paperLedger.trades,2);
+    assert.ok(d.cachedAt);
+  } finally { globalThis.fetch=oldFetch; globalThis.caches=oldCaches; }
+});

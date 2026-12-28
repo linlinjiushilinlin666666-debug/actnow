@@ -169,13 +169,26 @@ async function kvFetch(url, init) {
   } finally { clearTimeout(timer); }
 }
 
-let cacheRecords = null, cacheAt = 0, lastTrackAt = 0;
+let cacheRecords = null, cacheAt = 0, lastTrackAt = 0, lastKvFailAt = 0;
+// 2026-12-28 kvdb 429攻坚:isolate缓存60s->240s降频;失败120s负缓存内
+// 有旧记录回旧记录、无则快速失败,不再每请求打kvdb延长限流。
+export const OUTCOMES_CACHE_MS = 240000;
+export const OUTCOMES_NEG_MS = 120000;
 
 export async function readOutcomeRecords() {
-  if (cacheRecords && Date.now() - cacheAt < 60000) return cacheRecords;
-  const r = await kvFetch(OUTCOMES_URL + "?t=" + Date.now());
+  if (cacheRecords && Date.now() - cacheAt < OUTCOMES_CACHE_MS) return cacheRecords;
+  if (Date.now() - lastKvFailAt < OUTCOMES_NEG_MS) {
+    if (cacheRecords) return cacheRecords;
+    throw new Error("kvdb-negative-cache");
+  }
+  let r;
+  try { r = await kvFetch(OUTCOMES_URL + "?t=" + Date.now()); }
+  catch (e) { lastKvFailAt = Date.now();
+    if (cacheRecords) return cacheRecords; throw e; }
   if (r.status === 404) { cacheRecords = {}; cacheAt = Date.now(); return cacheRecords; }
-  if (!r.ok) throw new Error("kvdb-http-" + r.status);
+  if (!r.ok) { lastKvFailAt = Date.now();
+    if (cacheRecords) return cacheRecords;
+    throw new Error("kvdb-http-" + r.status); }
   const d = JSON.parse(await r.text());
   cacheRecords = (d && typeof d === "object" && !Array.isArray(d)) ? d : {};
   cacheAt = Date.now();
