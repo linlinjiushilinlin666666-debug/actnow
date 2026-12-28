@@ -184,6 +184,12 @@ export function summarizeOutcomes(recordsIn, nowMs) {
       stakeUsd: PAPER_STAKE, exitPct: +effExit.toFixed(2),
       rawExitPct: +Math.max(-100, exitPct).toFixed(2), stoppedOut,
       liquidityCrash: !!r.liquidityCrash, priceZero: !!r.priceZero,
+      lastLiquidityUsd: r.lastLiquidityUsd ?? null,
+      // 止损原因复盘:Hedwig类价-99.9%+流动性归零=撤池/rug,止损价假设能成交
+      stopReason: !stoppedOut ? null
+        : r.priceZero ? "price_zero"
+        : (r.lastLiquidityUsd === 0 && exitPct <= -90) ? "liquidity_zero_rug"
+        : r.liquidityCrash ? "liquidity_crash" : "drawdown_20",
       costPct: PAPER_COST_PCT, netPct: +netPct.toFixed(2),
       pnlUsd: +(PAPER_STAKE * netPct / 100).toFixed(4), settled };
   });
@@ -208,7 +214,7 @@ export function summarizeOutcomes(recordsIn, nowMs) {
     open: list.filter((r) => now - r.triggeredAt < 24 * 3600000).length,
     byGrade, horizons,
     note: "触发价为首次 A/B（Dex主池价源）采样价；triggered/byGrade/horizons 只计自然 A/B，付费推广单列 promotedTriggered 不计入；1/6/24h 最大涨/回撤为≥5分钟轮次采样口径，非逐笔极值；hit20=窗口内采样曾达+20%，只统计已到期窗口，未到期不进分母。复盘用，非收益承诺。",
-    recent: all.slice(0, 20) };
+    recent: all.slice(0, 20), tracks: all.slice(0, 20) };
 }
 
 /* ---------- 存储层：Supabase 快照为主，kvdb 兜底（2026-12-28） ----------
