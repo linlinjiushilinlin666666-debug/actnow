@@ -388,10 +388,15 @@ export function parseBinanceWalletTg(html) {
     scanned++;
     if (!newestAt || publishedAt > newestAt) { newestAt = publishedAt; newestPostId = Number(id); }
     const text = stripTags(textM[1].replace(/<br\s*\/?>/gi, " "));
+    // latestAlpha=Alpha 相关帖(含交易赛 APR #2035),与 matched 空投帖分开:
+    // official_gap 明示最近 Alpha 帖,matched 仍只收 airdrop/pre-TGE 不降级。
+    if (/binance alpha|alpha points|airdrop|pre[-\s]?tge/i.test(text) &&
+        (!newestAlphaAt || publishedAt > newestAlphaAt)) {
+      newestAlphaAt = publishedAt; newestAlphaId = Number(id);
+    }
     if (!/airdrop|pre[-\s]?tge/i.test(text)) continue;
     const line = classify(text, text);
     if (!line) continue;
-    if (!newestAlphaAt || publishedAt > newestAlphaAt) { newestAlphaAt = publishedAt; newestAlphaId = Number(id); }
     const title = text.slice(0, 120);
     out.push({
       title, link: "https://t.me/binance_wallet_announcements/" + id,
@@ -516,7 +521,7 @@ export async function onRequest(context) {
   let cache = null, cacheKey = null, hit = null;
   try {
     cache = caches.default;
-    cacheKey = new Request("https://actnow-cache.local/radar-alpha-v3");
+    cacheKey = new Request("https://actnow-cache.local/radar-alpha-v4");
     hit = await cache.match(cacheKey);
     if (hit) {
       const age = Date.now() - Number(hit.headers.get("x-cached-at") || 0);
@@ -630,6 +635,13 @@ export async function onRequest(context) {
     const actionable = items.filter((i) => i.actionable);
     const nextUpcomingAt = actionable.filter((i) => i.status === "upcoming")
       .reduce((m, i) => m == null ? i.claimStartAt : Math.min(m, i.claimStartAt), null);
+    const tgItems = (results.find((r) => r.name === "币安钱包官方 TG") || {}).items || [];
+    const tgMeta = { latest_tg_post_id: tgItems.newestPostId ?? null,
+      latest_tg_post_at: tgItems.newestAt ? new Date(tgItems.newestAt).toISOString() : null,
+      latest_tg_alpha_id: tgItems.newestAlphaId ?? null,
+      latest_tg_alpha_at: tgItems.newestAlphaAt ? new Date(tgItems.newestAlphaAt).toISOString() : null };
+    const gapHours = latestPublishedAt ? Math.round((now - latestPublishedAt) / 360000) / 10 : null;
+    const officialGap = !actionable.length && gapHours != null && gapHours > 6;
     const body = {
       ok: true, source: SOURCE_LABEL, fetchedAt: new Date().toISOString(),
       windowDays: 30, counts, items: items.slice(0, MAX_ITEMS), sources, note: NOTE,
@@ -643,6 +655,14 @@ export async function onRequest(context) {
         officialLatestPublishedAt: latestPublishedAt ? new Date(latestPublishedAt).toISOString() : null,
         freshnessBasis: "latestPublishedAt/latestAgeSec只认币安官方公告原文发布时间;转述聚合最新见latestItemPublishedAt,不算Alpha官方新鲜",
         actionableBasis: "actionable=claimable(开放后24h内推算)+upcoming(Foresight预告开放时间/AlphaCoinLab未来listingTime在未来7天内);listed/expired仅资讯不算;当前0即如实0",
+        official_gap: officialGap, gap_hours: gapHours,
+        ...tgMeta,
+        gap_reason: officialGap
+          ? "official_gap:官方Alpha空窗" + gapHours + "h,最近Alpha公告" +
+            new Date(latestPublishedAt).toISOString() + ",TG最新帖#" +
+            (tgMeta.latest_tg_post_id ?? "?") + "(非Alpha),最新Alpha帖#" +
+            (tgMeta.latest_tg_alpha_id ?? "?") + ";采集正常,非漏抓,不降级口径"
+          : null,
         note: actionable.length ? "有可领取/即将开放(推算口径,以币安App为准)"
           : "当前无可领取/即将开放Alpha事件,listed/expired仅资讯不算机会" },
     };

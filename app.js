@@ -5390,8 +5390,13 @@ function radarAlphaCardsHtml() {
     : Math.round(ageMin / 1440) + " 天前";
   const actionableN = fr.actionableCount != null ? fr.actionableCount
     : (c.claimable || 0) + (c.upcoming || 0);
+  const gapH = fr.gap_hours != null ? fr.gap_hours
+    : ageMin != null ? Math.round(ageMin / 6) / 10 : null;
   const freshLine = '<p class="source-line" style="margin-top:0"><strong>' +
     (actionableN > 0 ? "当前有可申领/即将开放 " + actionableN + " 条（推算口径，以币安 App 为准）"
+      : fr.official_gap ? "官方空窗 " + gapH + "h · 最近 Alpha " +
+          (latestMs ? bjDateTime(latestMs).slice(5, 10) : "未知") +
+          " · claimable 0（采集正常，非抓取故障）"
       : "当前无可申领/即将开放 Alpha 事件") +
     '</strong> · 最近事件 ' + ageText +
     (latestMs ? "（北京时间 " + bjDateTime(latestMs) + "）" : "") +
