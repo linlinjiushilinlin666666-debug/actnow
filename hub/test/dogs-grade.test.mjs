@@ -251,3 +251,12 @@ test("价归零采样记-100且账本止损-20封顶不亏超本金(RUSHPAD回�
   assert.equal(bt["-20"].settledPnlUsd,-2.2); assert.equal(bt["-20"].stoppedOut,1);
   assert.equal(bt["-50"].settledPnlUsd,-5.2);
 });
+test("止损触发后反弹不回补(PERC实样)",()=>{
+  const t0=Date.now()-3600000;
+  const rec={triggerPrice:1,triggeredAt:t0,lastPrice:1.71,grade:"B",symbol:"PERC",
+    horizons:{h24:{maxGainPct:71,maxDrawdownPct:-25,lastPct:71}}};
+  const pl=summarizeOutcomes({k:rec},Date.now()).paperLedger;
+  assert.equal(pl.recentTrades[0].stoppedOut,true);
+  assert.equal(pl.recentTrades[0].exitPct,-20);
+  assert.equal(pl.recentTrades[0].pnlUsd,-2.2);
+});

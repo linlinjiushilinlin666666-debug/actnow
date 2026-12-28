@@ -131,7 +131,7 @@ export function paperStopBacktest(list, nowMs, stops) {
       const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
       const hit = stopPct != null && (dd <= stopPct || r.liquidityCrash || r.priceZero);
       if (hit) stoppedOut++;
-      const eff = hit ? Math.max(Math.max(-100, exitPct), stopPct) : Math.max(-100, exitPct);
+      const eff = hit ? stopPct : Math.max(-100, exitPct); // 触发即离场
       const net = Math.max(-100, eff - 2);
       pnl += 10 * net / 100;
       if (isSettled) { settled++; settledPnl += 10 * net / 100; if (net > 0) wins++; }
@@ -178,7 +178,7 @@ export function summarizeOutcomes(recordsIn, nowMs) {
     // 未止损的归零样本exit=-100,净亏封顶-100%(不亏超本金,旧版-102%已修)。
     const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
     const stoppedOut = dd <= PAPER_STOP_PCT || !!r.liquidityCrash || !!r.priceZero;
-    const effExit = stoppedOut ? Math.max(exitPct, PAPER_STOP_PCT) : Math.max(-100, exitPct);
+    const effExit = stoppedOut ? PAPER_STOP_PCT : Math.max(-100, exitPct); // 触发即离场,反弹不回补
     const netPct = Math.max(-100, effExit - PAPER_COST_PCT);
     return { symbol: r.symbol, grade: r.grade, triggeredAt: r.triggeredAt,
       stakeUsd: PAPER_STAKE, exitPct: +effExit.toFixed(2),
