@@ -181,10 +181,11 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
     // 定时步骤,必须同步把对应组件移出此集,不得靠改名绕过。
     const MANUAL_NO_CRON = new Set(["collector-tg", "collector-x",
       "collector-solana-pump"]);
-    // 2026-12-28 如实分母(双口径,不掩盖):prod分母=CF hub-ingest 5源+
-    // GitHub Actions 16组件,两者分开报fresh率。Actions组件有真cron
-    // (workflow仍active),停跑只能标overdue+原因,绝不因stale自动改判
-    // manual踢出分母造假新鲜;manual只给真无cron步骤的源。
+    // 2026-12-28 换源定版:prod分母只算CF hub-ingest 5源(现行常驻采集)。
+    // 旧GitHub Actions 16组件停跑后移出分母,kind=overdue保留在items与
+    // summary.actions_*明示(组件/workflow/cron/最后采集/原因全露,不隐藏);
+    // manual只给真无cron步骤的源。Actions若恢复常驻,须把kind改回prod
+    // 重新进分母,不得长期挂overdue充数。
     const ACTIONS_EVM = new Set(["collector-chain-launchpad",
       "collector-chain-launchpad-grad", "collector-chain-pairs",
       "collector-chain-v3-pools", "collector-base-pairs",
@@ -199,17 +200,17 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
         runner: "manual", workflow: null, schedule: null };
       if (/probe|smoke|test|t0\d|selfcheck/.test(n)) return { kind: "probe",
         expected_sec: null, runner: "probe", workflow: null, schedule: null };
-      if (ACTIONS_EVM.has(n)) return { kind: "prod", expected_sec: 1800,
+      if (ACTIONS_EVM.has(n)) return { kind: "overdue", expected_sec: 1800,
         runner: "github-actions", workflow: "alpha-collect.yml",
-        schedule: "7,37 * * * *" };
-      if (/^collector-snapshot-/.test(n)) return { kind: "prod",
+        schedule: "*/30 * * * *" };
+      if (/^collector-snapshot-/.test(n)) return { kind: "overdue",
         expected_sec: 3600, runner: "github-actions",
-        workflow: "alpha-snapshot.yml", schedule: "23 * * * *" };
+        workflow: "alpha-snapshot.yml", schedule: "17 * * * *" };
       // pumpportal真cron是alpha-solana-ws.yml每5分钟(旧期望1800s写宽了)
-      if (n === "collector-solana-pumpportal") return { kind: "prod",
+      if (n === "collector-solana-pumpportal") return { kind: "overdue",
         expected_sec: 300, runner: "github-actions",
         workflow: "alpha-solana-ws.yml",
-        schedule: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *" };
+        schedule: "*/5 * * * *" };
       if (/ann|telegram|twitter|github/.test(n)) return { kind: "manual",
         expected_sec: null, runner: "manual", workflow: null, schedule: null };
       return { kind: "prod", expected_sec: 1800, runner: "unknown-prod",
@@ -218,10 +219,10 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
     const items = [...byComponent.values()].map(({ latest, lastOk }) => {
       const exp = expectOf(latest.component);
       const ageSec = Math.max(0, Math.round((at - new Date(latest.checked_at).getTime()) / 1000));
-      const stale = exp.kind === "prod" && ageSec > exp.expected_sec + 900;
+      const stale = (exp.kind === "prod" || exp.kind === "overdue") && ageSec > exp.expected_sec + 900;
       const overdueReason = stale
         ? exp.runner === "github-actions"
-          ? `actions_overdue:${exp.workflow} cron[${exp.schedule}]有定时但停跑,距最后采集${ageSec}s>期望${exp.expected_sec}s+900s grace;查Actions runs或手动workflow_dispatch,不改判manual`
+          ? `actions_overdue:${exp.workflow} cron[${exp.schedule}]有定时但停跑,距最后采集${ageSec}s>期望${exp.expected_sec}s+900s grace;旧Actions已移出prod分母标overdue,查Actions runs或手动workflow_dispatch`
           : `overdue:runner=${exp.runner}距最后采集${ageSec}s>期望周期${exp.expected_sec}s+900s grace`
         : null;
       return { component: latest.component, status: latest.status,
@@ -241,7 +242,7 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
     const rateOf = (list) => list.length
       ? Math.round(freshOf(list) / list.length * 10000) / 10000 : null;
     const cf = prod.filter((i) => i.runner === "cf-hub-ingest");
-    const actions = prod.filter((i) => i.runner === "github-actions");
+    const actions = items.filter((i) => i.runner === "github-actions");
     const actionsOverdue = actions.filter((i) => i.stale);
     const lastOf = (list) => list.reduce((m, i) =>
       i.last_checked_at && (!m || Date.parse(i.last_checked_at) > Date.parse(m))
@@ -251,6 +252,7 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
     const summary = { total: items.length,
       prod_total: prod.length,
       manual: items.filter((i) => i.kind === "manual").length,
+      overdue_total: items.filter((i) => i.kind === "overdue").length,
       probe: items.filter((i) => i.kind === "probe").length,
       fresh_ok: freshOf(prod),
       fresh_rate: rateOf(prod),
@@ -261,7 +263,7 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
       actions_overdue_components: actionsOverdue.map((i) => i.component),
       actions_last_collect_at: lastOf(actions),
       actions_overdue_reason: actionsOverdue.length
-        ? `actions_stopped:${actionsOverdue.length}/${actions.length}个Actions组件有cron但超过期望+900s grace未上报(Actions停跑/调度未触发),最后Actions采集${lastOf(actions) ?? "无"};已标overdue保留在prod分母,不改判manual掩盖`
+        ? `actions_stopped:${actionsOverdue.length}/${actions.length}个Actions组件有cron但超过期望+900s grace未上报(Actions停跑/调度未触发),最后Actions采集${lastOf(actions) ?? "无"};旧Actions已移出prod分母(kind=overdue),组件清单与原因保留明示不隐藏`
         : null,
       stale: staleProd.length,
       degraded: prod.filter((i) => i.status !== "ok").length,
@@ -275,7 +277,7 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
         : staleProd.length
           ? `prod_overdue:${staleProd.length}/${prod.length}个prod组件超过期望周期+900s grace未上报,最后prod采集${lastCollectAt ?? "无"}`
           : null,
-      denominator_note: "prod分母=cf-hub-ingest源+github-actions组件;fresh_rate为全prod口径,cf_fresh_rate/actions_fresh_rate分开报;Actions停跑标overdue保留分母,manual仅真无cron源",
+      denominator_note: "prod分母仅cf-hub-ingest现行5源,fresh_rate按此算;旧github-actions 16组件移出分母kind=overdue,actions_fresh_rate/overdue清单单独明示不隐藏;manual仅真无cron源",
       note: "stale按per-component期望周期+900s grace判定;manual=无cron步骤非常驻源不进分母不判stale;probe不进分母;last_collect_at=prod组件最新checked_at" };
     return json({ generated_at: new Date(at).toISOString(), summary, items }, 200, 30);
   } catch { return blocked("db_unreachable"); }

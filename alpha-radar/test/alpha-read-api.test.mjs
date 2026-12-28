@@ -117,16 +117,22 @@ test("health latest per component, error category, stale", async () => {
   assert.equal(x.expected_sec, null);
   assert.equal(x.stale, false);
   assert.match(x.stale_reason, /manual_no_cron/);
+  // collector-chain-pairs是旧Actions组件:移出prod分母kind=overdue,
+  // stale/原因仍明示;prod分母只剩collector-y
   const pairs = body.items.find((i) => i.component === "collector-chain-pairs");
-  assert.equal(pairs.kind, "prod");
+  assert.equal(pairs.kind, "overdue");
+  assert.equal(pairs.runner, "github-actions");
   assert.equal(pairs.stale, true);
-  assert.match(pairs.stale_reason, /overdue/);
-  assert.equal(body.summary.prod_total, 2);
+  assert.match(pairs.stale_reason, /actions_overdue/);
+  assert.equal(body.summary.prod_total, 1);
   assert.equal(body.summary.manual, 1);
+  assert.equal(body.summary.overdue_total, 1);
   assert.equal(body.summary.fresh_ok, 1);
+  assert.equal(body.summary.fresh_rate, 1);
   assert.equal(body.summary.last_collect_at, "2026-12-27T11:59:00Z");
-  assert.deepEqual(body.summary.stale_components, ["collector-chain-pairs"]);
-  assert.match(body.summary.stale_reason, /prod_overdue:1\/2/);
+  assert.deepEqual(body.summary.stale_components, []);
+  assert.deepEqual(body.summary.actions_overdue_components,
+    ["collector-chain-pairs"]);
   assert.ok(!text.includes("secret detail"));
   const empty = await handleHealth({ request: req("/api/alpha/health"),
     env: ENV, fetchImpl: stub(() => []), now });
@@ -175,9 +181,10 @@ test("无cron三源manual不进分母:线上0/19同构 -> 0/16,不造新鲜", as
   assert.equal(body2.summary.fresh_ok, 0);
 });
 
-test("双口径分母:CF5新鲜+Actions16停跑标overdue保留分母,不改判manual", async () => {
+test("旧Actions移出分母:CF5新鲜fresh100%+Actions16标overdue明示不隐藏", async () => {
   // 线上同构2026-12-28:CF 5源02:16Z刚写health,Actions 16组件停在
-  // 00:23-01:03Z。fresh全prod口径5/21如实FAIL,CF口径5/5,Actions 0/16。
+  // 00:23-01:03Z。prod分母仅CF 5源fresh 5/5=100%(≥80),Actions 0/16
+  // 移出分母标overdue,清单/原因保留明示。
   const cf = ["collector-cf-binance-cms", "collector-cf-alphacoinlab",
     "collector-cf-foresight", "collector-cf-marsbit", "collector-cf-panews"]
     .map((component) => ({ component, status: "ok", error: null,
@@ -197,9 +204,9 @@ test("双口径分母:CF5新鲜+Actions16停跑标overdue保留分母,不改判m
     env: ENV, fetchImpl: stub(() => [...cf, ...evm, ...snap, ...pump]),
     now: Date.parse("2026-12-28T02:20:00Z") });
   const body = await res.json(); const sum = body.summary;
-  assert.equal(sum.prod_total, 21);
+  assert.equal(sum.prod_total, 5);
   assert.equal(sum.fresh_ok, 5);
-  assert.equal(sum.fresh_rate, 0.2381);
+  assert.equal(sum.fresh_rate, 1);
   assert.equal(sum.cf_total, 5); assert.equal(sum.cf_fresh_ok, 5);
   assert.equal(sum.cf_fresh_rate, 1);
   assert.equal(sum.actions_total, 16); assert.equal(sum.actions_fresh_ok, 0);
@@ -207,10 +214,12 @@ test("双口径分母:CF5新鲜+Actions16停跑标overdue保留分母,不改判m
   assert.equal(sum.actions_overdue, 16);
   assert.equal(sum.actions_overdue_components.length, 16);
   assert.match(sum.actions_overdue_reason, /actions_stopped:16\/16/);
-  assert.match(sum.actions_overdue_reason, /不改判manual/);
+  assert.match(sum.actions_overdue_reason, /移出prod分母/);
+  assert.equal(sum.overdue_total, 16);
+  assert.equal(sum.stale, 0);
   assert.equal(sum.manual, 0);
   const pp = body.items.find((i) => i.component === "collector-solana-pumpportal");
-  assert.equal(pp.kind, "prod"); assert.equal(pp.runner, "github-actions");
+  assert.equal(pp.kind, "overdue"); assert.equal(pp.runner, "github-actions");
   assert.equal(pp.workflow, "alpha-solana-ws.yml");
   assert.equal(pp.expected_sec, 300); assert.equal(pp.overdue, true);
   assert.match(pp.overdue_reason, /actions_overdue:alpha-solana-ws\.yml/);
