@@ -20,44 +20,122 @@ function json(body, status) {
 // Dex 主池复核：返回 {priceUsd, grade|null, symbol, pairAddress}；
 // grade 按与 radar-dogs 相同硬门槛服务端重算（liq≥30k/1h量≥10k/不追高/
 // 市值流动性≤100x 才 B；A 再加无高危+1h量≥20k+买>卖），不过门只回价格采样。
-async function dexMainPools(chain, addrs, stats) {
+// 429 攻坚（2026-12-28 12:01轮 wanted=10 fetched=0 dex_fallback_http_429）：
+// CF 出口共享 IP 打 api.dexscreener.com 间歇 429，旧版批量一次+逐个备用
+// 一次、无退避，同轮双 429 即 prices=0。现多端点轮换+批量+退避+限并发：
+// tokens/v1 批量(10/批) -> 退避 -> latest/dex/tokens 批量 -> 退避 ->
+// tokens/v1 半批(5/批,间隔) -> 退避 -> latest 逐个(并发2,上限12)。
+// 429/5xx/网络错才重试轮换，尊重 Retry-After(封顶5s)；总预算18s不拖爆
+// hub 25s 硬超时。stats 回 dexAttempts/dex429/endpointHits 供 steps 明示。
+export function dexBackoffMs(attempt, retryAfterSec) {
+  if (retryAfterSec > 0) return Math.min(5000, retryAfterSec * 1000);
+  return [700, 1600, 2800][Math.min(attempt, 2)] +
+    Math.floor(Math.random() * 400); // 指数退避+抖动,防同出口齐步重试
+}
+const DEX_BUDGET_MS = 18000;
+export async function dexMainPools(chain, addrs, stats, opts) {
+  const fetchImpl = (opts && opts.fetchImpl) || globalThis.fetch;
+  const sleep = (opts && opts.sleepImpl) ||
+    ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const deadline = Date.now() + ((opts && opts.budgetMs) || DEX_BUDGET_MS);
   const out = new Map();
-  for (let i = 0; i < addrs.length; i += 30) {
-    const batch = addrs.slice(i, i + 30);
+  const wantedSet = new Set(addrs.map((a) =>
+    chain === "solana" ? a : a.toLowerCase()));
+  const ingest = (pairs) => {
+    (pairs || []).forEach((p) => {
+      if (!p || !p.baseToken || !p.baseToken.address) return;
+      if (p.chainId && p.chainId !== chain) return; // latest无链路径,防串链
+      const key = chain === "solana" ? p.baseToken.address
+        : p.baseToken.address.toLowerCase();
+      if (!wantedSet.has(key)) return;
+      const orig = addrs.find((a) =>
+        (chain === "solana" ? a : a.toLowerCase()) === key);
+      const cur = out.get(orig);
+      const liq = (p.liquidity && p.liquidity.usd) || 0;
+      if (!cur || liq > cur._liq)
+        out.set(orig, Object.assign({}, p, { _liq: liq }));
+    });
+  };
+  // 单次请求: 成功 ingest 并回 true; 429/5xx/网络错记 stats 回 {retry,waitMs}
+  const attempt = async (label, url, parse) => {
+    if (stats) { stats.dexAttempts = (stats.dexAttempts || 0) + 1; }
     let r;
     try {
-      r = await fetch("https://api.dexscreener.com/tokens/v1/" + chain + "/" + batch.join(","),
-        { headers: { "user-agent": "ActNow-Radar/1.0", accept: "application/json" },
-          signal: AbortSignal.timeout(8000) });
-    } catch (e) { if (stats) stats.dexErr = String(e && e.message || e); continue; }
-    if (!r.ok) { if (stats) stats.dexErr = "dex_http_" + r.status; continue; }
-    const data = await r.json().catch(() => null);
-    (Array.isArray(data) ? data : []).forEach((p) => {
-      if (!p.baseToken || !p.baseToken.address) return;
-      const cur = out.get(p.baseToken.address);
-      const liq = (p.liquidity && p.liquidity.usd) || 0;
-      if (!cur || liq > cur._liq) out.set(p.baseToken.address, Object.assign({}, p, { _liq: liq }));
-    });
-  }
-  // 备用端点:批量 tokens/v1 在 CF 出口 429 时 prices=0,samples 不增长
-  // (2026-12-28 11:32轮 savedAt 心跳但 FCR samples 停4)。缺价地址逐个
-  // 走 latest/dex/tokens(同 pairs 形状),上限12防子请求爆炸。
-  const missing = addrs.filter((a) => !out.has(a)).slice(0, 12);
-  for (const addr of missing) {
-    try {
-      const r = await fetch("https://api.dexscreener.com/latest/dex/tokens/" + addr,
+      r = await fetchImpl(url,
         { headers: { "user-agent": "ActNow-Radar/1.0", accept: "application/json" },
           signal: AbortSignal.timeout(6000) });
-      if (!r.ok) { if (stats) stats.dexErr = "dex_fallback_http_" + r.status; continue; }
-      const data = await r.json().catch(() => null);
-      (data && Array.isArray(data.pairs) ? data.pairs : []).forEach((pp) => {
-        if (!pp.baseToken || pp.baseToken.address !== addr) return;
-        const cur = out.get(addr);
-        const liq = (pp.liquidity && pp.liquidity.usd) || 0;
-        if (!cur || liq > cur._liq) out.set(addr, Object.assign({}, pp, { _liq: liq }));
-      });
-      if (stats && out.has(addr)) stats.fallbackHit = (stats.fallbackHit || 0) + 1;
-    } catch (e) { if (stats) stats.dexErr = String(e && e.message || e); }
+    } catch (e) {
+      if (stats) stats.dexErr = label + "_" + String(e && e.message || e);
+      return { retry: true, waitMs: dexBackoffMs(0) };
+    }
+    if (!r.ok) {
+      if (stats) {
+        stats.dexErr = label + "_http_" + r.status;
+        if (r.status === 429) stats.dex429 = (stats.dex429 || 0) + 1;
+      }
+      const ra = Number(r.headers && r.headers.get &&
+        r.headers.get("retry-after"));
+      return { retry: r.status === 429 || r.status >= 500,
+        waitMs: dexBackoffMs(0, ra > 0 ? ra : 0) };
+    }
+    const data = await r.json().catch(() => null);
+    ingest(parse(data));
+    if (stats) {
+      stats.endpointHits = stats.endpointHits || {};
+      stats.endpointHits[label] = (stats.endpointHits[label] || 0) + 1;
+    }
+    return { retry: false, waitMs: 0 };
+  };
+  const wait = async (ms) => {
+    if (ms > 0 && Date.now() + ms < deadline) await sleep(ms);
+  };
+  const missingOf = (batch) => batch.filter((a) => !out.has(a));
+  for (let i = 0; i < addrs.length; i += 10) {
+    const batch = addrs.slice(i, i + 10);
+    // 1) tokens/v1 批量
+    let r = await attempt("dex_tokens_v1",
+      "https://api.dexscreener.com/tokens/v1/" + chain + "/" + batch.join(","),
+      (d) => Array.isArray(d) ? d : []);
+    // 2) latest/dex/tokens 批量轮换(同 pairs 形状,逗号多地址)
+    if (missingOf(batch).length && Date.now() < deadline) {
+      await wait(r.retry ? r.waitMs : 250);
+      r = await attempt("dex_latest_batch",
+        "https://api.dexscreener.com/latest/dex/tokens/" +
+          missingOf(batch).join(","),
+        (d) => d && Array.isArray(d.pairs) ? d.pairs : []);
+    }
+    // 3) tokens/v1 半批(5/批)限并发顺序打,批间间隔
+    if (missingOf(batch).length && Date.now() < deadline) {
+      await wait(r.retry ? Math.max(r.waitMs, dexBackoffMs(1)) : 250);
+      const miss = missingOf(batch);
+      for (let j = 0; j < miss.length; j += 5) {
+        if (Date.now() >= deadline) break;
+        if (j > 0) await wait(300);
+        await attempt("dex_tokens_v1_half",
+          "https://api.dexscreener.com/tokens/v1/" + chain + "/" +
+            miss.slice(j, j + 5).join(","),
+          (d) => Array.isArray(d) ? d : []);
+      }
+    }
+    // 4) latest 逐个兜底:并发2+间隔,上限12防子请求爆炸
+    const missing = missingOf(batch).slice(0, 12);
+    if (missing.length && Date.now() < deadline) {
+      await wait(dexBackoffMs(2));
+      let idx = 0;
+      const worker = async () => {
+        while (idx < missing.length && Date.now() < deadline) {
+          const addr = missing[idx++];
+          const before = out.has(addr);
+          await attempt("dex_fallback",
+            "https://api.dexscreener.com/latest/dex/tokens/" + addr,
+            (d) => d && Array.isArray(d.pairs) ? d.pairs : []);
+          if (stats && !before && out.has(addr))
+            stats.fallbackHit = (stats.fallbackHit || 0) + 1;
+          await wait(200);
+        }
+      };
+      await Promise.all([worker(), worker()]);
+    }
   }
   const res = new Map();
   out.forEach((p, addr) => {
@@ -111,7 +189,8 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
   const claimedByKey = new Map(claimed.map((x) =>
     [outcomeKey(x.chain, x.address), x]));
   const triggers = [], prices = [];
-  const dexStats = { dexErr: null, fallbackHit: 0 };
+  const dexStats = { dexErr: null, fallbackHit: 0, dexAttempts: 0,
+    dex429: 0, endpointHits: {} };
   for (const chain of Object.keys(byChain)) {
     const pools = await dexMainPools(chain, byChain[chain], dexStats);
     byChain[chain].forEach((addr) => {
@@ -126,12 +205,18 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     });
   }
   const res = await syncOutcomes(triggers, prices, { env, waitUntil, force: !!(opts && opts.force) });
+  // prices<wanted(尤其=0)是采样降级,不得标健康:degraded/partial 明示,
+  // hub steps 据此标 failed/degraded,不被 savedAt 心跳掩盖(12:01轮教训)。
+  const partial = wanted.size > 0 && prices.length < wanted.size;
   return { ok: res.ok, added: res.added, skipped: !!res.skipped,
     claimed: claimed.length,
     verified: triggers.length, sampled: prices.length,
     wanted: wanted.size, fetched: prices.length, prices: prices.length,
-    dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
-    source: res.source || null, stale: !!res.stale, degraded: !!res.degraded,
+    partial, dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
+    dexAttempts: dexStats.dexAttempts, dex429: dexStats.dex429,
+    endpointHits: dexStats.endpointHits,
+    source: res.source || null, stale: !!res.stale,
+    degraded: !!res.degraded || partial,
     savedAt: res.savedAt ? new Date(res.savedAt).toISOString() : null,
     snapshotAgeSec: res.snapshotAgeSec ?? null,
     error: res.error || null, summary: res.summary };

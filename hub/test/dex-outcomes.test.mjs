@@ -1,0 +1,71 @@
+// DEX 429 攻坚单测(2026-12-28 12:01轮 wanted=10 fetched=0):
+// 多端点轮换/批量/退避/限并发,全 mock fetch 无真请求。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { dexMainPools, dexBackoffMs }
+  from "../../functions/api/radar-dogs-outcomes.js";
+
+const A = "A".repeat(32), B = "B".repeat(32);
+const pair = (addr, liq = 50000) => ({ chainId: "solana",
+  pairAddress: "P" + addr[0], baseToken: { address: addr, symbol: "X" },
+  priceUsd: "0.01", liquidity: { usd: liq }, volume: { h1: 20000 },
+  txns: { h1: { buys: 10, sells: 5 } }, pairCreatedAt: Date.now() - 7200000,
+  priceChange: { h1: 1, h24: 2, m5: 0 }, marketCap: 500000 });
+const res = (body, status = 200, headers = {}) => new Response(
+  typeof body === "string" ? body : JSON.stringify(body),
+  { status, headers: { "content-type": "application/json", ...headers } });
+const noSleep = async () => {};
+
+test("退避:Retry-After封顶5s,指数递增", () => {
+  assert.equal(dexBackoffMs(0, 2), 2000);
+  assert.equal(dexBackoffMs(0, 99), 5000);
+  assert.ok(dexBackoffMs(2) >= 2800 && dexBackoffMs(0) < 1600);
+});
+
+test("批量429后轮换latest批量恢复,不逐个打", async () => {
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    if (url.includes("/tokens/v1/")) return res("rate", 429);
+    return res({ pairs: [pair(A), pair(B)] });
+  };
+  const stats = { dexErr: null, fallbackHit: 0 };
+  const pools = await dexMainPools("solana", [A, B], stats,
+    { fetchImpl, sleepImpl: noSleep });
+  assert.equal(pools.size, 2);
+  assert.equal(pools.get(A).priceUsd, 0.01);
+  assert.equal(stats.dex429, 1);
+  assert.equal(stats.endpointHits.dex_latest_batch, 1);
+  assert.equal(urls.length, 2); // 批量轮换一次成功,不进半批/逐个
+});
+
+test("双批量429后半批恢复;串链pair被过滤", async () => {
+  let halfCalls = 0;
+  const fetchImpl = async (url) => {
+    if (url.includes("/latest/dex/tokens/"))
+      return res({ pairs: [{ ...pair(A), chainId: "bsc" }] }); // 串链不收
+    if (url.split("/").pop().split(",").length > 5) return res("rate", 429);
+    halfCalls++;
+    const addrs = url.split("/").pop().split(",");
+    return res(addrs.map((a) => pair(a)));
+  };
+  const addrs = Array.from({ length: 10 }, (_, i) =>
+    String.fromCharCode(65 + i).repeat(32));
+  const stats = { dexErr: null, fallbackHit: 0 };
+  const pools = await dexMainPools("solana", addrs, stats,
+    { fetchImpl, sleepImpl: noSleep });
+  assert.equal(pools.size, 10);
+  assert.equal(halfCalls, 2); // 5/批限并发顺序
+  assert.ok(stats.dex429 >= 1);
+});
+
+test("全429:prices空+attempts/dex429统计,不假成功", async () => {
+  const fetchImpl = async () => res("rate", 429, { "retry-after": "1" });
+  const stats = { dexErr: null, fallbackHit: 0 };
+  const pools = await dexMainPools("solana", [A, B], stats,
+    { fetchImpl, sleepImpl: noSleep });
+  assert.equal(pools.size, 0);
+  assert.ok(stats.dexAttempts >= 4); // 批量+latest批量+半批+逐个都试过
+  assert.equal(stats.dex429, stats.dexAttempts);
+  assert.match(stats.dexErr, /429/);
+});

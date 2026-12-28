@@ -76,17 +76,29 @@ export async function onRequestPost(context) {
         promotedTriggered: o.summary ? o.summary.promotedTriggered : null,
         open: o.summary ? o.summary.open : null,
         wanted: o.wanted, fetched: o.fetched, prices: o.prices,
+        partial: !!o.partial, dexAttempts: o.dexAttempts, dex429: o.dex429,
+        endpointHits: o.endpointHits,
         dexErr: o.dexErr, fallbackHit: o.fallbackHit,
         claimError, error: o.error };
     } catch (e) { dogOutcomes = { ok: false, error: String(e && e.message || e) }; }
+    const dogDegraded = dogOutcomes.wanted > 0 && !(dogOutcomes.prices > 0);
     stepRuns.push({ run_at: toIso(now), source_key: "dog-outcomes",
-      source_name: "打狗outcomes采样(hub搭车)", state: dogOutcomes.ok ? "ok" : "failed",
+      source_name: "打狗outcomes采样(hub搭车)",
+      // DB state 仅 ok/empty/failed/filtered:prices=0 采样失败标 failed,
+      // note 带 degraded=1 partial=1 明示,不被心跳 savedAt 掩盖成 ok。
+      state: dogOutcomes.ok && !dogDegraded ? "ok" : "failed",
       item_count: dogOutcomes.sampled ?? 0,
-      error: dogOutcomes.ok ? "" : String(dogOutcomes.error || "dog_outcomes_failed"),
+      error: dogOutcomes.ok && !dogDegraded ? ""
+        : String(dogOutcomes.error || dogOutcomes.dexErr ||
+            "dog_outcomes_degraded_prices_zero"),
       note: "ms=" + (Date.now() - tD) + " claimed=" + (dogOutcomes.claimed ?? "?") +
         " wanted=" + (dogOutcomes.wanted ?? "?") + " fetched=" + (dogOutcomes.fetched ?? "?") +
         " prices=" + (dogOutcomes.prices ?? "?") + " sampled=" + (dogOutcomes.sampled ?? "?") +
         " fallbackHit=" + (dogOutcomes.fallbackHit ?? 0) +
+        " attempts=" + (dogOutcomes.dexAttempts ?? "?") +
+        " dex429=" + (dogOutcomes.dex429 ?? 0) +
+        " degraded=" + (dogDegraded ? 1 : 0) +
+        " partial=" + (dogOutcomes.partial ? 1 : 0) +
         (dogOutcomes.dexErr ? " dexErr=" + dogOutcomes.dexErr : "") +
         " savedAt=" + (dogOutcomes.savedAt || "?") });
     // steps 即时落库（不等 deals）：11:32轮 alpha/outcomes 已刷新但 deals
