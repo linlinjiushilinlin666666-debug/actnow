@@ -1,0 +1,38 @@
+name: QQMail Diag
+on:
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: install
+        run: npm ci
+      - name: diag
+        env:
+          QQMAIL_USER: ${{ secrets.QQMAIL_USER }}
+          QQMAIL_AUTH_CODE: ${{ secrets.QQMAIL_AUTH_CODE }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import { ImapFlow } from 'imapflow';
+          const user = (process.env.QQMAIL_USER || '').trim();
+          const pass = (process.env.QQMAIL_AUTH_CODE || '').trim();
+          console.log(JSON.stringify({ userLen: user.length, hasAt: user.includes('@'), domain: (user.split('@')[1] || ''), passLen: pass.length, passCharset: /^[a-z]+$/i.test(pass) }));
+          const redact = (s) => { let t = String(s || ''); for (const v of [process.env.QQMAIL_USER, process.env.QQMAIL_AUTH_CODE]) { if (v) t = t.split(v).join('[redacted]').split(v.trim()).join('[redacted]'); } return t.replace(/[\w.+-]+@[\w.-]+/g, '[email]').slice(0, 400); };
+          const client = new ImapFlow({ host: 'imap.qq.com', port: 993, secure: true, auth: { user, pass }, logger: false });
+          try {
+            await client.connect();
+            console.log('CONNECT_OK');
+            const box = await client.mailboxOpen('INBOX', { readOnly: true });
+            console.log(JSON.stringify({ mailboxOk: true, uidValidity: Number(box.uidValidity || 0), messages: box.exists }));
+            await client.logout();
+          } catch (e) {
+            console.log(JSON.stringify({ ok: false, name: e && e.name, code: e && e.code, command: e && e.command, serverResponseCode: e && e.serverResponseCode, responseText: redact(e && e.responseText), message: redact(e && e.message) }));
+            try { await client.logout(); } catch {}
+          }
+          EOF
