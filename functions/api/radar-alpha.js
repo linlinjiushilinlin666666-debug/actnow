@@ -561,8 +561,13 @@ export async function onRequest(context) {
     // freshness明示最新条目年龄;无新鲜申领如实0,不拿listed/expired凑。
     // freshness 只算已发布条目:未来 listingTime 是 upcoming 不是已发布
     // 新鲜度,不许把 latestAgeSec 压成 0 假新鲜;nextUpcomingAt 单列。
-    const latestPublishedAt = items.reduce((m, i) =>
+    const latestItemPublishedAt = items.reduce((m, i) =>
       i.publishedAt && i.publishedAt <= now ? Math.max(m, i.publishedAt) : m, 0) || null;
+    // Alpha 新鲜度只认官方公告原文发布时间(kind=announcement,币安CMS);
+    // Foresight/AlphaCoinLab/新闻转述再新只进 latestItemPublishedAt。
+    const latestPublishedAt = items.reduce((m, i) =>
+      i.kind === "announcement" && i.publishedAt && i.publishedAt <= now
+        ? Math.max(m, i.publishedAt) : m, 0) || null;
     const actionable = items.filter((i) => i.actionable);
     const nextUpcomingAt = actionable.filter((i) => i.status === "upcoming")
       .reduce((m, i) => m == null ? i.claimStartAt : Math.min(m, i.claimStartAt), null);
@@ -575,6 +580,9 @@ export async function onRequest(context) {
         actionableCount: actionable.length,
         actionableByStatus: { claimable: counts.claimable, upcoming: counts.upcoming },
         nextUpcomingAt: nextUpcomingAt ? new Date(nextUpcomingAt).toISOString() : null,
+        latestItemPublishedAt: latestItemPublishedAt ? new Date(latestItemPublishedAt).toISOString() : null,
+        officialLatestPublishedAt: latestPublishedAt ? new Date(latestPublishedAt).toISOString() : null,
+        freshnessBasis: "latestPublishedAt/latestAgeSec只认币安官方公告原文发布时间;转述聚合最新见latestItemPublishedAt,不算Alpha官方新鲜",
         actionableBasis: "actionable=claimable(开放后24h内推算)+upcoming(Foresight预告开放时间/AlphaCoinLab未来listingTime在未来7天内);listed/expired仅资讯不算;当前0即如实0",
         note: actionable.length ? "有可领取/即将开放(推算口径,以币安App为准)"
           : "当前无可领取/即将开放Alpha事件,listed/expired仅资讯不算机会" },

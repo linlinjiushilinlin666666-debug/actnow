@@ -219,7 +219,8 @@ test("events content_age按真实发布日期:12-24公告不按12-28建事件时
   assert.equal(fb.published_at, "2026-12-23T16:00:00.000Z"); // 12-24 00:00+08
   const fetchImpl = async (url) => {
     const u = String(url);
-    const body = u.includes("event_type=in.") ? [{ id: 9999, event_type: "token_create",
+    const body = u.includes("official_domain=in.") ? [row]
+      : u.includes("event_type=in.") ? [{ id: 9999, event_type: "token_create",
           created_at: new Date().toISOString() }]
       : u.includes("events?") ? [row]
       : u.includes("scores?") ? []
@@ -243,4 +244,25 @@ test("events content_age按真实发布日期:12-24公告不按12-28建事件时
   assert.equal(body.pipeline_stale, false);
   assert.equal(body.onchain_latest_type, "token_create");
   assert.match(body.stale_reason, /onchain_isolated/);
+  assert.equal(body.official_latest_published_at, "2026-12-24T11:00:00.000Z");
+  assert.match(body.freshness_basis, /只认官方公告/);
+  // 转述条目更新也不算官方新鲜:latest_published 仍是官方 12-24
+  const newer = { ...row, id: 1400, official_domain: "foresightnews.pro",
+    title: "币安 Alpha 转述快讯", created_at: new Date().toISOString(),
+    detected_at: new Date(Date.now() - 3600000).toISOString() };
+  const fetch2 = async (url) => {
+    const u = String(url);
+    const b = u.includes("official_domain=in.") ? [row]
+      : u.includes("event_type=in.") ? []
+      : u.includes("events?") ? [newer, row]
+      : u.includes("scores?") ? []
+      : u.includes("system_health?") ? [{ component: "collector-cf-binance-cms",
+          checked_at: new Date().toISOString() }] : [];
+    return { ok: true, json: async () => b };
+  };
+  const body2 = await (await handleEvents({
+    request: new Request("https://x/api/alpha/events?limit=5"), env: ENV, fetchImpl: fetch2 })).json();
+  assert.equal(body2.latest_published_at, "2026-12-24T11:00:00.000Z");
+  assert.ok(Date.parse(body2.latest_alpha_item_at) > Date.parse(body2.latest_published_at));
+  assert.equal(body2.alpha_content_stale, true);
 });

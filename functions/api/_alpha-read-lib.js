@@ -11,6 +11,14 @@ export const EVENT_FIELDS = ["id", "title", "event_type", "state", "chain",
 // 不进列表、不算 content_age/latest_published(假新鲜),只单列
 // onchain_latest_* 明示;?scope=all 才混排查看。
 export const ONCHAIN_EVENT_TYPES = ["token_create", "liquidity"];
+// Alpha 新鲜度只认官方公告原文发布时间:official_domain 为
+// binance.com/okx.com(含子域)的事件;Foresight/PANews/AlphaCoinLab
+// 等转述聚合再新也不算 Alpha 官方新鲜,只单列 latest_alpha_item_at。
+export function isOfficialEvent(row) {
+  const d = String(row?.official_domain || "").trim().toLowerCase();
+  return d === "binance.com" || d.endsWith(".binance.com") ||
+    d === "okx.com" || d.endsWith(".okx.com");
+}
 export function isOnchainEvent(row) {
   return ONCHAIN_EVENT_TYPES.includes(row?.event_type) ||
     /token_create|新交易对|新代币创建|PumpPortal/i.test(String(row?.title || ""));
@@ -162,10 +170,21 @@ export async function handleEvents({ request, env, fetchImpl }) {
     // 最大值)算,不按 created_at(回填建事件时刻):12-24 公告在 12-28
     // 回填时年龄≈92h+而非 created_at 的几小时。latest_event_at 保留
     // 建事件时刻口径,latest_created_at 同值明示。
-    const published = page.map((r) => eventPublishedAt(r))
-      .filter((p) => p.published_at)
+    const byPublishedDesc = (rows2) => rows2
+      .filter((r) => !isOnchainEvent(r))
+      .map((r) => eventPublishedAt(r)).filter((x) => x.published_at)
       .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at));
-    const latestPublished = published[0] || null;
+    const latestAlphaItem = byPublishedDesc(page)[0] || null;
+    // 官方公告单独查(不依赖本页是否含官方条目),取原文发布时间最大值
+    let officialRows = page.filter(isOfficialEvent);
+    try {
+      const oq = await db("events?official_domain=in." +
+        "(www.binance.com,binance.com,www.okx.com,okx.com)" +
+        `&event_type=not.in.(${ONCHAIN_EVENT_TYPES.join(",")})` +
+        `&select=${EVENT_SELECT}&order=id.desc&limit=20`);
+      if (Array.isArray(oq) && oq.length) officialRows = oq;
+    } catch { /* 官方查询失败用本页官方条目兜底 */ }
+    const latestPublished = byPublishedDesc(officialRows)[0] || null;
     const latestAt = page.length ? page[0].created_at : null;
     const ageSec = latestPublished
       ? Math.max(0, Math.round((Date.now() - Date.parse(latestPublished.published_at)) / 1000))
@@ -201,7 +220,7 @@ export async function handleEvents({ request, env, fetchImpl }) {
           ? "collect_overdue:CF采集(期望900s+grace900s)距今" + (collectAgeSec ?? "未知") + "s"
           : "collect_ok:采集管道在期望周期内",
         contentStale
-          ? "alpha_content_stale:最新Alpha内容发布于" +
+          ? "alpha_content_stale:最新官方公告发布于" +
             (latestPublished ? latestPublished.published_at : "未知") +
             ",content_age≈" + (ageSec == null ? "未知" : Math.round(ageSec / 360) / 10 + "h")
           : "alpha_content_fresh",
@@ -215,10 +234,13 @@ export async function handleEvents({ request, env, fetchImpl }) {
       onchain_latest_type: onchainLatest ? onchainLatest.event_type : null,
       latest_published_at: latestPublished ? latestPublished.published_at : null,
       latest_published_source: latestPublished ? latestPublished.published_source : null,
+      official_latest_published_at: latestPublished ? latestPublished.published_at : null,
+      latest_alpha_item_at: latestAlphaItem ? latestAlphaItem.published_at : null,
+      freshness_basis: "Alpha新鲜度只认官方公告(binance.com/okx.com)原文发布时间latest_published_at;转述聚合最新条目见latest_alpha_item_at,不算官方新鲜;token_create/liquidity建池已隔离",
       content_age_hours: ageSec == null ? null : Math.round(ageSec / 360) / 10,
       latest_event_at: latestAt, latest_created_at: latestAt,
       latest_age_sec: ageSec, content_age_sec: ageSec,
-      content_age_note: "content_age按latest_published_at(真实发布日期:detected_at原文时间优先,其次标题日期)算;latest_event_at/latest_created_at是建事件时刻,不代表内容新鲜",
+      content_age_note: "content_age按官方公告原文发布时间latest_published_at(detected_at原文时间优先,其次标题日期)算;latest_event_at/latest_created_at是建事件时刻,链上建池/转述聚合都不代表Alpha官方新鲜",
       items: page.map((r) => pickEvent(r, scores.get(r.id))),
       next_cursor: rows.length > limit ? page[page.length - 1].id : null,
     }, 200, 60);
