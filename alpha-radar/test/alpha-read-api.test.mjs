@@ -245,15 +245,20 @@ test("cursors whitelist and non-GET 405 / OPTIONS", async () => {
   assert.equal(opt.status, 204);
 });
 
-test("events stale按最新事件年龄算,不写死false", async () => {
+test("events stale对齐采集节奏:管道判stale,内容年龄单列", async () => {
   const old = { ...dirtyEvent, created_at: new Date(Date.now() - 3600e3).toISOString() };
+  const healthFresh = [{ component: "collector-cf-panews", checked_at: new Date().toISOString() }];
   const res = await handleEvents({ request: req("/api/alpha/events"), env: ENV,
-    fetchImpl: stub((url) => url.includes("/scores?") ? [] : [old]) });
+    fetchImpl: stub((url) => url.includes("/scores?") ? []
+      : url.includes("system_health") ? healthFresh : [old]) });
   const body = await res.json();
-  assert.equal(body.stale, true);
+  assert.equal(body.stale, false); // 采集在周期内,无新事件不恒stale
+  assert.equal(body.content_stale, true); // 内容旧如实单列
   assert.ok(body.latest_age_sec >= 3590);
-  const fresh = { ...dirtyEvent, created_at: new Date().toISOString() };
+  const healthOld = [{ component: "collector-cf-panews",
+    checked_at: new Date(Date.now() - 3600e3).toISOString() }];
   const res2 = await handleEvents({ request: req("/api/alpha/events"), env: ENV,
-    fetchImpl: stub((url) => url.includes("/scores?") ? [] : [fresh]) });
-  assert.equal((await res2.json()).stale, false);
+    fetchImpl: stub((url) => url.includes("/scores?") ? []
+      : url.includes("system_health") ? healthOld : [old]) });
+  assert.equal((await res2.json()).stale, true); // 采集超期望+grace才stale
 });

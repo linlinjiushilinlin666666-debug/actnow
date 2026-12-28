@@ -583,6 +583,32 @@ export function v2exJobsSeedFromPayload(payload){
   const items=(payload.deals||[]).filter(d=>d&&/V2EX外包/.test(String(d.source||"")));
   return items.length?{at:payload.updatedAt||Date.now(),items}:null;
 }
+let lastGoodEleduck = null;
+export function rememberEleduckSnapshot(items, now) {
+if (!Array.isArray(items) || !items.length) return null;
+lastGoodEleduck = { at: now, items: JSON.parse(JSON.stringify(items)) };
+return lastGoodEleduck;
+}
+export function resetEleduckSnapshot() { lastGoodEleduck = null; }
+export function eleduckSnapshotFallback(snapshot, now, errorReason) {
+if (!snapshot || !Array.isArray(snapshot.items) || !snapshot.items.length) return null;
+const usable = snapshot.items.filter((raw) =>
+(!raw.expiresAt || raw.expiresAt > now) &&
+(!raw.publishedAt || now - raw.publishedAt < 7 * 86400000));
+if (!usable.length) return null;
+const age = formatSnapshotAge(now - snapshot.at);
+return { items: usable.map((raw) => ({ ...JSON.parse(JSON.stringify(raw)), stale: true })),
+source: { key: "eleduck-jobs", name: "电鸭社区(接单线索)", status: "快照兜底", state: "stale",
+count: usable.length, error: errorReason || "",
+note: "本轮抓取失败" + (errorReason ? "(" + errorReason + ")" : "") +
+",已用上轮成功快照兜底·快照" + age + "·条目标stale,gig线索不砍,投递前人工核帖未关闭" } };
+}
+export function eleduckSeedFromPayload(payload){
+  if(!payload||typeof payload!=="object")return null;
+  if(Array.isArray(payload.items)&&payload.at)return payload;
+  const items=(payload.deals||[]).filter(d=>d&&/电鸭社区/.test(String(d.source||"")));
+  return items.length?{at:payload.updatedAt||Date.now(),items}:null;
+}
 function rssSource(name, url, encoding, filter, category) {
 return async () => {
 const xml = await fetchText(url, encoding);
@@ -1490,6 +1516,7 @@ guideFiltered ? "导购科普类已过滤 " + guideFiltered + " 条" : "",
 cryptoFiltered ? "币圈打新/合约类已过滤 " + cryptoFiltered + " 条" : ""].filter(Boolean).join("；")});
 if (s.key === "manmanbuy" && kept.length) rememberManmanbuySnapshot(kept, now);
 if (s.key === "v2ex-jobs" && kept.length) rememberV2exJobsSnapshot(kept, now);
+if (s.key === "eleduck-jobs" && kept.length) rememberEleduckSnapshot(kept, now);
 deals.push(...kept.map((raw) => normalize(raw, now)));
 } else {
 const rawErr = String(r.reason && r.reason.message || r.reason || "抓取失败");
@@ -1499,7 +1526,8 @@ const reason = /429/.test(rawErr) ? "429 限流(云端出口被限,稍后重试)
 : rawErr.slice(0, 80);
 // 慢慢买失败不塌板块:有上轮快照用快照兜底(state=stale,条目标stale),无快照如实failed
 const fallback = s.key === "manmanbuy" ? manmanbuySnapshotFallback(lastGoodManmanbuy || options.manmanbuySnapshot, now, reason)
-: s.key === "v2ex-jobs" ? v2exJobsSnapshotFallback(lastGoodV2exJobs || options.v2exJobsSnapshot, now, reason) : null;
+: s.key === "v2ex-jobs" ? v2exJobsSnapshotFallback(lastGoodV2exJobs || options.v2exJobsSnapshot, now, reason)
+: s.key === "eleduck-jobs" ? eleduckSnapshotFallback(lastGoodEleduck || options.eleduckSnapshot, now, reason) : null;
 if (fallback) {
 sources.push(fallback.source);
 deals.push(...fallback.items.map((raw) => normalize(raw, now)));
@@ -1534,21 +1562,28 @@ if (hit) return hit;
 }
 let payload;
 try {
-let seed=null, v2seed=null;
+let seed=null, v2seed=null, elseed=null;
 if(cache){try{
  const snapHit=await cache.match(new Request(url.origin+"/api/deals-manmanbuy-snapshot"));
  if(snapHit)seed=manmanbuySeedFromPayload(await snapHit.clone().json().catch(()=>null));
  const v2Hit=await cache.match(new Request(url.origin+"/api/deals-v2ex-jobs-snapshot"));
  if(v2Hit)v2seed=v2exJobsSeedFromPayload(await v2Hit.clone().json().catch(()=>null));
- if(!seed||!v2seed){const oldHit=await cache.match(cacheKey);
+ const elHit=await cache.match(new Request(url.origin+"/api/deals-eleduck-snapshot"));
+ if(elHit)elseed=eleduckSeedFromPayload(await elHit.clone().json().catch(()=>null));
+ if(!seed||!v2seed||!elseed){const oldHit=await cache.match(cacheKey);
   if(oldHit){const oldPayload=await oldHit.clone().json().catch(()=>null);
    if(!seed)seed=manmanbuySeedFromPayload(oldPayload);
-   if(!v2seed)v2seed=v2exJobsSeedFromPayload(oldPayload);}}
+   if(!v2seed)v2seed=v2exJobsSeedFromPayload(oldPayload);
+   if(!elseed)elseed=eleduckSeedFromPayload(oldPayload);}}
 }catch(e){}}
-const data = await collectDeals(Date.now(), { skipCrypto: true, manmanbuySnapshot: seed, v2exJobsSnapshot: v2seed });
+const data = await collectDeals(Date.now(), { skipCrypto: true, manmanbuySnapshot: seed, v2exJobsSnapshot: v2seed, eleduckSnapshot: elseed });
 payload = { ok: true,...data};
 const mm=(data.sources||[]).find(x=>x.key==="manmanbuy");
 const v2j=(data.sources||[]).find(x=>x.key==="v2ex-jobs");
+const elj=(data.sources||[]).find(x=>x.key==="eleduck-jobs");
+if(cache&&elj&&elj.state==="ok"){const items=data.deals.filter(d=>/电鸭社区/.test(d.source||""));
+ if(items.length)context.waitUntil(cache.put(new Request(url.origin+"/api/deals-eleduck-snapshot"),
+  new Response(JSON.stringify({at:Date.now(),items}),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=604800"}})));}
 if(cache&&v2j&&v2j.state==="ok"){const items=data.deals.filter(d=>/V2EX外包/.test(d.source||""));
  if(items.length)context.waitUntil(cache.put(new Request(url.origin+"/api/deals-v2ex-jobs-snapshot"),
   new Response(JSON.stringify({at:Date.now(),items}),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=604800"}})));}

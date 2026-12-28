@@ -108,13 +108,29 @@ export async function handleEvents({ request, env, fetchImpl }) {
     const rows = await db(q);
     const page = rows.slice(0, limit);
     const scores = await latestScores(db, page.map((r) => r.id));
-    // stale 按最新事件年龄算(2026-12-28攻坚:原写死false,采集停25分钟仍报新鲜)
+    // stale 对齐源节奏(2026-12-28):CF采集每15分钟一轮,无新事件时
+    // latest_event 年龄必然>900s,按事件年龄判=结构性恒stale。stale 改判
+    // 采集管道:collector-cf-* 最近 checked_at 超期望900s+900s grace;
+    // 内容年龄单列 content_age_sec/content_stale,不冒充内容新鲜。
     const latestAt = page.length ? page[0].created_at : null;
     const ageSec = latestAt ? Math.max(0, Math.round((Date.now() - Date.parse(latestAt)) / 1000)) : null;
+    let collectAt = null;
+    try {
+      const h = await db("system_health?select=component,checked_at&component=like.collector-cf-*&order=checked_at.desc&limit=1");
+      collectAt = h && h[0] ? h[0].checked_at : null;
+    } catch { /* health读失败按无采集如实stale */ }
+    const collectAgeSec = collectAt
+      ? Math.max(0, Math.round((Date.now() - Date.parse(collectAt)) / 1000)) : null;
+    const pipelineStale = collectAgeSec == null || collectAgeSec > 1800;
     return json({
       generated_at: new Date().toISOString(),
-      stale: ageSec == null || ageSec > 900,
-      latest_event_at: latestAt, latest_age_sec: ageSec,
+      stale: pipelineStale,
+      stale_reason: pipelineStale
+        ? "collect_overdue:CF采集(期望900s+grace900s)距今" + (collectAgeSec ?? "未知") + "s"
+        : "collect_ok:采集管道在期望周期内;内容年龄见content_age_sec",
+      last_collect_at: collectAt, collect_age_sec: collectAgeSec,
+      content_stale: ageSec == null || ageSec > 900,
+      latest_event_at: latestAt, latest_age_sec: ageSec, content_age_sec: ageSec,
       items: page.map((r) => pickEvent(r, scores.get(r.id))),
       next_cursor: rows.length > limit ? page[page.length - 1].id : null,
     }, 200, 60);
