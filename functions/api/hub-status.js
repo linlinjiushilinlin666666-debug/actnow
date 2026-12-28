@@ -33,6 +33,10 @@ export async function onRequestGet(context) {
         count: r.item_count, error: r.error || "", note: r.note || "",
       })),
       failedSources: summary.failedSources,
+      steps: summary.latestRuns
+        .filter((r) => ["alpha-collect", "dog-outcomes"].includes(r.source_key))
+        .map((r) => ({ runAt: r.run_at, key: r.source_key, state: r.state,
+          count: r.item_count, error: r.error || "", note: r.note || "" })),
     });
   } catch (e) {
     return json({ ok: false, error: String(e && e.message || e),

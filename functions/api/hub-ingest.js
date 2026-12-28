@@ -27,6 +27,11 @@ function safeEqual(a, b) {
   return diff === 0 && x.length === y.length;
 }
 
+function withTimeout(promise, ms, label) {
+  return Promise.race([promise, new Promise((_, rej) =>
+    setTimeout(() => rej(new Error(label + "_timeout_" + ms + "ms")), ms))]);
+}
+
 export async function onRequestPost(context) {
   const env = context.env || {};
   const token = typeof env.AGENT_TASK_TOKEN === "string" ? env.AGENT_TASK_TOKEN.trim() : "";
@@ -36,45 +41,33 @@ export async function onRequestPost(context) {
   if (!hubConfigured(env)) return json({ ok: false, error: "hub_store_not_configured" }, 503);
 
   const now = Date.now();
+  const stepRuns = [];
   try {
-    const { sources, deals } = await collectDeals(now, { skipCrypto: true });
-    const db = hubRest(env);
-    const existing = await db.listExisting(1000);
-    const plan = await planIngest(existing, deals, now);
-    const result = await db.applyIngest({
-      now: toIso(now),
-      inserts: plan.inserts,
-      updates: plan.updates,
-      source_runs: sourceRunsFrom(sources, now),
-    });
-    // Alpha 换源搭车（2026-12-28）：Actions 采集停跑，改由本接口每轮轻量采
-    // CF 公开源（币安 CMS/AlphaCoinLab/Foresight/MarsBit/PANews）写
-    // alpha_radar health+raw_items，口径见 _alpha-collect-lib。必须排在打狗
-    // 搭车之前：2026-12-28 02:30 轮 hub 已落库(lastRun 02:30:50)但打狗步
-    // 久未返回，排其后的 alphaCollect 4分钟+未写 health，fresh险些过期。
-    // 失败不阻断落库，如实回 alphaCollect.ok=false 与各源状态。
-    let alphaCollect = null;
-    try { alphaCollect = await collectAlphaCf({ env, now }); }
+    // 顺序修复（2026-12-28 11:16轮只落deals）：alphaCollect+dogOutcomes
+    // 挪到重活 collectDeals 之前，各自硬超时；结果写 source_runs 伪源行，
+    // hub-status 可见，Worker 超时中止也能看出哪步跑没跑。
+    let alphaCollect = null; const tA = Date.now();
+    try { alphaCollect = await withTimeout(collectAlphaCf({ env, now }), 25000, "alphaCollect"); }
     catch (e) { alphaCollect = { ok: false, error: String(e && e.message || e) }; }
-    // 打狗 A/B 结果跟踪搭车：Worker scheduled 每 15 分钟调本接口，每轮先
-    // 拉当前信号队列自动 claim A/B（含付费推广、promoted 明示）入 outcomes
-    // 去重建 episode（服务端 Dex 主池复核价/硬门槛，INFI 类 Boost B 不再
-    // 靠人打开雷达页才入跟踪），无新 A/B 时 syncOpenOutcomes 只给未到期
-    // 记录采样回写 1/6/24h；失败不阻断落库，如实回 dogOutcomes.ok=false。
-    let dogOutcomes = null;
+    stepRuns.push({ run_at: toIso(now), source_key: "alpha-collect",
+      source_name: "Alpha CF采集(hub搭车)", state: alphaCollect.ok ? "ok" : "failed",
+      item_count: alphaCollect.rawInserted ?? alphaCollect.healthWritten ?? 0,
+      error: alphaCollect.ok ? "" : String(alphaCollect.error || "alpha_collect_failed"),
+      note: "ms=" + (Date.now() - tA) + " freshOk=" + (alphaCollect.freshOk ?? "?") + "/" + (alphaCollect.sources?.length ?? "?") });
+    let dogOutcomes = null; const tD = Date.now();
     try {
       let claims = [], claimError = null;
       try {
-        const dogsResp = await dogsOnRequest({
+        const dogsResp = await withTimeout(dogsOnRequest({
           request: new Request("https://actnow.local/api/radar-dogs"),
           env, waitUntil: context.waitUntil ? context.waitUntil.bind(context) : () => {},
-        });
+        }), 20000, "radarDogs");
         const dogsBody = await dogsResp.json().catch(() => null);
         claims = selectOutcomeClaims(dogsBody && dogsBody.signals);
       } catch (e) { claimError = String(e && e.message || e); }
-      const o = await syncOpenOutcomes(claims, env,
+      const o = await withTimeout(syncOpenOutcomes(claims, env,
         context.waitUntil ? context.waitUntil.bind(context) : null,
-        { force: true }); // cron每15m一轮强制落库,savedAt/samples每轮刷新
+        { force: true }), 25000, "dogOutcomes");
       dogOutcomes = { ok: o.ok, claimed: o.claimed, added: o.added,
         verified: o.verified, sampled: o.sampled, skipped: o.skipped,
         source: o.source, stale: o.stale, degraded: o.degraded,
@@ -84,6 +77,22 @@ export async function onRequestPost(context) {
         open: o.summary ? o.summary.open : null,
         claimError, error: o.error };
     } catch (e) { dogOutcomes = { ok: false, error: String(e && e.message || e) }; }
+    stepRuns.push({ run_at: toIso(now), source_key: "dog-outcomes",
+      source_name: "打狗outcomes采样(hub搭车)", state: dogOutcomes.ok ? "ok" : "failed",
+      item_count: dogOutcomes.sampled ?? 0,
+      error: dogOutcomes.ok ? "" : String(dogOutcomes.error || "dog_outcomes_failed"),
+      note: "ms=" + (Date.now() - tD) + " claimed=" + (dogOutcomes.claimed ?? "?") +
+        " sampled=" + (dogOutcomes.sampled ?? "?") + " savedAt=" + (dogOutcomes.savedAt || "?") });
+    const { sources, deals } = await collectDeals(now, { skipCrypto: true });
+    const db = hubRest(env);
+    const existing = await db.listExisting(1000);
+    const plan = await planIngest(existing, deals, now);
+    const result = await db.applyIngest({
+      now: toIso(now),
+      inserts: plan.inserts,
+      updates: plan.updates,
+      source_runs: [...stepRuns, ...sourceRunsFrom(sources, now)],
+    });
     return json({
       ok: true,
       dogOutcomes,
