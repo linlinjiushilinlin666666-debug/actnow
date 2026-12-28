@@ -125,3 +125,14 @@ test("classify 裸 alpha 不误报、钱包 TGE 须币安语境", () => {
   assert.equal(extracted.pointsCost, 15);
   assert.equal(unverifiedFields.length, 0);
 });
+
+import { parseAlphaCoinLabSsr } from "../../functions/api/radar-alpha.js";
+test("AlphaCoinLab SSR future listing upcoming + cost", () => {
+  const html = String.raw`{\"id\":900,\"tokenId\":1,\"tweetId\":\"1\",\"alphaPoints\":245,\"listingTime\":\"2027-01-01T10:00:00.000Z\",\"status\":\"PENDING\",\"notes\":\"币安 Alpha 将上线 Test (TEST)。持有至少 245 个积分可申领 100 枚 TEST，消耗 15 个积分，24 小时内确认。\",\"createdAt\":\"x\",\"tweet\":{\"sourceUrl\":\"https://www.binance.com/zh-CN/square/post/1\"}}`;
+  const items = parseAlphaCoinLabSsr(html);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].symbol, "TEST");
+  assert.equal(items[0].extracted.pointsThreshold, 245);
+  assert.equal(items[0].extracted.pointsCost, 15);
+  assert.equal(deriveStatus({ ...items[0], claimStartAt: items[0].claimStartAt }, Date.parse("2026-12-28T00:00:00Z")), "upcoming");
+});

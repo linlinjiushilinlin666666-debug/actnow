@@ -913,6 +913,52 @@ if (hit.length >= 3) return hit;
 return mapHimalayasJobs(jobs, now);
 }
 
+// HN Who is hiring 公开邮箱 contract 源(2026-12-28 Algolia 实测免登录):
+// 只收当月帖顶层评论、REMOTE、contract/part-time/freelance、原文公开邮箱、
+// 原文明写美元报酬;排除 commission only/onsite/local/US-Canada-Europe 限定/
+// 已关闭/求职帖。邮箱可免登录直投,但只登记未自动联系,不保证中选未入账。
+export function mapHnJobs(hits, storyId, now) {
+const seen = new Set();
+return (Array.isArray(hits) ? hits : []).filter((h) => {
+if (!h || h.parent_id !== storyId || seen.has(h.objectID)) return false;
+seen.add(h.objectID);
+const ts = h.created_at_i ? h.created_at_i * 1000 : Date.parse(h.created_at || "");
+const text = stripTags(String(h.comment_text || "").replace(/&#x2F;/g, "/").replace(/&#x27;/g, "'"));
+return ts && now - ts < 35 * 86400000 && /remote/i.test(text) &&
+/contract|part[ -]?time|freelance/i.test(text) &&
+/(?:\$\s?\d|USD\s?[\d,]+)/i.test(text) && /[\w.+-]+@[\w-]+\.[\w.]+/.test(text) &&
+!/commission only|applications closed|seeking work|^contact:|one-person|i reconcile|location:|remote \(china\)|onsite|local required|us only|remote \(us|us & canada|us\/canada|remote \(canada|europe only/i.test(text) &&
+!FREELANCER_BAD.test(text);
+}).slice(0, 10).map((h) => {
+const text = stripTags(String(h.comment_text || "").replace(/&#x2F;/g, "/").replace(/&#x27;/g, "'"));
+const email = (text.match(/[\w.+-]+@[\w-]+\.[\w.]+/) || [])[0].replace(/\.$/, "");
+const pay = (text.match(/(?:\$\s?[\d,]+(?:\.\d+)?\s*(?:k)?|USD\s?[\d,]+)(?:\s*\/\s*(?:month|mo|hour|hr|year|yr))?/i) || [])[0] || "原文未明写";
+const title = text.split(/[.|]/)[0].trim().slice(0, 80) || "HN contract 远程";
+const url = "https://news.ycombinator.com/item?id=" + h.objectID;
+return { title: title + " · HN远程contract", url, source: "HN招聘(公开邮箱线索)", region: "海外",
+publishedAt: h.created_at_i ? h.created_at_i * 1000 : Date.parse(h.created_at),
+summary: ("公开邮箱 " + email + " · 原文报酬 " + pay + " · " + text).slice(0, 200),
+hot: 0, category: "其他",
+joinWay: "公开邮箱投递(免登录直投·只登记·未自动联系·投递前人工核)",
+note: "海外远程contract线索·公开邮箱免登录直投·只登记未自动投递·不保证中选·未入账 · 原文报酬:" + pay,
+jobType: "gig",
+jobMeta: { jobType: "gig", pay, duration: "原文未明写", comments: null, views: null, competition: "竞争热度原文未明写" },
+publicContact: { email, form: null, channel: "公开邮箱(免登录直投)", note: "只登记线索·未自动投递·投递前人工核" },
+tags: ["接单线索", "公开邮箱", "外包/兼职/按单"] };
+});
+}
+async function srcHnJobs(now) {
+const stories = await fetchJson("https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=3");
+const story = (stories.hits || []).find((h) => /Who is hiring/i.test(h.title || ""));
+if (!story) return [];
+const storyId = Number(story.objectID);
+const rs = await Promise.allSettled(["contract", "freelance", "part-time"].map((q) =>
+fetchJson("https://hn.algolia.com/api/v1/search?tags=comment,story_" + storyId + "&query=" + q + "&hitsPerPage=100")));
+const hits = rs.filter((r) => r.status === "fulfilled").flatMap((r) => r.value.hits || []);
+if (!hits.length && rs.every((r) => r.status === "rejected")) throw rs[0].reason;
+return mapHnJobs(hits, storyId, now);
+}
+
 async function srcEpic() {
 const data = await fetchJson(
 "https://store-site-backend-static-ipv4.ak.epicgames.com/freeGamesPromotions?locale=zh-CN&country=CN&allowCountries=CN"
@@ -1391,6 +1437,7 @@ const SOURCES = [
 { key: "gotd-free", name: "GOTD每日限免(真0元)", run: srcGotd},
 { key: "freelancer-jobs", name: "Freelancer公开项目(接单线索)", run: srcFreelancer},
 { key: "himalayas-jobs", name: "Himalayas远程外包(接单线索)", run: srcHimalayas},
+{ key: "hn-jobs", name: "HN招聘(公开邮箱线索)", run: srcHnJobs},
 { key: "nodeseek", name: "NodeSeek(福利过滤)", run: rssSource("NodeSeek", "https://www.nodeseek.com/rss.xml", "utf-8", true)},
 { key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn, crypto: true},
 { key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn, crypto: true},

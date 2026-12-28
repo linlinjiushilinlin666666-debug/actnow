@@ -67,8 +67,8 @@ function extractPointsCost(text) {
   const patterns = [
     /(?:消耗|扣除|扣减|花费|使用)\s*(\d[\d,]*)\s*(?:个)?\s*(?:币安\s*)?(?:alpha\s*)?(?:积分|分)/i,
     /扣\s*(\d[\d,]*)\s*(?:个)?\s*(?:币安\s*)?(?:alpha\s*)?(?:积分|分)/i,
-    /(?:consume[sd]?|deduct(?:ed|s)?|spend|spent|costs?)\b[^.;]{0,24}?(\d[\d,]*)\s*(?:alpha\s+)?points?/i,
-    /(\d[\d,]*)\s*(?:alpha\s+)?points?\s+(?:will\s+be\s+)?(?:deducted|consumed)/i,
+    /(?:consume[sd]?|deduct(?:ed|s)?|spend|spent|costs?)\b[^.;]{0,24}?(\d[\d,]*)\s*(?:binance\s+)?(?:alpha\s+)?points?/i,
+    /(\d[\d,]*)\s*(?:binance\s+)?(?:alpha\s+)?points?\s+(?:will\s+be\s+)?(?:deducted|consumed)/i,
   ];
   for (const re of patterns) {
     const m = text.match(re);
@@ -250,6 +250,43 @@ export function parseAlphaCoinLab(html) {
   return out;
 }
 
+// AlphaCoinLab SSR 内嵌 JSON(2026-12-28 实测):listings 含 listingTime(可为未来
+// =即将开放)、alphaPoints、notes 原文(扣分/数量/24h窗口)、tweet.sourceUrl。
+// 卡片解析拿不到扣分且未来条目易被占位过滤,故 SSR 优先、卡片兜底。
+export function parseAlphaCoinLabSsr(html) {
+  const s = String(html || "").replace(/\\"/g, '"').replace(/\\n/g, "\n").replace(/\\\//g, "/");
+  const out = [];
+  const re = /\{"id":(\d+),"tokenId":\d+,"tweetId":"[^"]*","alphaPoints":(\d+|null),"listingTime":"([^"]+)"[\s\S]*?"notes":"([\s\S]*?)","createdAt"/g;
+  for (const m of s.matchAll(re)) {
+    const listingAt = Date.parse(m[3]);
+    if (!Number.isFinite(listingAt)) continue;
+    const notes = m[4].replace(/\\(.)/g, "$1").trim();
+    const symbol = extractSymbol(notes) ||
+      (notes.match(/\b([A-Z][A-Z0-9]{1,9})\b(?=[^a-z]*空投|[^a-z]*airdrop)/i) || [])[1] || null;
+    const placeholder = !symbol || /待公布|TBA/i.test(notes.slice(0, 60));
+    const ex = extractFields(notes).extracted;
+    if (m[2] !== "null") ex.pointsThreshold = Number(m[2]);
+    const srcM = s.slice(m.index, m.index + 4000).match(/"sourceUrl":"([^"]+)"/);
+    out.push({
+      title: "币安 Alpha " + (listingAt > Date.now() ? "即将上线 " : "上线 ") +
+        (symbol || "待公布币种") + (ex.amount ? " 空投" : "") +
+        (ex.pointsThreshold != null ? "，门槛 " + ex.pointsThreshold + " 积分" : ""),
+      link: "https://alphacoinlab.com/listings/" + m[1],
+      source: "AlphaCoinLab 聚合 SSR" + (srcM ? "（原文 " + srcM[1] + "）" : ""),
+      publishedAt: listingAt, claimStartAt: listingAt, line: "alpha",
+      symbol: placeholder ? null : symbol, placeholder,
+      summary: notes.slice(0, 240) + "。第三方聚合，非币安官方公告，领取以币安 App Alpha 活动页为准。",
+      extracted: ex,
+    });
+  }
+  return out;
+}
+export function parseAlphaCoinLabAll(html) {
+  const ssr = parseAlphaCoinLabSsr(html);
+  const seen = new Set(ssr.map((i) => i.link));
+  return ssr.concat(parseAlphaCoinLab(html).filter((i) => !seen.has(i.link)));
+}
+
 // Foresight Alpha 时间线节点：MM-DD HH:mm（北京）+ 标题 + 摘要，年份按与 now 距离推断
 //（节点日期比 now 超前 2 天以上视为上一年，覆盖跨年查看 12 月节点）。
 export function parseForesight(html, now) {
@@ -399,7 +436,7 @@ const NOTE = "近 30 天 Alpha 空投/钱包 TGE 事件聚合：AlphaCoinLab 第
 const SOURCE_LABEL = "AlphaCoinLab 聚合 + Foresight 时间线 + PANews/火星财经/Cointelegraph/Decrypt/The Block/CryptoSlate 新闻 + 币安官方公告";
 
 const EXTRA_SOURCES = [
-  { name: "AlphaCoinLab 聚合", url: "https://alphacoinlab.com/", parse: (html) => parseAlphaCoinLab(html) },
+  { name: "AlphaCoinLab 聚合", url: "https://alphacoinlab.com/", parse: (html) => parseAlphaCoinLabAll(html) },
   { name: "Foresight 时间线", url: "https://foresightnews.pro/timeline/detail/250",
     parse: (html, now) => parseForesight(html, now) },
   { name: "火星财经 MarsBit", url: "https://news.marsbit.co/flash", parse: (html) => parseMarsBit(html) },
@@ -469,7 +506,7 @@ export async function onRequest(context) {
     // 时间门：近 30 天（预告类开放时间可在未来 2 天内）；占位币种只留 2 天内
     const inWindow = (it) => {
       const start = parseClaimStart(it.title, it.summary, it.publishedAt);
-      it.claimStartAt = start || it.publishedAt;
+      it.claimStartAt = it.claimStartAt || start || it.publishedAt;
       if (it.placeholder && Math.abs(now - it.publishedAt) > 2 * 86400000) return false;
       return now - it.publishedAt <= WINDOW_MS && it.claimStartAt - now <= 2 * 86400000;
     };

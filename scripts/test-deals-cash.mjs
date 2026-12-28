@@ -1,7 +1,7 @@
 // 任务C回归:GOTD真领字段 / Freelancer公开项目源 / 电鸭投递包露出
 // 运行:node scripts/test-deals-cash.mjs
 import { readFileSync } from "node:fs";
-import { mapGotdItems, mapFreelancerProjects, mapHimalayasJobs, buildDealSummary, normalize, rememberV2exJobsSnapshot, resetV2exJobsSnapshot, v2exJobsSnapshotFallback, v2exJobsSeedFromPayload } from "../functions/api/deals.js";
+import { mapGotdItems, mapFreelancerProjects, mapHimalayasJobs, mapHnJobs, buildDealSummary, normalize, rememberV2exJobsSnapshot, resetV2exJobsSnapshot, v2exJobsSnapshotFallback, v2exJobsSeedFromPayload } from "../functions/api/deals.js";
 
 let fail = 0;
 const check = (name, cond, extra = "") => {
@@ -122,3 +122,13 @@ resetV2exJobsSnapshot();
 
 console.log(fail ? `\n${fail} FAIL` : "\nALL PASS");
 process.exit(fail ? 1 : 0);
+
+// HN public-email contract source
+const hnNow=Date.parse("2026-12-28T12:00:00+08:00");
+const hn=mapHnJobs([
+ {objectID:"1",parent_id:50716606,created_at_i:hnNow/1000-86400,comment_text:"Acme | Engineer | REMOTE | Full-time (Contractor) | USD $3,000/month contact jobs@acme.example"},
+ {objectID:"2",parent_id:50716606,created_at_i:hnNow/1000-86400,comment_text:"Beta | Sales | REMOTE | Contract Commission only $100 jobs@beta.example"},
+ {objectID:"3",parent_id:999,created_at_i:hnNow/1000-86400,comment_text:"Reply REMOTE contract $50/h a@b.example"},
+],50716606,hnNow);
+assert.equal(hn.length,1); assert.equal(hn[0].publicContact.email,"jobs@acme.example"); assert.equal(hn[0].jobType,"gig");
+console.log("hn-jobs PASS");
