@@ -19,7 +19,7 @@ const noSleep = async () => {};
 test("退避:Retry-After封顶5s,指数递增", () => {
   assert.equal(dexBackoffMs(0, 2), 2000);
   assert.equal(dexBackoffMs(0, 99), 5000);
-  assert.ok(dexBackoffMs(2) >= 2800 && dexBackoffMs(0) < 1600);
+  assert.ok(dexBackoffMs(2) >= 1200 && dexBackoffMs(0) < 700); // 短退避
 });
 
 test("批量429后轮换latest批量恢复,不逐个打", async () => {
@@ -144,4 +144,37 @@ test("sampled只算实际写入:节流内不算,每active lastSampledAt推进", 
   const sum = summarizeOutcomes(r.records, t0 + 12 * 60000);
   assert.equal(sum.open, sum.paperLedger.open);
   assert.equal(sum.open, 3);
+});
+
+test("主池抽干liq<=1判liquidityCrash止损移出open", () => {
+  const now = Date.now();
+  const drained = { symbol: "CHN", grade: "B", chain: "solana", address: A,
+    triggerPrice: 0.05, lastPrice: 0.08, lastLiquidityUsd: 0,
+    triggeredAt: now - 3600000,
+    horizons: { h24: { maxDrawdownPct: 0, lastPct: 60 } } };
+  assert.equal(isStoppedOutRecord(drained), true);
+  const sum = summarizeOutcomes({ a: drained }, now);
+  assert.equal(sum.open, 0);
+  assert.equal(sum.paperLedger.closedStopped, 1);
+});
+
+test("死池同价carry_stale不刷时间,活池同价真采样", () => {
+  const t0 = Date.now() - 3600000;
+  let r = applyOutcomeSamples({}, [
+    { chain: "solana", address: A, symbol: "CHN", grade: "B", priceUsd: 0.08275 },
+    { chain: "base", address: "0x" + "1".repeat(40), symbol: "INFI", grade: "B", priceUsd: 0.01071 },
+  ], [], t0);
+  r = applyOutcomeSamples(r.records, [], [
+    { chain: "solana", address: A, priceUsd: 0.08275, liquidityUsd: 0, priceSource: "dex" },
+    { chain: "base", address: "0x" + "1".repeat(40), priceUsd: 0.01071, liquidityUsd: 270604, priceSource: "dex" },
+  ], t0 + 10 * 60000);
+  assert.equal(r.sampled, 1); // 只有INFI真写入
+  assert.equal(r.carryKeys.length, 1);
+  const chn = Object.values(r.records).find((x) => x.symbol === "CHN");
+  assert.equal(chn.priceCarry, true);
+  assert.equal(chn.lastSampledAt, t0); // 不刷时间
+  assert.equal(chn.samples, 1);
+  const infi = Object.values(r.records).find((x) => x.symbol === "INFI");
+  assert.equal(infi.lastSampledAt, t0 + 10 * 60000);
+  assert.equal(infi.lastPriceSource, "dex");
 });

@@ -55,7 +55,7 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
     if (v && typeof v === "object" && v.triggerPrice > 0 && isFinite(v.triggeredAt))
       records[k] = JSON.parse(JSON.stringify(v));
   });
-  let changed = false, added = 0, sampled = 0; const sampledKeys = [], throttledKeys = [];
+  let changed = false, added = 0, sampled = 0; const sampledKeys = [], throttledKeys = [], carryKeys = [];
   (triggers || []).forEach((t) => {
     const k = outcomeKey(t.chain, t.address);
     if (!k || !(t.priceUsd > 0) || (t.grade !== "A" && t.grade !== "B")) return;
@@ -80,13 +80,23 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
     if (!r || p.priceUsd == null || !(p.priceUsd >= 0)) return;
     if (now - r.triggeredAt > 24 * 3600000) return; // 24h 后不再采样
     if (now - (r.lastSampledAt || 0) < 5 * 60000) { throttledKeys.push(k); return; } // 节流未写入,不算sampled
+    // 旧价carry:主池抽干(liq<=1)且报价与上一样本逐字相同=死池冻结价,
+    // 标carry_stale不刷lastSampledAt/不增samples(13:22 Chndrg/HAVSTOP核实:
+    // Dex真报价但liq0/0成交;INFI liq27万同价属真采样不carry)。
+    if (p.priceUsd === r.lastPrice && p.liquidityUsd != null && p.liquidityUsd <= 1) {
+      if (!r.priceCarry) { r.priceCarry = true; r.carrySince = r.lastSampledAt; changed = true; }
+      r.lastPriceSource = p.priceSource || r.lastPriceSource || null;
+      carryKeys.push(k); return;
+    }
     const pct = Math.max(-100, (p.priceUsd / r.triggerPrice - 1) * 100);
     r.lastPrice = p.priceUsd; r.lastSampledAt = now; r.samples = (r.samples || 1) + 1;
+    r.priceCarry = false; r.carrySince = null; r.lastPriceSource = p.priceSource || null;
     if (p.priceUsd === 0) r.priceZero = true;
     if (p.liquidityUsd != null && p.liquidityUsd >= 0) {
       r.lastLiquidityUsd = p.liquidityUsd;
-      if (r.triggerLiquidityUsd > 0 && p.liquidityUsd <= r.triggerLiquidityUsd * 0.3)
-        r.liquidityCrash = true; // 流动性较触发时骤降≥70%
+      if ((r.triggerLiquidityUsd > 0 && p.liquidityUsd <= r.triggerLiquidityUsd * 0.3) ||
+          p.liquidityUsd <= 1)
+        r.liquidityCrash = true; // 骤降≥70%或主池抽干(liq<=1)
     }
     OUTCOME_HORIZONS.forEach(([hk, ms]) => {
       if (now - r.triggeredAt > ms) return; // 窗口外采样不进该窗口极值
@@ -109,7 +119,7 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
   });
   const keys = Object.keys(records).sort((a, b) => records[b].triggeredAt - records[a].triggeredAt);
   keys.slice(MAX_RECORDS).forEach((k) => { delete records[k]; changed = true; });
-  return { records, changed, added, sampled, sampledKeys, throttledKeys };
+  return { records, changed, added, sampled, sampledKeys, throttledKeys, carryKeys };
 }
 
 /* 纯函数：汇总只算已到期窗口；命中率分母明示，未到期单列 open。
@@ -146,7 +156,9 @@ export function isStoppedOutRecord(r) {
   if (!r || !(r.triggerPrice > 0)) return false;
   const exitPct = r.lastPrice > 0 ? (r.lastPrice / r.triggerPrice - 1) * 100 : -100;
   const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
-  return dd <= -20 || !!r.liquidityCrash || !!r.priceZero;
+  // lastLiquidityUsd<=1:主池已抽干(Chndrg/HAVSTOP liq~0价冻结),liquidityCrash止损移出
+  return dd <= -20 || !!r.liquidityCrash || !!r.priceZero ||
+    (r.lastLiquidityUsd != null && r.lastLiquidityUsd <= 1);
 }
 export function summarizeOutcomes(recordsIn, nowMs) {
   const now = nowMs || Date.now();
@@ -184,7 +196,7 @@ export function summarizeOutcomes(recordsIn, nowMs) {
     // (采样口径假设能成交;撤池跳空实际可能无法成交、亏满-100%,明示不美化)。
     // 未止损的归零样本exit=-100,净亏封顶-100%(不亏超本金,旧版-102%已修)。
     const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
-    const stoppedOut = dd <= PAPER_STOP_PCT || !!r.liquidityCrash || !!r.priceZero;
+    const stoppedOut = isStoppedOutRecord(r);
     const effExit = stoppedOut ? PAPER_STOP_PCT : Math.max(-100, exitPct); // 触发即离场,反弹不回补
     const netPct = Math.max(-100, effExit - PAPER_COST_PCT);
     return { symbol: r.symbol, grade: r.grade, triggeredAt: r.triggeredAt,
@@ -691,10 +703,10 @@ export async function syncOutcomes(triggers, prices, opts) {
       stale: snap.stale, degraded: snap.degraded, savedAt: snap.savedAt,
       snapshotAgeSec: snap.snapshotAgeSec, error: snap.error,
       summary: summarizeOutcomes(before, now) };
-  const { records, changed, added, sampled, throttledKeys } = applyOutcomeSamples(before, triggers, prices, now);
+  const { records, changed, added, sampled, throttledKeys, carryKeys } = applyOutcomeSamples(before, triggers, prices, now);
   lastTrackAt = now;
   if (!changed && !needSeed && !(opts && opts.force))
-    return { ok: true, added, sampled, throttled: throttledKeys.length, skipped: false, source: snap.source,
+    return { ok: true, added, sampled, carry: carryKeys.length, carryKeys, throttled: throttledKeys.length, skipped: false, source: snap.source,
       stale: snap.stale, degraded: snap.degraded, savedAt: snap.savedAt,
       snapshotAgeSec: snap.snapshotAgeSec, error: snap.error,
       summary: summarizeOutcomes(records, now) };
@@ -703,13 +715,13 @@ export async function syncOutcomes(triggers, prices, opts) {
       force: !!(opts && opts.force) || needSeed,
       mergePending: !!snap.mergePending && !snap.merged,
       prevSavedAt: snap.savedAt, prevSource: snap.source });
-    return { ok: true, added, sampled, throttled: throttledKeys.length, skipped: false, source: w.source,
+    return { ok: true, added, sampled, carry: carryKeys.length, carryKeys, throttled: throttledKeys.length, skipped: false, source: w.source,
       stale: w.stale, degraded: w.degraded, savedAt: w.savedAt,
       snapshotAgeSec: w.savedAt ? Math.max(0, Math.round((now - w.savedAt) / 1000)) : null,
       error: w.error,
       summary: summarizeOutcomes(records, now) };
   } catch (e) {
-    return { ok: false, added, sampled: 0, sampledApplied: sampled, throttled: throttledKeys.length, skipped: false, source: snap.source,
+    return { ok: false, added, sampled: 0, sampledApplied: sampled, carry: carryKeys.length, carryKeys, throttled: throttledKeys.length, skipped: false, source: snap.source,
       stale: true, degraded: true, savedAt: snap.savedAt,
       snapshotAgeSec: snap.snapshotAgeSec,
       error: String((e && e.message) || e),

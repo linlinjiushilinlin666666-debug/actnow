@@ -29,7 +29,7 @@ function json(body, status) {
 // hub 25s 硬超时。stats 回 dexAttempts/dex429/endpointHits 供 steps 明示。
 export function dexBackoffMs(attempt, retryAfterSec) {
   if (retryAfterSec > 0) return Math.min(5000, retryAfterSec * 1000);
-  return [700, 1600, 2800][Math.min(attempt, 2)] +
+  return [300, 700, 1200][Math.min(attempt, 2)] + // 短退避,预算内多轮换
     Math.floor(Math.random() * 400); // 指数退避+抖动,防同出口齐步重试
 }
 const DEX_BUDGET_MS = 16000; // 全局价源预算,hub硬超时20s留4s写库
@@ -98,7 +98,7 @@ export async function dexMainPools(chain, addrs, stats, opts) {
       (d) => Array.isArray(d) ? d : []);
     // 2) latest/dex/tokens 批量轮换(同 pairs 形状,逗号多地址)
     if (missingOf(batch).length && Date.now() < deadline) {
-      await wait(r.retry ? r.waitMs : 250);
+      await wait(r.retry ? r.waitMs : 150);
       r = await attempt("dex_latest_batch",
         "https://api.dexscreener.com/latest/dex/tokens/" +
           missingOf(batch).join(","),
@@ -118,7 +118,7 @@ export async function dexMainPools(chain, addrs, stats, opts) {
             (d) => d && Array.isArray(d.pairs) ? d.pairs : []);
           if (stats && !before && out.has(addr))
             stats.fallbackHit = (stats.fallbackHit || 0) + 1;
-          await wait(400);
+          await wait(250);
         }
       };
       await worker();
@@ -180,9 +180,11 @@ export async function backupPrices(chain, addrs, stats, opts) {
   // 1) 活币:Jupiter 批量(5/批并行,防长URL/单批超时全丢;13:01 RUSH 漏采)
   //    + CoinGecko 批量并行。死池 Jupiter usdPrice=null 属天然无价,记原因。
   const jobs = [];
-  if (chain === "solana") for (let i = 0; i < addrs.length; i += 5) {
+  if (chain === "solana") jobs.push((async () => {
+    for (let i = 0; i < addrs.length; i += 5) {
     const chunk = addrs.slice(i, i + 5);
-    jobs.push((async () => {
+    if (i > 0) await sleep(300);
+    await (async () => {
       try {
         const r = await fetchImpl("https://lite-api.jup.ag/price/v3?ids=" + chunk.join(","),
           { headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" }, signal: timeout() });
@@ -194,8 +196,9 @@ export async function backupPrices(chain, addrs, stats, opts) {
             miss(a, "jupiter_null_price"); });
       } catch (e) { chunk.forEach((a) => miss(a, "jupiter_" + String(e && e.message || e)));
         if (stats && !stats.dexErr) stats.dexErr = "jupiter_" + String(e && e.message || e); }
-    })());
-  }
+    })();
+    }
+  })());
   const CG_PLAT = { bsc: "binance-smart-chain", base: "base", ethereum: "ethereum" }; // solana实测400不打
   if (CG_PLAT[chain]) jobs.push((async () => {
     try {
@@ -292,7 +295,7 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
         return;
       }
       prices.push({ chain, address: addr, priceUsd: p.priceUsd,
-        liquidityUsd: p.liquidityUsd });
+        liquidityUsd: p.liquidityUsd, priceSource: p.priceSource || "dex" });
       priceSources[(p.symbol && p.symbol !== "?" ? p.symbol : addr.slice(0, 6))] =
         p.priceSource || "dex";
       if (p.grade) triggers.push({ chain, address: addr, symbol: p.symbol,
@@ -304,11 +307,15 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
   const res = await syncOutcomes(triggers, prices, { env, waitUntil, force: !!(opts && opts.force) });
   // prices<wanted(尤其=0)是采样降级,不得标健康:degraded/partial 明示,
   // hub steps 据此标 failed/degraded,不被 savedAt 心跳掩盖(12:01轮教训)。
+  (res.carryKeys || []).forEach((k) => { const x = wanted.get(k); if (!x) return;
+    const sym = Object.keys(priceSources).find((s2) =>
+      priceSources[s2] && x.address.startsWith(s2)) || x.address.slice(0, 6);
+    priceSources[sym] = (priceSources[sym] || "dex") + "_carry_stale"; });
   const partial = wanted.size > 0 && prices.length < wanted.size;
   return { ok: res.ok, added: res.added, skipped: !!res.skipped,
     claimed: claimed.length,
     verified: triggers.length, sampled: res.sampled ?? 0,
-    throttled: res.throttled ?? 0,
+    throttled: res.throttled ?? 0, carry: res.carry ?? 0,
     wanted: wanted.size, fetched: prices.length, prices: prices.length,
     partial, dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
     dexAttempts: dexStats.dexAttempts, dex429: dexStats.dex429, backupHit: dexStats.backupHit || 0,
