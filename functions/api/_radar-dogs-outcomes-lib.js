@@ -55,7 +55,7 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
     if (v && typeof v === "object" && v.triggerPrice > 0 && isFinite(v.triggeredAt))
       records[k] = JSON.parse(JSON.stringify(v));
   });
-  let changed = false, added = 0;
+  let changed = false, added = 0, sampled = 0; const sampledKeys = [], throttledKeys = [];
   (triggers || []).forEach((t) => {
     const k = outcomeKey(t.chain, t.address);
     if (!k || !(t.priceUsd > 0) || (t.grade !== "A" && t.grade !== "B")) return;
@@ -79,8 +79,7 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
     // 价归零必须采样记-100%(RUSHPAD教训:旧版>0过滤把归零样本吞掉,账本假装没亏满)
     if (!r || p.priceUsd == null || !(p.priceUsd >= 0)) return;
     if (now - r.triggeredAt > 24 * 3600000) return; // 24h 后不再采样
-    if (now - (r.lastSampledAt || 0) < 5 * 60000 && p.priceUsd === r.lastPrice) return;
-    if (now - (r.lastSampledAt || 0) < 5 * 60000) return; // 采样节流 ≥5 分钟
+    if (now - (r.lastSampledAt || 0) < 5 * 60000) { throttledKeys.push(k); return; } // 节流未写入,不算sampled
     const pct = Math.max(-100, (p.priceUsd / r.triggerPrice - 1) * 100);
     r.lastPrice = p.priceUsd; r.lastSampledAt = now; r.samples = (r.samples || 1) + 1;
     if (p.priceUsd === 0) r.priceZero = true;
@@ -97,7 +96,7 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
       h.lastPct = pct; h.samples = (h.samples || 1) + 1;
       h.hit20 = h.maxGainPct >= 20; h.drawdown20 = h.maxDrawdownPct <= -20;
     });
-    changed = true;
+    changed = true; sampled++; sampledKeys.push(k);
   });
   // 到期标记 + 淘汰（>7 天）；到期标记变化也需写回
   Object.keys(records).forEach((k) => {
@@ -110,7 +109,7 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
   });
   const keys = Object.keys(records).sort((a, b) => records[b].triggeredAt - records[a].triggeredAt);
   keys.slice(MAX_RECORDS).forEach((k) => { delete records[k]; changed = true; });
-  return { records, changed, added };
+  return { records, changed, added, sampled, sampledKeys, throttledKeys };
 }
 
 /* 纯函数：汇总只算已到期窗口；命中率分母明示，未到期单列 open。
@@ -221,7 +220,9 @@ export function summarizeOutcomes(recordsIn, nowMs) {
     promotedTriggered: all.filter((r) => r.promoted).length,
     promotedOpen: all.filter((r) => r.promoted &&
       now - r.triggeredAt < 24 * 3600000).length,
-    open: list.filter((r) => now - r.triggeredAt < 24 * 3600000).length,
+    // open 与 paperLedger.open 同口径:未到期且未止损活仓;含止损另列
+    open: list.filter((r) => now - r.triggeredAt < 24 * 3600000 && !isStoppedOutRecord(r)).length,
+    openIncludingStopped: list.filter((r) => now - r.triggeredAt < 24 * 3600000).length,
     byGrade, horizons,
     note: "触发价为首次 A/B（Dex主池价源）采样价；triggered/byGrade/horizons 只计自然 A/B，付费推广单列 promotedTriggered 不计入；1/6/24h 最大涨/回撤为≥5分钟轮次采样口径，非逐笔极值；hit20=窗口内采样曾达+20%，只统计已到期窗口，未到期不进分母。复盘用，非收益承诺。",
     recent: all.slice(0, 20), tracks: all.slice(0, 20) };
@@ -686,14 +687,14 @@ export async function syncOutcomes(triggers, prices, opts) {
      now - snap.savedAt > OUTCOMES_REFRESH_MS);
   if (!hasNew && !needSeed && !(opts && opts.force) &&
       now - lastTrackAt < 4 * 60000)
-    return { ok: true, added: 0, skipped: true, source: snap.source,
+    return { ok: true, added: 0, sampled: 0, skipped: true, source: snap.source,
       stale: snap.stale, degraded: snap.degraded, savedAt: snap.savedAt,
       snapshotAgeSec: snap.snapshotAgeSec, error: snap.error,
       summary: summarizeOutcomes(before, now) };
-  const { records, changed, added } = applyOutcomeSamples(before, triggers, prices, now);
+  const { records, changed, added, sampled, throttledKeys } = applyOutcomeSamples(before, triggers, prices, now);
   lastTrackAt = now;
   if (!changed && !needSeed && !(opts && opts.force))
-    return { ok: true, added, skipped: false, source: snap.source,
+    return { ok: true, added, sampled, throttled: throttledKeys.length, skipped: false, source: snap.source,
       stale: snap.stale, degraded: snap.degraded, savedAt: snap.savedAt,
       snapshotAgeSec: snap.snapshotAgeSec, error: snap.error,
       summary: summarizeOutcomes(records, now) };
@@ -702,13 +703,13 @@ export async function syncOutcomes(triggers, prices, opts) {
       force: !!(opts && opts.force) || needSeed,
       mergePending: !!snap.mergePending && !snap.merged,
       prevSavedAt: snap.savedAt, prevSource: snap.source });
-    return { ok: true, added, skipped: false, source: w.source,
+    return { ok: true, added, sampled, throttled: throttledKeys.length, skipped: false, source: w.source,
       stale: w.stale, degraded: w.degraded, savedAt: w.savedAt,
       snapshotAgeSec: w.savedAt ? Math.max(0, Math.round((now - w.savedAt) / 1000)) : null,
       error: w.error,
       summary: summarizeOutcomes(records, now) };
   } catch (e) {
-    return { ok: false, added, skipped: false, source: snap.source,
+    return { ok: false, added, sampled: 0, sampledApplied: sampled, throttled: throttledKeys.length, skipped: false, source: snap.source,
       stale: true, degraded: true, savedAt: snap.savedAt,
       snapshotAgeSec: snap.snapshotAgeSec,
       error: String((e && e.message) || e),

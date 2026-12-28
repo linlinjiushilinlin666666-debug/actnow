@@ -122,3 +122,27 @@ test("已止损判定与paper open分母排除止损", () => {
   assert.equal(sum.paperLedger.closedStopped, 1);
   assert.equal(sum.paperLedger.open, 1); // 只剩活仓
 });
+
+import { applyOutcomeSamples } from "../../functions/api/_radar-dogs-outcomes-lib.js";
+test("sampled只算实际写入:节流内不算,每active lastSampledAt推进", () => {
+  const t0 = Date.now() - 3600000;
+  const mk = (addr, sym) => ({ chain: "solana", address: addr, symbol: sym,
+    grade: "B", priceUsd: 1, pairAddress: "P" });
+  const C = "C".repeat(32), D = "D".repeat(32);
+  let r = applyOutcomeSamples({}, [mk(A, "A1"), mk(C, "C1"), mk(D, "D1")], [], t0);
+  const prices = [A, C, D].map((a) => ({ chain: "solana", address: a, priceUsd: 1.05 }));
+  r = applyOutcomeSamples(r.records, [], prices, t0 + 10 * 60000);
+  assert.equal(r.sampled, 3); // 三个active全实际写入
+  Object.values(r.records).forEach((rec) =>
+    assert.equal(rec.lastSampledAt, t0 + 10 * 60000));
+  // 5分钟内再采:节流,sampled=0,lastSampledAt不推进
+  r = applyOutcomeSamples(r.records, [], prices, t0 + 12 * 60000);
+  assert.equal(r.sampled, 0);
+  assert.equal(r.throttledKeys.length, 3);
+  Object.values(r.records).forEach((rec) =>
+    assert.equal(rec.lastSampledAt, t0 + 10 * 60000));
+  // summary.open 与 paper open 同口径(未止损活仓)
+  const sum = summarizeOutcomes(r.records, t0 + 12 * 60000);
+  assert.equal(sum.open, sum.paperLedger.open);
+  assert.equal(sum.open, 3);
+});

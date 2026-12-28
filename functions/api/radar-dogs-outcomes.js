@@ -320,7 +320,8 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
   const partial = wanted.size > 0 && prices.length < wanted.size;
   return { ok: res.ok, added: res.added, skipped: !!res.skipped,
     claimed: claimed.length,
-    verified: triggers.length, sampled: prices.length,
+    verified: triggers.length, sampled: res.sampled ?? 0,
+    throttled: res.throttled ?? 0,
     wanted: wanted.size, fetched: prices.length, prices: prices.length,
     partial, dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
     dexAttempts: dexStats.dexAttempts, dex429: dexStats.dex429, backupHit: dexStats.backupHit || 0,
@@ -393,7 +394,8 @@ export async function onRequest(context) {
   let raw = null;
   try { raw = await context.request.json(); } catch (e) { /* 非 JSON 按空处理 */ }
   const res = await syncOpenOutcomes(
-    raw && Array.isArray(raw.signals) ? raw.signals : [], env, waitUntil);
+    raw && Array.isArray(raw.signals) ? raw.signals : [], env, waitUntil,
+    { force: true }); // force绕isolate节流,逐条5min节流仍在,sampled只算实际写入
   if (res.summary) await mirrorPut(context,
     { ok: res.ok, source: res.source, savedAt: res.savedAt, summary: res.summary });
   return json(res);

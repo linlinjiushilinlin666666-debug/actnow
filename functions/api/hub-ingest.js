@@ -69,7 +69,7 @@ export async function onRequestPost(context) {
         context.waitUntil ? context.waitUntil.bind(context) : null,
         { force: true }), 20000, "dogOutcomes");
       dogOutcomes = { ok: o.ok, claimed: o.claimed, added: o.added, backupHit: o.backupHit, priceSources: o.priceSources,
-        verified: o.verified, sampled: o.sampled, skipped: o.skipped,
+        verified: o.verified, sampled: o.sampled, throttled: o.throttled, skipped: o.skipped,
         source: o.source, stale: o.stale, degraded: o.degraded,
         savedAt: o.savedAt,
         triggered: o.summary ? o.summary.triggered : null,
@@ -100,6 +100,7 @@ export async function onRequestPost(context) {
         " degraded=" + (dogDegraded ? 1 : 0) +
         " partial=" + (dogOutcomes.partial ? 1 : 0) +
         " excludedStopped=" + (dogOutcomes.excludedStopped ?? 0) +
+        " throttled=" + (dogOutcomes.throttled ?? 0) +
         (dogOutcomes.dexErr ? " dexErr=" + dogOutcomes.dexErr : "") +
         " src=" + Object.entries(dogOutcomes.priceSources || {})
           .map(([k, v]) => k + ":" + v).join(",") +
