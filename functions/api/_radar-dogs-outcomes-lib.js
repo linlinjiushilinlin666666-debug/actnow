@@ -18,6 +18,8 @@
 // - 汇总只统计已到期窗口（complete），未到期不进命中率分母；样本数明示。
 // - 记录上限 300 条、保留 7 天（到期且超 7 天淘汰）；读写失败不阻断信号队列，
 //   有旧快照回 stale summary 明示、没有才 ok:false，前端标待接入不编命中率。
+import { OUTCOMES_KVDB_SEED } from "./_radar-dogs-outcomes-seed.js";
+
 const KV_BASE = "https://kvdb.io/ECbA2cUeQ6NNwHRrKN7ezo";
 const OUTCOMES_URL = KV_BASE + "/radar-dogs-outcomes-v1";
 const TTL_SEC = 30 * 24 * 3600;
@@ -234,12 +236,21 @@ export function summarizeOutcomes(recordsIn, nowMs) {
      POST 永不落库、GET 恒 stale；现空快照（savedAt 无）或快照龄
      >20 分钟时 syncOutcomes 强制把当前真实 records（可为空集，
      mergePending 保留）回写主存刷新 savedAt，不编触发/采样，
-     records 内 lastSampledAt 不变。 */
+     records 内 lastSampledAt 不变。
+   - 空快照/待合并（2026-12-28 补充）：主存无行或 records 为空且
+     mergePending（旧 kvdb 账本未迁）一律 degraded+stale，不冒充
+     新鲜空账本；旧 9 条经 _radar-dogs-outcomes-seed 原样种子在
+     mergePending 时并入、随 sync 写回 Supabase 保留账本，
+     mergePending 不清（kvdb 可达后仍合并更新采样才清）。
+     mergePending 的 kvdb 合并探针每 isolate 至多 30 分钟一次
+     （叠加失败退避），不每次读都打 kvdb 加重 429；mergePending
+     期间禁止 kvdb 镜像/直写覆盖未迁旧账本。 */
 export const OUTCOMES_SNAPSHOT_KEY = "radar-dogs-outcomes-v1";
 export const OUTCOMES_CACHE_MS = 240000;
 export const OUTCOMES_NEG_MS = 120000;
 export const OUTCOMES_STALE_MS = 30 * 60000;
 export const OUTCOMES_REFRESH_MS = 20 * 60000;
+export const OUTCOMES_MERGE_PROBE_MS = 30 * 60000;
 const OUTCOMES_BACKOFF_MAX_MS = 15 * 60000;
 const DEDICATED_MISSING_MS = 30 * 60000;
 const ALPHA_SNAPSHOT_MIN_MS = 10 * 60000;
@@ -290,32 +301,55 @@ function supabaseConfigured(env) {
 }
 
 let cacheRecords = null, cacheAt = 0, cacheSource = null, cacheSavedAt = 0;
-let cacheMergePending = false, cacheMerged = false;
+let cacheMergePending = false, cacheMerged = false, cacheSeeded = false;
+let cacheEmpty = false, cacheDegraded = false, cacheError = null;
 let lastTrackAt = 0, lastKvMirrorAt = 0, lastAlphaWriteAt = 0;
+let lastKvMergeProbeAt = 0;
+// 迁移种子开关: undefined=生产真种子; 单测 reset 后默认关, 显式开启。
+let seedOverride;
 let kvFailCount = 0, kvFailUntil = 0, supaFailCount = 0, supaFailUntil = 0;
 let dedicatedMissingUntil = 0;
 /** 单测隔离模块状态用（生产不调用）。 */
 export function _resetOutcomesStoreForTest() {
   cacheRecords = null; cacheAt = 0; cacheSource = null; cacheSavedAt = 0;
-  cacheMergePending = false; cacheMerged = false;
+  cacheMergePending = false; cacheMerged = false; cacheSeeded = false;
+  cacheEmpty = false; cacheDegraded = false; cacheError = null;
   lastTrackAt = 0; lastKvMirrorAt = 0; lastAlphaWriteAt = 0;
+  lastKvMergeProbeAt = 0; seedOverride = null;
   kvFailCount = 0; kvFailUntil = 0; supaFailCount = 0; supaFailUntil = 0;
   dedicatedMissingUntil = 0;
+}
+/** 单测用: undefined=真种子, 对象=自定义种子, null=关（生产不调用）。 */
+export function _setOutcomesSeedForTest(v) { seedOverride = v; }
+function activeSeed() {
+  return seedOverride === undefined ? OUTCOMES_KVDB_SEED : seedOverride;
 }
 function setCache(records, source, savedAt, now, extra) {
   cacheRecords = records; cacheAt = now; cacheSource = source;
   cacheSavedAt = savedAt || 0;
   cacheMergePending = !!(extra && extra.mergePending);
   cacheMerged = !!(extra && extra.merged);
+  cacheSeeded = !!(extra && extra.seeded);
+  cacheEmpty = !!(extra && extra.empty);
+  cacheDegraded = !!(extra && extra.degraded);
+  cacheError = (extra && extra.error) || null;
 }
 function snapshotMeta(records, source, savedAt, now, extra) {
   const ageMs = savedAt ? Math.max(0, now - savedAt) : null;
+  // 空快照（主存无行）或空 records 且旧账本待合并: degraded+stale,
+  // 不把未迁移的空集冒充新鲜账本。
+  const emptySnap = !!(extra && extra.empty) ||
+    (!Object.keys(records || {}).length && !!(extra && extra.mergePending));
   return { records, source, savedAt: savedAt || null,
     snapshotAgeSec: ageMs == null ? null : Math.round(ageMs / 1000),
-    stale: !!(extra && extra.stale) || (ageMs != null && ageMs > OUTCOMES_STALE_MS),
-    degraded: !!(extra && extra.degraded), error: (extra && extra.error) || null,
+    stale: emptySnap || !!(extra && extra.stale) ||
+      (ageMs != null && ageMs > OUTCOMES_STALE_MS),
+    degraded: emptySnap || !!(extra && extra.degraded),
+    error: (extra && extra.error) || null,
     mergePending: !!(extra && extra.mergePending),
-    merged: !!(extra && extra.merged) };
+    merged: !!(extra && extra.merged),
+    seeded: !!(extra && extra.seeded),
+    empty: !!(extra && extra.empty) };
 }
 
 async function timedFetch(fetchImpl, url, init) {
@@ -415,7 +449,9 @@ export async function readOutcomeSnapshot(env, opts) {
   const fetchImpl = (opts && opts.fetchImpl) || globalThis.fetch;
   if (cacheRecords && now - cacheAt < OUTCOMES_CACHE_MS)
     return snapshotMeta(cacheRecords, cacheSource, cacheSavedAt, now,
-      { mergePending: cacheMergePending, merged: cacheMerged });
+      { mergePending: cacheMergePending, merged: cacheMerged,
+        seeded: cacheSeeded, empty: cacheEmpty,
+        degraded: cacheDegraded, error: cacheError });
   const errors = [];
   let supaSnap = null;
   if (supabaseConfigured(env)) {
@@ -430,6 +466,15 @@ export async function readOutcomeSnapshot(env, opts) {
       }
     }
   }
+  // 旧 kvdb 9 条种子并入（仅 mergePending; kvdb 429 期间保账本,
+  // 下次 sync 写回 Supabase; mergePending 保留待 kvdb 更新采样合并）。
+  if (supaSnap && supaSnap.mergePending && activeSeed()) {
+    const seeded = mergeOutcomeRecords(supaSnap.records, activeSeed());
+    if (Object.keys(seeded).length > Object.keys(supaSnap.records).length) {
+      supaSnap = { ...supaSnap, records: seeded, seeded: true,
+        source: supaSnap.source + "+kvdb-seed" };
+    }
+  }
   // 主存快照新鲜且无待合并 kvdb 历史：直接用，不打 kvdb。
   if (supaSnap && !supaSnap.empty && !supaSnap.mergePending &&
       now - supaSnap.savedAt <= SNAPSHOT_HEAL_MS) {
@@ -437,8 +482,14 @@ export async function readOutcomeSnapshot(env, opts) {
     return snapshotMeta(supaSnap.records, supaSnap.source, supaSnap.savedAt, now);
   }
   let kvSnap = null;
-  if (now < kvFailUntil) errors.push("kvdb-negative-cache");
+  // mergePending/heal 的 kvdb 探针节流: 主存可达时至多 30 分钟探一次,
+  // 不每次读都打 kvdb 加重 429; 主存不可达时 kvdb 是兜底主源不节流。
+  const probeThrottled = !!supaSnap &&
+    now - lastKvMergeProbeAt < OUTCOMES_MERGE_PROBE_MS;
+  if (probeThrottled) errors.push("kvdb-merge-probe-throttled");
+  else if (now < kvFailUntil) errors.push("kvdb-negative-cache");
   else {
+    if (supaSnap) lastKvMergeProbeAt = now;
     try {
       kvSnap = await readKvSnapshot(fetchImpl);
       kvFailCount = 0; kvFailUntil = 0;
@@ -460,9 +511,10 @@ export async function readOutcomeSnapshot(env, opts) {
     : [supaSnap, kvSnap].filter(Boolean)
         .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0] || null;
   if (best) {
-    const extra = { degraded: errors.length > 0,
+    const extra = { degraded: errors.length > 0 || !!best.mergePending,
       error: errors.join(";") || null,
-      stale: !!best.empty, mergePending: !!best.mergePending };
+      stale: !!best.empty, mergePending: !!best.mergePending,
+      seeded: !!best.seeded, empty: !!best.empty };
     setCache(best.records, best.source, best.savedAt, now, extra);
     return snapshotMeta(best.records, best.source, best.savedAt, now, extra);
   }
@@ -470,7 +522,8 @@ export async function readOutcomeSnapshot(env, opts) {
     return snapshotMeta(cacheRecords, cacheSource, cacheSavedAt, now,
       { stale: true, degraded: true,
         error: errors.join(";") || "outcomes-unreachable",
-        mergePending: cacheMergePending, merged: cacheMerged });
+        mergePending: cacheMergePending, merged: cacheMerged,
+        seeded: cacheSeeded, empty: cacheEmpty });
   throw new Error(errors.join(";") || "outcomes-unreachable");
 }
 
@@ -537,7 +590,9 @@ export async function writeOutcomeRecords(records, env, opts) {
         supaFailCount = 0; supaFailUntil = 0;
         setCache(records, w.source, w.persistedAt || now, now,
           { mergePending: !!(opts && opts.mergePending) });
-        if (opts && opts.waitUntil && now - lastKvMirrorAt >= KV_MIRROR_MIN_MS &&
+        // mergePending 时禁止镜像覆盖 kvdb 未迁旧账本（子集写会毁 9 条）
+        if (opts && opts.waitUntil && !opts.mergePending &&
+            now - lastKvMirrorAt >= KV_MIRROR_MIN_MS &&
             now >= kvFailUntil) {
           lastKvMirrorAt = now; // 先占位防并发镜像；失败走退避不重试本轮
           opts.waitUntil(writeKvSnapshot(fetchImpl, records, now,
@@ -545,15 +600,21 @@ export async function writeOutcomeRecords(records, env, opts) {
             kvFailCount++; kvFailUntil = Date.now() + outcomeBackoffMs(kvFailCount);
           }));
         }
+        const emptyPending = !Object.keys(records || {}).length &&
+          !!(opts && opts.mergePending);
         return { source: w.source, savedAt: w.persistedAt || null,
-          stale: !!w.deferred, degraded: false, error: null };
+          stale: !!w.deferred || emptyPending,
+          degraded: emptyPending || !!(opts && opts.mergePending),
+          error: null };
       } catch (e) {
         supaFailCount++; supaFailUntil = now + outcomeBackoffMs(supaFailCount);
         errors.push(String((e && e.message) || e));
       }
     }
   }
-  if (now < kvFailUntil) errors.push("kvdb-negative-cache");
+  if (opts && opts.mergePending)
+    errors.push("kvdb-write-skipped-merge-pending");
+  else if (now < kvFailUntil) errors.push("kvdb-negative-cache");
   else {
     try {
       await writeKvSnapshot(fetchImpl, records, now,
@@ -598,7 +659,8 @@ export async function syncOutcomes(triggers, prices, opts) {
   // 快照龄 >20 分钟心跳刷新（无 A/B/无未到期采样时防自然变 stale）。
   const needSeed = supabaseConfigured(env) && snap.source &&
     (!String(snap.source).startsWith("supabase") || snap.merged ||
-     !snap.savedAt || now - snap.savedAt > OUTCOMES_REFRESH_MS);
+     snap.seeded || !snap.savedAt ||
+     now - snap.savedAt > OUTCOMES_REFRESH_MS);
   if (!hasNew && !needSeed && !(opts && opts.force) &&
       now - lastTrackAt < 4 * 60000)
     return { ok: true, added: 0, skipped: true, source: snap.source,

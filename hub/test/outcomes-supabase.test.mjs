@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import {
   applyOutcomeSamples, outcomeBackoffMs, parseOutcomeSnapshot,
   mergeOutcomeRecords, isMissingTableError, readOutcomeSnapshot,
-  syncOutcomes, _resetOutcomesStoreForTest,
+  syncOutcomes, _resetOutcomesStoreForTest, _setOutcomesSeedForTest,
 } from "../../functions/api/_radar-dogs-outcomes-lib.js";
 
 const ENV = { SUPABASE_URL: "https://db.example",
@@ -133,20 +133,27 @@ test("DDL未跑降 alpha snapshot_runs, 空+kvdb429采样恢复, kvdb恢复后�
   assert.equal(snap1.source, "supabase alpha_radar.snapshot_runs");
   assert.equal(snap1.mergePending, true);
   assert.equal(snap1.degraded, true);
-  // kvdb 恢复: 历史合并, 下次写清标记并持久化两条
+  // mergePending 探针节流: 10 分钟时不打 kvdb, 不合并也不加重 429
   kvMode = "ok";
-  const snap2 = await readOutcomeSnapshot(ENV,
+  const kvBefore = calls.filter((c) => c.url.includes("kvdb")).length;
+  const snapT = await readOutcomeSnapshot(ENV,
     { fetchImpl, now: t0 + 600000 });
+  assert.equal(snapT.merged, false);
+  assert.equal(snapT.mergePending, true);
+  assert.equal(calls.filter((c) => c.url.includes("kvdb")).length, kvBefore);
+  // 30 分钟探针窗后 kvdb 恢复: 历史合并, 下次写清标记并持久化两条
+  const snap2 = await readOutcomeSnapshot(ENV,
+    { fetchImpl, now: t0 + 31 * 60000 });
   assert.equal(snap2.merged, true);
   assert.equal(Object.keys(snap2.records).length, 2);
   const res2 = await syncOutcomes([], [],
-    { env: ENV, fetchImpl, now: t0 + 600000, force: true });
+    { env: ENV, fetchImpl, now: t0 + 31 * 60000, force: true });
   assert.equal(res2.ok, true);
   assert.equal(alphaDetail.kvdbMergePending, undefined);
   assert.equal(Object.keys(alphaDetail.records).length, 2);
   assert.equal(res2.summary.triggered, 2);
-  // 专用表只探一次(30min负缓存), 不每请求打
-  assert.equal(calls.filter((c) => c.url.includes("/snapshots")).length, 1);
+  // 专用表 30min 负缓存: 窗内只探一次, 31min 后才 reprobe 一次
+  assert.equal(calls.filter((c) => c.url.includes("/snapshots")).length, 2);
 });
 
 test("Supabase故障降kvdb种子/直写, 退避内不重试主存", async () => {
@@ -271,7 +278,7 @@ test("前端 app.js outcomes stale 展示接线", async () => {
   assert.match(app, /paperLedger/);
 });
 
-test("空snapshot_runs+无A/B: POST路径强制落空快照, GET stale=false", async () => {
+test("空snapshot_runs+无A/B: POST强制落空快照, 空+待合并标degraded stale", async () => {
   _resetOutcomesStoreForTest();
   const t0 = Date.now();
   let alphaDetail = null, alphaPosts = 0;
@@ -296,18 +303,21 @@ test("空snapshot_runs+无A/B: POST路径强制落空快照, GET stale=false", a
   assert.equal(res.ok, true);
   assert.equal(res.added, 0);
   assert.equal(res.source, "supabase alpha_radar.snapshot_runs");
-  assert.equal(res.stale, false);
+  // 空 records 且旧账本待合并: 如实 degraded+stale, 不冒充新鲜空账本
+  assert.equal(res.stale, true);
+  assert.equal(res.degraded, true);
   assert.equal(res.savedAt, t0);
   assert.equal(res.summary.triggered, 0); // 空集如实, 不编触发
   assert.equal(alphaPosts, 1);
   assert.deepEqual(alphaDetail.records, {});
   assert.equal(alphaDetail.kvdbMergePending, true);
-  // 新 isolate GET 等价读: 真快照行存在, stale=false
+  // 新 isolate GET 等价读: 真快照行存在, 但空+待合并仍 degraded+stale
   _resetOutcomesStoreForTest();
   const snap = await readOutcomeSnapshot(ENV,
     { fetchImpl, now: t0 + 60000 });
   assert.equal(snap.source, "supabase alpha_radar.snapshot_runs");
-  assert.equal(snap.stale, false);
+  assert.equal(snap.stale, true);
+  assert.equal(snap.degraded, true);
   assert.equal(snap.savedAt, t0);
   assert.equal(Object.keys(snap.records).length, 0);
   // 快照新鲜时无变化不重复 append
@@ -349,4 +359,91 @@ test("快照龄>20min无变化心跳回写, 4min节流不挡", async () => {
   assert.equal(r2.savedAt, t0 + 120000);
   assert.equal(alphaPosts, 1);
   assert.equal(alphaDetail.savedAt, t0 + 120000);
+});
+
+test("旧kvdb 9条种子迁移: mergePending并入保留账本, sync写回Supabase", async () => {
+  const { OUTCOMES_KVDB_SEED } = await import(
+    "../../functions/api/_radar-dogs-outcomes-seed.js");
+  assert.equal(Object.keys(OUTCOMES_KVDB_SEED).length, 9);
+  assert.deepEqual(Object.values(OUTCOMES_KVDB_SEED)
+    .map((r) => r.symbol).sort(),
+    ["Chndrg", "HAVSTOP", "Hedwig", "INFI", "PERC", "RUSH",
+     "RUSHPAD", "SOL", "USFF"]);
+  _resetOutcomesStoreForTest();
+  _setOutcomesSeedForTest(undefined); // 生产真种子
+  const t0 = Date.now();
+  // 线上现状等价: Supabase 只有新触发 FCR 一条, mergePending, kvdb 429
+  const fcr = applyOutcomeSamples({}, [{ chain: "solana", address: ADDR,
+    symbol: "FCR", grade: "A", priceUsd: 0.04092, pairAddress: "P" }],
+    [], t0 - 600000).records;
+  let alphaDetail = { v: 1, key: "radar-dogs-outcomes-v1",
+    savedAt: t0 - 600000, records: fcr, kvdbMergePending: true };
+  let alphaPosts = 0, kvPuts = 0, kvGets = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url), method = init.method || "GET";
+    if (u.includes("kvdb.io")) {
+      if (method === "PUT") kvPuts++; else kvGets++;
+      return jsonRes("rate", 429);
+    }
+    if (u.includes("/rest/v1/snapshots"))
+      return jsonRes({ code: "PGRST205", message: "table missing" }, 404);
+    if (u.includes("/rest/v1/snapshot_runs")) {
+      if (method === "GET") return jsonRes([{ detail: alphaDetail,
+        created_at: new Date(alphaDetail.savedAt).toISOString() }]);
+      alphaPosts++;
+      alphaDetail = JSON.parse(init.body)[0].detail;
+      return jsonRes("", 201);
+    }
+    throw new Error("unexpected " + u);
+  };
+  const snap = await readOutcomeSnapshot(ENV, { fetchImpl, now: t0 });
+  assert.equal(Object.keys(snap.records).length, 10); // FCR + 旧9
+  assert.equal(snap.seeded, true);
+  assert.equal(snap.stale, false); // 非空且快照新鲜
+  assert.equal(snap.degraded, true); // mergePending 未清, 如实降级
+  const waits = [];
+  const res = await syncOutcomes([], [], { env: ENV, fetchImpl, now: t0,
+    waitUntil: (p) => waits.push(p) });
+  await Promise.all(waits);
+  assert.equal(res.ok, true);
+  assert.equal(alphaPosts, 1); // seeded 强制写回, 不等心跳
+  assert.equal(Object.keys(alphaDetail.records).length, 10);
+  assert.equal(alphaDetail.kvdbMergePending, true); // 待 kvdb 更新采样合并
+  assert.equal(res.summary.totalTriggered, 10);
+  assert.equal(res.summary.triggered, 9); // 自然: 旧8 + FCR
+  assert.equal(res.summary.promotedTriggered, 1); // INFI 单列
+  assert.equal(res.summary.paperLedger.trades, 9); // 账本保留
+  assert.equal(kvPuts, 0); // mergePending 禁止镜像覆盖 kvdb 旧账本
+  // 探针节流: 本 isolate 内重复读不打 kvdb
+  const getsBefore = kvGets;
+  await readOutcomeSnapshot(ENV, { fetchImpl, now: t0 + 600000 });
+  assert.equal(kvGets, getsBefore);
+  _resetOutcomesStoreForTest();
+});
+
+test("mergePending且Supabase写失败: 不直写kvdb覆盖旧账本", async () => {
+  _resetOutcomesStoreForTest();
+  const t0 = Date.now();
+  let kvPuts = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url), method = init.method || "GET";
+    if (u.includes("kvdb.io")) {
+      if (method === "PUT") { kvPuts++; return jsonRes("ok"); }
+      return jsonRes("rate", 429);
+    }
+    if (u.includes("/rest/v1/snapshots"))
+      return jsonRes({ code: "PGRST205", message: "table missing" }, 404);
+    if (u.includes("/rest/v1/snapshot_runs")) {
+      if (method === "GET") return jsonRes([{ detail: { v: 1,
+        savedAt: t0 - 60000, records: {}, kvdbMergePending: true },
+        created_at: new Date(t0 - 60000).toISOString() }]);
+      return jsonRes({ code: "XX000" }, 500);
+    }
+    throw new Error("unexpected " + u);
+  };
+  const res = await syncOutcomes(trig(), [],
+    { env: ENV, fetchImpl, now: t0 });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /kvdb-write-skipped-merge-pending/);
+  assert.equal(kvPuts, 0);
 });
