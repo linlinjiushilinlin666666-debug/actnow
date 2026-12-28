@@ -1,7 +1,7 @@
 // 任务C回归:GOTD真领字段 / Freelancer公开项目源 / 电鸭投递包露出
 // 运行:node scripts/test-deals-cash.mjs
 import { readFileSync } from "node:fs";
-import { mapGotdItems, mapFreelancerProjects, normalize } from "../functions/api/deals.js";
+import { mapGotdItems, mapFreelancerProjects, mapHimalayasJobs, buildDealSummary, normalize } from "../functions/api/deals.js";
 
 let fail = 0;
 const check = (name, cond, extra = "") => {
@@ -72,6 +72,38 @@ const woolIdx = html.indexOf('class="cash-pack"', homeIdx + 1), tabsIdx = html.i
 check("羊毛页投递包在tabs之前", woolIdx > 0 && woolIdx < tabsIdx);
 const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 check("复制按钮逻辑在app.js", /data-copy-target/.test(app) && /不自动投递/.test(app));
+
+// 4) GOTD卡面真领条件/海外/24h截止 + Himalayas免登录源只登记 + summary一致
+check("gotd 海外+expiresAt=发布+24h", gotd[0].region === "海外" &&
+  gotd[0].expiresAt === Date.parse("2026-12-28T08:00:00Z"), String(gotd[0].expiresAt));
+check("gotd statusText真领条件已核", /真领条件已核·填邮箱或分享换下载·窗口内装\+激活/.test(gotd[0].statusText));
+check("gotd normalize透传截止/状态", gd.expiresAt === gotd[0].expiresAt && gd.statusText === gotd[0].statusText && gd.region === "海外");
+const himBase = { title: "Remote Video Editor", companyName: "Acme",
+  employmentType: "Contractor", minSalary: 30, maxSalary: 45, currency: "USD",
+  salaryPeriod: "hourly", pubDate: now / 1000 - 3600, expiryDate: now / 1000 + 86400,
+  applicationLink: "https://himalayas.app/companies/acme/jobs/remote-video-editor",
+  locationRestrictions: [], excerpt: "Edit short videos remotely" };
+const him = mapHimalayasJobs([himBase,
+  { ...himBase, title: "US Only Role", locationRestrictions: ["United States"] },
+  { ...himBase, title: "Full Time Role", employmentType: "Full Time" },
+  { ...himBase, title: "No Salary Role", minSalary: null },
+  { ...himBase, title: "Old Role", pubDate: now / 1000 - 8 * 86400 },
+], now);
+check("himalayas 严门后1条(限美/全职/无薪/过期排除)", him.length === 1, him.map((x) => x.title).join(","));
+check("himalayas 报酬原币种+只登记", /USD 30–45\/小时/.test(him[0].jobMeta.pay) &&
+  /只登记·未自动投递/.test(him[0].joinWay) && !!him[0].publicContact.form);
+const hd = normalize(him[0], now);
+check("himalayas normalize possible非confirmed gig海外",
+  hd.instantCash.level === "possible" && hd.jobType === "gig" && hd.region === "海外", hd.instantCash.level);
+const sm = buildDealSummary([gd, fd, hd],
+  [{ count: 2 }, { count: 3 }]);
+check("summary total/sourceItems/deduped一致", sm.total === 3 && sm.sourceItems === 5 && sm.deduped === 2);
+check("summary free1 possible2 gig2 full0 other0合计一致",
+  sm.free === 1 && sm.instantPossible === 2 && sm.instantPossibleGig === 2 &&
+  sm.instantPossibleFulltime === 0 && sm.instantPossibleOther === 0 &&
+  sm.instantPossibleGig + sm.instantPossibleFulltime + sm.instantPossibleOther === sm.instantPossible,
+  JSON.stringify(sm));
+check("app总览按明细现算+去重说明", /页面计数一律按 deals 明细现算/.test(app) && /跨源去重/.test(app));
 
 console.log(fail ? `\n${fail} FAIL` : "\nALL PASS");
 process.exit(fail ? 1 : 0);

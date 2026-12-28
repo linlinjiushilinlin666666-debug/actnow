@@ -215,3 +215,34 @@ test("outcomes kvdb429回Cache镜像stale summary含paperLedger",async()=>{
     assert.ok(d.cachedAt);
   } finally { globalThis.fetch=oldFetch; globalThis.caches=oldCaches; }
 });
+
+// --- RUSHPAD -100% 止损/过滤（2026-12-28，只加严不降A/B门槛）---
+test("崩盘/价归零/池龄<10m/卖单洪流降C,正常B/A不变",()=>{
+  for(const f of [gradeSignal,radarGradeDog]){
+    assert.equal(f(pair({priceUsd:0})).grade,"C");
+    assert.equal(f(pair({priceChange:{m5:-60,h1:-65,h24:-65}})).grade,"C");
+    assert.equal(f(pair({priceChange:{m5:-10,h1:-80,h24:-80}})).grade,"C");
+    assert.equal(f(pair({pairCreatedAt:Date.now()-300000})).grade,"C");
+    assert.equal(f(pair({txns:{h1:{buys:10,sells:40}},priceChange:{h1:-5,h24:0}})).grade,"C");
+    assert.equal(f(pair({})).grade,"B");
+    assert.equal(f(pair({liquidity:{usd:150000},volume:{h1:50000},marketCap:1500000})).grade,"A");
+    const g=f(pair({priceUsd:0})); assert.equal(g.rugRisk,true);
+    assert.ok(g.watch.bMissing.includes("noRug"));
+  }});
+test("价归零采样记-100且账本止损-50封顶不亏超本金",()=>{
+  const t0=Date.now()-25*3600000;
+  const addr="So11111111111111111111111111111111111111112";
+  let r=applyOutcomeSamples({},
+    [{chain:"solana",address:addr,symbol:"RUSHPAD",grade:"B",priceUsd:1,liquidityUsd:60000}],
+    [],t0).records;
+  r=applyOutcomeSamples(r,[],
+    [{chain:"solana",address:addr,priceUsd:0,liquidityUsd:1000}],t0+3600000).records;
+  const rec=Object.values(r)[0];
+  assert.equal(rec.priceZero,true); assert.equal(rec.liquidityCrash,true);
+  assert.equal(rec.horizons.h24.maxDrawdownPct,-100);
+  const pl=summarizeOutcomes(r,Date.now()).paperLedger;
+  assert.equal(pl.stopLossPct,-50); assert.equal(pl.stoppedOut,1);
+  assert.equal(pl.recentTrades[0].rawExitPct,-100);
+  assert.equal(pl.recentTrades[0].exitPct,-50);
+  assert.ok(pl.recentTrades[0].pnlUsd>=-10);
+});

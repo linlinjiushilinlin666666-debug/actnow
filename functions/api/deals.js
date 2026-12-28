@@ -750,7 +750,9 @@ export function mapGotdItems(items, now) {
 return (Array.isArray(items) ? items : []).filter((i) =>
 i.publishedAt && now - i.publishedAt < 24 * 3600000 && i.title && i.url
 ).slice(0, 3).map((i) => ({ ...i, title: "限免软件 " + i.title, source: "GOTD每日限免(真0元)",
-category: "免费领", categoryStrong: true, priceText: "免费", priceValue: 0,
+category: "免费领", categoryStrong: true, priceText: "免费", priceValue: 0, region: "海外",
+expiresAt: i.publishedAt + 24 * 3600000,
+statusText: "真领条件已核·填邮箱或分享换下载·窗口内装+激活",
 joinWay: "原文页填邮箱或社交分享换下载链接→窗口内下载安装并注册激活(约24h,以原文倒计时为准)",
 note: "真0元限免·非现金·已核:无需付款/银行卡/注册账号,填邮箱或分享换下载,须窗口内装+激活,过期作废·授权以原文为准",
 tags: ["真0元", "限免"] }));
@@ -804,6 +806,44 @@ return mapFreelancerProjects(data && data.result && data.result.projects, now);
 }
 async function srcGotd(now) {
 return mapGotdItems(parseRss(await fetchText("https://feeds.feedburner.com/giveawayoftheday/feed")), now);
+}
+
+// Himalayas 公开API(2026-12-28实测200免登录,limit上限20):只登记Contractor/
+// Part Time且原文有薪资、且地点限制不排除中国大陆的远程外包/兼职线索;
+// 地点限美国等单一海外地区的一律不进流(用户无法投递不凑数)。投递在原文
+// 申请页,需本人注册/申请,只登记未自动投递,不保证中选、未入账,possible封顶。
+export function mapHimalayasJobs(jobs, now) {
+return (Array.isArray(jobs) ? jobs : []).filter((j) => {
+const ts = j.pubDate ? j.pubDate * 1000 : null;
+const loc = Array.isArray(j.locationRestrictions) ? j.locationRestrictions : [];
+const locOk = !loc.length || loc.some((x) => /china|asia|worldwide|anywhere/i.test(x));
+return j.title && j.applicationLink && ts && now - ts < 7 * 86400000 &&
+/contractor|part[ -]?time|freelance/i.test(j.employmentType || "") &&
+Number.isFinite(j.minSalary) && j.minSalary > 0 && locOk &&
+!FREELANCER_BAD.test(j.title + " " + (j.excerpt || "")) &&
+!isCaptchaBypassPost({ title: j.title, summary: j.excerpt || "" });
+}).slice(0, 10).map((j) => {
+const period = { hourly: "/小时", annual: "/年", monthly: "/月" }[j.salaryPeriod] || "";
+const pay = "原文报酬 " + (j.currency || "") + " " + j.minSalary +
+(Number.isFinite(j.maxSalary) && j.maxSalary > j.minSalary ? "–" + j.maxSalary : "+") + period;
+return { title: j.title + (j.companyName ? " · " + j.companyName : ""),
+url: j.applicationLink, source: "Himalayas远程外包(接单线索)", region: "海外",
+publishedAt: j.pubDate * 1000, expiresAt: j.expiryDate ? j.expiryDate * 1000 : null,
+summary: (pay + " · " + (j.employmentType || "") + " · " + stripTags(j.excerpt || "")).slice(0, 200),
+hot: 0, category: "其他",
+joinWay: "公开职位页登记·投递须本人到原文申请页申请(只登记·未自动投递)",
+note: "海外外包/兼职接单线索·需投递竞争·不保证中选·未入账 · " + pay + " · 结算以原文为准",
+jobType: "gig",
+jobMeta: { jobType: "gig", pay, duration: "原文未明写", comments: null, views: null,
+competition: "竞争热度原文未明写" },
+publicContact: { email: null, form: j.applicationLink, channel: "公开申请页(投递需本人申请)",
+note: "只登记线索·未自动投递·投递前人工核" },
+tags: ["接单线索", "需投递竞争", "外包/兼职/按单"] };
+});
+}
+async function srcHimalayas(now) {
+const data = await fetchJson("https://himalayas.app/jobs/api?limit=20");
+return mapHimalayasJobs(data && data.jobs, now);
 }
 
 async function srcEpic() {
@@ -1283,6 +1323,7 @@ const SOURCES = [
 { key: "apprcn-free", name: "反斗限免(真0元)", run: srcApprcn},
 { key: "gotd-free", name: "GOTD每日限免(真0元)", run: srcGotd},
 { key: "freelancer-jobs", name: "Freelancer公开项目(接单线索)", run: srcFreelancer},
+{ key: "himalayas-jobs", name: "Himalayas远程外包(接单线索)", run: srcHimalayas},
 { key: "nodeseek", name: "NodeSeek(福利过滤)", run: rssSource("NodeSeek", "https://www.nodeseek.com/rss.xml", "utf-8", true)},
 { key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn, crypto: true},
 { key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn, crypto: true},
@@ -1354,7 +1395,8 @@ const jobTypeOf = (d) => d.jobType || d.jobMeta?.jobType;
 const possible = out.filter((d) => d.instantCash?.level === "possible");
 const possibleGig = possible.filter((d) => jobTypeOf(d) === "gig").length;
 const possibleFulltime = possible.filter((d) => jobTypeOf(d) === "fulltime" || jobTypeOf(d) === "headhunter").length;
-return { total: out.length,
+const sourceItems = sources.reduce((s, x) => s + (x.count || 0), 0);
+return { total: out.length, sourceItems, deduped: Math.max(0, sourceItems - out.length),
 free: out.filter((d) => d.free).length,
 instantConfirmed: out.filter((d) => d.instantCash?.level === "confirmed").length,
 instantPossible: possible.length,
@@ -1366,7 +1408,7 @@ staleSources: sources.filter((x) => x.state === "stale").length,
 publicContact: out.filter((d) => d.publicContact).length,
 jobGig: out.filter((d) => jobTypeOf(d) === "gig").length,
 jobFulltime: out.filter((d) => jobTypeOf(d) === "fulltime" || jobTypeOf(d) === "headhunter").length,
-note: "free=标题/源标0元待核实门槛;instantConfirmed=原文写明当天结算且无垫资/实名红线;possible=现金线索非即时到账(到账时效/卡点未明写,须人工核,不承诺到账),拆分外包/兼职/按单+全职/猎头+其他=instantPossible" };
+note: "free=可执行0元领取(真0元非现金,真领条件见卡面);sourceItems=各源条数合计,deduped=跨源去重条数,total=sourceItems-deduped;instantConfirmed=原文写明当天结算且无垫资/实名红线;possible=现金线索非即时到账(到账时效/卡点未明写,须人工核,不承诺到账),拆分外包/兼职/按单+全职/猎头+其他=instantPossible" };
 }
 
 // options.skipCrypto:公开流/hub 落库口径已过滤币圈条目,纯币圈源可整源跳过省子请求

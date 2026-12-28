@@ -48,15 +48,19 @@ async function dexMainPools(chain, addrs) {
     const chH24 = p.priceChange && typeof p.priceChange.h24 === "number" ? p.priceChange.h24 : null;
     const chase = (chH24 != null && chH24 >= 200) ||
       (ageMs != null && ageMs < 3600000 && chH1 != null && chH1 >= 50);
+    const chM5 = p.priceChange && typeof p.priceChange.m5 === "number" ? p.priceChange.m5 : null;
+    const rugRisk = (chM5 != null && chM5 <= -50) || (chH1 != null && chH1 <= -70) ||
+      (ageMs != null && ageMs < 600000) ||
+      (tx.sells >= 30 && tx.sells >= tx.buys * 3 && chH1 != null && chH1 < 0);
     const mcap = p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null);
     const anomaly = mcap != null && liq > 0 && mcap / liq > 100;
     const priceUsd = p.priceUsd != null && isFinite(Number(p.priceUsd)) ? Number(p.priceUsd) : null;
     let grade = null;
-    if (priceUsd > 0 && liq >= 30000 && volH1 >= 10000 && !chase && !anomaly)
+    if (priceUsd > 0 && liq >= 30000 && volH1 >= 10000 && !chase && !anomaly && !rugRisk)
       grade = liq >= 100000 && ageMs != null && ageMs >= 3600000 &&
         volH1 >= 20000 && tx.buys > tx.sells ? "A" : "B";
     res.set(addr, { priceUsd, grade, symbol: p.baseToken.symbol || "?",
-      pairAddress: p.pairAddress || null });
+      liquidityUsd: liq, pairAddress: p.pairAddress || null });
   });
   return res;
 }
@@ -90,10 +94,12 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil) {
     const pools = await dexMainPools(chain, byChain[chain]);
     byChain[chain].forEach((addr) => {
       const p = pools.get(addr);
-      if (!p || !(p.priceUsd > 0)) return;
-      prices.push({ chain, address: addr, priceUsd: p.priceUsd });
+      if (!p || p.priceUsd == null || !(p.priceUsd >= 0)) return;
+      prices.push({ chain, address: addr, priceUsd: p.priceUsd,
+        liquidityUsd: p.liquidityUsd });
       if (p.grade) triggers.push({ chain, address: addr, symbol: p.symbol,
         pairAddress: p.pairAddress, grade: p.grade, priceUsd: p.priceUsd,
+        liquidityUsd: p.liquidityUsd,
         promoted: !!(claimedByKey.get(outcomeKey(chain, addr)) || {}).promoted });
     });
   }

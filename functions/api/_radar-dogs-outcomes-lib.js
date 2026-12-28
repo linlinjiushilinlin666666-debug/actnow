@@ -64,6 +64,9 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
       symbol: t.symbol || "?", pairAddress: t.pairAddress || null,
       grade: t.grade, promoted: !!t.promoted,
       triggerPrice: t.priceUsd, triggeredAt: now,
+      triggerLiquidityUsd: t.liquidityUsd > 0 ? t.liquidityUsd : null,
+      lastLiquidityUsd: t.liquidityUsd > 0 ? t.liquidityUsd : null,
+      liquidityCrash: false, priceZero: false,
       lastPrice: t.priceUsd, lastSampledAt: now, samples: 1,
       episode: cur ? (cur.episode || 1) + 1 : 1, horizons: blankHorizons() };
     changed = true; added++;
@@ -71,12 +74,19 @@ export function applyOutcomeSamples(recordsIn, triggers, prices, nowMs) {
   (prices || []).forEach((p) => {
     const k = outcomeKey(p.chain, p.address);
     const r = k && records[k];
-    if (!r || !(p.priceUsd > 0)) return;
+    // 价归零必须采样记-100%(RUSHPAD教训:旧版>0过滤把归零样本吞掉,账本假装没亏满)
+    if (!r || p.priceUsd == null || !(p.priceUsd >= 0)) return;
     if (now - r.triggeredAt > 24 * 3600000) return; // 24h 后不再采样
     if (now - (r.lastSampledAt || 0) < 5 * 60000 && p.priceUsd === r.lastPrice) return;
     if (now - (r.lastSampledAt || 0) < 5 * 60000) return; // 采样节流 ≥5 分钟
-    const pct = (p.priceUsd / r.triggerPrice - 1) * 100;
+    const pct = Math.max(-100, (p.priceUsd / r.triggerPrice - 1) * 100);
     r.lastPrice = p.priceUsd; r.lastSampledAt = now; r.samples = (r.samples || 1) + 1;
+    if (p.priceUsd === 0) r.priceZero = true;
+    if (p.liquidityUsd != null && p.liquidityUsd >= 0) {
+      r.lastLiquidityUsd = p.liquidityUsd;
+      if (r.triggerLiquidityUsd > 0 && p.liquidityUsd <= r.triggerLiquidityUsd * 0.3)
+        r.liquidityCrash = true; // 流动性较触发时骤降≥70%
+    }
     OUTCOME_HORIZONS.forEach(([hk, ms]) => {
       if (now - r.triggeredAt > ms) return; // 窗口外采样不进该窗口极值
       const h = r.horizons[hk];
@@ -130,27 +140,37 @@ export function summarizeOutcomes(recordsIn, nowMs) {
   list.forEach((r) => { if (byGrade[r.grade]) byGrade[r.grade].triggered++; });
   // 模拟盘逐笔扣成本账本:自然A/B每笔固定10U,触发价入场,
   // h24到期按窗口末采样价结算,未到期盯市;往返成本2%(费+滑点假设,明示非实测)。
-  const PAPER_STAKE = 10, PAPER_COST_PCT = 2;
+  const PAPER_STAKE = 10, PAPER_COST_PCT = 2, PAPER_STOP_PCT = -50;
   const paperTrades = list.map((r) => {
     const settled = now - r.triggeredAt >= 24 * 3600000;
     const exitPct = settled && r.horizons && r.horizons.h24
       ? r.horizons.h24.lastPct
       : (r.lastPrice > 0 ? (r.lastPrice / r.triggerPrice - 1) * 100 : 0);
-    const netPct = exitPct - PAPER_COST_PCT;
+    // 止损规则:采样回撤触及-50%或流动性骤降≥70%/价归零即按-50%止损结算
+    // (采样口径假设能成交;撤池跳空实际可能无法成交、亏满-100%,明示不美化)。
+    // 未止损的归零样本exit=-100,净亏封顶-100%(不亏超本金,旧版-102%已修)。
+    const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
+    const stoppedOut = dd <= PAPER_STOP_PCT || !!r.liquidityCrash || !!r.priceZero;
+    const effExit = stoppedOut ? Math.max(exitPct, PAPER_STOP_PCT) : Math.max(-100, exitPct);
+    const netPct = Math.max(-100, effExit - PAPER_COST_PCT);
     return { symbol: r.symbol, grade: r.grade, triggeredAt: r.triggeredAt,
-      stakeUsd: PAPER_STAKE, exitPct: +exitPct.toFixed(2),
+      stakeUsd: PAPER_STAKE, exitPct: +effExit.toFixed(2),
+      rawExitPct: +Math.max(-100, exitPct).toFixed(2), stoppedOut,
+      liquidityCrash: !!r.liquidityCrash, priceZero: !!r.priceZero,
       costPct: PAPER_COST_PCT, netPct: +netPct.toFixed(2),
       pnlUsd: +(PAPER_STAKE * netPct / 100).toFixed(4), settled };
   });
   const paperSettled = paperTrades.filter((t) => t.settled);
   const paperLedger = { stakeUsd: PAPER_STAKE, costPct: PAPER_COST_PCT,
+    stopLossPct: PAPER_STOP_PCT,
+    stoppedOut: paperTrades.filter((t) => t.stoppedOut).length,
     trades: paperTrades.length, settled: paperSettled.length,
     open: paperTrades.length - paperSettled.length,
     settledPnlUsd: +paperSettled.reduce((s, t) => s + t.pnlUsd, 0).toFixed(4),
     markToMarketPnlUsd: +paperTrades.reduce((s, t) => s + t.pnlUsd, 0).toFixed(4),
     settledWinRate: paperSettled.length
       ? paperSettled.filter((t) => t.pnlUsd > 0).length / paperSettled.length : null,
-    note: "模拟账本:每笔10U触发价入场,h24末采样价结算,往返成本2%假设(费+滑点,非实测);未到期为盯市不算已实现;样本<100不谈策略正收益",
+    note: "模拟账本:每笔10U触发价入场,h24末采样价结算,往返成本2%假设(费+滑点,非实测);止损-50%(采样回撤触及/流动性骤降≥70%/价归零按-50%结算,假设能成交,撤池跳空实际可能亏满-100%);净亏封顶-100%;未到期为盯市不算已实现;样本<100不谈策略正收益",
     recentTrades: paperTrades.slice(0, 20) };
   return { triggered: list.length, paperLedger,
     totalTriggered: all.length,
@@ -610,7 +630,9 @@ export async function trackDogOutcomes(signals, env, waitUntil) {
     s.priceUsd > 0 && (s.sources || []).some((x) => /DexScreener/.test(x) && !/Boost/.test(x)));
   const triggers = fresh.filter((s) => s.grade === "A" || s.grade === "B")
     .map((s) => ({ chain: s.chain, address: s.address, symbol: s.symbol,
-      pairAddress: s.pairAddress, grade: s.grade, priceUsd: s.priceUsd }));
-  const prices = fresh.map((s) => ({ chain: s.chain, address: s.address, priceUsd: s.priceUsd }));
+      pairAddress: s.pairAddress, grade: s.grade, priceUsd: s.priceUsd,
+      liquidityUsd: s.liquidityUsd }));
+  const prices = fresh.map((s) => ({ chain: s.chain, address: s.address,
+    priceUsd: s.priceUsd, liquidityUsd: s.liquidityUsd }));
   return syncOutcomes(triggers, prices, { env, waitUntil });
 }

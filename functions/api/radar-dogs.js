@@ -75,9 +75,24 @@ function gradeSignal(p, opts) {
   const mcap = p.marketCap != null ? p.marketCap : (p.fdv != null ? p.fdv : null);
   const anomaly = mcap != null && liq > 0 && mcap / liq > 100;
   const unverified = !!(opts && opts.gtNewPool) && (ageMs == null || ageMs < 3600000);
+  // RUSHPAD -100%复盘(2026-12-28):价归零/短时崩盘(疑似撤池流动性骤降)/
+  // 池龄<10分钟/卖单洪流一律降C只记录;只加严过滤,不降A/B硬门槛。
+  const changeM5 = p.priceChange && typeof p.priceChange.m5 === "number" ? p.priceChange.m5 : null;
+  const priceZero = p.priceUsd != null && !(Number(p.priceUsd) > 0);
+  const crash = priceZero || (changeM5 != null && changeM5 <= -50) ||
+    (changeH1 != null && changeH1 <= -70);
+  const tooNew = ageMs != null && ageMs < 600000;
+  const sellFlood = txH1.sells >= 30 && txH1.sells >= txH1.buys * 3 &&
+    changeH1 != null && changeH1 < 0;
+  const rugRisk = crash || tooNew || sellFlood;
+  const rugLabel = priceZero ? "价归零" : crash ? "短时崩盘·疑似撤池/流动性骤降"
+    : tooNew ? "池龄<10分钟·新池观察" : "卖单洪流";
   const reasons = [];
   let grade;
-  if (thin) {
+  if (rugRisk) {
+    grade = "C";
+    reasons.push("崩盘/撤池风险（" + rugLabel + "）：只记录不进 A/B，待价格/流动性/池龄复核稳定后再评，不预测反弹");
+  } else if (thin) {
     grade = "C";
     reasons.push(thinLabel + "（流动性 " + (liq == null ? "待接入" : "$" + Math.round(liq)) +
       (liqLow ? "，未达 $30k" : "，已达 $30k") + " / 1h量 $" + Math.round(volH1) +
@@ -116,6 +131,7 @@ function gradeSignal(p, opts) {
     { key: "liquidity", ok: !liqLow, label: "流动性≥$30k", current: liq, threshold: 30000 },
     { key: "volume", ok: !volLow, label: "1h量≥$10k", current: volH1, threshold: 10000 },
     { key: "noChase", ok: !chase, label: "不追高" },
+    { key: "noRug", ok: !rugRisk, label: "无崩盘/撤池风险（价>0·5m跌>-50%·1h跌>-70%·池龄≥10分钟·无卖单洪流）" },
     { key: "noHighRisk", ok: !highRisk, label: "无高危（流动性≥$100k且池龄≥1h）" },
     { key: "crossSource", ok: !anomaly && !unverified,
       label: anomaly && opts && opts.crossVerified ? "市值/流动性>100x需人工复核（已Dex主池复核）"
@@ -130,15 +146,17 @@ function gradeSignal(p, opts) {
     bMissing[0].key === "liquidity" ? "流动性（$" + Math.round(liq) + "/$30k）"
     : bMissing[0].key === "volume" ? "1h量（$" + Math.round(volH1) + "/$10k）"
     : bMissing[0].key === "noChase" ? "不追高（等急涨窗口过去再复核）"
+    : bMissing[0].key === "noRug" ? "无崩盘/撤池风险（等价格/流动性/池龄稳定再复核）"
     : anomaly && opts && opts.crossVerified ? "市值/流动性>100x需人工复核（已Dex主池复核）"
     : anomaly ? "跨源复核（数据异常·市值/流动性>100x，待Dex主池值）" : "跨源复核（待Dex主池值）");
   const watch = { gates, missing: missing.map((x) => x.label),
     bMissing: bMissing.map((x) => x.key), near, nearLabel };
-  const primaryReason = thin ? thinLabel : anomaly ? "数据异常·待复核"
+  const primaryReason = rugRisk ? "崩盘/撤池风险" : thin ? thinLabel : anomaly ? "数据异常·待复核"
     : unverified ? "单源新池未跨源复核" : chase ? "追高" : grade === "A" ? "A达标" : "B观察";
   const metricsMasked = !!(opts && opts.gtNewPool) && (anomaly || unverified);
   return { grade, risk, reasons, liq, volH1, ageMs, chase, thin, thinLabel, liqLow, volLow,
-    anomaly, unverified, highRisk, watch, primaryReason, metricsMasked };
+    anomaly, unverified, highRisk, watch, primaryReason, metricsMasked,
+    rugRisk, crash, tooNew, sellFlood, rugLabel };
 }
 
 const num = (v) => (v != null && isFinite(Number(v)) ? Number(v) : null);
@@ -151,7 +169,7 @@ function dogsFunnel(signals, rawCount, returnedCount) {
   const grades = { A: 0, B: 0, C: 0 };
   const primaryReasons = {};
   const interceptions = { liquidityLow: 0, liquidityMissing: 0, volumeLow: 0,
-    thinDoubleLow: 0, chase: 0, anomalyOrUnverified: 0, metricsMasked: 0,
+    thinDoubleLow: 0, chase: 0, rugRisk: 0, anomalyOrUnverified: 0, metricsMasked: 0,
     promoted: 0, highRisk: 0 };
   let nearWatch = 0, blockedFromAB = 0;
   fresh.forEach((x) => {
@@ -163,6 +181,7 @@ function dogsFunnel(signals, rawCount, returnedCount) {
     if (x.volLow || x.thinLabel === "成交量不足·防假流动性" || x.thinLabel === "薄池双低") interceptions.volumeLow++;
     if (x.thinLabel === "薄池双低") interceptions.thinDoubleLow++;
     if (x.chase) interceptions.chase++;
+    if (x.rugRisk || x.primaryReason === "崩盘/撤池风险") interceptions.rugRisk++;
     if (x.anomaly || x.unverified) interceptions.anomalyOrUnverified++;
     if (x.metricsMasked) interceptions.metricsMasked++;
     if (x.promoted) interceptions.promoted++;
@@ -218,7 +237,8 @@ function dexDogSignal(chain, p, meta, fetchedAt, extraSources, opts) {
     dexId: p.dexId || null, pairAddress: p.pairAddress || null, url: p.url || null,
     holdersCount: null,
     holdersNote: "持有人数据待接入（新池/无源）",
-    chase: g.chase, thinPool: g.thin, thinLabel: g.thinLabel, fetchedAt, stale: false,
+    chase: g.chase, rugRisk: g.rugRisk, rugLabel: g.rugLabel,
+    thinPool: g.thin, thinLabel: g.thinLabel, fetchedAt, stale: false,
     liqLow: g.liqLow, volLow: g.volLow, anomaly: g.anomaly, unverified: g.unverified,
     watch: g.watch, primaryReason: g.primaryReason, metricsMasked: false,
     promoted: sources.some((x) => /Boost/.test(x)),
@@ -405,7 +425,7 @@ export async function onRequest(context) {
           dexId: rel.dex && rel.dex.data ? rel.dex.data.id : null,
           pairAddress: a.address || null, url: null, fromNewPools: true,
           holdersCount: null, holdersNote: "持有人数据待接入（新池/无源）",
-          chase: g.chase, thinPool: g.thin, thinLabel: g.thinLabel, fetchedAt, stale: false,
+          chase: g.chase, rugRisk: g.rugRisk, rugLabel: g.rugLabel, thinPool: g.thin, thinLabel: g.thinLabel, fetchedAt, stale: false,
           liqLow: g.liqLow, volLow: g.volLow, anomaly: g.anomaly, unverified: g.unverified,
           watch: g.watch, primaryReason: g.primaryReason, metricsMasked: g.metricsMasked,
           promoted: false,
