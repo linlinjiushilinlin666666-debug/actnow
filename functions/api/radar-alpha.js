@@ -508,9 +508,19 @@ export async function onRequest(context) {
       (a.status === "upcoming" ? a.claimStartAt - b.claimStartAt : b.publishedAt - a.publishedAt));
     const counts = { claimable: 0, upcoming: 0, listed: 0, expired: 0 };
     for (const it of items) counts[it.status]++;
+    // 新鲜申领/即将口径(2026-12-28):actionable只含claimable+upcoming,
+    // freshness明示最新条目年龄;无新鲜申领如实0,不拿listed/expired凑。
+    const latestPublishedAt = items.reduce((m, i) => Math.max(m, i.publishedAt || 0), 0) || null;
+    const actionable = items.filter((i) => i.status === "claimable" || i.status === "upcoming");
     const body = {
       ok: true, source: SOURCE_LABEL, fetchedAt: new Date().toISOString(),
       windowDays: 30, counts, items: items.slice(0, MAX_ITEMS), sources, note: NOTE,
+      actionable: actionable.slice(0, MAX_ITEMS),
+      freshness: { latestPublishedAt: latestPublishedAt ? new Date(latestPublishedAt).toISOString() : null,
+        latestAgeSec: latestPublishedAt ? Math.max(0, Math.round((now - latestPublishedAt) / 1000)) : null,
+        actionableCount: actionable.length,
+        note: actionable.length ? "有可领取/即将开放(推算口径,以币安App为准)"
+          : "当前无可领取/即将开放Alpha事件,listed/expired仅资讯不算机会" },
     };
     if (cache && cacheKey) {
       try {

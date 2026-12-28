@@ -73,7 +73,8 @@ export async function onRequestPost(context) {
         claims = selectOutcomeClaims(dogsBody && dogsBody.signals);
       } catch (e) { claimError = String(e && e.message || e); }
       const o = await syncOpenOutcomes(claims, env,
-        context.waitUntil ? context.waitUntil.bind(context) : null);
+        context.waitUntil ? context.waitUntil.bind(context) : null,
+        { force: true }); // cron每15m一轮强制落库,savedAt/samples每轮刷新
       dogOutcomes = { ok: o.ok, claimed: o.claimed, added: o.added,
         verified: o.verified, sampled: o.sampled, skipped: o.skipped,
         source: o.source, stale: o.stale, degraded: o.degraded,

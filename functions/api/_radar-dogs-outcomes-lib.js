@@ -253,7 +253,7 @@ export const OUTCOMES_REFRESH_MS = 20 * 60000;
 export const OUTCOMES_MERGE_PROBE_MS = 30 * 60000;
 const OUTCOMES_BACKOFF_MAX_MS = 15 * 60000;
 const DEDICATED_MISSING_MS = 30 * 60000;
-const ALPHA_SNAPSHOT_MIN_MS = 10 * 60000;
+const ALPHA_SNAPSHOT_MIN_MS = 5 * 60000; // 2026-12-28降5m:hub每15m一轮,10m节流曾使10:47轮距上写9m40s被deferred,savedAt不刷新
 const KV_MIRROR_MIN_MS = 30 * 60000;
 const SNAPSHOT_HEAL_MS = 45 * 60000;
 
@@ -547,14 +547,14 @@ async function writeSupabaseSnapshot(env, fetchImpl, records, now, opts) {
       dedicatedMissingUntil = now + DEDICATED_MISSING_MS;
     }
   }
-  // alpha append-only 过渡：采样写节流 ≥10 分钟，新触发/强制立即写；
+  // alpha append-only 过渡：采样写节流 ≥5 分钟，新触发/强制立即写；
   // deferred 时 persistedAt 仍是上一份真落库快照时间，不冒充已写。
   const lastPersisted = Math.max(lastAlphaWriteAt,
     (opts && String(opts.prevSource || "").includes("alpha_radar"))
       ? (opts.prevSavedAt || 0) : 0);
   if (!(opts && (opts.added > 0 || opts.force)) &&
       now - lastPersisted < ALPHA_SNAPSHOT_MIN_MS)
-    return { source: "supabase alpha_radar.snapshot_runs(deferred<10m)",
+    return { source: "supabase alpha_radar.snapshot_runs(deferred<5m)",
       persistedAt: lastPersisted || null, deferred: true };
   await supaFetch(env, fetchImpl, "alpha_radar", "POST", "snapshot_runs",
     [{ target_id: "radar-dogs-outcomes",

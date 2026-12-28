@@ -68,7 +68,7 @@ async function dexMainPools(chain, addrs) {
 /* 定时采样入口（hub-ingest 每 15 分钟 cron 搭车调用 + 前端 POST 共用）：
    claimed 为本轮 A/B 候选声明（可空）；未到期记录一律按 Dex 主池价采样，
    与信号是否还在队列无关，保证 1/6/24h 样本持续回写不只写触发一次。 */
-export async function syncOpenOutcomes(claimedIn, env, waitUntil) {
+export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
   const claimed = (Array.isArray(claimedIn) ? claimedIn : [])
     .filter((x) => x && CHAINS.includes(x.chain) && outcomeKey(x.chain, x.address) &&
       (x.grade === "A" || x.grade === "B")).slice(0, 40);
@@ -103,7 +103,7 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil) {
         promoted: !!(claimedByKey.get(outcomeKey(chain, addr)) || {}).promoted });
     });
   }
-  const res = await syncOutcomes(triggers, prices, { env, waitUntil });
+  const res = await syncOutcomes(triggers, prices, { env, waitUntil, force: !!(opts && opts.force) });
   return { ok: res.ok, added: res.added, skipped: !!res.skipped,
     claimed: claimed.length,
     verified: triggers.length, sampled: prices.length,
