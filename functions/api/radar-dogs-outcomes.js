@@ -188,6 +188,21 @@ export async function backupPrices(chain, addrs, stats, opts) {
       if (stats) stats.backupHit = (stats.backupHit || 0) + out.size;
     } catch (e) { if (stats) stats.dexErr = "jupiter_" + String(e && e.message || e); }
   })());
+  const CG_PLAT = { solana: "solana", bsc: "binance-smart-chain", base: "base", ethereum: "ethereum" };
+  if (CG_PLAT[chain]) jobs.push((async () => {
+    try {
+      const r = await fetchImpl("https://api.coingecko.com/api/v3/simple/token_price/" +
+        CG_PLAT[chain] + "?contract_addresses=" + addrs.join(",") + "&vs_currencies=usd",
+        { headers: { accept: "application/json" }, signal: timeout() });
+      if (!r.ok) throw new Error("http_" + r.status);
+      const d = await r.json(); let hit = 0;
+      addrs.forEach((a) => { const v = d && (d[a] || d[a.toLowerCase()]) && (d[a] || d[a.toLowerCase()]).usd;
+        if (Number(v) > 0 && !out.has(a)) { hit++;
+          out.set(a, { priceUsd: Number(v), grade: null, symbol: "?",
+            liquidityUsd: null, pairAddress: null, priceSource: "coingecko" }); } });
+      if (stats) stats.backupHit = (stats.backupHit || 0) + hit;
+    } catch (e) { if (stats && !stats.dexErr) stats.dexErr = "cg_" + String(e && e.message || e); }
+  })());
   if (GT_NET[chain]) jobs.push((async () => {
     try {
       const r = await fetchImpl("https://api.geckoterminal.com/api/v2/simple/networks/" +
@@ -265,7 +280,7 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     // Dex与备用价源并行抢跑(12:47轮Dex全429串行备用只补5/10):
     // Dex优先(带池复核判grade),备用只填缺价采样。
     const [pools, bak] = await Promise.all([
-      dexMainPools(chain, byChain[chain], dexStats, { deadline: priceDeadline }),
+      dexMainPools(chain, byChain[chain], dexStats, { deadline: Math.min(priceDeadline, Date.now() + 8000) }),
       backupPrices(chain, byChain[chain], dexStats, { deadline: priceDeadline }),
     ]);
     bak.forEach((v, k) => { if (!pools.has(k)) pools.set(k, v); });
