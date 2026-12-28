@@ -138,7 +138,7 @@ export function paperStopBacktest(list, nowMs, stops) {
         ? r.horizons.h24.lastPct
         : (r.lastPrice > 0 ? (r.lastPrice / r.triggerPrice - 1) * 100 : -100);
       const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
-      const hit = stopPct != null && (dd <= stopPct || r.liquidityCrash || r.priceZero);
+      const hit = stopPct != null && (dd <= stopPct || r.liquidityCrash || r.priceZero || (stopPct === -20 && isStoppedOutRecord(r))); // -20档与paperLedger同口径(含lastLiquidityUsd<=1死池),此前backtest少算Chndrg/HAVSTOP
       if (hit) stoppedOut++;
       const eff = hit ? stopPct : Math.max(-100, exitPct); // 触发即离场
       const net = Math.max(-100, eff - 2);
@@ -225,7 +225,7 @@ export function summarizeOutcomes(recordsIn, nowMs) {
     settledWinRate: paperSettled.length
       ? paperSettled.filter((t) => t.pnlUsd > 0).length / paperSettled.length : null,
     backtest: paperStopBacktest(list, now),
-    note: "模拟账本:每笔10U触发价入场,h24末采样价结算,往返成本2%假设(费+滑点,非实测);止损-20%(采样回撤触及/流动性骤降≥70%/价归零按-20%结算,假设能成交,撤池跳空实际可能亏满-100%);净亏封顶-100%;backtest为同批记录无止损/-20%/-50%三档对照(采样口径);未到期为盯市不算已实现;样本<100不谈策略正收益",
+    note: "模拟账本:每笔10U触发价入场,h24末采样价结算,往返成本2%假设(费+滑点,非实测);止损-20%(采样回撤触及/流动性骤降≥70%/价归零按-20%结算,假设能成交,撤池跳空实际可能亏满-100%);净亏封顶-100%;backtest为同批记录无止损/-20%/-50%三档对照(采样口径,-20档止损判定与paperLedger一致含流动性归零死池);未到期为盯市不算已实现;样本<100不谈策略正收益",
     recentTrades: paperTrades.slice(0, 20) };
   return { triggered: list.length, paperLedger,
     totalTriggered: all.length,

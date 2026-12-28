@@ -381,6 +381,7 @@ const jt = raw.jobType || raw.jobMeta?.jobType;
 if (jt) { d.jobType = jt; if (d.jobMeta && !d.jobMeta.jobType) d.jobMeta = { ...d.jobMeta, jobType: jt }; }
 else if (raw.jobMeta || raw.publicContact) { d.jobType = classifyJobType(text + " " + (raw.source || "")); if (d.jobMeta) d.jobMeta = { ...d.jobMeta, jobType: d.jobType }; }
 const pc = raw.publicContact || extractPublicContact(text); if (pc) d.publicContact = pc;
+Object.assign(d, applyEvidenceFor(d)); d.applyTemplate = applyTemplateFor(d);
 if (raw.stale) d.stale = true;
 return d;
 }
@@ -1501,6 +1502,35 @@ const text = [raw.title, raw.summary, raw.note].filter(Boolean).join(" ");
 return CONTRACT_ADDR.test(text) || SOL_ADDR_CTX.test(text) || CRYPTO_LAUNCH_KW.test(text);
 }
 
+
+// 现金证据台账(人工核实后更新,未到账绝不标confirmed):
+// applyStatus: not_contacted未联系/applied已投递/replied已回执/paid已到账
+export const CASH_EVIDENCE_LEDGER = [
+ { matchEmail: "grace@joinbrix.com", applyStatus: "applied",
+   applyNote: "已投递2封(Muse邮箱 2026-12-26 首信+样例跟进,抄送gloria),截至2026-12-28查邮箱无回执;原文要1-3条脱敏JSONL样例+简介/档位/单价,无实名/押金要求",
+   evidenceUrl: "https://www.v2ex.com/t/1266674", appliedAt: "2026-12-26", repliedAt: null, paidAt: null, paidAmount: null },
+ { matchEmail: "jamesdohn@protonmail.com", applyStatus: "not_contacted",
+   applyNote: "未投递:原文要5+年全栈Lead(TS/Next.js)+CV+代表作,full-time contractor USD3000/m,与现有资料不匹配,不编简历硬投",
+   evidenceUrl: "https://news.ycombinator.com/item?id=50785111", appliedAt: null, repliedAt: null, paidAt: null, paidAmount: null },
+ { matchEmail: "peachlandai@gmail.com", applyStatus: "applied",
+   applyNote: "已投递2封(2026-12-26试稿咨询+12-27跟进附demo),截至2026-12-28无回执",
+   evidenceUrl: "https://www.v2ex.com/t/1267870", appliedAt: "2026-12-26", repliedAt: null, paidAt: null, paidAmount: null },
+];
+export function applyEvidenceFor(d) {
+ const email = d && d.publicContact && d.publicContact.email;
+ const hit = email ? CASH_EVIDENCE_LEDGER.find((x) => x.matchEmail === email) : null;
+ if (hit) return { applyStatus: hit.applyStatus, applyNote: hit.applyNote, evidenceUrl: hit.evidenceUrl,
+   appliedAt: hit.appliedAt, repliedAt: hit.repliedAt, paidAt: hit.paidAt, paidAmount: hit.paidAmount };
+ return { applyStatus: "not_contacted", applyNote: "只登记线索·未联系·投递前人工核",
+   evidenceUrl: (d && d.url) || null, appliedAt: null, repliedAt: null, paidAt: null, paidAmount: null };
+}
+export function applyTemplateFor(d) {
+ if (!d || !d.publicContact || !d.publicContact.email) return null;
+ return { mailto: "mailto:" + d.publicContact.email,
+  subject: "投递咨询 - " + String(d.title || "").slice(0, 60),
+  body: "您好,看到贵方公开帖《" + String(d.title || "") + "》。我们可先小范围试稿/样例验收,确认单价、结算周期与收款方式后再扩量;不垫资、不预付。请告知:1)是否仍在招 2)试稿要求 3)单价与结算时效。原文:" + (d.url || "") };
+}
+
 // summary 真0撸计数:首屏明示,不拿付费好价凑产出。
 // possible 拆分与 jobGig/jobFulltime 同口径(全职含猎头),三类互斥且合计=instantPossible;
 // possible 只是现金线索、非即时到账,只有 confirmed 才是原文写明当天结算。
@@ -1522,6 +1552,12 @@ staleSources: sources.filter((x) => x.state === "stale").length,
 publicContact: out.filter((d) => d.publicContact).length,
 jobGig: out.filter((d) => jobTypeOf(d) === "gig").length,
 jobFulltime: out.filter((d) => jobTypeOf(d) === "fulltime" || jobTypeOf(d) === "headhunter").length,
+applyApplied: out.filter((d) => d.applyStatus === "applied").length,
+applyReplied: out.filter((d) => d.applyStatus === "replied").length,
+applyPaid: out.filter((d) => d.applyStatus === "paid" && d.paidAt).length,
+cashEvidence: { confirmedCash: CASH_EVIDENCE_LEDGER.filter((x) => x.applyStatus === "paid" && x.paidAt).length,
+ paidAmountTotal: CASH_EVIDENCE_LEDGER.reduce((sum, x) => sum + (x.paidAmount || 0), 0),
+ note: "confirmedCash只在有到账/提现证据(paid+paidAt)时才>0;已投递/已回执不算现金" },
 note: "free=可执行0元领取(真0元非现金,真领条件见卡面);sourceItems=各源条数合计,deduped=跨源去重条数,total=sourceItems-deduped;instantConfirmed=原文写明当天结算且无垫资/实名红线;possible=现金线索非即时到账(到账时效/卡点未明写,须人工核,不承诺到账),拆分外包/兼职/按单+全职/猎头+其他=instantPossible" };
 }
 

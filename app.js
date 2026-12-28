@@ -1233,6 +1233,8 @@ function dealJobType(d) {
 function dealJobTypeLabel(d) {
   return { gig: "外包/兼职/按单", fulltime: "全职招聘", headhunter: "内推/猎头" }[dealJobType(d)] || "";
 }
+function dealApplyLabel(d){return {not_contacted:"未联系",applied:"已投递·等回执",replied:"已回执",paid:"已到账"}[d.applyStatus]||"未联系";}
+function dealEmailRow(d){const t=d.applyTemplate||{};return d.publicContact.email+"（"+dealApplyLabel(d)+(d.applyNote?"·"+d.applyNote:"")+"）投递:点邮箱 "+(t.mailto||("mailto:"+d.publicContact.email))+" 主题「"+(t.subject||"投递咨询")+"」模板见接口applyTemplate";}
 function dealFields(d) {
   const dm = d.dealMeta && typeof d.dealMeta === "object" ? d.dealMeta : null;
   const jm = d.jobMeta && typeof d.jobMeta === "object" ? d.jobMeta : null;
@@ -1243,7 +1245,7 @@ function dealFields(d) {
   if (dealIsJob(d)) {
     rows.push(["类型", dealJobTypeLabel(d) || "外包/兼职/按单"]);
     if (d.publicContact && d.publicContact.email)
-      rows.push(["公开邮箱", d.publicContact.email + "（只登记·未自动投递）", true]);
+      rows.push(["公开邮箱", dealEmailRow(d), true]);
     if (d.publicContact && d.publicContact.form)
       rows.push(["投递入口", (d.publicContact.channel || "公开表单") + "（只登记·未自动投递）", true]);
     const notePay = ((d.note || "").match(/原文报酬信号[:：]\s*([^·]+)/) || [])[1];
@@ -1264,7 +1266,7 @@ function dealFields(d) {
     else rows.push(["竞争热度", "原文未明写（需投递竞争，不保证中选）"]);
   } else {
     if (d.publicContact && d.publicContact.email)
-      rows.push(["公开邮箱", d.publicContact.email + "（只登记·未自动投递）", true]);
+      rows.push(["公开邮箱", dealEmailRow(d), true]);
     const finalPrice = metaPick(dm, ["finalPrice", "paidPrice", "price", "priceText", "到手价", "实付价"]) ||
       (d.free ? "0元（免费/0元权益，门槛待核实）" : metaText(d.priceText));
     if (finalPrice) rows.push(["到手价", finalPrice]);
