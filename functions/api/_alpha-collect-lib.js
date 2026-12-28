@@ -126,13 +126,13 @@ function alphaRest(env, fetchImpl) {
   const url = env?.SUPABASE_URL, key = env?.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
   const base = `${String(url).replace(/\/$/, "")}/rest/v1`;
-  return async (path, { body, prefer } = {}) => {
+  return async (path, { body, prefer, method = "POST" } = {}) => {
     const res = await fetchImpl(`${base}/${path}`, {
-      method: "POST",
+      method,
       headers: { apikey: key, authorization: `Bearer ${key}`,
         "Accept-Profile": "alpha_radar", "Content-Profile": "alpha_radar",
         "content-type": "application/json", ...(prefer ? { Prefer: prefer } : {}) },
-      body: JSON.stringify(body),
+      ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
     });
     const text = await res.text().catch(() => "");
     if (!res.ok) throw new Error(`postgrest_${res.status}:${text.slice(0, 160)}`);
@@ -189,8 +189,52 @@ export async function collectAlphaCf({ env, fetchImpl = globalThis.fetch, now = 
     } else rawInserted = 0;
   } catch (e) { rawError = String((e && e.message) || e).slice(0, 200); }
 
+  // events 建事件(2026-12-28):此前只写 raw_items,/api/alpha/events 依赖
+  // Actions pipeline 建事件,停跑后 stale 恒 true。本轮新插入 raw + 近30条
+  // cf raw 中未链接 event_sources 的回填,建 DETECTED 事件(module=launch,
+  // detected_at=原文时间不冒充内容新鲜,created_at=建事件时刻)。
+  // 去重靠 raw content_hash + event_sources 链接检查,重复轮次不重复建。
+  let eventsCreated = 0, eventsError = null;
+  try {
+    const recentRaw = await rest(
+      "raw_items?source_name=like.cf-*&select=id,source_url,payload,source_time&order=id.desc&limit=30",
+      { method: "GET" });
+    const rawList = Array.isArray(recentRaw) ? recentRaw : [];
+    let linked = new Set();
+    if (rawList.length) {
+      const links = await rest(
+        `event_sources?raw_item_id=in.(${rawList.map((r) => r.id).join(",")})&select=raw_item_id`,
+        { method: "GET" });
+      linked = new Set((Array.isArray(links) ? links : []).map((x) => x.raw_item_id));
+    }
+    const todo = rawList.filter((r) => !linked.has(r.id) && r.payload?.title).slice(0, 10);
+    if (todo.length) {
+      const evRows = todo.map((r) => {
+        let domain = null;
+        try { domain = new URL(r.source_url || r.payload.link).hostname.toLowerCase(); } catch {}
+        return { module: "launch",
+          event_type: r.payload.line === "tge" ? "ido" : "points",
+          title: String(r.payload.title).slice(0, 300), chain: "bnb",
+          official_domain: domain, state: "DETECTED",
+          detected_at: r.source_time || checkedAt };
+      });
+      const evs = await rest("events", { body: evRows, prefer: "return=representation" });
+      const evList = Array.isArray(evs) ? evs : [];
+      eventsCreated = evList.length;
+      if (evList.length) {
+        await rest("event_sources", { prefer: "return=minimal",
+          body: evList.map((e, i) => ({ event_id: e.id, raw_item_id: todo[i].id,
+            role: "primary", source_grade: "C" })) });
+        await rest("event_state_logs", { prefer: "return=minimal",
+          body: evList.map((e) => ({ event_id: e.id, from_state: null,
+            to_state: "DETECTED", reason: "cf_hub_ingest_alpha_collect", actor: "system" })) });
+      }
+    }
+  } catch (e) { eventsError = String((e && e.message) || e).slice(0, 200); }
+
   return {
-    ok: !healthError && !rawError, configured: true,
+    ok: !healthError && !rawError && !eventsError, configured: true,
+    eventsCreated, eventsError,
     freshOk: results.filter((r) => r.status === "ok").length,
     total: results.length, healthWritten, healthError,
     rawAttempted, rawInserted, rawError,

@@ -872,8 +872,19 @@ tags: ["接单线索", "需投递竞争", "外包/兼职/按单"] };
 });
 }
 async function srcHimalayas(now) {
-const data = await fetchJson("https://himalayas.app/jobs/api?limit=20");
-return mapHimalayasJobs(data && data.jobs, now);
+// limit 上限20且最新页多全职/限美国,游标翻3页提高合格兼职命中(实测游标可用)
+let jobs = [], cursor = null;
+for (let i = 0; i < 3; i++) {
+const data = await fetchJson("https://himalayas.app/jobs/api?limit=20" +
+(cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+if (!data || !Array.isArray(data.jobs) || !data.jobs.length) break;
+jobs = jobs.concat(data.jobs);
+cursor = data.nextCursor;
+if (!cursor) break;
+const hit = mapHimalayasJobs(jobs, now);
+if (hit.length >= 3) return hit;
+}
+return mapHimalayasJobs(jobs, now);
 }
 
 async function srcEpic() {

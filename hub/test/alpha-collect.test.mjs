@@ -47,10 +47,25 @@ function mockFetch(overrides = {}) {
     calls.push({ url: u, opts });
     if (u.includes("db.example")) {
       if (overrides.dbStatus) return new Response("db down", { status: overrides.dbStatus });
+      if ((opts.method || "POST") === "GET") {
+        // events 回填查询：recent cf raw 2条，其中1条已链接
+        if (u.includes("event_sources")) return new Response(
+          JSON.stringify([{ raw_item_id: 101 }]), { status: 200 });
+        return new Response(JSON.stringify([
+          { id: 101, source_url: "https://alphacoinlab.com/listings/852",
+            payload: { title: "DGAI Alpha空投", line: "alpha" },
+            source_time: "2026-12-23T10:01:00Z" },
+          { id: 102, source_url: "https://foresightnews.pro/news/detail/1",
+            payload: { title: "币安 Alpha 上线 DGAI 空投", line: "alpha" },
+            source_time: "2026-12-23T08:01:00Z" },
+        ]), { status: 200, headers: { "content-type": "application/json" } });
+      }
       const body = JSON.parse(opts.body);
       // raw_items 回 representation：模拟 ignore-duplicates 只回新插入行
+      // events 回带 id 的行
       return new Response(JSON.stringify(
-        u.includes("raw_items") ? body.slice(0, overrides.rawInserted ?? body.length) : []),
+        u.includes("raw_items") ? body.slice(0, overrides.rawInserted ?? body.length)
+        : u.includes("/events") ? body.map((x, i) => ({ ...x, id: 900 + i })) : []),
         { status: 201, headers: { "content-type": "application/json" } });
     }
     for (const [k, v] of Object.entries(overrides)) {
@@ -94,6 +109,10 @@ test("五源全 ok：health 行真实状态/lag，raw 只写 matched 且带 hash
   assert.equal(r.rawInserted, rawRows.length);
   assert.ok(rawRows.every((x) => /^[0-9a-f]{64}$/.test(x.content_hash)
     && x.confirmation === "PENDING" && x.payload.via === "cf-hub-ingest"));
+  assert.equal(r.eventsCreated, 1); // 102未链接建事件,101已链接不重复
+  const ev = JSON.parse(calls.find((c) => c.url.includes("/events")).opts.body);
+  assert.equal(ev[0].state, "DETECTED");
+  assert.equal(ev[0].detected_at, "2026-12-23T08:01:00Z"); // 原文时间不冒充新鲜
   assert.ok(rawRows.some((x) => x.source_name === "cf-alphacoinlab"
     && x.external_id === "https://alphacoinlab.com/listings/852"));
 });
@@ -153,10 +172,10 @@ test("health 口径：collector-cf-* 进 prod 分母期望900s，旧 Actions 组
     fetchImpl: async () => new Response(JSON.stringify(rows), { status: 200 }),
   });
   const d = await res.json();
-  assert.equal(d.summary.prod_total, 3);
+  assert.equal(d.summary.prod_total, 2); // 现行口径:prod分母仅cf源,旧Actions移出单列overdue
   assert.equal(d.summary.fresh_ok, 1);
   assert.deepEqual(d.summary.stale_components.sort(),
-    ["collector-cf-alphacoinlab", "collector-chain-pairs"]);
+    ["collector-cf-alphacoinlab"]);
   const cf = d.items.find((i) => i.component === "collector-cf-panews");
   assert.deepEqual([cf.kind, cf.expected_sec, cf.stale], ["prod", 900, false]);
 });
