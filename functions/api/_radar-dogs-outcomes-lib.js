@@ -125,7 +125,31 @@ export function summarizeOutcomes(recordsIn, nowMs) {
       medianMaxDrawdownPct: med(done.map((r) => r.horizons[hk].maxDrawdownPct)) };
   });
   list.forEach((r) => { if (byGrade[r.grade]) byGrade[r.grade].triggered++; });
-  return { triggered: list.length,
+  // 模拟盘逐笔扣成本账本:自然A/B每笔固定10U,触发价入场,
+  // h24到期按窗口末采样价结算,未到期盯市;往返成本2%(费+滑点假设,明示非实测)。
+  const PAPER_STAKE = 10, PAPER_COST_PCT = 2;
+  const paperTrades = list.map((r) => {
+    const settled = now - r.triggeredAt >= 24 * 3600000;
+    const exitPct = settled && r.horizons && r.horizons.h24
+      ? r.horizons.h24.lastPct
+      : (r.lastPrice > 0 ? (r.lastPrice / r.triggerPrice - 1) * 100 : 0);
+    const netPct = exitPct - PAPER_COST_PCT;
+    return { symbol: r.symbol, grade: r.grade, triggeredAt: r.triggeredAt,
+      stakeUsd: PAPER_STAKE, exitPct: +exitPct.toFixed(2),
+      costPct: PAPER_COST_PCT, netPct: +netPct.toFixed(2),
+      pnlUsd: +(PAPER_STAKE * netPct / 100).toFixed(4), settled };
+  });
+  const paperSettled = paperTrades.filter((t) => t.settled);
+  const paperLedger = { stakeUsd: PAPER_STAKE, costPct: PAPER_COST_PCT,
+    trades: paperTrades.length, settled: paperSettled.length,
+    open: paperTrades.length - paperSettled.length,
+    settledPnlUsd: +paperSettled.reduce((s, t) => s + t.pnlUsd, 0).toFixed(4),
+    markToMarketPnlUsd: +paperTrades.reduce((s, t) => s + t.pnlUsd, 0).toFixed(4),
+    settledWinRate: paperSettled.length
+      ? paperSettled.filter((t) => t.pnlUsd > 0).length / paperSettled.length : null,
+    note: "模拟账本:每笔10U触发价入场,h24末采样价结算,往返成本2%假设(费+滑点,非实测);未到期为盯市不算已实现;样本<100不谈策略正收益",
+    recentTrades: paperTrades.slice(0, 20) };
+  return { triggered: list.length, paperLedger,
     totalTriggered: all.length,
     promotedTriggered: all.filter((r) => r.promoted).length,
     promotedOpen: all.filter((r) => r.promoted &&

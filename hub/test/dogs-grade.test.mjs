@@ -153,3 +153,20 @@ test("cron claim选当前A/B含推广去重,排除stale/masked/C/无价",()=>{
   assert.deepEqual(selectOutcomeClaims([]),[]);
   assert.deepEqual(selectOutcomeClaims(null),[]);
 });
+test("paper ledger per-trade cost deducted, promoted excluded",()=>{
+ const t0=Date.now()-25*3600000;
+ let r=applyOutcomeSamples({},[
+  {chain:"solana",address:"F".repeat(32),symbol:"WIN",grade:"B",priceUsd:1},
+  {chain:"solana",address:"G".repeat(32),symbol:"PROMO",grade:"B",priceUsd:1,promoted:true},
+ ],[],t0);
+ r=applyOutcomeSamples(r.records,[],[
+  {chain:"solana",address:"F".repeat(32),priceUsd:1.5},
+  {chain:"solana",address:"G".repeat(32),priceUsd:3},
+ ],t0+3600000);
+ const sm=summarizeOutcomes(r.records,t0+25*3600000);
+ assert.equal(sm.paperLedger.trades,1);
+ assert.equal(sm.paperLedger.settled,1);
+ assert.equal(sm.paperLedger.recentTrades[0].netPct,48);
+ assert.equal(sm.paperLedger.settledPnlUsd,4.8);
+ assert.equal(sm.paperLedger.settledWinRate,1);
+});

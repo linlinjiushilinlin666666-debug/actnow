@@ -726,14 +726,30 @@ return mapEleduckPosts(data && data.posts, now);
 // 反斗限免RSS(2026-12-28实测200,当天多条):正版软件/字体限时0元,真0元但非现金;
 // 只认标题限免/免费/→0且7天内,领取入口在原文。
 export function mapApprcnItems(items, now) {
+// 游戏限免不进流(2026-12-24拍板):反斗标题带游戏/Steam/Epic的一律过滤,
+// 此前categoryStrong免费领绕过了下游游戏过滤(2026-12-28实测free3全是游戏)。
 return (Array.isArray(items) ? items : []).filter((i) =>
-i.publishedAt && now - i.publishedAt < 7 * 86400000 && /限免|限时免费|免费|→\s*0|0元/.test(i.title)
+i.publishedAt && now - i.publishedAt < 7 * 86400000 && /限免|限时免费|免费|→\s*0|0元/.test(i.title) &&
+!/游戏|Steam|Epic|GOG|DLC/i.test(i.title)
 ).slice(0, 20).map((i) => ({ ...i, source: "反斗限免(真0元)", category: "免费领", categoryStrong: true,
 priceText: "免费", priceValue: 0, joinWay: "原文限免领取入口(以原文时限为准)",
 note: "真0元限免·非现金·过期以原文为准", tags: ["真0元", "限免"] }));
 }
 async function srcApprcn(now) {
 return mapApprcnItems(parseRss(await fetchText("https://free.apprcn.com/feed/")), now);
+}
+// Giveaway of the Day:每日一款正版软件限免(2026-12-28实测feedburner RSS 200),
+// 当日窗口约24h,只收<24h条目,过期自动掉出;真0元非现金,领取在原文页。
+export function mapGotdItems(items, now) {
+return (Array.isArray(items) ? items : []).filter((i) =>
+i.publishedAt && now - i.publishedAt < 24 * 3600000 && i.title && i.url
+).slice(0, 3).map((i) => ({ ...i, title: "限免软件 " + i.title, source: "GOTD每日限免(真0元)",
+category: "免费领", categoryStrong: true, priceText: "免费", priceValue: 0,
+joinWay: "原文页当日领取入口(窗口约24h,以原文倒计时为准)",
+note: "真0元限免·非现金·当日窗口过期作废", tags: ["真0元", "限免"] }));
+}
+async function srcGotd(now) {
+return mapGotdItems(parseRss(await fetchText("https://feeds.feedburner.com/giveawayoftheday/feed")), now);
 }
 
 async function srcEpic() {
@@ -1211,6 +1227,7 @@ const SOURCES = [
 { key: "gamerpower", name: "GamerPower", run: srcGamerPower, game: true},
 { key: "eleduck-jobs", name: "电鸭社区(接单线索)", run: srcEleduck},
 { key: "apprcn-free", name: "反斗限免(真0元)", run: srcApprcn},
+{ key: "gotd-free", name: "GOTD每日限免(真0元)", run: srcGotd},
 { key: "nodeseek", name: "NodeSeek(福利过滤)", run: rssSource("NodeSeek", "https://www.nodeseek.com/rss.xml", "utf-8", true)},
 { key: "binance-ann", name: "币安官方公告(活动/空投)", run: srcBinanceAnn, crypto: true},
 { key: "okx-ann", name: "OKX官方公告(活动/上新)", run: srcOkxAnn, crypto: true},

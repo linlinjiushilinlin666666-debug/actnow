@@ -27,3 +27,19 @@ test("eleduck retry: first timeout then success, cache bypass on retry",async()=
 test("eleduck retry all fail throws last error",async()=>{
  await assert.rejects(()=>fetchJsonRetry("x",{attempts:2,fetchImpl:async()=>{throw new Error("HTTP 503");}}),/503/);
 });
+import { mapGotdItems } from "../../functions/api/deals.js";
+test("apprcn game freebies filtered, software kept",()=>{
+ const out=mapApprcnItems([
+  {title:"限时免费获取 Steam 游戏 MEMOLOGY",url:"https://free.apprcn.com/g/",publishedAt:now-3600000,summary:""},
+  {title:"限时免费获取 Epic 游戏 Fast Taxi",url:"https://free.apprcn.com/e/",publishedAt:now-3600000,summary:""},
+  {title:"限时免费获取字体 Kenstar",url:"https://free.apprcn.com/f/",publishedAt:now-3600000,summary:""},
+ ],now);
+ assert.equal(out.length,1); assert.match(out[0].title,/字体/);
+});
+test("gotd only within 24h window",()=>{
+ const out=mapGotdItems([
+  {title:"Turbo Play 3.1014",url:"https://www.giveawayoftheday.com/turbo-play-3-1014/",publishedAt:now-18*3600000,summary:""},
+  {title:"Expired App",url:"https://www.giveawayoftheday.com/old/",publishedAt:now-25*3600000,summary:""},
+ ],now);
+ assert.equal(out.length,1); assert.equal(out[0].priceValue,0); assert.ok(isFree(out[0]));
+});
