@@ -376,7 +376,7 @@ export function parseBinanceCms(payload, now) {
 // (js-message_reply_text)是旧条引用,必须排除只取 js-message_text。
 export function parseBinanceWalletTg(html) {
   const out = [];
-  let scanned = 0, newestAt = null;
+  let scanned = 0, newestAt = null, newestPostId = null, newestAlphaAt = null, newestAlphaId = null;
   const chunks = String(html || "").split(/data-post="binance_wallet_announcements\/(\d+)"/);
   for (let i = 1; i + 1 < chunks.length; i += 2) {
     const id = chunks[i], chunk = chunks[i + 1];
@@ -386,11 +386,12 @@ export function parseBinanceWalletTg(html) {
     const publishedAt = Date.parse(timeM[1]);
     if (!Number.isFinite(publishedAt)) continue;
     scanned++;
-    if (!newestAt || publishedAt > newestAt) newestAt = publishedAt;
+    if (!newestAt || publishedAt > newestAt) { newestAt = publishedAt; newestPostId = Number(id); }
     const text = stripTags(textM[1].replace(/<br\s*\/?>/gi, " "));
     if (!/airdrop|pre[-\s]?tge/i.test(text)) continue;
     const line = classify(text, text);
     if (!line) continue;
+    if (!newestAlphaAt || publishedAt > newestAlphaAt) { newestAlphaAt = publishedAt; newestAlphaId = Number(id); }
     const title = text.slice(0, 120);
     out.push({
       title, link: "https://t.me/binance_wallet_announcements/" + id,
@@ -404,6 +405,9 @@ export function parseBinanceWalletTg(html) {
   }
   out.scanned = scanned;
   out.newestAt = newestAt;
+  out.newestPostId = newestPostId;
+  out.newestAlphaAt = newestAlphaAt;
+  out.newestAlphaId = newestAlphaId;
   return out;
 }
 

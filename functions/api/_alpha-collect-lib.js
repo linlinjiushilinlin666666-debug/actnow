@@ -57,7 +57,10 @@ export const CF_SOURCES = [
         const t = Number(a?.releaseDate) || null;
         if (t && (!newestAt || t > newestAt)) newestAt = t;
       }
-      return { scanned, items: parseBinanceCms({ data: { catalogs } }, now), newestAt };
+      const cmsItems = parseBinanceCms({ data: { catalogs } }, now);
+      return { scanned, items: cmsItems, newestAt,
+        meta: { latest_cms_article_at: newestAt ? new Date(newestAt).toISOString() : null,
+          latest_cms_alpha_at: cmsItems.length ? new Date(Math.max(...cmsItems.map((i) => i.publishedAt || 0))).toISOString() : null } };
     } },
   { component: "collector-cf-binance-wallet-tg", sourceName: "cf-binance-wallet-tg",
     sourceType: "exchange", url: "https://t.me/s/binance_wallet_announcements",
@@ -66,7 +69,11 @@ export const CF_SOURCES = [
       // newestAt=频道最新消息(不限 Alpha),lag 真实反映官方频道活跃度;
       // matched 只含 Alpha 空投/Pre-TGE 条,无新轮次时 matched 旧条去重不灌水。
       return { scanned: items.scanned ?? items.length, items: [...items],
-        newestAt: items.newestAt ?? null };
+        newestAt: items.newestAt ?? null,
+        meta: { latest_tg_post_id: items.newestPostId ?? null,
+          latest_tg_post_at: items.newestAt ? new Date(items.newestAt).toISOString() : null,
+          latest_tg_alpha_id: items.newestAlphaId ?? null,
+          latest_tg_alpha_at: items.newestAlphaAt ? new Date(items.newestAlphaAt).toISOString() : null } };
     } },
   { component: "collector-cf-alphacoinlab", sourceName: "cf-alphacoinlab",
     sourceType: "social", url: "https://alphacoinlab.com/",
@@ -168,13 +175,13 @@ export async function collectCfSource(def, { fetchImpl = globalThis.fetch, now =
       }
     }
     if (text == null) throw lastErr || new Error("fetch_failed");
-    const { scanned, items, newestAt } = def.parse(text, now);
+    const { scanned, items, newestAt, meta } = def.parse(text, now);
     const latencyMs = Date.now() - t0;
     if (!scanned) return { component: def.component, status: "degraded",
       scanned: 0, matched: 0, items: [], newestAt: null, latencyMs,
       error: "parse_zero:抓取成功但解析0条,页面结构可能已变" };
     return { component: def.component, status: "ok", scanned,
-      matched: items.length, items, newestAt, latencyMs, error: null };
+      matched: items.length, items, newestAt, latencyMs, error: null, meta: meta || null };
   } catch (e) {
     return { component: def.component, status: "down", scanned: 0, matched: 0,
       items: [], newestAt: null, latencyMs: Date.now() - t0,
@@ -212,7 +219,7 @@ export async function collectAlphaCf({ env, fetchImpl = globalThis.fetch, now = 
     component: r.component, status: r.status,
     lag_seconds: r.newestAt ? Math.max(0, Math.round((now - r.newestAt) / 1000)) : null,
     collect_latency_ms: r.latencyMs,
-    error: r.status === "ok" ? null : r.error,
+    error: r.status === "ok" ? (r.meta ? "meta:" + JSON.stringify(r.meta) : null) : r.error,
     checked_at: checkedAt,
   }));
   let healthWritten = 0, healthError = null;
@@ -307,6 +314,7 @@ export async function collectAlphaCf({ env, fetchImpl = globalThis.fetch, now = 
     sources: results.map((r) => ({ component: r.component, status: r.status,
       scanned: r.scanned, matched: r.matched, latencyMs: r.latencyMs,
       newestAgeSec: r.newestAt ? Math.max(0, Math.round((now - r.newestAt) / 1000)) : null,
+      ...(r.meta ? { meta: r.meta } : {}),
       ...(r.error ? { error: r.error } : {}) })),
   };
 }

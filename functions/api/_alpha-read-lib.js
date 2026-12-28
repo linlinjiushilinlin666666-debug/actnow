@@ -130,6 +130,23 @@ async function latestScores(db, eventIds) {
   return map;
 }
 
+
+// 采集 meta(2026-12-28 official_gap):TG/CMS 源把最新帖/最新Alpha帖写入
+// system_health.error 的 "meta:{json}" 前缀(ok 时),读侧解析明示官方空窗,
+// 不拿普通钱包帖/链上建池冒充 Alpha 新鲜。
+export function parseHealthMeta(error) {
+  if (typeof error !== "string" || !error.startsWith("meta:")) return null;
+  try { return JSON.parse(error.slice(5)); } catch { return null; }
+}
+export function officialGap({ contentStale, pipelineStale, tgMeta, cmsMeta, latestPublishedAt }) {
+  if (!contentStale) return { gap_reason: null, official_gap: false };
+  if (pipelineStale) return { gap_reason: "collect_overdue:采集管道逾期,无法判定官方空窗", official_gap: false };
+  const tg = tgMeta ? `TG最新帖#${tgMeta.latest_tg_post_id ?? "?"}@${tgMeta.latest_tg_post_at ?? "未知"}(非Alpha),最新Alpha帖#${tgMeta.latest_tg_alpha_id ?? "?"}@${tgMeta.latest_tg_alpha_at ?? "未知"}` : "TG meta未上报";
+  const cms = cmsMeta ? `CMS最新公告@${cmsMeta.latest_cms_article_at ?? "未知"},最新Alpha公告@${cmsMeta.latest_cms_alpha_at ?? "无"}` : "CMS meta未上报";
+  return { official_gap: true,
+    gap_reason: `official_gap:官方Alpha空窗,最新官方Alpha公告@${latestPublishedAt ?? "未知"};${tg};${cms};采集管道正常(CF每15分钟直轮询TG+CMS),非漏抓,不降级口径` };
+}
+
 export async function handleEvents({ request, env, fetchImpl }) {
   const gate = methodGate(request); if (gate) return gate;
   const u = new URL(request.url);
@@ -190,10 +207,14 @@ export async function handleEvents({ request, env, fetchImpl }) {
     const ageSec = latestPublished
       ? Math.max(0, Math.round((Date.now() - Date.parse(latestPublished.published_at)) / 1000))
       : null;
-    let collectAt = null;
+    let collectAt = null, tgMeta = null, cmsMeta = null;
     try {
-      const h = await db("system_health?select=component,checked_at&component=like.collector-cf-*&order=checked_at.desc&limit=1");
+      const h = await db("system_health?select=component,checked_at,error&component=like.collector-cf-*&order=checked_at.desc&limit=30");
       collectAt = h && h[0] ? h[0].checked_at : null;
+      for (const r of h || []) {
+        if (!tgMeta && r.component === "collector-cf-binance-wallet-tg") tgMeta = parseHealthMeta(r.error);
+        if (!cmsMeta && r.component === "collector-cf-binance-cms") cmsMeta = parseHealthMeta(r.error);
+      }
     } catch { /* health读失败按无采集如实stale */ }
     const collectAgeSec = collectAt
       ? Math.max(0, Math.round((Date.now() - Date.parse(collectAt)) / 1000)) : null;
@@ -231,6 +252,14 @@ export async function handleEvents({ request, env, fetchImpl }) {
       ].join(";"),
       last_collect_at: collectAt, collect_age_sec: collectAgeSec,
       content_stale: contentStale,
+      latest_tg_post_at: tgMeta?.latest_tg_post_at ?? null,
+      latest_tg_post_id: tgMeta?.latest_tg_post_id ?? null,
+      latest_tg_alpha_at: tgMeta?.latest_tg_alpha_at ?? null,
+      latest_tg_alpha_id: tgMeta?.latest_tg_alpha_id ?? null,
+      latest_cms_article_at: cmsMeta?.latest_cms_article_at ?? null,
+      latest_cms_alpha_at: cmsMeta?.latest_cms_alpha_at ?? null,
+      ...officialGap({ contentStale, pipelineStale, tgMeta, cmsMeta,
+        latestPublishedAt: latestPublished ? latestPublished.published_at : null }),
       onchain_latest_at: onchainLatest ? onchainLatest.created_at : null,
       onchain_latest_type: onchainLatest ? onchainLatest.event_type : null,
       latest_published_at: latestPublished ? latestPublished.published_at : null,
@@ -354,7 +383,8 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
         : null;
       return { component: latest.component, status: latest.status,
         last_checked_at: latest.checked_at ?? null,
-        last_ok_at: lastOk, last_error: errorCategory(latest.error),
+        last_ok_at: lastOk, last_error: parseHealthMeta(latest.error) ? null : errorCategory(latest.error),
+        meta: parseHealthMeta(latest.error),
         kind: exp.kind, runner: exp.runner, workflow: exp.workflow,
         schedule: exp.schedule, expected_sec: exp.expected_sec,
         age_sec: ageSec, stale, overdue: stale,
@@ -392,6 +422,14 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
       actions_overdue_reason: actionsOverdue.length
         ? `actions_stopped:${actionsOverdue.length}/${actions.length}个Actions组件有cron但超过期望+900s grace未上报(Actions停跑/调度未触发),最后Actions采集${lastOf(actions) ?? "无"};旧Actions已移出prod分母(kind=overdue),组件清单与原因保留明示不隐藏`
         : null,
+      latest_tg_post_at: items.find((i) => i.component === "collector-cf-binance-wallet-tg")?.meta?.latest_tg_post_at ?? null,
+      latest_tg_post_id: items.find((i) => i.component === "collector-cf-binance-wallet-tg")?.meta?.latest_tg_post_id ?? null,
+      latest_tg_alpha_at: items.find((i) => i.component === "collector-cf-binance-wallet-tg")?.meta?.latest_tg_alpha_at ?? null,
+      latest_tg_alpha_id: items.find((i) => i.component === "collector-cf-binance-wallet-tg")?.meta?.latest_tg_alpha_id ?? null,
+      latest_cms_article_at: items.find((i) => i.component === "collector-cf-binance-cms")?.meta?.latest_cms_article_at ?? null,
+      gap_reason: cf.length && freshOf(cf) === cf.length
+        ? "official_gap判定见/api/alpha/events gap_reason:CF源全fresh但Alpha内容旧=官方空窗(TG最新帖非Alpha/CMS无新Alpha公告),非漏抓"
+        : "collect_issue:CF源未全fresh,先查采集",
       stale: staleProd.length,
       degraded: prod.filter((i) => i.status !== "ok").length,
       stale_threshold_sec: staleSec,
