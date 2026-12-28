@@ -75,7 +75,7 @@ export async function onRequestPost(context) {
         triggered: o.summary ? o.summary.triggered : null,
         promotedTriggered: o.summary ? o.summary.promotedTriggered : null,
         open: o.summary ? o.summary.open : null,
-        wanted: o.wanted, fetched: o.fetched, prices: o.prices,
+        wanted: o.wanted, fetched: o.fetched, prices: o.prices, excludedStopped: o.excludedStopped,
         partial: !!o.partial, dexAttempts: o.dexAttempts, dex429: o.dex429,
         endpointHits: o.endpointHits,
         dexErr: o.dexErr, fallbackHit: o.fallbackHit,
@@ -99,6 +99,7 @@ export async function onRequestPost(context) {
         " dex429=" + (dogOutcomes.dex429 ?? 0) +
         " degraded=" + (dogDegraded ? 1 : 0) +
         " partial=" + (dogOutcomes.partial ? 1 : 0) +
+        " excludedStopped=" + (dogOutcomes.excludedStopped ?? 0) +
         (dogOutcomes.dexErr ? " dexErr=" + dogOutcomes.dexErr : "") +
         " src=" + Object.entries(dogOutcomes.priceSources || {})
           .map(([k, v]) => k + ":" + v).join(",") +

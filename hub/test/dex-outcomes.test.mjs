@@ -82,3 +82,43 @@ test("备用价源Jupiter+GT并行补价不判grade", async () => {
   assert.equal(out.get(B).priceUsd, 0.03);
   assert.equal(out.get(A).grade, null);
 });
+
+test("GT只单发不批量,429退避重试,miss原因记录", async () => {
+  const urls = []; let gtCalls = 0;
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    if (url.includes("jup.ag")) return res({ [A]: { usdPrice: null } });
+    if (url.includes("coingecko")) return res({});
+    if (url.includes("geckoterminal")) { gtCalls++;
+      if (gtCalls === 1) return res("rate", 429);
+      return res({ data: { attributes: { token_prices: { [A]: "0.005" } } } }); }
+    return res({}, 404);
+  };
+  const stats = {};
+  const out = await backupPrices("solana", [A], stats,
+    { fetchImpl, sleepImpl: noSleep });
+  assert.equal(out.get(A).priceUsd, 0.005);
+  assert.equal(out.get(A).priceSource, "geckoterminal");
+  assert.ok(urls.filter((u) => u.includes("geckoterminal"))
+    .every((u) => !u.includes(","))); // 单发无逗号批量
+  assert.match(stats.missReasons[A.slice(0, 6)], /jupiter_null_price/);
+  assert.match(stats.missReasons[A.slice(0, 6)], /gt_http_429/);
+});
+
+import { isStoppedOutRecord, summarizeOutcomes }
+  from "../../functions/api/_radar-dogs-outcomes-lib.js";
+test("已止损判定与paper open分母排除止损", () => {
+  const now = Date.now();
+  const dead = { symbol: "HED", grade: "B", chain: "solana", address: A,
+    triggerPrice: 1, lastPrice: 0.001, triggeredAt: now - 3600000,
+    horizons: { h24: { maxDrawdownPct: -99.9, lastPct: -99.9 } } };
+  const alive = { symbol: "FCR", grade: "A", chain: "solana", address: B,
+    triggerPrice: 1, lastPrice: 1.1, triggeredAt: now - 3600000,
+    horizons: { h24: { maxDrawdownPct: -5, lastPct: 10 } } };
+  assert.equal(isStoppedOutRecord(dead), true);
+  assert.equal(isStoppedOutRecord(alive), false);
+  const sum = summarizeOutcomes({ a: dead, b: alive }, now);
+  assert.equal(sum.paperLedger.stoppedOut, 1);
+  assert.equal(sum.paperLedger.closedStopped, 1);
+  assert.equal(sum.paperLedger.open, 1); // 只剩活仓
+});

@@ -5,7 +5,7 @@
 // 1/6/24h 最大涨/回撤。GET 只读汇总。存储 Supabase 快照为主、kvdb 兜底
 // （2026-12-28 kvdb CF 出口 429；env SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY），
 // 回 source/savedAt/stale/degraded 明示快照新鲜度；全不可达才 ok:false。
-import { outcomeKey, readOutcomeSnapshot, summarizeOutcomes, syncOutcomes }
+import { isStoppedOutRecord, outcomeKey, readOutcomeSnapshot, summarizeOutcomes, syncOutcomes }
   from "./_radar-dogs-outcomes-lib.js";
 
 const CHAINS = ["solana", "bsc", "base", "ethereum"];
@@ -170,80 +170,86 @@ export async function dexMainPools(chain, addrs, stats, opts) {
 const GT_NET = { solana: "solana", bsc: "bsc", base: "base", ethereum: "eth" };
 export async function backupPrices(chain, addrs, stats, opts) {
   const fetchImpl = (opts && opts.fetchImpl) || globalThis.fetch;
+  const sleep = (opts && opts.sleepImpl) ||
+    ((ms) => new Promise((r) => setTimeout(r, ms)));
   const deadline = (opts && opts.deadline) || Date.now() + 6000;
   const out = new Map();
   if (!addrs.length || Date.now() >= deadline) return out;
   const timeout = () => AbortSignal.timeout(Math.max(500, Math.min(5000, deadline - Date.now())));
+  const miss = (a, reason) => { if (stats) {
+    stats.missReasons = stats.missReasons || {};
+    const k = a.slice(0, 6);
+    if (!stats.missReasons[k]) stats.missReasons[k] = reason;
+    else if (!stats.missReasons[k].includes(reason)) stats.missReasons[k] += "+" + reason;
+  } };
+  const put = (a, price, src, liq) => {
+    if (Number(price) > 0 && !out.has(a)) {
+      out.set(a, { priceUsd: Number(price), grade: null, symbol: "?",
+        liquidityUsd: liq ?? null, pairAddress: null, priceSource: src });
+      if (stats) stats.backupHit = (stats.backupHit || 0) + 1;
+      return true;
+    } return false;
+  };
+  // 1) 活币:Jupiter 批量(5/批并行,防长URL/单批超时全丢;13:01 RUSH 漏采)
+  //    + CoinGecko 批量并行。死池 Jupiter usdPrice=null 属天然无价,记原因。
   const jobs = [];
-  if (chain === "solana") jobs.push((async () => {
-    try {
-      const r = await fetchImpl("https://lite-api.jup.ag/price/v3?ids=" + addrs.join(","),
-        { headers: { accept: "application/json" }, signal: timeout() });
-      if (!r.ok) throw new Error("http_" + r.status);
-      const d = await r.json();
-      addrs.forEach((a) => { const v = d && d[a];
-        if (v && Number(v.usdPrice) > 0 && !out.has(a))
-          out.set(a, { priceUsd: Number(v.usdPrice), grade: null, symbol: "?",
-            liquidityUsd: Number(v.liquidity) || null, pairAddress: null, priceSource: "jupiter" }); });
-      if (stats) stats.backupHit = (stats.backupHit || 0) + out.size;
-    } catch (e) { if (stats) stats.dexErr = "jupiter_" + String(e && e.message || e); }
-  })());
-  const CG_PLAT = { solana: "solana", bsc: "binance-smart-chain", base: "base", ethereum: "ethereum" };
+  if (chain === "solana") for (let i = 0; i < addrs.length; i += 5) {
+    const chunk = addrs.slice(i, i + 5);
+    jobs.push((async () => {
+      try {
+        const r = await fetchImpl("https://lite-api.jup.ag/price/v3?ids=" + chunk.join(","),
+          { headers: { accept: "application/json" }, signal: timeout() });
+        if (!r.ok) { chunk.forEach((a) => miss(a, "jupiter_http_" + r.status));
+          throw new Error("http_" + r.status); }
+        const d = await r.json();
+        chunk.forEach((a) => { const v = d && d[a];
+          if (!put(a, v && v.usdPrice, "jupiter", Number(v && v.liquidity) || null))
+            miss(a, "jupiter_null_price"); });
+      } catch (e) { chunk.forEach((a) => miss(a, "jupiter_" + String(e && e.message || e)));
+        if (stats && !stats.dexErr) stats.dexErr = "jupiter_" + String(e && e.message || e); }
+    })());
+  }
+  const CG_PLAT = { bsc: "binance-smart-chain", base: "base", ethereum: "ethereum" }; // solana实测400不打
   if (CG_PLAT[chain]) jobs.push((async () => {
     try {
       const r = await fetchImpl("https://api.coingecko.com/api/v3/simple/token_price/" +
         CG_PLAT[chain] + "?contract_addresses=" + addrs.join(",") + "&vs_currencies=usd",
         { headers: { accept: "application/json" }, signal: timeout() });
-      if (!r.ok) throw new Error("http_" + r.status);
-      const d = await r.json(); let hit = 0;
+      if (!r.ok) { addrs.forEach((a) => miss(a, "cg_http_" + r.status));
+        throw new Error("http_" + r.status); }
+      const d = await r.json();
       addrs.forEach((a) => { const v = d && (d[a] || d[a.toLowerCase()]) && (d[a] || d[a.toLowerCase()]).usd;
-        if (Number(v) > 0 && !out.has(a)) { hit++;
-          out.set(a, { priceUsd: Number(v), grade: null, symbol: "?",
-            liquidityUsd: null, pairAddress: null, priceSource: "coingecko" }); } });
-      if (stats) stats.backupHit = (stats.backupHit || 0) + hit;
+        if (!put(a, v, "coingecko", null)) miss(a, "cg_null_price"); });
     } catch (e) { if (stats && !stats.dexErr) stats.dexErr = "cg_" + String(e && e.message || e); }
   })());
-  if (GT_NET[chain]) jobs.push((async () => {
-    try {
-      const r = await fetchImpl("https://api.geckoterminal.com/api/v2/simple/networks/" +
-        GT_NET[chain] + "/token_price/" + addrs.join(","),
-        { headers: { accept: "application/json" }, signal: timeout() });
-      if (!r.ok) throw new Error("http_" + r.status);
-      const d = await r.json();
-      const tp = d && d.data && d.data.attributes && d.data.attributes.token_prices || {};
-      let hit = 0;
-      addrs.forEach((a) => { const v = tp[a] != null ? tp[a] : tp[a.toLowerCase()];
-        if (Number(v) > 0 && !out.has(a)) { hit++;
-          out.set(a, { priceUsd: Number(v), grade: null, symbol: "?",
-            liquidityUsd: null, pairAddress: null, priceSource: "geckoterminal" }); } });
-      if (stats) stats.backupHit = (stats.backupHit || 0) + hit;
-    } catch (e) { if (stats && !stats.dexErr) stats.dexErr = "gt_" + String(e && e.message || e); }
-  })());
   await Promise.all(jobs);
-  // 批量缺价逐个GT simple补(并发3,预算内),死池价也尽量采到样本
-  const miss = addrs.filter((a) => !out.has(a));
-  if (miss.length && GT_NET[chain] && Date.now() < deadline) {
+  // 2) 死池/Base:GT 单发(批量逗号请求实测429,单发全200),并发2,
+  //    429/5xx 退避重试一次;只补仍缺价的,不浪费配额打活币。
+  const missing = addrs.filter((a) => !out.has(a));
+  if (missing.length && GT_NET[chain] && Date.now() < deadline) {
     let idx = 0;
     const worker = async () => {
-      while (idx < miss.length && Date.now() < deadline) {
-        const a = miss[idx++];
-        try {
-          const r = await fetchImpl("https://api.geckoterminal.com/api/v2/simple/networks/" +
-            GT_NET[chain] + "/token_price/" + a,
-            { headers: { accept: "application/json" }, signal: timeout() });
-          if (!r.ok) continue;
-          const d = await r.json();
-          const tp = d && d.data && d.data.attributes && d.data.attributes.token_prices || {};
-          const v = tp[a] != null ? tp[a] : tp[a.toLowerCase()];
-          if (Number(v) > 0 && !out.has(a)) {
-            out.set(a, { priceUsd: Number(v), grade: null, symbol: "?",
-              liquidityUsd: null, pairAddress: null, priceSource: "geckoterminal" });
-            if (stats) stats.backupHit = (stats.backupHit || 0) + 1;
-          }
-        } catch (e) { /* 单个失败继续 */ }
+      while (idx < missing.length && Date.now() < deadline) {
+        const a = missing[idx++];
+        for (let attemptNo = 0; attemptNo < 2 && !out.has(a); attemptNo++) {
+          try {
+            const r = await fetchImpl("https://api.geckoterminal.com/api/v2/simple/networks/" +
+              GT_NET[chain] + "/token_price/" + a,
+              { headers: { accept: "application/json" }, signal: timeout() });
+            if (!r.ok) { miss(a, "gt_http_" + r.status);
+              if ((r.status === 429 || r.status >= 500) && attemptNo === 0 &&
+                  Date.now() + 900 < deadline) { await sleep(900); continue; }
+              break; }
+            const d = await r.json();
+            const tp = d && d.data && d.data.attributes && d.data.attributes.token_prices || {};
+            const v = tp[a] != null ? tp[a] : tp[a.toLowerCase()];
+            if (!put(a, v, "geckoterminal", null)) miss(a, "gt_null_price");
+          } catch (e) { miss(a, "gt_" + String(e && e.message || e));
+            if (attemptNo === 0 && Date.now() + 900 < deadline) await sleep(900); }
+        }
       }
     };
-    await Promise.all([worker(), worker(), worker()]);
+    await Promise.all([worker(), worker()]);
   }
   return out;
 }
@@ -256,11 +262,17 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     .filter((x) => x && CHAINS.includes(x.chain) && outcomeKey(x.chain, x.address) &&
       (x.grade === "A" || x.grade === "B")).slice(0, 40);
   // 采样对象 = 本轮 A/B 候选 + 未到期记录（上限合计 60，按链分组查 Dex）
-  let open = [];
+  let open = [], excludedStopped = 0;
   try {
     const snap = await readOutcomeSnapshot(env);
+    const claimedKeys = new Set(claimed.map((x) => outcomeKey(x.chain, x.address)));
     open = Object.values(snap.records)
       .filter((r) => Date.now() - r.triggeredAt < 24 * 3600000)
+      // 已止损即平仓,不进采样分母(死池 Hedwig/RUSHPAD 价源天然缺价);
+      // 本轮新 claim 的同币仍采(可能新 episode)。
+      .filter((r) => { const stopped = isStoppedOutRecord(r) &&
+          !claimedKeys.has(outcomeKey(r.chain, r.address));
+        if (stopped) excludedStopped++; return !stopped; })
       .map((r) => ({ chain: r.chain, address: r.address }));
   } catch (e) { /* 快照读失败 syncOutcomes 会如实回 ok:false */ }
   const wanted = new Map();
@@ -283,11 +295,14 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
       dexMainPools(chain, byChain[chain], dexStats, { deadline: Math.min(priceDeadline, Date.now() + 8000) }),
       backupPrices(chain, byChain[chain], dexStats, { deadline: priceDeadline }),
     ]);
-    bak.forEach((v, k) => { if (!pools.has(k)) pools.set(k, v); });
+    bak.forEach((v, k) => { const cur = pools.get(k);
+      if (!cur || !(cur.priceUsd > 0)) pools.set(k, v); }); // Dex池在但价空也用备用价
     byChain[chain].forEach((addr) => {
       const p = pools.get(addr);
-      if (!p || p.priceUsd == null || !(p.priceUsd >= 0)) {
-        priceSources[addr.slice(0, 6)] = "missing"; return;
+      if (!p || !(p.priceUsd > 0)) {
+        const why = dexStats.missReasons && dexStats.missReasons[addr.slice(0, 6)];
+        priceSources[addr.slice(0, 6)] = "missing" + (why ? "(" + why + ")" : "(dex_no_price)");
+        return;
       }
       prices.push({ chain, address: addr, priceUsd: p.priceUsd,
         liquidityUsd: p.liquidityUsd });
@@ -309,7 +324,8 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     wanted: wanted.size, fetched: prices.length, prices: prices.length,
     partial, dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
     dexAttempts: dexStats.dexAttempts, dex429: dexStats.dex429, backupHit: dexStats.backupHit || 0,
-    endpointHits: dexStats.endpointHits, priceSources,
+    endpointHits: dexStats.endpointHits, priceSources, excludedStopped,
+    missReasons: dexStats.missReasons || {},
     source: res.source || null, stale: !!res.stale,
     degraded: !!res.degraded || partial,
     savedAt: res.savedAt ? new Date(res.savedAt).toISOString() : null,

@@ -141,6 +141,14 @@ export function paperStopBacktest(list, nowMs, stops) {
       settledWinRate: settled ? wins / settled : null };
   });
 }
+/* 已止损判定(与 paperLedger 同口径):回撤触及-20%/流动性骤降/价归零。
+   止损即平仓,不再进采样 wanted 分母(死池价源天然缺价会拖 partial)。 */
+export function isStoppedOutRecord(r) {
+  if (!r || !(r.triggerPrice > 0)) return false;
+  const exitPct = r.lastPrice > 0 ? (r.lastPrice / r.triggerPrice - 1) * 100 : -100;
+  const dd = r.horizons && r.horizons.h24 ? r.horizons.h24.maxDrawdownPct : exitPct;
+  return dd <= -20 || !!r.liquidityCrash || !!r.priceZero;
+}
 export function summarizeOutcomes(recordsIn, nowMs) {
   const now = nowMs || Date.now();
   const all = Object.values(recordsIn || {})
@@ -198,7 +206,9 @@ export function summarizeOutcomes(recordsIn, nowMs) {
     stopLossPct: PAPER_STOP_PCT,
     stoppedOut: paperTrades.filter((t) => t.stoppedOut).length,
     trades: paperTrades.length, settled: paperSettled.length,
-    open: paperTrades.length - paperSettled.length,
+    // open 只算未结算且未止损的活仓;已止损单列 closedStopped 不再采样
+    closedStopped: paperTrades.filter((t) => t.stoppedOut && !t.settled).length,
+    open: paperTrades.filter((t) => !t.settled && !t.stoppedOut).length,
     settledPnlUsd: +paperSettled.reduce((s, t) => s + t.pnlUsd, 0).toFixed(4),
     markToMarketPnlUsd: +paperTrades.reduce((s, t) => s + t.pnlUsd, 0).toFixed(4),
     settledWinRate: paperSettled.length
