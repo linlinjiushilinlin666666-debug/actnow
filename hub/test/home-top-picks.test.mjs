@@ -23,6 +23,13 @@ test("总览现金0如实文案在app.js",()=>{
   assert.ok(src.includes('stat("现金收入", "0 元", "0元权益非收入，未到账不计"'));
   assert.ok(src.includes("现金线索·须人工核/投递"));
 });
+test("总览possible格:非即时到账文案+三类拆分(summary字段与旧缓存现算兜底)",()=>{
+  assert.ok(src.includes("现金线索·非即时到账·须人工核；外包/兼职/按单 "));
+  assert.ok(src.includes('" · 全职/猎头 " + possibleFulltime + " · 其他 " + possibleOther'));
+  for(const k of ["instantPossibleGig","instantPossibleFulltime","instantPossibleOther"])
+    assert.ok(src.includes("sm."+k),k);
+  assert.ok(!src.includes('"现金信号·须人工核"')); // 旧文案不暗示即时/已确认
+});
 test("国内聚合接单卡徽标不被电商精简分支吞掉",()=>{
   // 电鸭=国内+aggregator 走 dealIsEcomAgg 精简分支,现金徽标须在分支前生成并注入
   const i=src.indexOf("function dealBadges");

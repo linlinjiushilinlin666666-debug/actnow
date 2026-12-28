@@ -1,5 +1,8 @@
-// 打狗信号结果跟踪（A/B 命中记录）：复用 kvdb.io 同 bucket（与 firstseen/
-// snapshot 同一 bucket），新 key radar-dogs-outcomes-v1，不新绑 Cloudflare KV。
+// 打狗信号结果跟踪（A/B 命中记录）：存储 2026-12-28 起 Supabase 快照为主
+// （env SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY，服务端 PostgREST，口径同
+// _hub-lib hubRest：apikey+Bearer+Accept/Content-Profile），kvdb.io 同 bucket
+// key radar-dogs-outcomes-v1 降为兜底（CF 出口打 kvdb 429 自我维持，见下方
+// 存储层注释）。Supabase 未配置时仍走 kvdb，行为与旧版一致。
 // 设计口径（写死、前端同文案）：
 // - 触发：信号首次以 A/B（非 stale、Dex 主池价源）出现记触发价/时间/等级；
 //   GT 单池未跨源复核不触发（价源口径不一致，FCR 教训），复核成 Dex 主池后才记。
@@ -14,7 +17,7 @@
 //   （复盘阈值，非收益承诺/非喊单）。
 // - 汇总只统计已到期窗口（complete），未到期不进命中率分母；样本数明示。
 // - 记录上限 300 条、保留 7 天（到期且超 7 天淘汰）；读写失败不阻断信号队列，
-//   返回 ok:false，前端标「结果跟踪待接入」不编命中率。
+//   有旧快照回 stale summary 明示、没有才 ok:false，前端标待接入不编命中率。
 const KV_BASE = "https://kvdb.io/ECbA2cUeQ6NNwHRrKN7ezo";
 const OUTCOMES_URL = KV_BASE + "/radar-dogs-outcomes-v1";
 const TTL_SEC = 30 * 24 * 3600;
@@ -160,69 +163,414 @@ export function summarizeOutcomes(recordsIn, nowMs) {
     recent: all.slice(0, 20) };
 }
 
-async function kvFetch(url, init) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4000);
-  try {
-    return await fetch(url, { ...init, signal: ctrl.signal,
-      headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" } });
-  } finally { clearTimeout(timer); }
-}
-
-let cacheRecords = null, cacheAt = 0, lastTrackAt = 0, lastKvFailAt = 0;
-// 2026-12-28 kvdb 429攻坚:isolate缓存60s->240s降频;失败120s负缓存内
-// 有旧记录回旧记录、无则快速失败,不再每请求打kvdb延长限流。
+/* ---------- 存储层：Supabase 快照为主，kvdb 兜底（2026-12-28） ----------
+   背景：CF 出口共享 IP 打 kvdb.io 持续 429，GET/POST 采样恢复不了。
+   主存：Supabase PostgREST（env SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY，
+   只服务端，请求头口径同 _hub-lib hubRest）。
+   - 专用表 hub.snapshots(key,payload jsonb,updated_at) 单行 upsert，
+     DDL 见 hub/db/migrations/0004_hub_snapshots.sql，需主管在 SQL Editor
+     执行（本代码不跑 DDL）；表未建（404/PGRST205/42P01）时自动降到
+     现有 alpha_radar.snapshot_runs（detail jsonb 存快照，append-only，
+     target_id=radar-dogs-outcomes 隔离，不进 snapshot 目标清单/公开 API），
+     DDL 落地后 30 分钟内 isolate 自动切回专用表。alpha 快照写入节流
+     ≥10 分钟（新触发除外），防 append-only 表被采样行刷爆；专用表
+     upsert 无此问题、每次 changed 都写。
+   - kvdb 降兜底：Supabase 未配置/失败/无快照时才读；Supabase 写成功后
+     至多每 30 分钟 waitUntil 镜像一份到 kvdb 保兜底新鲜，不再每轮打。
+   - 快照 payload 统一 {v:1,key,savedAt,records}；kvdb 旧格式（裸 records）
+     兼容解析，savedAt 未知按 0 处理（新旧比较时让位于带时间戳的快照）。
+   - 退避负缓存：kvdb 与 Supabase 各自指数退避（120s 起、翻倍、封顶
+     15min），窗口内不打上游；有 isolate 旧记录回 stale 明示，不假新鲜。
+   - stale 口径：降级兜底（旧缓存/镜像）或快照保存时间距今 >30 分钟
+     （正常采样 ≤15 分钟一轮）标 stale 并回 savedAt/age，前端明示。 */
+export const OUTCOMES_SNAPSHOT_KEY = "radar-dogs-outcomes-v1";
 export const OUTCOMES_CACHE_MS = 240000;
 export const OUTCOMES_NEG_MS = 120000;
+export const OUTCOMES_STALE_MS = 30 * 60000;
+const OUTCOMES_BACKOFF_MAX_MS = 15 * 60000;
+const DEDICATED_MISSING_MS = 30 * 60000;
+const ALPHA_SNAPSHOT_MIN_MS = 10 * 60000;
+const KV_MIRROR_MIN_MS = 30 * 60000;
+const SNAPSHOT_HEAL_MS = 45 * 60000;
 
-export async function readOutcomeRecords() {
-  if (cacheRecords && Date.now() - cacheAt < OUTCOMES_CACHE_MS) return cacheRecords;
-  if (Date.now() - lastKvFailAt < OUTCOMES_NEG_MS) {
-    if (cacheRecords) return cacheRecords;
-    throw new Error("kvdb-negative-cache");
-  }
-  let r;
-  try { r = await kvFetch(OUTCOMES_URL + "?t=" + Date.now()); }
-  catch (e) { lastKvFailAt = Date.now();
-    if (cacheRecords) return cacheRecords; throw e; }
-  if (r.status === 404) { cacheRecords = {}; cacheAt = Date.now(); return cacheRecords; }
-  if (!r.ok) { lastKvFailAt = Date.now();
-    if (cacheRecords) return cacheRecords;
-    throw new Error("kvdb-http-" + r.status); }
-  const d = JSON.parse(await r.text());
-  cacheRecords = (d && typeof d === "object" && !Array.isArray(d)) ? d : {};
-  cacheAt = Date.now();
-  return cacheRecords;
+/** 纯函数：连续失败 n 次的负缓存退避（120s 起翻倍封顶 15min）。 */
+export function outcomeBackoffMs(failCount) {
+  const n = Math.max(1, Math.floor(failCount) || 1);
+  return Math.min(OUTCOMES_NEG_MS * 2 ** (n - 1), OUTCOMES_BACKOFF_MAX_MS);
 }
 
-export async function writeOutcomeRecords(records) {
-  const w = await kvFetch(OUTCOMES_URL + "?ttl=" + TTL_SEC,
-    { method: "PUT", body: JSON.stringify(records) });
+/** 纯函数：快照 payload 归一化。兼容 {v,savedAt,records} 与 kvdb 裸 records。 */
+export function parseOutcomeSnapshot(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (raw.records && typeof raw.records === "object" && !Array.isArray(raw.records))
+    return { records: raw.records,
+      savedAt: Number.isFinite(raw.savedAt) ? raw.savedAt : 0,
+      mergePending: !!raw.kvdbMergePending };
+  return { records: raw, savedAt: 0, mergePending: false };
+}
+export function outcomeSnapshotPayload(records, savedAt, mergePending) {
+  return { v: 1, key: OUTCOMES_SNAPSHOT_KEY, savedAt, records,
+    ...(mergePending ? { kvdbMergePending: true } : {}) };
+}
+/** 纯函数：kvdb 历史并入 Supabase 快照（同 key 高 episode 优先，
+    同 episode 保留更早触发的原始记录，不重置触发价）。 */
+export function mergeOutcomeRecords(primary, secondary) {
+  const out = { ...(secondary || {}) };
+  Object.entries(primary || {}).forEach(([k, r]) => {
+    const old = out[k];
+    if (!old) { out[k] = r; return; }
+    const epR = r.episode || 1, epO = old.episode || 1;
+    if (epR > epO || (epR === epO && r.triggeredAt < old.triggeredAt)) out[k] = r;
+  });
+  return out;
+}
+/** 纯函数：PostgREST 表/视图不存在（专用表 DDL 未跑）判定。 */
+export function isMissingTableError(status, code) {
+  return status === 404 || code === "PGRST205" || code === "42P01" ||
+    code === "PGRST106";
+}
+
+function supabaseConfigured(env) {
+  return !!(env && typeof env.SUPABASE_URL === "string" && env.SUPABASE_URL.trim() &&
+    typeof env.SUPABASE_SERVICE_ROLE_KEY === "string" &&
+    env.SUPABASE_SERVICE_ROLE_KEY.trim());
+}
+
+let cacheRecords = null, cacheAt = 0, cacheSource = null, cacheSavedAt = 0;
+let cacheMergePending = false, cacheMerged = false;
+let lastTrackAt = 0, lastKvMirrorAt = 0, lastAlphaWriteAt = 0;
+let kvFailCount = 0, kvFailUntil = 0, supaFailCount = 0, supaFailUntil = 0;
+let dedicatedMissingUntil = 0;
+/** 单测隔离模块状态用（生产不调用）。 */
+export function _resetOutcomesStoreForTest() {
+  cacheRecords = null; cacheAt = 0; cacheSource = null; cacheSavedAt = 0;
+  cacheMergePending = false; cacheMerged = false;
+  lastTrackAt = 0; lastKvMirrorAt = 0; lastAlphaWriteAt = 0;
+  kvFailCount = 0; kvFailUntil = 0; supaFailCount = 0; supaFailUntil = 0;
+  dedicatedMissingUntil = 0;
+}
+function setCache(records, source, savedAt, now, extra) {
+  cacheRecords = records; cacheAt = now; cacheSource = source;
+  cacheSavedAt = savedAt || 0;
+  cacheMergePending = !!(extra && extra.mergePending);
+  cacheMerged = !!(extra && extra.merged);
+}
+function snapshotMeta(records, source, savedAt, now, extra) {
+  const ageMs = savedAt ? Math.max(0, now - savedAt) : null;
+  return { records, source, savedAt: savedAt || null,
+    snapshotAgeSec: ageMs == null ? null : Math.round(ageMs / 1000),
+    stale: !!(extra && extra.stale) || (ageMs != null && ageMs > OUTCOMES_STALE_MS),
+    degraded: !!(extra && extra.degraded), error: (extra && extra.error) || null,
+    mergePending: !!(extra && extra.mergePending),
+    merged: !!(extra && extra.merged) };
+}
+
+async function timedFetch(fetchImpl, url, init) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try { return await fetchImpl(url, { ...init, signal: ctrl.signal }); }
+  finally { clearTimeout(timer); }
+}
+async function kvFetch(fetchImpl, url, init) {
+  return timedFetch(fetchImpl, url, { ...init,
+    headers: { "User-Agent": "Mozilla/5.0 ActNow", "Cache-Control": "no-cache" } });
+}
+/* Supabase PostgREST 请求（同 hubRest 头口径；schema 走 Accept/Content-Profile）。
+   非 2xx 抛带 status/pgCode 的 Error，表未建由调用方 isMissingTableError 分流。 */
+async function supaFetch(env, fetchImpl, schema, method, path, body, prefer) {
+  const base = String(env.SUPABASE_URL).trim().replace(/\/+$/, "");
+  const key = String(env.SUPABASE_SERVICE_ROLE_KEY).trim();
+  let res;
+  try {
+    res = await timedFetch(fetchImpl, base + "/rest/v1/" + path, {
+      method,
+      headers: { apikey: key, Authorization: "Bearer " + key,
+        "Accept-Profile": schema, "Content-Profile": schema,
+        "Content-Type": "application/json", accept: "application/json",
+        ...(prefer ? { Prefer: prefer } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch (e) {
+    const err = new Error("supabase-unreachable:" +
+      String((e && e.message) || e).slice(0, 120));
+    err.status = null; throw err;
+  }
+  const text = await res.text().catch(() => "");
+  let data = null;
+  if (text) { try { data = JSON.parse(text); } catch (e) { data = null; } }
+  if (!res.ok) {
+    const err = new Error("supabase-http-" + res.status +
+      (data && data.code ? ":" + data.code : ""));
+    err.status = res.status;
+    err.pgCode = data && data.code ? String(data.code) : null;
+    throw err;
+  }
+  return data;
+}
+
+async function readSupabaseSnapshot(env, fetchImpl, now) {
+  // 专用表优先；DDL 未跑（表缺失）30 分钟内不再探，降 alpha 现有表。
+  if (now >= dedicatedMissingUntil) {
+    try {
+      const rows = await supaFetch(env, fetchImpl, "hub", "GET",
+        "snapshots?key=eq." + encodeURIComponent(OUTCOMES_SNAPSHOT_KEY) +
+        "&select=payload,updated_at&limit=1");
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (row) {
+        const snap = parseOutcomeSnapshot(row.payload);
+        if (snap) return { ...snap,
+          savedAt: snap.savedAt || Date.parse(row.updated_at) || 0,
+          source: "supabase hub.snapshots" };
+      }
+      // 表在但无快照：主存可达的空快照（kvdb 可达时旧记录作种子，
+      // kvdb 429 时以空起步写回主存恢复采样，不卡死在读失败）
+      return { records: {}, savedAt: 0, empty: true, mergePending: true,
+        source: "supabase hub.snapshots(empty)" };
+    } catch (e) {
+      if (!isMissingTableError(e.status, e.pgCode)) throw e;
+      dedicatedMissingUntil = now + DEDICATED_MISSING_MS;
+    }
+  }
+  const rows = await supaFetch(env, fetchImpl, "alpha_radar", "GET",
+    "snapshot_runs?target_id=eq.radar-dogs-outcomes&status=eq.ok" +
+    "&select=detail,created_at&order=id.desc&limit=1");
+  const row = Array.isArray(rows) ? rows[0] : null;
+  if (!row) return { records: {}, savedAt: 0, empty: true, mergePending: true,
+    source: "supabase alpha_radar.snapshot_runs(empty)" };
+  const snap = parseOutcomeSnapshot(row.detail);
+  if (!snap) return { records: {}, savedAt: 0, empty: true, mergePending: true,
+    source: "supabase alpha_radar.snapshot_runs(empty)" };
+  return { ...snap, savedAt: snap.savedAt || Date.parse(row.created_at) || 0,
+    source: "supabase alpha_radar.snapshot_runs" };
+}
+
+async function readKvSnapshot(fetchImpl) {
+  const r = await kvFetch(fetchImpl, OUTCOMES_URL + "?t=" + Date.now());
+  if (r.status === 404) return { records: {}, savedAt: 0, source: "kvdb radar-dogs-outcomes-v1" };
+  if (!r.ok) throw new Error("kvdb-http-" + r.status);
+  const snap = parseOutcomeSnapshot(JSON.parse(await r.text()));
+  if (!snap) throw new Error("kvdb-bad-payload");
+  return { ...snap, source: "kvdb radar-dogs-outcomes-v1" };
+}
+
+/* 读快照：isolate 缓存(240s) -> Supabase -> kvdb 兜底 -> isolate 旧缓存 stale。
+   Supabase 快照超 45 分钟未更新时 best-effort 对一次 kvdb（退避窗口内不打），
+   取 savedAt 新者并在下次写时回种子 Supabase，治 Supabase 故障期 kvdb 独写分叉。
+   全失败且无旧缓存才抛（error 含各源原因，kvdb-only 时保持旧错误串）。 */
+export async function readOutcomeSnapshot(env, opts) {
+  const now = (opts && opts.now) || Date.now();
+  const fetchImpl = (opts && opts.fetchImpl) || globalThis.fetch;
+  if (cacheRecords && now - cacheAt < OUTCOMES_CACHE_MS)
+    return snapshotMeta(cacheRecords, cacheSource, cacheSavedAt, now,
+      { mergePending: cacheMergePending, merged: cacheMerged });
+  const errors = [];
+  let supaSnap = null;
+  if (supabaseConfigured(env)) {
+    if (now < supaFailUntil) errors.push("supabase-negative-cache");
+    else {
+      try {
+        supaSnap = await readSupabaseSnapshot(env, fetchImpl, now);
+        supaFailCount = 0; supaFailUntil = 0;
+      } catch (e) {
+        supaFailCount++; supaFailUntil = now + outcomeBackoffMs(supaFailCount);
+        errors.push(String((e && e.message) || e));
+      }
+    }
+  }
+  // 主存快照新鲜且无待合并 kvdb 历史：直接用，不打 kvdb。
+  if (supaSnap && !supaSnap.empty && !supaSnap.mergePending &&
+      now - supaSnap.savedAt <= SNAPSHOT_HEAL_MS) {
+    setCache(supaSnap.records, supaSnap.source, supaSnap.savedAt, now);
+    return snapshotMeta(supaSnap.records, supaSnap.source, supaSnap.savedAt, now);
+  }
+  let kvSnap = null;
+  if (now < kvFailUntil) errors.push("kvdb-negative-cache");
+  else {
+    try {
+      kvSnap = await readKvSnapshot(fetchImpl);
+      kvFailCount = 0; kvFailUntil = 0;
+    } catch (e) {
+      kvFailCount++; kvFailUntil = now + outcomeBackoffMs(kvFailCount);
+      errors.push(String((e && e.message) || e));
+    }
+  }
+  if (supaSnap && kvSnap && supaSnap.mergePending && !supaSnap.empty) {
+    // 空起步后 kvdb 恢复：历史并入主存快照，下次写持久化并清标记。
+    const merged = mergeOutcomeRecords(supaSnap.records, kvSnap.records);
+    setCache(merged, supaSnap.source + "+kvdb-merged", supaSnap.savedAt, now,
+      { merged: true });
+    return snapshotMeta(merged, supaSnap.source + "+kvdb-merged",
+      supaSnap.savedAt, now, { merged: true });
+  }
+  // 主存为空时 kvdb 旧记录作种子优先；其余取 savedAt 新者。
+  const best = (supaSnap && supaSnap.empty && kvSnap) ? kvSnap
+    : [supaSnap, kvSnap].filter(Boolean)
+        .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0] || null;
+  if (best) {
+    const extra = { degraded: errors.length > 0,
+      error: errors.join(";") || null,
+      stale: !!best.empty, mergePending: !!best.mergePending };
+    setCache(best.records, best.source, best.savedAt, now, extra);
+    return snapshotMeta(best.records, best.source, best.savedAt, now, extra);
+  }
+  if (cacheRecords)
+    return snapshotMeta(cacheRecords, cacheSource, cacheSavedAt, now,
+      { stale: true, degraded: true,
+        error: errors.join(";") || "outcomes-unreachable",
+        mergePending: cacheMergePending, merged: cacheMerged });
+  throw new Error(errors.join(";") || "outcomes-unreachable");
+}
+
+export async function readOutcomeRecords(env, opts) {
+  return (await readOutcomeSnapshot(env, opts)).records;
+}
+
+async function writeSupabaseSnapshot(env, fetchImpl, records, now, opts) {
+  const payload = outcomeSnapshotPayload(records, now,
+    !!(opts && opts.mergePending));
+  if (now >= dedicatedMissingUntil) {
+    try {
+      await supaFetch(env, fetchImpl, "hub", "POST",
+        "snapshots?on_conflict=key",
+        [{ key: OUTCOMES_SNAPSHOT_KEY, payload,
+           updated_at: new Date(now).toISOString() }],
+        "resolution=merge-duplicates,return=minimal");
+      return { source: "supabase hub.snapshots", persistedAt: now };
+    } catch (e) {
+      if (!isMissingTableError(e.status, e.pgCode)) throw e;
+      dedicatedMissingUntil = now + DEDICATED_MISSING_MS;
+    }
+  }
+  // alpha append-only 过渡：采样写节流 ≥10 分钟，新触发/强制立即写；
+  // deferred 时 persistedAt 仍是上一份真落库快照时间，不冒充已写。
+  const lastPersisted = Math.max(lastAlphaWriteAt,
+    (opts && String(opts.prevSource || "").includes("alpha_radar"))
+      ? (opts.prevSavedAt || 0) : 0);
+  if (!(opts && (opts.added > 0 || opts.force)) &&
+      now - lastPersisted < ALPHA_SNAPSHOT_MIN_MS)
+    return { source: "supabase alpha_radar.snapshot_runs(deferred<10m)",
+      persistedAt: lastPersisted || null, deferred: true };
+  await supaFetch(env, fetchImpl, "alpha_radar", "POST", "snapshot_runs",
+    [{ target_id: "radar-dogs-outcomes",
+       url: "https://actnow-cwi.pages.dev/api/radar-dogs-outcomes",
+       kind: "json", status: "ok", http: 200, changed: true,
+       changed_counts: { records: Object.keys(records).length },
+       detail: payload }],
+    "return=minimal");
+  lastAlphaWriteAt = now;
+  return { source: "supabase alpha_radar.snapshot_runs", persistedAt: now };
+}
+
+async function writeKvSnapshot(fetchImpl, records, now, mergePending) {
+  const w = await kvFetch(fetchImpl, OUTCOMES_URL + "?ttl=" + TTL_SEC,
+    { method: "PUT",
+      body: JSON.stringify(outcomeSnapshotPayload(records, now, mergePending)) });
   if (!w.ok) throw new Error("kvdb-put-http-" + w.status);
-  cacheRecords = records; cacheAt = Date.now();
+  lastKvMirrorAt = now;
+}
+
+/* 写快照：Supabase 主写；成功后 kvdb 至多每 30 分钟 waitUntil 镜像保兜底
+   （无 waitUntil 不阻塞响应等 kvdb）；Supabase 未配置/退避/失败降 kvdb 直写。
+   双失败抛错但 isolate 缓存保留最新记录供 stale 展示。返回存储元信息。 */
+export async function writeOutcomeRecords(records, env, opts) {
+  const now = (opts && opts.now) || Date.now();
+  const fetchImpl = (opts && opts.fetchImpl) || globalThis.fetch;
+  const errors = [];
+  if (supabaseConfigured(env)) {
+    if (now < supaFailUntil) errors.push("supabase-negative-cache");
+    else {
+      try {
+        const w = await writeSupabaseSnapshot(env, fetchImpl, records, now, opts);
+        supaFailCount = 0; supaFailUntil = 0;
+        setCache(records, w.source, w.persistedAt || now, now,
+          { mergePending: !!(opts && opts.mergePending) });
+        if (opts && opts.waitUntil && now - lastKvMirrorAt >= KV_MIRROR_MIN_MS &&
+            now >= kvFailUntil) {
+          lastKvMirrorAt = now; // 先占位防并发镜像；失败走退避不重试本轮
+          opts.waitUntil(writeKvSnapshot(fetchImpl, records, now,
+            !!(opts && opts.mergePending)).catch((e) => {
+            kvFailCount++; kvFailUntil = Date.now() + outcomeBackoffMs(kvFailCount);
+          }));
+        }
+        return { source: w.source, savedAt: w.persistedAt || null,
+          stale: !!w.deferred, degraded: false, error: null };
+      } catch (e) {
+        supaFailCount++; supaFailUntil = now + outcomeBackoffMs(supaFailCount);
+        errors.push(String((e && e.message) || e));
+      }
+    }
+  }
+  if (now < kvFailUntil) errors.push("kvdb-negative-cache");
+  else {
+    try {
+      await writeKvSnapshot(fetchImpl, records, now,
+        !!(opts && opts.mergePending));
+      kvFailCount = 0; kvFailUntil = 0;
+      const degraded = supabaseConfigured(env);
+      setCache(records, "kvdb radar-dogs-outcomes-v1", now, now,
+        { mergePending: !!(opts && opts.mergePending) });
+      return { source: "kvdb radar-dogs-outcomes-v1", savedAt: now,
+        stale: false, degraded, error: errors.join(";") || null };
+    } catch (e) {
+      kvFailCount++; kvFailUntil = now + outcomeBackoffMs(kvFailCount);
+      errors.push(String((e && e.message) || e));
+    }
+  }
+  setCache(records, cacheSource || "isolate-cache", cacheSavedAt || now, now,
+    { mergePending: !!(opts && opts.mergePending) || cacheMergePending });
+  throw new Error(errors.join(";") || "outcomes-write-unreachable");
 }
 
 /* 通用回写：triggers/prices 已由调用方服务端复核价源。节流：isolate 内
-   4 分钟内重复调用只回缓存汇总（新触发除外由调用方 force）。 */
+   4 分钟内重复调用只回缓存汇总（新触发除外由调用方 force）。
+   opts: {env, waitUntil, force, fetchImpl, now}。持久化双失败时 ok:false
+   但仍回 summary+stale/degraded，前端展示快照并明示，不冒充已落库。 */
 export async function syncOutcomes(triggers, prices, opts) {
-  const now = Date.now();
+  const now = (opts && opts.now) || Date.now();
+  const env = opts && opts.env;
+  let snap;
+  try { snap = await readOutcomeSnapshot(env, opts); }
+  catch (e) {
+    return { ok: false, added: 0, source: null, stale: true, degraded: true,
+      savedAt: null, error: String((e && e.message) || e), summary: null };
+  }
+  const before = snap.records;
+  const hasNew = (triggers || []).some((t) => {
+    const k = outcomeKey(t.chain, t.address);
+    return k && (!before[k] || now - before[k].triggeredAt > 24 * 3600000);
+  });
+  if (!hasNew && !(opts && opts.force) && now - lastTrackAt < 4 * 60000)
+    return { ok: true, added: 0, skipped: true, source: snap.source,
+      stale: snap.stale, degraded: snap.degraded, savedAt: snap.savedAt,
+      snapshotAgeSec: snap.snapshotAgeSec, error: snap.error,
+      summary: summarizeOutcomes(before, now) };
+  const { records, changed, added } = applyOutcomeSamples(before, triggers, prices, now);
+  // 读自 kvdb/旧快照且本轮无变化时也回种子 Supabase（迁移/治分叉），
+  // 但只在 Supabase 已配置且来源非 Supabase 时，避免无谓写。
+  const needSeed = supabaseConfigured(env) && snap.source &&
+    (!String(snap.source).startsWith("supabase") || snap.merged);
+  lastTrackAt = now;
+  if (!changed && !needSeed)
+    return { ok: true, added, skipped: false, source: snap.source,
+      stale: snap.stale, degraded: snap.degraded, savedAt: snap.savedAt,
+      snapshotAgeSec: snap.snapshotAgeSec, error: snap.error,
+      summary: summarizeOutcomes(records, now) };
   try {
-    const before = await readOutcomeRecords();
-    const hasNew = (triggers || []).some((t) => {
-      const k = outcomeKey(t.chain, t.address);
-      return k && (!before[k] || now - before[k].triggeredAt > 24 * 3600000);
-    });
-    if (!hasNew && !(opts && opts.force) && now - lastTrackAt < 4 * 60000)
-      return { ok: true, added: 0, skipped: true, source: "kvdb radar-dogs-outcomes-v1",
-        summary: summarizeOutcomes(before, now) };
-    const { records, changed, added } = applyOutcomeSamples(before, triggers, prices, now);
-    if (changed) await writeOutcomeRecords(records);
-    lastTrackAt = now;
-    return { ok: true, added, skipped: false, source: "kvdb radar-dogs-outcomes-v1",
+    const w = await writeOutcomeRecords(records, env, { ...opts, now, added,
+      force: !!(opts && opts.force) || needSeed,
+      mergePending: !!snap.mergePending && !snap.merged,
+      prevSavedAt: snap.savedAt, prevSource: snap.source });
+    return { ok: true, added, skipped: false, source: w.source,
+      stale: w.stale, degraded: w.degraded, savedAt: w.savedAt,
+      snapshotAgeSec: w.savedAt ? Math.max(0, Math.round((now - w.savedAt) / 1000)) : null,
+      error: w.error,
       summary: summarizeOutcomes(records, now) };
   } catch (e) {
-    return { ok: false, added: 0, error: String((e && e.message) || e),
-      summary: null };
+    return { ok: false, added, skipped: false, source: snap.source,
+      stale: true, degraded: true, savedAt: snap.savedAt,
+      snapshotAgeSec: snap.snapshotAgeSec,
+      error: String((e && e.message) || e),
+      summary: summarizeOutcomes(records, now) };
   }
 }
 
@@ -246,12 +594,12 @@ export function selectOutcomeClaims(signals) {
 
 /* 后端 radar-dogs 直用：只认 Dex 主池价源信号触发/采样（GT 单池不记，
    跨源复核替换为 Dex 信号后 sources 含 DexScreener 才记）。 */
-export async function trackDogOutcomes(signals) {
+export async function trackDogOutcomes(signals, env, waitUntil) {
   const fresh = (signals || []).filter((s) => !s.stale && !s.promoted && !s.metricsMasked &&
     s.priceUsd > 0 && (s.sources || []).some((x) => /DexScreener/.test(x) && !/Boost/.test(x)));
   const triggers = fresh.filter((s) => s.grade === "A" || s.grade === "B")
     .map((s) => ({ chain: s.chain, address: s.address, symbol: s.symbol,
       pairAddress: s.pairAddress, grade: s.grade, priceUsd: s.priceUsd }));
   const prices = fresh.map((s) => ({ chain: s.chain, address: s.address, priceUsd: s.priceUsd }));
-  return syncOutcomes(triggers, prices);
+  return syncOutcomes(triggers, prices, { env, waitUntil });
 }

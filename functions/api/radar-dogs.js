@@ -534,9 +534,10 @@ export async function onRequest(context) {
     // P6-1 firstSeenAt 跨会话落 KV（失败不阻断，信号无 firstSeenAt，
     // 前端回退会话内并标「首次捕获时间待接入」）
     const fsRes = await annotateFirstSeen(signals);
-    // A/B 结果跟踪回写（kvdb radar-dogs-outcomes-v1，失败不阻断队列）
-    const outcomeRes = await trackDogOutcomes(signals);
-    if (outcomeRes.ok && outcomeRes.summary) {
+    // A/B 结果跟踪回写（Supabase快照为主、kvdb兜底，失败不阻断队列）
+    const outcomeRes = await trackDogOutcomes(signals, context.env || {},
+      context.waitUntil ? context.waitUntil.bind(context) : null);
+    if (outcomeRes.summary) {
       const recByKey = {};
       (outcomeRes.summary.recent || []).forEach((r) => { recByKey[r.key] = r; });
       signals.forEach((x) => {
@@ -549,16 +550,19 @@ export async function onRequest(context) {
     const body = { ok: true,
       source: "DexScreener 公开 API + GeckoTerminal new_pools（SOL/BSC/Base/ETH，站内代理兜底）",
       fetchedAt, sourcesStatus, chainStatus, stale: freshSignals.length === 0 && signals.length > 0,
-      note: "流动性不足（<$30k）/成交量不足·防假流动性（1h量<$10k）/双低才标薄池双低，与追高（24h≥+200% 或池龄<1h 且 1h≥+50%）降 C 只记录、不进首屏 A/B；A 须无高危标签。DexScreener Boost 为付费推广（promoted），卡面明示、排序降权、不作背书。单源最高 A，S 需独立来源共振。聪明钱/KOL 无免费源待接入，不编条目。观察池接近达标只标差哪条（流动性≥$30k/1h量≥$10k/不追高/无高危/跨源复核），不降硬门槛；GT单池未复核大数隐藏标待复核或换Dex主池值。A/B结果跟踪记触发价与1/6/24h采样最大涨/回撤（kvdb回写）。",
+      note: "流动性不足（<$30k）/成交量不足·防假流动性（1h量<$10k）/双低才标薄池双低，与追高（24h≥+200% 或池龄<1h 且 1h≥+50%）降 C 只记录、不进首屏 A/B；A 须无高危标签。DexScreener Boost 为付费推广（promoted），卡面明示、排序降权、不作背书。单源最高 A，S 需独立来源共振。聪明钱/KOL 无免费源待接入，不编条目。观察池接近达标只标差哪条（流动性≥$30k/1h量≥$10k/不追高/无高危/跨源复核），不降硬门槛；GT单池未复核大数隐藏标待复核或换Dex主池值。A/B结果跟踪记触发价与1/6/24h采样最大涨/回撤（Supabase快照回写、kvdb兜底，stale明示）。",
       firstSeen: { ok: fsRes.ok, added: fsRes.added, error: fsRes.error,
         source: "kvdb radar-dogs-firstseen-v1" },
       independentCount: freshSignals.length,
       staleCount: signals.length - freshSignals.length,
       rawCount,
       funnel: dogsFunnel(signals, rawCount, Math.min(80, signals.length)),
-      outcomes: outcomeRes.ok
-        ? { ok: true, added: outcomeRes.added, source: outcomeRes.source, summary: outcomeRes.summary }
-        : { ok: false, error: outcomeRes.error, source: null, summary: null },
+      outcomes: { ok: !!outcomeRes.ok, added: outcomeRes.added || 0,
+        source: outcomeRes.source || null, stale: !!outcomeRes.stale,
+        degraded: !!outcomeRes.degraded, error: outcomeRes.error || null,
+        savedAt: outcomeRes.savedAt ? new Date(outcomeRes.savedAt).toISOString() : null,
+        snapshotAgeSec: outcomeRes.snapshotAgeSec ?? null,
+        summary: outcomeRes.summary || null },
       signals: signals.slice(0, 80),
     };
     // 链状态条目数与实际返回队列对齐（截断前计数会与前端筛选计数对不上）

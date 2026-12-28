@@ -9,6 +9,7 @@ import { hubConfigured, hubRest, planIngest, sourceRunsFrom, toIso } from "./_hu
 import { syncOpenOutcomes } from "./radar-dogs-outcomes.js";
 import { onRequest as dogsOnRequest } from "./radar-dogs.js";
 import { selectOutcomeClaims } from "./_radar-dogs-outcomes-lib.js";
+import { collectAlphaCf } from "./_alpha-collect-lib.js";
 
 function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), {
@@ -62,17 +63,28 @@ export async function onRequestPost(context) {
         const dogsBody = await dogsResp.json().catch(() => null);
         claims = selectOutcomeClaims(dogsBody && dogsBody.signals);
       } catch (e) { claimError = String(e && e.message || e); }
-      const o = await syncOpenOutcomes(claims);
+      const o = await syncOpenOutcomes(claims, env,
+        context.waitUntil ? context.waitUntil.bind(context) : null);
       dogOutcomes = { ok: o.ok, claimed: o.claimed, added: o.added,
         verified: o.verified, sampled: o.sampled, skipped: o.skipped,
+        source: o.source, stale: o.stale, degraded: o.degraded,
+        savedAt: o.savedAt,
         triggered: o.summary ? o.summary.triggered : null,
         promotedTriggered: o.summary ? o.summary.promotedTriggered : null,
         open: o.summary ? o.summary.open : null,
         claimError, error: o.error };
     } catch (e) { dogOutcomes = { ok: false, error: String(e && e.message || e) }; }
+    // Alpha 换源搭车（2026-12-28）：Actions 采集停跑 fresh_ok 0/16，改由本接口
+    // 每轮轻量采 CF 可直跑公开源（币安 CMS/AlphaCoinLab/Foresight/MarsBit/
+    // PANews）写 alpha_radar health+raw_items，口径见 _alpha-collect-lib；
+    // 失败不阻断落库，如实回 alphaCollect.ok=false 与各源状态。
+    let alphaCollect = null;
+    try { alphaCollect = await collectAlphaCf({ env, now }); }
+    catch (e) { alphaCollect = { ok: false, error: String(e && e.message || e) }; }
     return json({
       ok: true,
       dogOutcomes,
+      alphaCollect,
       ingestedAt: toIso(now),
       collected: deals.length,
       plannedInserts: plan.inserts.length,

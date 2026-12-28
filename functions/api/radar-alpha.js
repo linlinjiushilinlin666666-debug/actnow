@@ -179,6 +179,24 @@ function parsePub(block, zh) {
     : Date.parse(raw);
   return Number.isFinite(ms) ? ms : null;
 }
+// RSS 条目解析（未过滤）：hub-ingest 搭车采集（_alpha-collect-lib）与本接口
+// 共用同一口径，scanned=feed 内条目数，证明源活着且结构未变。
+export function parseFeedItems(xml, { zh = false, limit = 100 } = {}) {
+  const blocks = [...String(xml || "").matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, limit);
+  const items = [];
+  for (const [, block] of blocks) {
+    const title = clean(tag(block, "title"));
+    if (!title) continue;
+    const publishedAt = parsePub(block, zh);
+    if (!publishedAt) continue;
+    const summary = clean(tag(block, "description")).replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ").trim().slice(0, 240);
+    const link = clean(tag(block, "link")) || clean(tag(block, "guid"));
+    items.push({ title, link: /^https?:\/\//.test(link) ? link : null, summary, publishedAt });
+  }
+  return { scanned: blocks.length, items };
+}
+
 function fingerprint(title) {
   return title.toLowerCase().replace(/【[^】]*】/g, "")
     .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "");
@@ -428,23 +446,15 @@ export async function onRequest(context) {
       ...FEEDS.map(async (feed) => {
         try {
           const xml = await fetchText(feed.url);
-          const blocks = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 100);
+          const { scanned, items: feedItems } = parseFeedItems(xml, { zh: feed.zh });
           const items = [];
-          for (const [, block] of blocks) {
-            const title = clean(tag(block, "title"));
-            if (!title) continue;
-            const publishedAt = parsePub(block, feed.zh);
-            if (!publishedAt) continue;
-            const summary = clean(tag(block, "description")).replace(/<[^>]+>/g, " ")
-              .replace(/\s+/g, " ").trim().slice(0, 240);
-            const line = classify(title, title + " " + summary);
+          for (const fi of feedItems) {
+            const line = classify(fi.title, fi.title + " " + fi.summary);
             if (!line) continue;
-            const link = clean(tag(block, "link")) || clean(tag(block, "guid"));
-            items.push({ title, link: /^https?:\/\//.test(link) ? link : null,
-              source: feed.name, publishedAt, line, symbol: extractSymbol(title), summary,
-              extracted: extractFields(title + " " + summary).extracted });
+            items.push({ ...fi, source: feed.name, line, symbol: extractSymbol(fi.title),
+              extracted: extractFields(fi.title + " " + fi.summary).extracted });
           }
-          return { name: feed.name, ok: true, scanned: blocks.length, items };
+          return { name: feed.name, ok: true, scanned, items };
         } catch (e) {
           return { name: feed.name, ok: false, scanned: 0, items: [], error: String((e && e.message) || e) };
         }

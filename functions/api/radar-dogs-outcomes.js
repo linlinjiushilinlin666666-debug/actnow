@@ -2,8 +2,10 @@
 // chain/address/grade 声明）POST 过来，服务端一律用 DexScreener 主池
 // （tokens/v1 流动性最高池）复核价格与硬门槛后才记触发价，客户端传的
 // 价格不采信（防污染命中统计）。同时给未到期记录按 Dex 主池价采样回写
-// 1/6/24h 最大涨/回撤。GET 只读汇总。KV 不可达回 ok:false，前端标待接入。
-import { outcomeKey, readOutcomeRecords, summarizeOutcomes, syncOutcomes }
+// 1/6/24h 最大涨/回撤。GET 只读汇总。存储 Supabase 快照为主、kvdb 兜底
+// （2026-12-28 kvdb CF 出口 429；env SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY），
+// 回 source/savedAt/stale/degraded 明示快照新鲜度；全不可达才 ok:false。
+import { outcomeKey, readOutcomeSnapshot, summarizeOutcomes, syncOutcomes }
   from "./_radar-dogs-outcomes-lib.js";
 
 const CHAINS = ["solana", "bsc", "base", "ethereum"];
@@ -62,18 +64,18 @@ async function dexMainPools(chain, addrs) {
 /* 定时采样入口（hub-ingest 每 15 分钟 cron 搭车调用 + 前端 POST 共用）：
    claimed 为本轮 A/B 候选声明（可空）；未到期记录一律按 Dex 主池价采样，
    与信号是否还在队列无关，保证 1/6/24h 样本持续回写不只写触发一次。 */
-export async function syncOpenOutcomes(claimedIn) {
+export async function syncOpenOutcomes(claimedIn, env, waitUntil) {
   const claimed = (Array.isArray(claimedIn) ? claimedIn : [])
     .filter((x) => x && CHAINS.includes(x.chain) && outcomeKey(x.chain, x.address) &&
       (x.grade === "A" || x.grade === "B")).slice(0, 40);
   // 采样对象 = 本轮 A/B 候选 + 未到期记录（上限合计 60，按链分组查 Dex）
   let open = [];
   try {
-    const records = await readOutcomeRecords();
-    open = Object.values(records)
+    const snap = await readOutcomeSnapshot(env);
+    open = Object.values(snap.records)
       .filter((r) => Date.now() - r.triggeredAt < 24 * 3600000)
       .map((r) => ({ chain: r.chain, address: r.address }));
-  } catch (e) { /* KV 读失败 syncOutcomes 会如实回 ok:false */ }
+  } catch (e) { /* 快照读失败 syncOutcomes 会如实回 ok:false */ }
   const wanted = new Map();
   claimed.concat(open).forEach((x) => {
     const k = outcomeKey(x.chain, x.address);
@@ -95,17 +97,19 @@ export async function syncOpenOutcomes(claimedIn) {
         promoted: !!(claimedByKey.get(outcomeKey(chain, addr)) || {}).promoted });
     });
   }
-  const res = await syncOutcomes(triggers, prices);
+  const res = await syncOutcomes(triggers, prices, { env, waitUntil });
   return { ok: res.ok, added: res.added, skipped: !!res.skipped,
     claimed: claimed.length,
     verified: triggers.length, sampled: prices.length,
-    source: res.ok ? "kvdb radar-dogs-outcomes-v1" : null,
+    source: res.source || null, stale: !!res.stale, degraded: !!res.degraded,
+    savedAt: res.savedAt ? new Date(res.savedAt).toISOString() : null,
+    snapshotAgeSec: res.snapshotAgeSec ?? null,
     error: res.error || null, summary: res.summary };
 }
 
-// Cache API镜像兜底(2026-12-28 kvdb 429):GET/POST成功把summary(含
-// paperLedger)镜像进colo缓存;kvdb 429/不可达时回stale镜像并明示
-// cachedAt+error,不编新命中率。镜像最长沿用6h,超期如实ok:false。
+// Cache API镜像末级兜底:GET/POST成功把summary(含paperLedger)镜像进
+// colo缓存;Supabase+kvdb双不可达时回stale镜像并明示cachedAt+error,
+// 不编新命中率。镜像最长沿用6h,超期如实ok:false。
 export const OUTCOMES_MIRROR_MAX_MS = 6 * 3600000;
 const MIRROR_KEY = () => new Request("https://actnow-cache.local/radar-dogs-outcomes-summary");
 function mirrorCache() { try { return caches.default; } catch (e) { return null; } }
@@ -129,11 +133,19 @@ async function mirrorGet() {
 }
 
 export async function onRequest(context) {
+  const env = context.env || {};
+  const waitUntil = context.waitUntil ? context.waitUntil.bind(context) : null;
   if (context.request.method === "GET") {
     try {
-      const records = await readOutcomeRecords();
-      const body = { ok: true, source: "kvdb radar-dogs-outcomes-v1",
-        summary: summarizeOutcomes(records) };
+      const snap = await readOutcomeSnapshot(env);
+      const body = { ok: true, source: snap.source,
+        stale: snap.stale, degraded: snap.degraded,
+        savedAt: snap.savedAt ? new Date(snap.savedAt).toISOString() : null,
+        snapshotAgeSec: snap.snapshotAgeSec, error: snap.error,
+        note: snap.stale
+          ? "快照stale(保存时间见savedAt/降级兜底),非实时结算"
+          : "Supabase快照为主、kvdb兜底;采样轮次口径见summary.note",
+        summary: summarizeOutcomes(snap.records) };
       await mirrorPut(context, body);
       return json(body);
     } catch (e) {
@@ -141,18 +153,21 @@ export async function onRequest(context) {
       const mirror = await mirrorGet();
       if (mirror) return json({ ok: true, degraded: true, stale: true,
         source: "cache-mirror radar-dogs-outcomes-summary",
-        cachedAt: new Date(mirror.at).toISOString(), error: err,
-        note: "kvdb限流/不可达,显示Cache镜像stale summary(含paperLedger),非实时结算",
+        cachedAt: new Date(mirror.at).toISOString(),
+        savedAt: mirror.body.savedAt || null, error: err,
+        note: "Supabase+kvdb限流/不可达,显示Cache镜像stale summary(含paperLedger),非实时结算",
         summary: mirror.body.summary });
-      return json({ ok: false, error: err, summary: null });
+      return json({ ok: false, stale: true, degraded: true,
+        error: err, summary: null });
     }
   }
   if (context.request.method !== "POST")
     return json({ ok: false, error: "method-not-allowed" }, 405);
   let raw = null;
   try { raw = await context.request.json(); } catch (e) { /* 非 JSON 按空处理 */ }
-  const res = await syncOpenOutcomes(raw && Array.isArray(raw.signals) ? raw.signals : []);
-  if (res.ok && res.summary) await mirrorPut(context,
-    { ok: true, source: res.source, summary: res.summary });
+  const res = await syncOpenOutcomes(
+    raw && Array.isArray(raw.signals) ? raw.signals : [], env, waitUntil);
+  if (res.summary) await mirrorPut(context,
+    { ok: res.ok, source: res.source, savedAt: res.savedAt, summary: res.summary });
   return json(res);
 }

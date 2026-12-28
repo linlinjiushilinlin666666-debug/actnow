@@ -246,7 +246,7 @@ return freeMeta(d).actionable;
 
 // 即时现金任务识别(2026-12-27):与价值分/风险/可信度分开的独立轴,不合成总分。
 // confirmed=原文同时明写现金报酬+秒到/立即/24h内到账,且无消费垫资与扫码/实名/KYC/下载APP卡点;
-// possible=有现金任务信号但到账时效/卡点未明写,须人工核;no=好价券类或需消费。宁可漏不可错标。
+// possible=现金线索非即时到账:有现金任务信号但到账时效/卡点未明写,须人工核,不承诺到账;no=好价券类或需消费。宁可漏不可错标。
 const CASH_SIGNAL=/现金红包|现金奖励|任务奖励|问卷报酬|答题奖励|悬赏|报酬|佣金|提现|到账|秒到|(?<!\d)日结(?!束)|兼职|外包/;
 const INSTANT_SIGNAL=/秒到|立即到账|即时到账|马上到账|24\s*小时内到账|当日到账|当天到账|(?<!\d)日结(?!束)/;
 const SPEND_SIGNAL=/满\s*\d+\s*减|消费券|下单|购买|垫资|充值|消费满|到店.*付|碰一下/;
@@ -1346,6 +1346,29 @@ const text = [raw.title, raw.summary, raw.note].filter(Boolean).join(" ");
 return CONTRACT_ADDR.test(text) || SOL_ADDR_CTX.test(text) || CRYPTO_LAUNCH_KW.test(text);
 }
 
+// summary 真0撸计数:首屏明示,不拿付费好价凑产出。
+// possible 拆分与 jobGig/jobFulltime 同口径(全职含猎头),三类互斥且合计=instantPossible;
+// possible 只是现金线索、非即时到账,只有 confirmed 才是原文写明当天结算。
+export function buildDealSummary(out, sources = []) {
+const jobTypeOf = (d) => d.jobType || d.jobMeta?.jobType;
+const possible = out.filter((d) => d.instantCash?.level === "possible");
+const possibleGig = possible.filter((d) => jobTypeOf(d) === "gig").length;
+const possibleFulltime = possible.filter((d) => jobTypeOf(d) === "fulltime" || jobTypeOf(d) === "headhunter").length;
+return { total: out.length,
+free: out.filter((d) => d.free).length,
+instantConfirmed: out.filter((d) => d.instantCash?.level === "confirmed").length,
+instantPossible: possible.length,
+instantPossibleGig: possibleGig,
+instantPossibleFulltime: possibleFulltime,
+instantPossibleOther: possible.length - possibleGig - possibleFulltime,
+staleItems: out.filter((d) => d.stale).length,
+staleSources: sources.filter((x) => x.state === "stale").length,
+publicContact: out.filter((d) => d.publicContact).length,
+jobGig: out.filter((d) => jobTypeOf(d) === "gig").length,
+jobFulltime: out.filter((d) => jobTypeOf(d) === "fulltime" || jobTypeOf(d) === "headhunter").length,
+note: "free=标题/源标0元待核实门槛;instantConfirmed=原文写明当天结算且无垫资/实名红线;possible=现金线索非即时到账(到账时效/卡点未明写,须人工核,不承诺到账),拆分外包/兼职/按单+全职/猎头+其他=instantPossible" };
+}
+
 // options.skipCrypto:公开流/hub 落库口径已过滤币圈条目,纯币圈源可整源跳过省子请求
 // (panews 等曾触发 Too many subrequests);源状态仍逐源展示为「已过滤·本轮未抓取」,不假装正常/失败。
 export async function collectDeals(now = Date.now(), options = {}) {
@@ -1411,17 +1434,7 @@ deals = dedupe(deals);
 deals.forEach((d) => { d.score = scoreDeal(d, now); annotateTrust(d); });
 deals.sort((a, b) => ((b.instantCash?.level==='confirmed')-(a.instantCash?.level==='confirmed')) || ((b.free?1:0)-(a.free?1:0)) || b.score - a.score || (b.publishedAt || 0) - (a.publishedAt || 0));
 const out = deals.slice(0, 300);
-// Round4 真0撸计数:首屏明示,不拿付费好价凑产出。trueZero=free且即时现金非垫资红线
-const summary = { total: out.length,
-free: out.filter((d) => d.free).length,
-instantConfirmed: out.filter((d) => d.instantCash?.level === "confirmed").length,
-instantPossible: out.filter((d) => d.instantCash?.level === "possible").length,
-staleItems: out.filter((d) => d.stale).length,
-staleSources: sources.filter((x) => x.state === "stale").length,
-publicContact: out.filter((d) => d.publicContact).length,
-jobGig: out.filter((d) => d.jobType === "gig").length,
-jobFulltime: out.filter((d) => d.jobType === "fulltime" || d.jobType === "headhunter").length,
-note: "free=标题/源标0元待核实门槛;instantConfirmed=原文写明当天结算且无垫资/实名红线,possible须人工核,不承诺到账" };
+const summary = buildDealSummary(out, sources);
 return { updatedAt: now, sources, summary, deals: out};
 }
 

@@ -53,11 +53,17 @@ check("freelancer normalize possible非confirmed", fd.instantCash.level === "pos
 check("freelancer jobType gig+海外", fd.jobType === "gig" && fd.region === "海外");
 check("freelancer publicContact透传", !!fd.publicContact && !!fd.publicContact.form);
 
-// 3) 电鸭投递包:首页+羊毛页各一,标80元当天结算/本人登录/未入账
+// 3) 电鸭投递包:首页+羊毛页各一,YgfrNd已选定只投此单/VvfkWK放着/等本人登录/时段待定
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 check("投递包出现2处", (html.match(/class="cash-pack"/g) || []).length === 2);
 check("投递包标80元当天结算", (html.match(/80 元当天结算/g) || []).length >= 2);
-check("投递包标本人登录+电量", /只差本人登录电鸭投递（电量≥5）/.test(html));
+check("投递包两处标已选定只投此单", (html.match(/已选定·只投此单·等本人登录/g) || []).length === 2);
+check("投递包两处标VvfkWK放着不投", (html.match(/VvfkWK（40 元\/小时周结）先放着、不投/g) || []).length === 2);
+check("投递包无VvfkWK投递链接", !/eleduck\.com\/posts\/VvfkWK/.test(html));
+check("投递包两处标等本人登录+电量", (html.match(/等本人登录电鸭投递（电量≥5）/g) || []).length === 2);
+check("投递包两处标时段待定占位", (html.match(/可测时段待定（文案留占位，定好再填）/g) || []).length === 2
+  && (html.match(/【时段待定，定好后填】/g) || []).length === 2);
+check("投递包两处标核帖未关闭", (html.match(/2026-12-28 核帖未关闭/g) || []).length === 2);
 check("投递包标未入账现金0", /未投递、未入账，现金仍为 0/.test(html));
 check("投递包链YgfrNd", (html.match(/eleduck\.com\/posts\/YgfrNd/g) || []).length === 2);
 const homeIdx = html.indexOf('class="cash-pack"'), dealsIdx = html.indexOf('id="homeDeals"');

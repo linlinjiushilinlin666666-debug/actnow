@@ -1305,6 +1305,16 @@ function renderDealOverview() {
   const free = num(sm.free, all.filter((d) => d.free).length);
   const possible = num(sm.instantPossible,
     all.filter((d) => d.instantCash && d.instantCash.level === "possible").length);
+  // possible 拆分与后端 buildDealSummary 同口径:只认显式 jobType/jobMeta.jobType
+  // (全职含猎头),不靠标题猜;旧缓存无拆分字段时按明细现算,三类合计=possible。
+  const possibleOf = (pred) => all.filter((d) =>
+    d.instantCash && d.instantCash.level === "possible" &&
+    pred(d.jobType || (d.jobMeta && d.jobMeta.jobType))).length;
+  const possibleGig = num(sm.instantPossibleGig, possibleOf((jt) => jt === "gig"));
+  const possibleFulltime = num(sm.instantPossibleFulltime,
+    possibleOf((jt) => jt === "fulltime" || jt === "headhunter"));
+  const possibleOther = num(sm.instantPossibleOther,
+    possibleOf((jt) => jt !== "gig" && jt !== "fulltime" && jt !== "headhunter"));
   const confirmed = num(sm.instantConfirmed,
     all.filter((d) => d.instantCash && d.instantCash.level === "confirmed").length);
   const sources = Array.isArray(dealsData.sources) ? dealsData.sources : [];
@@ -1331,7 +1341,9 @@ function renderDealOverview() {
     '<div class="deal-ov-grid">' +
     stat("情报总数", total + " 条") +
     stat("free / 0元", free + " 条", "0元权益待核实门槛") +
-    stat("possible", possible + " 条", "现金信号·须人工核") +
+    stat("possible", possible + " 条",
+      "现金线索·非即时到账·须人工核；外包/兼职/按单 " + possibleGig +
+      " · 全职/猎头 " + possibleFulltime + " · 其他 " + possibleOther) +
     stat("confirmed", confirmed + " 条", "原文写明当天结算") +
     stat("现金收入", "0 元", "0元权益非收入，未到账不计", "deal-ov-cash") +
     stat("源失败", failed.length + " 个", failed.length ? names(failed) : "无失败源", failed.length ? "deal-ov-bad" : "") +
@@ -3060,8 +3072,8 @@ async function radarSyncFirstSeen() {
 }
 /* A/B 结果跟踪同步：只把本轮 A/B 候选 chain/address/grade 声明 POST 给
    /api/radar-dogs-outcomes，服务端用 Dex 主池价复核硬门槛后记触发价并回写
-   1/6/24h 采样最大涨/回撤（kvdb radar-dogs-outcomes-v1）；客户端价格不采信。
-   节流 5 分钟（A/B 候选集变化立即同步）；失败标待接入不编命中率。 */
+   1/6/24h 采样最大涨/回撤（Supabase快照为主、kvdb兜底）；客户端价格不采信。
+   节流 5 分钟（A/B 候选集变化立即同步）；快照 stale/降级明示，失败标待接入不编命中率。 */
 let radarOutcomeSyncing = false, radarOutcomeLastSyncAt = 0, radarOutcomeLastKeys = "";
 async function radarSyncDogOutcomes() {
   if (radarOutcomeSyncing || !radarDogs || !radarDogs.ok) return;
@@ -3081,8 +3093,10 @@ async function radarSyncDogOutcomes() {
     radarOutcomeLastSyncAt = Date.now(); radarOutcomeLastKeys = keys;
     if (!d) return;
     radarDogs.outcomes = { ok: !!d.ok, added: d.added || 0, error: d.error || null,
-      source: d.source || null, summary: d.summary || null };
-    if (d.ok && d.summary) {
+      source: d.source || null, stale: !!d.stale, degraded: !!d.degraded,
+      savedAt: d.savedAt || null, cachedAt: d.cachedAt || null,
+      snapshotAgeSec: d.snapshotAgeSec ?? null, summary: d.summary || null };
+    if (d.summary) {
       const recByKey = {};
       (d.summary.recent || []).forEach((rec) => { recByKey[rec.key] = rec; });
       (radarDogs.signals || []).forEach((x) => {
@@ -4596,9 +4610,9 @@ function radarSourcesStatusHtml() {
     " · 高危 " + (ic.highRisk || 0) + "。</p>";
   // A/B 结果跟踪汇总：只统计已到期窗口，未到期不进命中率分母
   const oc = radarDogs.outcomes;
-  if (!oc) html += '<p class="source-line">A/B 结果跟踪：同步中（触发价/1·6·24h 最大涨回撤 kvdb 回写）…</p>';
-  else if (!oc.ok || !oc.summary)
-    html += '<p class="source-line">A/B 结果跟踪待接入（' + escHtml(oc.error || "kvdb 不可达") + "），不编命中率。</p>";
+  if (!oc) html += '<p class="source-line">A/B 结果跟踪：同步中（触发价/1·6·24h 最大涨回撤 Supabase快照回写）…</p>';
+  else if (!oc.summary)
+    html += '<p class="source-line">A/B 结果跟踪待接入（' + escHtml(oc.error || "快照存储不可达") + "），不编命中率。</p>";
   else {
     const sm = oc.summary, hz = sm.horizons || {};
     const hzText = [["h1", "1h"], ["h6", "6h"], ["h24", "24h"]].map(([k, label]) => {
@@ -4609,11 +4623,28 @@ function radarSourcesStatusHtml() {
         (h.medianMaxGainPct != null ? " · 中位最大涨 " + fmtPct(h.medianMaxGainPct, 1) +
           "/回撤 " + fmtPct(h.medianMaxDrawdownPct, 1) : "");
     }).join("；");
-    html += '<p class="source-line">A/B 结果跟踪：自然已触发 ' + sm.triggered +
+    // 快照新鲜度明示：stale/降级/落库失败(!ok)不冒充实时结算
+    const ocSavedMs = Date.parse(oc.savedAt || oc.cachedAt || "");
+    const ocStale = oc.stale || oc.degraded || !oc.ok;
+    const ocAgeMin = oc.snapshotAgeSec != null ? Math.round(oc.snapshotAgeSec / 60)
+      : (ocSavedMs ? Math.max(0, Math.round((Date.now() - ocSavedMs) / 60000)) : null);
+    const ocMeta = (ocStale ? "⚠ stale快照" : "快照") +
+      (ocSavedMs ? "·保存于北京时间 " + bjDateTime(ocSavedMs) : "") +
+      (ocAgeMin != null ? "（约" + ocAgeMin + "分钟前）" : "") +
+      (oc.source ? "·源 " + escHtml(oc.source) : "") +
+      (ocStale && oc.error ? "·" + escHtml(oc.error) : "") +
+      (ocStale ? "，非实时结算" : "");
+    const pl = sm.paperLedger || null;
+    const plText = pl ? "模拟账本（每笔" + (pl.stakeUsd ?? 10) + "U·往返成本" +
+      (pl.costPct ?? 2) + "%假设）：已结算 " + (pl.settled || 0) + " 笔" +
+      (pl.settledWinRate != null ? "·胜率" + Math.round(pl.settledWinRate * 100) + "%" : "") +
+      "·已实现 " + (pl.settledPnlUsd ?? 0) + "U，未到期盯市 " + (pl.open || 0) +
+      " 笔·盯市合计 " + (pl.markToMarketPnlUsd ?? 0) + "U（样本<100不谈策略正收益）。" : "";
+    html += '<p class="source-line">A/B 结果跟踪（' + ocMeta + "）：自然已触发 " + sm.triggered +
       "（A " + ((sm.byGrade || {}).A || {}).triggered + " / B " + ((sm.byGrade || {}).B || {}).triggered +
       "，未到期 " + sm.open + "；付费推广单列 " + (sm.promotedTriggered || 0) +
-      " 不计自然 A/B）。" + hzText +
-      "。采样口径（≥5分钟轮次、Dex主池价），非逐笔极值、非收益承诺。</p>";
+      " 不计自然 A/B）。" + hzText + "。" + plText +
+      "采样口径（≥5分钟轮次、Dex主池价），非逐笔极值、非收益承诺。</p>";
   }
   return html + "</details>";
 }

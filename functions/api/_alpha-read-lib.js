@@ -183,6 +183,10 @@ export async function handleHealth({ request, env, fetchImpl, now }) {
       "collector-solana-pump"]);
     const expectOf = (c) => {
       const n = String(c).toLowerCase();
+      // 2026-12-28 Alpha 换源:collector-cf-* 由 hub-ingest 搭车采集
+      // (Worker scheduled 每15分钟),是真 prod 源,期望900s;旧 Actions
+      // 16 组件不改名不隐藏,停跑期间继续 stale 明示。
+      if (/^collector-cf-/.test(n)) return { kind: "prod", expected_sec: 900 };
       if (MANUAL_NO_CRON.has(n)) return { kind: "manual", expected_sec: null };
       if (/probe|smoke|test|t0\d|selfcheck/.test(n)) return { kind: "probe", expected_sec: null };
       if (/snapshot/.test(n)) return { kind: "prod", expected_sec: 3600 };

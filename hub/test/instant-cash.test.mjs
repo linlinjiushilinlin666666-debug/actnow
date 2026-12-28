@@ -1,7 +1,7 @@
 // 即时现金任务识别单测: node --test hub/test/instant-cash.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyInstantCash } from "../../functions/api/deals.js";
+import { classifyInstantCash, buildDealSummary } from "../../functions/api/deals.js";
 test("confirmed:现金+秒到+金额+无卡点",()=>{
  assert.equal(classifyInstantCash({title:"答问卷奖励5元 提现秒到"}).level,"confirmed");
  assert.equal(classifyInstantCash({title:"悬赏10元 当日到账"}).level,"confirmed");});
@@ -24,3 +24,23 @@ test("5字段+T分级+告警",()=>{
 test("攻坚回归:31日结束不误判日结confirmed",()=>{
  assert.notEqual(classifyInstantCash({title:"26年国补31日结束 手表2578元"}).level,"confirmed");
  assert.equal(classifyInstantCash({title:"悬赏10元 日结到账"}).level,"confirmed");});
+test("summary possible拆分:外包兼职/全职猎头/其他互斥且合计=instantPossible",()=>{
+ const p=(jobType)=>({instantCash:{level:"possible"},...(jobType?{jobType}:{})});
+ const s=buildDealSummary([
+  p("gig"), {instantCash:{level:"possible"},jobMeta:{jobType:"gig"}},
+  p("fulltime"), p("headhunter"), p(), p("unknown"),
+  {instantCash:{level:"confirmed"},jobType:"gig"},
+  {instantCash:{level:"no"},free:true},
+ ],[{state:"stale"},{state:"ok"}]);
+ assert.equal(s.instantPossible,6);
+ assert.equal(s.instantPossibleGig,2);
+ assert.equal(s.instantPossibleFulltime,2); // 全职+猎头,与 jobFulltime 同口径
+ assert.equal(s.instantPossibleOther,2); // 无 jobType/未知类型归其他
+ assert.equal(s.instantPossibleGig+s.instantPossibleFulltime+s.instantPossibleOther,s.instantPossible);
+ assert.equal(s.instantConfirmed,1); assert.equal(s.jobGig,3); assert.equal(s.jobFulltime,2);
+ assert.equal(s.staleSources,1);
+ assert.match(s.note,/possible=现金线索非即时到账/);
+ assert.match(s.note,/不承诺到账/);
+ const empty=buildDealSummary([]);
+ assert.deepEqual([empty.instantPossible,empty.instantPossibleGig,
+  empty.instantPossibleFulltime,empty.instantPossibleOther],[0,0,0,0]);});
