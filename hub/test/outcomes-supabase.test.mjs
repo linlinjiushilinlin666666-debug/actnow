@@ -270,3 +270,83 @@ test("前端 app.js outcomes stale 展示接线", async () => {
   assert.match(app, /stale: !!d\.stale/);
   assert.match(app, /paperLedger/);
 });
+
+test("空snapshot_runs+无A/B: POST路径强制落空快照, GET stale=false", async () => {
+  _resetOutcomesStoreForTest();
+  const t0 = Date.now();
+  let alphaDetail = null, alphaPosts = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url), method = init.method || "GET";
+    if (u.includes("kvdb.io")) return jsonRes("rate", 429);
+    if (u.includes("/rest/v1/snapshots"))
+      return jsonRes({ code: "PGRST205", message: "table missing" }, 404);
+    if (u.includes("/rest/v1/snapshot_runs")) {
+      if (method === "GET") return jsonRes(alphaDetail
+        ? [{ detail: alphaDetail,
+             created_at: new Date(alphaDetail.savedAt).toISOString() }] : []);
+      alphaPosts++;
+      alphaDetail = JSON.parse(init.body)[0].detail;
+      return jsonRes("", 201);
+    }
+    throw new Error("unexpected " + u);
+  };
+  // 旧版 bug: 空主存 + 无触发/无采样 changed=false 且 needSeed=false,
+  // 永不写 snapshot_runs, GET 恒 stale=true。
+  const res = await syncOutcomes([], [], { env: ENV, fetchImpl, now: t0 });
+  assert.equal(res.ok, true);
+  assert.equal(res.added, 0);
+  assert.equal(res.source, "supabase alpha_radar.snapshot_runs");
+  assert.equal(res.stale, false);
+  assert.equal(res.savedAt, t0);
+  assert.equal(res.summary.triggered, 0); // 空集如实, 不编触发
+  assert.equal(alphaPosts, 1);
+  assert.deepEqual(alphaDetail.records, {});
+  assert.equal(alphaDetail.kvdbMergePending, true);
+  // 新 isolate GET 等价读: 真快照行存在, stale=false
+  _resetOutcomesStoreForTest();
+  const snap = await readOutcomeSnapshot(ENV,
+    { fetchImpl, now: t0 + 60000 });
+  assert.equal(snap.source, "supabase alpha_radar.snapshot_runs");
+  assert.equal(snap.stale, false);
+  assert.equal(snap.savedAt, t0);
+  assert.equal(Object.keys(snap.records).length, 0);
+  // 快照新鲜时无变化不重复 append
+  const res2 = await syncOutcomes([], [],
+    { env: ENV, fetchImpl, now: t0 + 300000 });
+  assert.equal(res2.ok, true);
+  assert.equal(alphaPosts, 1);
+});
+
+test("快照龄>20min无变化心跳回写, 4min节流不挡", async () => {
+  _resetOutcomesStoreForTest();
+  const t0 = Date.now();
+  let alphaDetail = { v: 1, key: "radar-dogs-outcomes-v1",
+    savedAt: t0 - 19 * 60000, records: {} };
+  let alphaPosts = 0;
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url), method = init.method || "GET";
+    if (u.includes("kvdb.io")) return jsonRes("rate", 429);
+    if (u.includes("/rest/v1/snapshots"))
+      return jsonRes({ code: "PGRST205", message: "table missing" }, 404);
+    if (u.includes("/rest/v1/snapshot_runs")) {
+      if (method === "GET") return jsonRes([{ detail: alphaDetail,
+        created_at: new Date(alphaDetail.savedAt).toISOString() }]);
+      alphaPosts++;
+      alphaDetail = JSON.parse(init.body)[0].detail;
+      return jsonRes("", 201);
+    }
+    throw new Error("unexpected " + u);
+  };
+  const r1 = await syncOutcomes([], [], { env: ENV, fetchImpl, now: t0 });
+  assert.equal(r1.ok, true);
+  assert.equal(alphaPosts, 0); // 19min 未到心跳线, 不无谓 append
+  // 2 分钟后龄 21min: 在 4min 节流窗内也必须心跳, 不能 skipped 回 stale
+  const r2 = await syncOutcomes([], [],
+    { env: ENV, fetchImpl, now: t0 + 120000 });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.skipped, false);
+  assert.equal(r2.stale, false);
+  assert.equal(r2.savedAt, t0 + 120000);
+  assert.equal(alphaPosts, 1);
+  assert.equal(alphaDetail.savedAt, t0 + 120000);
+});

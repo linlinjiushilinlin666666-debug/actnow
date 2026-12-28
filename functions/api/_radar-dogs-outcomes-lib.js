@@ -182,11 +182,18 @@ export function summarizeOutcomes(recordsIn, nowMs) {
    - 退避负缓存：kvdb 与 Supabase 各自指数退避（120s 起、翻倍、封顶
      15min），窗口内不打上游；有 isolate 旧记录回 stale 明示，不假新鲜。
    - stale 口径：降级兜底（旧缓存/镜像）或快照保存时间距今 >30 分钟
-     （正常采样 ≤15 分钟一轮）标 stale 并回 savedAt/age，前端明示。 */
+     （正常采样 ≤15 分钟一轮）标 stale 并回 savedAt/age，前端明示。
+   - 空主存/无变化心跳（2026-12-28 修）：旧版只在 records 变化或读自
+     kvdb 时写，Supabase snapshot_runs 为空且本轮无 A/B 过硬门槛时
+     POST 永不落库、GET 恒 stale；现空快照（savedAt 无）或快照龄
+     >20 分钟时 syncOutcomes 强制把当前真实 records（可为空集，
+     mergePending 保留）回写主存刷新 savedAt，不编触发/采样，
+     records 内 lastSampledAt 不变。 */
 export const OUTCOMES_SNAPSHOT_KEY = "radar-dogs-outcomes-v1";
 export const OUTCOMES_CACHE_MS = 240000;
 export const OUTCOMES_NEG_MS = 120000;
 export const OUTCOMES_STALE_MS = 30 * 60000;
+export const OUTCOMES_REFRESH_MS = 20 * 60000;
 const OUTCOMES_BACKOFF_MAX_MS = 15 * 60000;
 const DEDICATED_MISSING_MS = 30 * 60000;
 const ALPHA_SNAPSHOT_MIN_MS = 10 * 60000;
@@ -539,16 +546,20 @@ export async function syncOutcomes(triggers, prices, opts) {
     const k = outcomeKey(t.chain, t.address);
     return k && (!before[k] || now - before[k].triggeredAt > 24 * 3600000);
   });
-  if (!hasNew && !(opts && opts.force) && now - lastTrackAt < 4 * 60000)
+  // 必须回写主存的情形（无变化也写，force 绕 alpha append 节流）：
+  // 读自 kvdb/旧缓存回种子（迁移/治分叉）、kvdb 历史刚合并、
+  // Supabase 空快照尚无 savedAt（旧版此处永不写、GET 恒 stale）、
+  // 快照龄 >20 分钟心跳刷新（无 A/B/无未到期采样时防自然变 stale）。
+  const needSeed = supabaseConfigured(env) && snap.source &&
+    (!String(snap.source).startsWith("supabase") || snap.merged ||
+     !snap.savedAt || now - snap.savedAt > OUTCOMES_REFRESH_MS);
+  if (!hasNew && !needSeed && !(opts && opts.force) &&
+      now - lastTrackAt < 4 * 60000)
     return { ok: true, added: 0, skipped: true, source: snap.source,
       stale: snap.stale, degraded: snap.degraded, savedAt: snap.savedAt,
       snapshotAgeSec: snap.snapshotAgeSec, error: snap.error,
       summary: summarizeOutcomes(before, now) };
   const { records, changed, added } = applyOutcomeSamples(before, triggers, prices, now);
-  // 读自 kvdb/旧快照且本轮无变化时也回种子 Supabase（迁移/治分叉），
-  // 但只在 Supabase 已配置且来源非 Supabase 时，避免无谓写。
-  const needSeed = supabaseConfigured(env) && snap.source &&
-    (!String(snap.source).startsWith("supabase") || snap.merged);
   lastTrackAt = now;
   if (!changed && !needSeed)
     return { ok: true, added, skipped: false, source: snap.source,
