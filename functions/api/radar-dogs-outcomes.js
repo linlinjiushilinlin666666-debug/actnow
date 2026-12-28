@@ -257,7 +257,7 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
   wanted.forEach((x) => { (byChain[x.chain] = byChain[x.chain] || []).push(x.address); });
   const claimedByKey = new Map(claimed.map((x) =>
     [outcomeKey(x.chain, x.address), x]));
-  const triggers = [], prices = [];
+  const triggers = [], prices = [], priceSources = {};
   const dexStats = { dexErr: null, fallbackHit: 0, dexAttempts: 0,
     dex429: 0, endpointHits: {} };
   const priceDeadline = Date.now() + DEX_BUDGET_MS;
@@ -271,9 +271,13 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     bak.forEach((v, k) => { if (!pools.has(k)) pools.set(k, v); });
     byChain[chain].forEach((addr) => {
       const p = pools.get(addr);
-      if (!p || p.priceUsd == null || !(p.priceUsd >= 0)) return;
+      if (!p || p.priceUsd == null || !(p.priceUsd >= 0)) {
+        priceSources[addr.slice(0, 6)] = "missing"; return;
+      }
       prices.push({ chain, address: addr, priceUsd: p.priceUsd,
         liquidityUsd: p.liquidityUsd });
+      priceSources[(p.symbol && p.symbol !== "?" ? p.symbol : addr.slice(0, 6))] =
+        p.priceSource || "dex";
       if (p.grade) triggers.push({ chain, address: addr, symbol: p.symbol,
         pairAddress: p.pairAddress, grade: p.grade, priceUsd: p.priceUsd,
         liquidityUsd: p.liquidityUsd,
@@ -290,7 +294,7 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     wanted: wanted.size, fetched: prices.length, prices: prices.length,
     partial, dexErr: dexStats.dexErr, fallbackHit: dexStats.fallbackHit,
     dexAttempts: dexStats.dexAttempts, dex429: dexStats.dex429, backupHit: dexStats.backupHit || 0,
-    endpointHits: dexStats.endpointHits,
+    endpointHits: dexStats.endpointHits, priceSources,
     source: res.source || null, stale: !!res.stale,
     degraded: !!res.degraded || partial,
     savedAt: res.savedAt ? new Date(res.savedAt).toISOString() : null,

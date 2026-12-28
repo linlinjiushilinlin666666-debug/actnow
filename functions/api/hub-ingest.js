@@ -68,7 +68,7 @@ export async function onRequestPost(context) {
       const o = await withTimeout(syncOpenOutcomes(claims, env,
         context.waitUntil ? context.waitUntil.bind(context) : null,
         { force: true }), 20000, "dogOutcomes");
-      dogOutcomes = { ok: o.ok, claimed: o.claimed, added: o.added, backupHit: o.backupHit,
+      dogOutcomes = { ok: o.ok, claimed: o.claimed, added: o.added, backupHit: o.backupHit, priceSources: o.priceSources,
         verified: o.verified, sampled: o.sampled, skipped: o.skipped,
         source: o.source, stale: o.stale, degraded: o.degraded,
         savedAt: o.savedAt,
@@ -100,6 +100,8 @@ export async function onRequestPost(context) {
         " degraded=" + (dogDegraded ? 1 : 0) +
         " partial=" + (dogOutcomes.partial ? 1 : 0) +
         (dogOutcomes.dexErr ? " dexErr=" + dogOutcomes.dexErr : "") +
+        " src=" + Object.entries(dogOutcomes.priceSources || {})
+          .map(([k, v]) => k + ":" + v).join(",") +
         " savedAt=" + (dogOutcomes.savedAt || "?") });
     // steps 即时落库（不等 deals）：11:32轮 alpha/outcomes 已刷新但 deals
     // 久未完成，steps 若随 applyIngest 写则 hub-status 仍看不到。
