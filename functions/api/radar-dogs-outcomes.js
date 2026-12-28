@@ -205,6 +205,31 @@ export async function backupPrices(chain, addrs, stats, opts) {
     } catch (e) { if (stats && !stats.dexErr) stats.dexErr = "gt_" + String(e && e.message || e); }
   })());
   await Promise.all(jobs);
+  // 批量缺价逐个GT simple补(并发3,预算内),死池价也尽量采到样本
+  const miss = addrs.filter((a) => !out.has(a));
+  if (miss.length && GT_NET[chain] && Date.now() < deadline) {
+    let idx = 0;
+    const worker = async () => {
+      while (idx < miss.length && Date.now() < deadline) {
+        const a = miss[idx++];
+        try {
+          const r = await fetchImpl("https://api.geckoterminal.com/api/v2/simple/networks/" +
+            GT_NET[chain] + "/token_price/" + a,
+            { headers: { accept: "application/json" }, signal: timeout() });
+          if (!r.ok) continue;
+          const d = await r.json();
+          const tp = d && d.data && d.data.attributes && d.data.attributes.token_prices || {};
+          const v = tp[a] != null ? tp[a] : tp[a.toLowerCase()];
+          if (Number(v) > 0 && !out.has(a)) {
+            out.set(a, { priceUsd: Number(v), grade: null, symbol: "?",
+              liquidityUsd: null, pairAddress: null, priceSource: "geckoterminal" });
+            if (stats) stats.backupHit = (stats.backupHit || 0) + 1;
+          }
+        } catch (e) { /* 单个失败继续 */ }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  }
   return out;
 }
 
@@ -237,12 +262,13 @@ export async function syncOpenOutcomes(claimedIn, env, waitUntil, opts) {
     dex429: 0, endpointHits: {} };
   const priceDeadline = Date.now() + DEX_BUDGET_MS;
   await Promise.all(Object.keys(byChain).map(async (chain) => {
-    let pools = await dexMainPools(chain, byChain[chain], dexStats, { deadline: priceDeadline });
-    const missing = byChain[chain].filter((a) => !pools.has(a));
-    if (missing.length && Date.now() < priceDeadline) {
-      const bak = await backupPrices(chain, missing, dexStats, { deadline: priceDeadline });
-      bak.forEach((v, k) => pools.set(k, v));
-    }
+    // Dex与备用价源并行抢跑(12:47轮Dex全429串行备用只补5/10):
+    // Dex优先(带池复核判grade),备用只填缺价采样。
+    const [pools, bak] = await Promise.all([
+      dexMainPools(chain, byChain[chain], dexStats, { deadline: priceDeadline }),
+      backupPrices(chain, byChain[chain], dexStats, { deadline: priceDeadline }),
+    ]);
+    bak.forEach((v, k) => { if (!pools.has(k)) pools.set(k, v); });
     byChain[chain].forEach((addr) => {
       const p = pools.get(addr);
       if (!p || p.priceUsd == null || !(p.priceUsd >= 0)) return;
