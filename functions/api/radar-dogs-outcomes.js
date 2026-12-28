@@ -104,20 +104,7 @@ export async function dexMainPools(chain, addrs, stats, opts) {
           missingOf(batch).join(","),
         (d) => d && Array.isArray(d.pairs) ? d.pairs : []);
     }
-    // 3) tokens/v1 半批(5/批)限并发顺序打,批间间隔
-    if (missingOf(batch).length && Date.now() < deadline) {
-      await wait(r.retry ? Math.max(r.waitMs, dexBackoffMs(1)) : 250);
-      const miss = missingOf(batch);
-      for (let j = 0; j < miss.length; j += 5) {
-        if (Date.now() >= deadline) break;
-        if (j > 0) await wait(300);
-        await attempt("dex_tokens_v1_half",
-          "https://api.dexscreener.com/tokens/v1/" + chain + "/" +
-            miss.slice(j, j + 5).join(","),
-          (d) => Array.isArray(d) ? d : []);
-      }
-    }
-    // 4) latest 逐个兜底:并发2+间隔,上限12防子请求爆炸
+    // 3) latest 逐个兜底:并发1+间隔400ms,上限12(13:15轮14次attempts自激429,砍半批阶段降频)
     const missing = missingOf(batch).slice(0, 12);
     if (missing.length && Date.now() < deadline) {
       await wait(dexBackoffMs(2));
@@ -131,10 +118,10 @@ export async function dexMainPools(chain, addrs, stats, opts) {
             (d) => d && Array.isArray(d.pairs) ? d.pairs : []);
           if (stats && !before && out.has(addr))
             stats.fallbackHit = (stats.fallbackHit || 0) + 1;
-          await wait(200);
+          await wait(400);
         }
       };
-      await Promise.all([worker(), worker()]);
+      await worker();
     }
   }
   const res = new Map();
@@ -198,7 +185,7 @@ export async function backupPrices(chain, addrs, stats, opts) {
     jobs.push((async () => {
       try {
         const r = await fetchImpl("https://lite-api.jup.ag/price/v3?ids=" + chunk.join(","),
-          { headers: { accept: "application/json" }, signal: timeout() });
+          { headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" }, signal: timeout() });
         if (!r.ok) { chunk.forEach((a) => miss(a, "jupiter_http_" + r.status));
           throw new Error("http_" + r.status); }
         const d = await r.json();
@@ -214,7 +201,7 @@ export async function backupPrices(chain, addrs, stats, opts) {
     try {
       const r = await fetchImpl("https://api.coingecko.com/api/v3/simple/token_price/" +
         CG_PLAT[chain] + "?contract_addresses=" + addrs.join(",") + "&vs_currencies=usd",
-        { headers: { accept: "application/json" }, signal: timeout() });
+        { headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" }, signal: timeout() });
       if (!r.ok) { addrs.forEach((a) => miss(a, "cg_http_" + r.status));
         throw new Error("http_" + r.status); }
       const d = await r.json();
@@ -235,7 +222,7 @@ export async function backupPrices(chain, addrs, stats, opts) {
           try {
             const r = await fetchImpl("https://api.geckoterminal.com/api/v2/simple/networks/" +
               GT_NET[chain] + "/token_price/" + a,
-              { headers: { accept: "application/json" }, signal: timeout() });
+              { headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" }, signal: timeout() });
             if (!r.ok) { miss(a, "gt_http_" + r.status);
               if ((r.status === 429 || r.status >= 500) && attemptNo === 0 &&
                   Date.now() + 900 < deadline) { await sleep(900); continue; }

@@ -39,15 +39,14 @@ test("批量429后轮换latest批量恢复,不逐个打", async () => {
   assert.equal(urls.length, 2); // 批量轮换一次成功,不进半批/逐个
 });
 
-test("双批量429后半批恢复;串链pair被过滤", async () => {
-  let halfCalls = 0;
+test("双批量失败后逐个单发恢复;串链pair被过滤", async () => {
+  let singleCalls = 0;
   const fetchImpl = async (url) => {
-    if (url.includes("/latest/dex/tokens/"))
-      return res({ pairs: [{ ...pair(A), chainId: "bsc" }] }); // 串链不收
-    if (url.split("/").pop().split(",").length > 5) return res("rate", 429);
-    halfCalls++;
-    const addrs = url.split("/").pop().split(",");
-    return res(addrs.map((a) => pair(a)));
+    const last = url.split("/").pop();
+    if (last.includes(",")) return res("rate", 429); // 批量全429
+    singleCalls++;
+    return res({ pairs: [pair(last),
+      { ...pair(last), chainId: "bsc", liquidity: { usd: 999999 } }] }); // 串链高流动性不收
   };
   const addrs = Array.from({ length: 10 }, (_, i) =>
     String.fromCharCode(65 + i).repeat(32));
@@ -55,8 +54,8 @@ test("双批量429后半批恢复;串链pair被过滤", async () => {
   const pools = await dexMainPools("solana", addrs, stats,
     { fetchImpl, sleepImpl: noSleep });
   assert.equal(pools.size, 10);
-  assert.equal(halfCalls, 2); // 5/批限并发顺序
-  assert.ok(stats.dex429 >= 1);
+  assert.equal(singleCalls, 10); // 逐个单发并发1
+  assert.equal(pools.get(addrs[0]).liquidityUsd, 50000); // 非串链池
 });
 
 test("全429:prices空+attempts/dex429统计,不假成功", async () => {
