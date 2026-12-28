@@ -1522,7 +1522,7 @@ export const CASH_EVIDENCE_LEDGER = [
    applyNote: "已投递1封(Muse邮箱 2026-12-28 15:51 CST 邮件ID 1542606292267696 主题「应聘内容运营（新媒体方向）远程」附真实经历抖音/B站魔魔魔帝+ActNow),原文V2EX远程内容运营岗,无回执",
    evidenceUrl: null, appliedAt: "2026-12-28", repliedAt: null, paidAt: null, paidAmount: null },
  { matchEmail: "partnerships@tabbit-ai.com", applyStatus: "applied",
-   applyNote: "已投递1封(Muse邮箱 2026-12-28 15:51 CST 邮件ID 1542606462267679 主题「[Tabbit Submission] 用AI浏览器做羊毛情报聚合的真实工作流」),原文长期征稿1000元/篇;15:52自动回复(入站ID 1542606788934313)称只收成品稿不做选题咨询,非录用",
+   applyNote: "已投递1封(Muse邮箱 2026-12-28 15:51 CST 邮件ID 1542606462267679 主题「[Tabbit Submission] 用AI浏览器做羊毛情报聚合的真实工作流」),原文长期征稿1000元/篇;15:52自动回复(入站ID 1542606788934313)称只收成品稿不做选题咨询,非录用;成品稿已投邮件ID 1542612078933784",
    evidenceUrl: null, appliedAt: "2026-12-28", repliedAt: "2026-12-28", paidAt: null, paidAmount: null },
  { matchEmail: "lotususe@163.com", applyStatus: "applied",
    applyNote: "已投递1封(Muse邮箱 2026-12-28 15:52 CST 邮件ID 1542607175600941 主题「AI工具测评兼职作者应聘」附ActNow运营实测经验),原文科技媒体长期招AI工具测评兼职作者2k/篇按篇结算(V2EX 1225708),无回执",
