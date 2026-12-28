@@ -34,10 +34,16 @@ const PANENEWS = `<rss><channel>
 <description>行情</description><pubDate>2026-12-28 09:30:00</pubDate></item>
 </channel></rss>`;
 
+const OKX = JSON.stringify({ code: "0", data: [{ details: [
+  { annType: "announcements-new-listings", title: "OKX Alpha Airdrop XYZ",
+    url: "https://www.okx.com/en-us/help/xyz", pTime: String(NOW - 600000) },
+  { annType: "announcements-new-listings", title: "EURC/USDC is now available",
+    url: "https://www.okx.com/en-us/help/eurc", pTime: String(NOW - 1200000) },
+] }] });
 const BODIES = new Map([
   ["binance.com/bapi", CMS], ["alphacoinlab.com", ACL],
   ["foresightnews.pro", FORESIGHT], ["marsbit.co", MARSBIT],
-  ["panewslab.com", PANENEWS],
+  ["panewslab.com", PANENEWS], ["okx.com/api", OKX],
 ]);
 
 function mockFetch(overrides = {}) {
@@ -84,9 +90,9 @@ test("五源全 ok：health 行真实状态/lag，raw 只写 matched 且带 hash
   const { fetchImpl, calls } = mockFetch();
   const r = await collectAlphaCf({ env: ENV, fetchImpl, now: NOW });
   assert.equal(r.ok, true);
-  assert.equal(r.freshOk, 5);
-  assert.equal(r.total, 5);
-  assert.equal(r.healthWritten, 5);
+  assert.equal(r.freshOk, 6);
+  assert.equal(r.total, 6);
+  assert.equal(r.healthWritten, 6);
   const byComp = Object.fromEntries(r.sources.map((s) => [s.component, s]));
   assert.equal(byComp["collector-cf-binance-cms"].scanned, 2); // 全部公告，非只 Alpha
   assert.equal(byComp["collector-cf-binance-cms"].matched, 1);
@@ -131,7 +137,7 @@ test("不造 heartbeat：HTTP 失败=down、解析0条=degraded、matched0但sca
   assert.match(byComp["collector-cf-foresight"].error, /parse_zero/);
   assert.equal(byComp["collector-cf-panews"].status, "ok");
   assert.equal(byComp["collector-cf-panews"].matched, 0);
-  assert.equal(r.freshOk, 3);
+  assert.equal(r.freshOk, 4);
   const rows = JSON.parse(calls.find((c) => c.url.includes("system_health")).opts.body);
   assert.ok(rows.filter((x) => x.status !== "ok").every((x) => x.error));
 });
@@ -178,4 +184,22 @@ test("health 口径：collector-cf-* 进 prod 分母期望900s，旧 Actions 组
     ["collector-cf-alphacoinlab"]);
   const cf = d.items.find((i) => i.component === "collector-cf-panews");
   assert.deepEqual([cf.kind, cf.expected_sec, cf.stale], ["prod", 900, false]);
+});
+
+test("币安 CMS 首端点403时换 catalog 备用端点,OKX源进CF_SOURCES", async () => {
+  assert.ok(CF_SOURCES.some((d) => d.component === "collector-cf-okx-ann"));
+  const def = CF_SOURCES.find((d) => d.component === "collector-cf-binance-cms");
+  let n = 0;
+  const fetchImpl = async () => {
+    n++;
+    if (n === 1) return new Response("forbidden", { status: 403 });
+    return new Response(JSON.stringify({ data: { articles: [
+      { code: "xyz789", title: "Binance Alpha Airdrop XYZ", releaseDate: NOW - 60000 },
+    ] } }), { status: 200 });
+  };
+  const r = await collectCfSource(def, { fetchImpl, now: NOW });
+  assert.equal(r.status, "ok");
+  assert.equal(r.scanned, 1);
+  assert.equal(r.matched, 1);
+  assert.equal(n, 2);
 });

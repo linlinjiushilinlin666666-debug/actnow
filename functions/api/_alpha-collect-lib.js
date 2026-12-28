@@ -19,7 +19,21 @@ import {
   parseFeedItems, classify, extractSymbol, extractFields,
 } from "./radar-alpha.js";
 
-const CMS_URL = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&pageNo=1&pageSize=50";
+const CMS_URLS = [
+  "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&pageNo=1&pageSize=50",
+  // CF 出口对 list/query 间歇 401/403(auth)时,单 catalog 端点作官方备用;
+  // 48=Latest Binance News,93=Latest Activities,128=Crypto Airdrop。
+  "https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query?catalogId=128&pageNo=1&pageSize=20",
+  "https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query?catalogId=93&pageNo=1&pageSize=20",
+  "https://www.binance.com/bapi/composite/v1/public/cms/article/catalog/list/query?catalogId=48&pageNo=1&pageSize=20",
+];
+const BROWSER_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  accept: "application/json, text/plain, */*",
+  "accept-language": "en-US,en;q=0.9",
+  referer: "https://www.binance.com/en/support/announcement",
+  clienttype: "web",
+};
 const MAX_RAW_PER_SOURCE = 10;
 const FETCH_TIMEOUT_MS = 8000; // PANews RSS 本机实测 5.4s，留余量；5 源并行
 
@@ -28,10 +42,13 @@ const FETCH_TIMEOUT_MS = 8000; // PANews RSS 本机实测 5.4s，留余量；5 �
 // scanned=源内可解析条目总数（健康判据），items=其中 Alpha 相关 matched。
 export const CF_SOURCES = [
   { component: "collector-cf-binance-cms", sourceName: "cf-binance-cms",
-    sourceType: "exchange", url: CMS_URL,
+    sourceType: "exchange", url: CMS_URLS[0], urls: CMS_URLS, headers: BROWSER_HEADERS,
     parse(text, now) {
       const payload = JSON.parse(text);
-      const catalogs = payload?.data?.catalogs;
+      // catalog/list/query 备用端点形状 {data:{articles:[...]}},归一成 catalogs
+      const catalogs = payload?.data?.catalogs ||
+        (Array.isArray(payload?.data?.articles)
+          ? [{ catalogId: 0, articles: payload.data.articles }] : null);
       if (!Array.isArray(catalogs)) throw new Error("binance_bad_shape");
       let scanned = 0, newestAt = null;
       for (const cat of catalogs) for (const a of cat.articles || []) {
@@ -39,7 +56,7 @@ export const CF_SOURCES = [
         const t = Number(a?.releaseDate) || null;
         if (t && (!newestAt || t > newestAt)) newestAt = t;
       }
-      return { scanned, items: parseBinanceCms(payload, now), newestAt };
+      return { scanned, items: parseBinanceCms({ data: { catalogs } }, now), newestAt };
     } },
   { component: "collector-cf-alphacoinlab", sourceName: "cf-alphacoinlab",
     sourceType: "social", url: "https://alphacoinlab.com/",
@@ -68,6 +85,27 @@ export const CF_SOURCES = [
       return { scanned: items.scanned ?? items.length, items: [...items],
         newestAt: Number.isFinite(newestAt) ? newestAt : null };
     } },
+  { component: "collector-cf-okx-ann", sourceName: "cf-okx-ann",
+    sourceType: "exchange",
+    url: "https://www.okx.com/api/v5/support/announcements?annType=announcements-new-listings",
+    headers: BROWSER_HEADERS,
+    parse(text, now) {
+      const payload = JSON.parse(text);
+      const details = payload?.data?.[0]?.details;
+      if (!Array.isArray(details)) throw new Error("okx_bad_shape");
+      const items = [];
+      let newestAt = null;
+      for (const d of details) {
+        const publishedAt = Number(d?.pTime) || null;
+        if (publishedAt && (!newestAt || publishedAt > newestAt)) newestAt = publishedAt;
+        const line = classify(d?.title, d?.title);
+        if (!line || !d?.url) continue;
+        items.push({ title: d.title, link: d.url, source: "OKX官方公告",
+          publishedAt, line, symbol: extractSymbol(d.title),
+          extracted: extractFields(d.title).extracted });
+      }
+      return { scanned: details.length, items, newestAt };
+    } },
   { component: "collector-cf-panews", sourceName: "cf-panews",
     sourceType: "social", url: "https://rss.panewslab.com/zh/gtimg/rss",
     parse(text) {
@@ -84,13 +122,14 @@ export const CF_SOURCES = [
     } },
 ];
 
-async function fetchText(fetchImpl, url) {
+async function fetchText(fetchImpl, url, extraHeaders) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
     const r = await fetchImpl(url, {
       headers: { "User-Agent": "Mozilla/5.0 ActNow",
-        accept: "text/html, application/rss+xml, application/xml, text/xml, application/json" },
+        accept: "text/html, application/rss+xml, application/xml, text/xml, application/json",
+        ...(extraHeaders || {}) },
       signal: ctrl.signal,
     });
     if (!r.ok) throw new Error("http_" + r.status);
@@ -107,7 +146,18 @@ async function sha256Hex(s) {
 export async function collectCfSource(def, { fetchImpl = globalThis.fetch, now = Date.now() } = {}) {
   const t0 = Date.now();
   try {
-    const text = await fetchText(fetchImpl, def.url);
+    // 多端点源(如币安 CMS)逐个试:401/403/429/5xx 换下一官方端点,
+    // 全部失败才 down 且 error 带每端点状态,不拿旧数据冒充新鲜。
+    const urls = def.urls?.length ? def.urls : [def.url];
+    let text = null, lastErr = null;
+    for (const u of urls) {
+      try { text = await fetchText(fetchImpl, u, def.headers); break; }
+      catch (e) {
+        lastErr = e;
+        if (!/http_(401|403|429|5\d\d)/.test(String(e?.message || e))) throw e;
+      }
+    }
+    if (text == null) throw lastErr || new Error("fetch_failed");
     const { scanned, items, newestAt } = def.parse(text, now);
     const latencyMs = Date.now() - t0;
     if (!scanned) return { component: def.component, status: "degraded",
