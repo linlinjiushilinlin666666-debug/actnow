@@ -5324,8 +5324,10 @@ function radarQqLaunchFilter(items) {
   for (const it of items || []) {
     const text = String(it.subject || "") + " " + String(it.snippet || "") + " " + (it.tags || []).join(" ");
     if (!QQ_LAUNCH_RE.test(text) || QQ_LAUNCH_EXCLUDE_RE.test(text)) continue;
-    const key = String(it.subject || "").toLowerCase().replace(/^(rk[:：]?\s*)+/, "")
-      .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "").slice(0, 80) || text.slice(0, 80);
+    const subj = String(it.subject || "").toLowerCase();
+    const key = /badger/.test(subj) && /pre-?sale/.test(subj) ? "badger-presale"
+      : /^rk/.test(subj) && /pre-?sale/.test(subj) ? "rk-presale"
+      : subj.replace(/^(rk[:：]?\s*)+/, "").replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "").slice(0, 80) || text.slice(0, 80);
     const prev = seen.get(key);
     if (prev) { prev.dupCount = (prev.dupCount || 1) + 1; continue; }
     seen.set(key, Object.assign({}, it, { dupCount: 1 }));
@@ -5337,7 +5339,7 @@ function radarQqLaunchGrade(it) {
   if (/jagent|羊羊得亿/i.test(t)) return { grade: "C", label: "C·付费预售只记录", dispatch: "最低 1 USDT 需本人出钱，已停等本人确认，不派单" };
   if (/birc/i.test(t)) return { grade: "B", label: "B·免费铭文待窗口", dispatch: "符合 ≤0.1U 底线，已派下属打满（严禁兑换超限项）" };
   if (/free\s*mint|免费铸造|免费.*铭文|0\s*gas/i.test(t)) return { grade: "B", label: "B·免费线索待一手核实", dispatch: "一手核实官方来源+成本 ≤0.1U 后按规则派下属" };
-  if (/预售|presale|认购|申购/i.test(t)) return { grade: "C", label: "C·付费/成本待核实", dispatch: "只记录；需本人出钱/KYC/授权停下确认" };
+  if (/预售|pre-?sale|认购|申购/i.test(t)) return { grade: "C", label: "C·付费/成本待核实", dispatch: "只记录；需本人出钱/KYC/授权停下确认" };
   return { grade: "C", label: "C·线索待核实", dispatch: "只记录，待一手官方源核实后再评级派单" };
 }
 async function radarFetchQqLaunch(pass) {
