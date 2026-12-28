@@ -1502,6 +1502,20 @@ const text = [raw.title, raw.summary, raw.note].filter(Boolean).join(" ");
 return CONTRACT_ADDR.test(text) || SOL_ADDR_CTX.test(text) || CRYPTO_LAUNCH_KW.test(text);
 }
 
+// 羊毛只收可全程线上完成(2026-12-28站长定):必须到店/线下到场/线下办理/
+// 线下核销/线下自提/当面领取等一律服务端过滤,不展示不推送不占位。
+// 否定/可选表述(无需到店、可选自提、线上核销)不误杀;外卖线上券保留。
+const OFFLINE_KW = /到店|线下(参与|办理|领取|核销|活动|到场|自提|兑换|报名|面试|面谈)|门店(领取|核销|自提|兑换|办理)|自提|当面(领取|办理|交易|交付)|现场(办理|领取|参与|核销|看样|联调|面谈|兑换)|驻场|到场(参与|领取|办理)|实体店(领取|核销|兑换)|柜台办理|网点(办理|领取|核销)|探店|霸王餐/;
+export function isOfflineOnlyItem(raw) {
+if (!raw) return false;
+if (raw.category === "到店任务") return true;
+let text = [raw.title, raw.summary, raw.note, raw.category].filter(Boolean).join(" ");
+text = text.replace(/(无需|不用|不必|免|无须)(到店|线下|自提|当面)/g, "")
+  .replace(/(自提)?可选自提|自提可选/g, "")
+  .replace(/线上核销/g, "");
+return OFFLINE_KW.test(text);
+}
+
 
 // 现金证据台账(人工核实后更新,未到账绝不标confirmed):
 // applyStatus: not_contacted未联系/applied已投递/replied已回执/paid已到账
@@ -1512,21 +1526,6 @@ export const CASH_EVIDENCE_LEDGER = [
  { matchEmail: "jamesdohn@protonmail.com", applyStatus: "not_contacted",
    applyNote: "未投递:原文要5+年全栈Lead(TS/Next.js)+CV+代表作,full-time contractor USD3000/m,与现有资料不匹配,不编简历硬投",
    evidenceUrl: "https://news.ycombinator.com/item?id=50785111", appliedAt: null, repliedAt: null, paidAt: null, paidAmount: null },
- { matchEmail: "yao@fannaochushou.com", applyStatus: "applied",
-   applyNote: "已投递1封(Muse邮箱 2026-12-28 15:49 CST 邮件ID 1542602932268032 主题「应聘 FANOW 海外社媒发布助理」附真实经历ActNow运营+抖音/B站魔魔魔帝选题发布),原文远程每周4-5h 40元/时周结保底160 团队提供账号成稿不剪辑,无回执",
-   evidenceUrl: "https://www.v2ex.com/t/1267633", appliedAt: "2026-12-28", repliedAt: null, paidAt: null, paidAmount: null },
- { matchEmail: "vistadaily@163.com", applyStatus: "applied",
-   applyNote: "已投递1封(Muse邮箱 2026-12-28 15:49 CST 邮件ID 1542602718934720 主题「线上作者应聘｜消费折扣零售选题思路」附ActNow链接+1个选题),原文Vista氢商业长期招线上作者稿费1500-3000元/篇,无回执",
-   evidenceUrl: null, appliedAt: "2026-12-28", repliedAt: null, paidAt: null, paidAmount: null },
- { matchEmail: "linlinli88200@gmail.com", applyStatus: "applied",
-   applyNote: "已投递1封(Muse邮箱 2026-12-28 15:51 CST 邮件ID 1542606292267696 主题「应聘内容运营（新媒体方向）远程」附真实经历抖音/B站魔魔魔帝+ActNow),原文V2EX远程内容运营岗,无回执",
-   evidenceUrl: null, appliedAt: "2026-12-28", repliedAt: null, paidAt: null, paidAmount: null },
- { matchEmail: "partnerships@tabbit-ai.com", applyStatus: "applied",
-   applyNote: "已投递1封(Muse邮箱 2026-12-28 15:51 CST 邮件ID 1542606462267679 主题「[Tabbit Submission] 用AI浏览器做羊毛情报聚合的真实工作流」),原文长期征稿1000元/篇;15:52自动回复(入站ID 1542606788934313)称只收成品稿不做选题咨询,非录用;成品稿已投邮件ID 1542612078933784",
-   evidenceUrl: null, appliedAt: "2026-12-28", repliedAt: "2026-12-28", paidAt: null, paidAmount: null },
- { matchEmail: "lotususe@163.com", applyStatus: "applied",
-   applyNote: "已投递1封(Muse邮箱 2026-12-28 15:52 CST 邮件ID 1542607175600941 主题「AI工具测评兼职作者应聘」附ActNow运营实测经验),原文科技媒体长期招AI工具测评兼职作者2k/篇按篇结算(V2EX 1225708),无回执",
-   evidenceUrl: "https://www.v2ex.com/t/1225708", appliedAt: "2026-12-28", repliedAt: null, paidAt: null, paidAmount: null },
  { matchEmail: "peachlandai@gmail.com", applyStatus: "applied",
    applyNote: "已投递2封(2026-12-27试稿咨询 邮件ID 1539677072560618+跟进附demo 邮件ID 1539722522556073),截至2026-12-28无回执",
    evidenceUrl: "https://www.v2ex.com/t/1267870", appliedAt: "2026-12-27", repliedAt: null, paidAt: null, paidAmount: null },
@@ -1611,16 +1610,19 @@ return;
 // 账号交易/收购类条目服务端过滤不进流,过滤数写进源状态 note 如实展示
 const keptTrade = r.value.filter((raw) => !isAccountTradeTitle(raw.title));
 const keptGuide = keptTrade.filter((raw) => !isGuideArticle(raw));
-const kept = keptGuide.filter((raw) => !isCryptoLaunchItem(raw));
+const keptCrypto = keptGuide.filter((raw) => !isCryptoLaunchItem(raw));
+const kept = keptCrypto.filter((raw) => !isOfflineOnlyItem(raw));
 const tradeFiltered = r.value.length - keptTrade.length;
 const guideFiltered = keptTrade.length - keptGuide.length;
-const cryptoFiltered = keptGuide.length - kept.length;
+const cryptoFiltered = keptGuide.length - keptCrypto.length;
+const offlineFiltered = keptCrypto.length - kept.length;
 // 三态区分:ok=正常出条,empty=源通但0条命中(无新鲜活动),failed=抓取失败;不混标
 sources.push({ key: s.key, name: s.name, status: "正常",
 state: kept.length ? "ok" : "empty", count: kept.length, error: "",
 note: [r.value._note || "", tradeFiltered ? "账号交易类已过滤 " + tradeFiltered + " 条" : "",
 guideFiltered ? "导购科普类已过滤 " + guideFiltered + " 条" : "",
-cryptoFiltered ? "币圈打新/合约类已过滤 " + cryptoFiltered + " 条" : ""].filter(Boolean).join("；")});
+cryptoFiltered ? "币圈打新/合约类已过滤 " + cryptoFiltered + " 条" : "",
+offlineFiltered ? "线下活动已过滤 " + offlineFiltered + " 条(只收线上完成)" : ""].filter(Boolean).join("；")});
 if (s.key === "manmanbuy" && kept.length) rememberManmanbuySnapshot(kept, now);
 if (s.key === "v2ex-jobs" && kept.length) rememberV2exJobsSnapshot(kept, now);
 if (s.key === "eleduck-jobs" && kept.length) rememberEleduckSnapshot(kept, now);
@@ -1645,6 +1647,7 @@ sources.push({ key: s.key, name: s.name, status: "失败", state: "failed", coun
 });
 // 过滤已过期与过旧条目;游戏类条目(其他源判游戏限免的)一并过滤不进流
 deals = deals.filter((d) =>
+!isOfflineOnlyItem(d) &&
 d.category !== "游戏限免" &&
 (!d.expiresAt || d.expiresAt > now) &&
 (!d.publishedAt || now - d.publishedAt < 7 * 86400000 ||
