@@ -652,7 +652,7 @@ export async function onRequest(context) {
       const sigs = snap.signals.map((x) => Object.assign({}, x, { stale: true,
         cachedAt: new Date(snap.cachedAt).toISOString() }));
       return json({ ok: true, degraded: true, stale: true,
-        cachedAt: new Date(snap.cachedAt).toISOString(), fetchedAt,
+        cachedAt: new Date(snap.cachedAt).toISOString(), fetchedAt: new Date(snap.cachedAt).toISOString(), scanAt: fetchedAt,
         error: String((e && e.message) || e), sourcesStatus, chainStatus,
         independentCount: 0, staleCount: sigs.length, signals: sigs,
         funnel: dogsFunnel(sigs, null, sigs.length),
