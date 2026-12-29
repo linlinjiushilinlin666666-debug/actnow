@@ -1,0 +1,19 @@
+/* 百科词条：术语下划线 + 底部抽屉，石墨黑+信号绿 */
+.gloss-term{color:#2ebd85;border-bottom:1px dotted rgba(46,189,133,.7);cursor:pointer;overflow-wrap:anywhere}
+.gloss-wrap{position:fixed;inset:0;z-index:120}
+.gloss-mask{position:absolute;inset:0;background:rgba(0,0,0,.6)}
+.gloss-sheet{position:absolute;left:0;right:0;bottom:0;max-height:78vh;overflow:auto;background:#10161a;color:#eceff1;border-top:1px solid rgba(46,189,133,.35);border-radius:18px 18px 0 0;padding:16px 18px calc(18px + env(safe-area-inset-bottom));box-sizing:border-box}
+@media(min-width:720px){.gloss-sheet{left:auto;right:24px;bottom:24px;width:420px;max-width:calc(100vw - 48px);border:1px solid rgba(46,189,133,.35);border-radius:18px}}
+.gloss-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.gloss-title{font-size:20px;overflow-wrap:anywhere}
+.gloss-close{background:none;border:0;color:#9fb3ad;font-size:26px;line-height:1;cursor:pointer;padding:4px 8px}
+.gloss-body{margin-top:10px;font-size:15px;line-height:1.65;overflow-wrap:anywhere}
+.gloss-snippet{margin:0}
+.gloss-loading,.gloss-empty{color:#9fb3ad;margin:0}
+.gloss-more{margin-top:14px}
+.gloss-more summary{cursor:pointer;color:#2ebd85;font-size:14px}
+.gloss-src{margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,.08)}
+.gloss-src a{color:#7ee2b8;text-decoration:none;overflow-wrap:anywhere}
+.gloss-date{color:#9fb3ad;font-size:12px;margin-left:8px}
+.gloss-src p{margin:6px 0 0;color:#c7d2cd;font-size:14px}
+.gloss-foot{margin:14px 0 0;color:#71837c;font-size:12px}
