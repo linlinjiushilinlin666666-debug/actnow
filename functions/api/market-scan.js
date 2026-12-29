@@ -973,7 +973,8 @@ export async function onRequestGet({ request, env }) {
   }
   // 配图观点标题与草稿同步产出：大标题一句话核心判断 + 事件→影响→应对三格 + 方向
   for (const t of [...triggers, ...dataPosts]) { t.card = cardFor(t, metrics); t.card.track = toneTrackOf(t);
-    t.postTitle = t.card.headline; if (t.draft) t.draft = ensureTitleInBody(t.draft, t.postTitle); }
+    t.card.news = newsHeadlineOf(t, 32);
+    t.postTitle = t.card.headline; if (t.draft) t.draft = insertNewsHeadline(ensureTitleInBody(t.draft, t.postTitle), t); }
   triggers.sort((a, b) => a.priority - b.priority || b.score - a.score);
   // 服务端已推历史去重（2026-12-20 凌晨，用户睡觉免手动版）：
   // 背景：已推历史原设计在 Worker 端，需用户重粘代码+绑 KV；用户不做了。
@@ -1039,7 +1040,7 @@ export async function onRequestGet({ request, env }) {
     // 保底数据帖只记自身冷却、不刷新触发计时。已推历史也在下发后记，
     // 写失败不撤稿（Worker端去重兜底），状态回传 serverDedup.write 诊断。
     if (aiWriting.used && aiCandidate) {
-      if (aiCandidate.draft) aiCandidate.draft = ensureTitleInBody(aiCandidate.draft, postTitleOf(aiCandidate));
+      if (aiCandidate.draft) aiCandidate.draft = insertNewsHeadline(ensureTitleInBody(aiCandidate.draft, postTitleOf(aiCandidate)), aiCandidate);
       if (aiCandidate.verifyBlock && aiCandidate.draft && !aiCandidate.draft.includes(aiCandidate.txid))
         aiCandidate.draft += "\n\n" + aiCandidate.verifyBlock;
       // 服务端直推手机（配了 WxPusher 密钥才启用）；成功则清空返回防 Worker 双推，
@@ -1064,7 +1065,7 @@ export async function onRequestGet({ request, env }) {
       catch (e) { serverDedup.retryWrite = { ok: false, error: String(e && e.message || e) }; }
     }
   }
-  for (const t of [...triggers, ...dataPosts]) if (t.draft) t.draft = ensureTitleInBody(t.draft, postTitleOf(t));
+  for (const t of [...triggers, ...dataPosts]) if (t.draft) t.draft = insertNewsHeadline(ensureTitleInBody(t.draft, postTitleOf(t)), t);
   // 链上帖核实块在 Gemini 改写之后再附上，保证推送里一定有完整哈希+链接可查
   for (const t of triggers) if (t.verifyBlock && t.draft && !t.draft.includes(t.txid)) t.draft += "\n\n" + t.verifyBlock;
   for (const t of [...triggers, ...dataPosts]) { delete t._factText; // 内部事实文本不下发
@@ -1869,6 +1870,24 @@ function ensureTitleInBody(text, title) {
   }
   return t + "\n\n" + body;
 }
+// 新闻原标题摘要进文案（2026-12-29 用户定）：帖子标题第一行后加「消息：原标题…」一行，
+// 复制发布自带消息出处；非新闻类不加，防重复插入，标签/免责顺序不变。
+function newsHeadlineOf(candidate, max) {
+  if (!candidate || (candidate.type !== "news" && candidate.type !== "celeb")) return "";
+  let h = String(candidate.originalTitle || candidate.headlineZh || candidate.title || "")
+    .replace(/^(新闻触发|金十快讯)[：:]\s*/, "").replace(/\s+/g, " ").trim();
+  if (!h) return "";
+  if (h.length > max) h = h.slice(0, max) + "…";
+  return h;
+}
+function insertNewsHeadline(text, candidate) {
+  const h = newsHeadlineOf(candidate, 40);
+  const body = String(text || "").trim();
+  if (!h || !body || body.includes("消息：" + h.slice(0, 12))) return body;
+  const nl = body.indexOf("\n");
+  if (nl < 0) return body + "\n\n消息：" + h;
+  return (body.slice(0, nl) + "\n\n消息：" + h + body.slice(nl)).replace(/\n{3,}/g, "\n\n");
+}
 const COIN_HASHTAG_RE = /#\s?(BTC|ETH|SOL|BNB|XRP|DOGE|ADA|LINK|AVAX|DOT|MATIC|ARB|OP|PEPE|SHIB|TRX|LTC|NEAR|UNI|ATOM|FIL|APT|SUI|INJ|TIA)\b/i;
 function normalizePostTags(text, coin) {
   const symbol = String(coin || "BTC").toUpperCase().replace(/[^A-Z0-9]/g, "") || "BTC";
@@ -2433,7 +2452,7 @@ async function sendWxPusherServer(env, candidate, metrics, origin) {
     const m = (metrics && metrics[candidate.coin]) || {};
     const c = candidate.card || {};
     const q = new URLSearchParams();
-    const card = { coin: candidate.coin || "BTC", headline: c.headline || "", event: c.event || "",
+    const card = { coin: candidate.coin || "BTC", headline: c.headline || "", news: c.news || newsHeadlineOf(candidate, 32), event: c.event || "",
       impact: c.impact || "", action: c.action || "", stance: c.stance || "neutral", track: c.track || toneTrackOf(candidate),
       px: m.px ?? "", chg24: m.chg24 ?? "", funding: m.fundingApr ?? "", bias: m.bias72 ?? "" };
     for (const k of Object.keys(card)) if (card[k] !== "" && card[k] != null) q.set(k, String(card[k]));
