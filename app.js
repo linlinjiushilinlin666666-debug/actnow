@@ -5506,66 +5506,112 @@ function radarQqLaunchHtml() {
       "</details></div>";
   }).join("");
 }
+/* AgentIDHub 形式：项目发现目录。顶部「免费可打」只放当前开放、仅 gas、
+   信息等级 S/A 已核的项目，过期后端自动撤下；下面全部项目卡。
+   信息等级 S/A/B/C 与机会等级 A/B/C 是两根轴，分开标注不合成总分。 */
+function agentHubCountdown(it) {
+  if (!it.deadlineAt) return it.deadlineLabel || "无明确截止 / 未核实";
+  const ms = it.deadlineAt - Date.now();
+  if (ms <= 0) return "已过期";
+  const h = Math.floor(ms / 3600000), d = Math.floor(h / 24);
+  return "还剩 " + (d ? d + " 天 " : "") + (h % 24) + " 小时 · " + (it.deadlineLabel || "");
+}
+function agentHubCard(it) {
+  const info = it.infoGrade || "B", opp = it.opportunityGrade || "C";
+  const field = (label, v) => '<div><span>' + label + '</span><strong>' +
+    escHtml(v == null || v === "" ? "待核实" : String(v)) + "</strong></div>";
+  return '<div class="sig-card agenthub-card"><div class="sig-head agenthub-head">' +
+    '<span class="agenthub-info agenthub-info-' + escHtml(info) + '" title="信息等级">信息 ' + escHtml(info) + "级</span>" +
+    '<span class="risk-chip' + (opp === "A" ? " low" : opp === "B" ? " mid" : "") + '">机会 ' + escHtml(opp) + "级</span>" +
+    '<span class="agenthub-part">' + escHtml(it.participation || "有条件参与") + "</span>" +
+    '<span class="sig-sub">' + escHtml(it.sourceTier || "二手线索·待核实") + "</span></div>" +
+    '<p class="sig-title-line">' + escHtml(it.title || "") + "</p>" +
+    '<div class="sig-nums agenthub-nums">' +
+    field("链", it.chain) + field("截止", agentHubCountdown(it)) +
+    field("参与条件", "需 Agent ID（.ai）" + (it.condition && it.condition.indexOf("最多") >= 0 ? " · " + it.condition.split("·").pop().trim() : "")) +
+    field("成本", it.cost || it.costLabel) +
+    field("风险", it.risk || "高危") + field("可信度", it.credibility || "待核实") +
+    "</div>" +
+    '<details class="radar-subfold"><summary>详情调研（是什么 / 怎么参与 / 核实状态）</summary>' +
+    '<p class="sig-meta"><strong>是什么：</strong>' + escHtml(it.note || "Agent ID 生态第三方铸造/打新线索，收录不代表推荐。") + "</p>" +
+    '<p class="sig-meta"><strong>怎么参与：</strong>持有 Agent ID（xxx.ai）的 Binance Agentic Wallet，在项目官方入口参与；Agent ID 只能币安 App 内领取，站外代领=诈骗。总手续费 ≤0.1U 才打，付费预售只记录。</p>' +
+    '<p class="sig-meta"><strong>信息等级依据（' + escHtml(info) + '级）：</strong>' + escHtml(it.infoBasis || "二手线索待核实") +
+    '；<strong>机会等级（' + escHtml(opp) + '级）：</strong>' +
+    (opp === "A" ? "一手已核+免费/仅gas，可执行" : opp === "B" ? "观察排队，核实/窗口到再评" : "只记录不派单") +
+    "。两等级分开，不合成总分。</p>" +
+    '<p class="sig-meta"><strong>核实状态：</strong>' + escHtml(it.verifyState || "待一手核实") +
+    (it.supply ? "<br>总量（原文提取）：" + escHtml(it.supply) : "") +
+    (it.contract ? "<br>合约（原文提取，未上链核验）：" + escHtml(it.contract) : "<br>合约：未提取到，参与前须核官方合约") +
+    (it.author ? "<br>来源：" + escHtml(it.author) : "") +
+    (it.publishedAt ? " · 北京时间 " + bjDateTime(it.publishedAt) : "") + "</p>" +
+    '<div class="sig-actions">' +
+    (it.url ? '<a class="radar-trade-link" href="' + escHtml(it.url) + '" target="_blank" rel="noopener">来源原文 →</a>' : "") +
+    (it.projectUrl ? '<a class="radar-trade-link" href="' + escHtml(it.projectUrl) + '" target="_blank" rel="noopener">项目链接（第三方·待核）→</a>' : "") +
+    radarLibSaveBtn(it.title || "AI钱包打新项目", "AI钱包打新", it.url || "") +
+    "</div></details></div>";
+}
+function agentHubQqCards() {
+  const d = radarQqLaunch;
+  if (!d || !d.ok || !d.items || !d.items.length) return [];
+  return d.items.map((it) => {
+    const g = radarQqLaunchGrade(it);
+    const link = (it.links || []).find((l) => !l.suspicious);
+    return {
+      title: it.subject || "（无主题）", chain: "链待核实", deadlineAt: null,
+      deadlineLabel: "无明确截止 / 未核实", cost: g.grade === "C" ? "付费/成本待核实·只记录" : "免费线索·成本待一手核实",
+      costLabel: g.label, risk: "高危", credibility: "二手待核实",
+      infoGrade: "B", infoBasis: "QQ邮箱订阅二手线索，未回项目方官网/X原帖/链上合约核实",
+      sourceTier: "二手线索·邮箱订阅待核实", opportunityGrade: g.grade,
+      participation: g.grade === "C" ? "不可参与" : "有条件参与", freeMintOpen: false,
+      note: (it.snippet || "邮箱打新线索") + " 派单：" + g.dispatch + (it.dupCount > 1 ? "（同主题去重合并 " + it.dupCount + " 封）" : ""),
+      verifyState: "待一手核实：核官方来源防钓鱼后，符合 ≤0.1U 底线才派下属",
+      author: [it.fromName, it.fromAddrMasked].filter(Boolean).join(" "),
+      publishedAt: it.date ? Date.parse(it.date) : null,
+      url: link ? link.url : "", projectUrl: "",
+    };
+  });
+}
 function radarRenderAgentMint() {
   const d = radarAgentMint;
   const off = (d && d.official) || {};
-  let html = '<div class="panel radar-scanbar"><div><strong>AI钱包打新雷达</strong>' +
-    '<span class="sig-sub"> Binance Agentic Wallet + Agent ID（.ai）生态 · 铭文铸造/打新币</span></div>' +
-    '<span class="sig-sub">' + (d && d.fetchedAt ? "上次扫描：北京时间 " + bjDateTime(Date.parse(d.fetchedAt)) : "尚未扫描") + "</span>" +
+  let html = '<div class="panel radar-scanbar"><div><strong>币安 AI 打新 · 项目发现</strong>' +
+    '<span class="sig-sub"> 有哪些项目、能做什么、哪些说法还需验证 · 收录不代表推荐</span></div>' +
+    '<span class="sig-sub">' + (d && d.fetchedAt ? "内容更新：北京时间 " + bjDateTime(Date.parse(d.fetchedAt)) : "尚未扫描") + "</span>" +
     '<button type="button" class="btn btn-ghost" data-radar-agentmint-scan="1"' + (radarAgentMintScanning ? " disabled" : "") + ">" +
     (radarAgentMintScanning ? "刷新中…" : "立即扫描") + "</button></div>";
-  html += '<p class="source-line" style="margin-top:0">这不是币安 Alpha：Alpha 是积分空投/TGE（在「币安打新」页）；' +
-    '这里扫只有持有 Agent ID（xxx.ai）的 Agentic Wallet 才能参与的第三方铭文铸造/打新币。' +
-    'Agent ID 只能在币安 App 内领取（Web3 Wallet → Agent ID），任何站外「领取/代领」都是诈骗。' +
-    '本站只做信息聚合与提醒，不碰私钥、不自动签名/交易。</p>';
+  html += '<p class="source-line" style="margin-top:0">这不是币安 Alpha：这里是只有持有 Agent ID（xxx.ai）的 Agentic Wallet 才能参与的第三方铸造/打新。' +
+    '信息等级：S=一手官方/链上已核 · A=项目方官网/X原帖已核 · B=二手线索待核实 · C=无源传闻只记录；与机会等级 A/B/C 分开标注。' +
+    'Agent ID 只能币安 App 内领取，站外代领=诈骗。本站不碰私钥、不自动签名。</p>';
   html += '<div class="cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px;min-width:0">' +
-    '<a class="card" href="' + escHtml(off.directoryUrl || "https://web3.binance.com/en/agent-id") + '" target="_blank" rel="noopener"><h2>官方生态目录</h2>' +
+    '<a class="card" href="' + escHtml(off.directoryUrl || "https://web3.binance.com/en/agent-id") + '" target="_blank" rel="noopener"><h2>官方生态目录（一手）</h2>' +
     '<p>Built on Agent ID：币安官方列出的第三方项目（官方明示仅展示、不背书）。</p><span class="card-go">去官方目录 →</span></a>' +
     '<a class="card" href="' + escHtml(off.faqUrl || "https://www.binance.com/en/support/faq/detail/3ff00e2d488a41c4aaa4aabb6fc36763") + '" target="_blank" rel="noopener"><h2>Agentic Wallet 官方 FAQ</h2>' +
-    '<p>钱包规则、限额与安全边界以币安官方说明为准。</p><span class="card-go">看官方 FAQ →</span></a>' +
-    '<a class="card" href="' + escHtml(off.aiProUrl || "https://ai.binance.com/") + '" target="_blank" rel="noopener"><h2>Binance AI Pro</h2>' +
-    '<p>官方 AI 入口；是否参与、签什么交易由你本人确认。</p><span class="card-go">去 AI Pro →</span></a></div>';
-  if (!d) return html + '<div class="radar-empty">正在扫描 AI钱包打新线索（X 官方/KOL + 官方目录探测）…</div>' + radarQqLaunchHtml();
-  if (!d.ok) return html + '<div class="radar-empty">扫描源暂不可达（' + escHtml(d.error || "") + '），标 BLOCKED，不编项目。官方入口见上方卡片。</div>' + radarQqLaunchHtml();
+    '<p>钱包规则、限额与安全边界以币安官方说明为准。</p><span class="card-go">看官方 FAQ →</span></a></div>';
+  if (!d) return html + '<div class="radar-empty">正在扫描项目目录（一手官方源 + 二手线索）…</div>' + radarQqLaunchHtml();
+  if (!d.ok) return html + '<div class="radar-empty">扫描源暂不可达（' + escHtml(d.error || "") + '），标待接入，不编项目。官方入口见上方。</div>' + radarQqLaunchHtml();
   const srcLine = (d.sources || []).map((x) =>
     escHtml(x.name) + "：" + (x.state === "ok" ? "正常 " + x.count + " 条"
-      : x.state === "empty" ? "源通·本轮 0 条命中"
-      : x.state === "blocked" ? "BLOCKED" : "失败") +
-    (x.note ? "（" + escHtml(x.note) + "）" : "")).join("；");
-  html += '<p class="source-line">数据源：' + srcLine + "。" + (d.restricted?"源受限："+escHtml((d.health&&d.health.summary)||"部分源不可达")+"，0条不等于无项目。":"") + escHtml(d.note || "") + "</p>";
-  const items = d.items || [];
-  html += '<h2 class="radar-sec-title">项目线索队列<small>近 7 天 · 线索以官方为准</small></h2>';
-  if (!items.length)
-    html += '<div class="radar-empty">本轮已接 X 账号内未扫到 Agent ID 铭文/打新线索，不等于没有项目（无官方公开项目 API，覆盖有限）。去上方官方生态目录核对，或点「立即扫描」重试。</div>';
-  else html += items.map((it) => {
-    const field = (label, v) => "<div><span>" + label + "</span><strong>" +
-      (v == null || v === "" ? "待核实" : escHtml(String(v))) + "</strong></div>";
-    return '<div class="sig-card"><div class="sig-head">' +
-      '<span class="risk-chip">' + escHtml(it.risk || "高危") + "</span>" +
-      '<span class="sig-sub">' + escHtml(it.stage || "待核实") + " · " + escHtml(it.author || "") +
-      (it.official ? " · 官方账号" : " · 线索") + (it.promo ? " · 疑似推广" : "") + "</span>" +
-      '<span class="sig-window">北京时间 ' + bjDateTime(it.publishedAt) + "</span></div>" +
-      '<p class="sig-title-line">' + escHtml(it.title || "") + "</p>" +
-      '<div class="sig-nums">' +
-      field("参与条件", it.condition) + field("成本", it.costLabel||it.cost) +
-      field("总量", it.supply) + field("截止", it.deadlineText) + "</div>" +
-      '<p class="sig-meta">' + escHtml(it.note || "") +
-      (it.contract ? "<br>合约（原文提取，未核实）：" + escHtml(it.contract) : "") + "</p>" +
-      '<div class="sig-actions">' +
-      (it.url ? '<a class="radar-trade-link" href="' + escHtml(it.url) + '" target="_blank" rel="noopener">原帖 →</a>' : "") +
-      (it.projectUrl ? '<a class="radar-trade-link" href="' + escHtml(it.projectUrl) + '" target="_blank" rel="noopener">项目链接（第三方·未核实）→</a>' : "") +
-      radarLibSaveBtn(it.title || "AI钱包打新线索", "AI钱包打新", it.url || "") + "</div></div>";
-  }).join("");
-  html += radarQqLaunchHtml();
-  const hacks=d.hackathons||[];
-  html += '<h2 class="radar-sec-title">黑客松项目<small>公开源 · 非铸造线索</small></h2>' + (hacks.length?hacks.map((h)=>'<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">黑客松</span><span class="sig-sub">'+escHtml(h.source||h.sourceKey||"")+" · "+escHtml(h.deadlineText||h.submissionDeadline||"截止待核实")+'</span></div><p class="sig-title-line">'+escHtml(h.title||"")+'</p><p class="sig-meta">'+escHtml(h.prize||h.note||"奖金/资格以原文为准")+'</p><div class="sig-actions">'+(h.url?'<a class="radar-trade-link" href="'+escHtml(h.url)+'" target="_blank" rel="noopener">原文 →</a>':"")+radarLibSaveBtn(h.title||"黑客松","黑客松",h.url||"")+"</div></div>").join(""):'<div class="radar-empty">黑客松公开源本轮无条目或受限，不编项目。</div>');
-  html += radarRulesFold("币安 AI 打新雷达参数（数据源/阈值/分级/执行触发）",
-    "<p><strong>数据源（一手优先）</strong>：币安官方公告与 Agent ID 生态目录、项目官网/官方社媒、合约与链上数据为一手；X 官方/KOL 镜像只作线索须回一手核实；二手搬运/情绪汇总不进队列，无一手源标缺源/待核实，不凑数。官方目录探测受限（202）时只给跳转，0 条≠无项目。</p>" +
-    "<p><strong>筛选阈值（站长底线）</strong>：总手续费 ≤0.1 USDT 才可打满；可退款项目最多 2 USDT；不能亏、无合格标的不硬上；有市场马上卖。需本人出钱、KYC、绑账号或授权的项目停下等本人确认，不自动派单。付费预售（如最低 1 USDT 起）默认只记录。</p>" +
-    "<p><strong>刷新/去重/冷却</strong>：手动「立即扫描」即时刷新，接口边缘缓存约 15 分钟；同项目按标题+链接+合约去重，近 7 天窗口；同项目同结论 24 小时冷却不重复派单，有实质新事实（开放时间/成本/合约变更）才重评。</p>" +
-    "<p><strong>分级</strong>：A=一手官方源+免费/≤0.1U+条件齐全可执行；B=一手源但字段待核实或窗口未到，只观察排队；C=无一手源/付费预售/疑似推广，只记录不推送不派单。等级、风险、可信度分开，不合成总分，不喊单不给目标价。</p>" +
-    "<p><strong>执行触发</strong>：A 级且开放窗口临近时按底线派下属执行（打满、不兑换超限项、回报数量/gas/交易哈希）；B 级到窗口前复核升级才派；C 级不派。参与条件底线：持有 Agent ID（.ai）的 Agentic Wallet，Agent ID 只能 App 内领取、站外代领=诈骗；开发者模式可代签第三方合约=高风险，只放小额、打完关开发者模式。</p>" +
-    "<p>成本/限额/总量/截止为原文提取，提取不到标待核实；下单前核官方生态目录、项目合约与真实成交，不看挂单价当收益。本站不碰私钥、不自动签名/交易、不承诺收益。参与记录存入项目库（类型 AI钱包打新）复盘。</p>");
+      : x.state === "empty" ? "源通·本轮 0 条" : x.state === "blocked" ? "BLOCKED/受限" : "失败")).join("；");
+  html += '<p class="source-line">数据源（一手优先）：' + srcLine + "。" +
+    (d.restricted ? "源受限：" + escHtml((d.health && d.health.summary) || "") + "，0 条不等于无项目。" : "") + "</p>";
+  const qqCards = agentHubQqCards();
+  const all = [...(d.items || []), ...qqCards];
+  const freeOpen = all.filter((it) => it.freeMintOpen);
+  html += '<h2 class="radar-sec-title">免费可打<small>当前开放 · 仅 gas · 信息 S/A 已核 · 过期自动撤下</small></h2>';
+  html += freeOpen.length ? freeOpen.map(agentHubCard).join("")
+    : '<div class="radar-empty"><strong>0</strong> 当前可打。本轮没有一手已核、免费仅 gas 且开放中的项目，如实空窗；二手免费线索在下方全部项目里标 B 级待核实，不冒充可打。</div>';
+  html += '<h2 class="radar-sec-title">全部项目<small>' + all.length + ' 个 · 点卡展开详情调研 · C 级只记录不进免费可打</small></h2>';
+  html += all.length ? all.map(agentHubCard).join("")
+    : '<div class="radar-empty">本轮项目目录 0 条：源覆盖受限（无官方公开项目 API），不等于没有项目。去上方官方生态目录/App 核对。</div>';
+  if (!qqCards.length) html += radarQqLaunchHtml();
+  const hacks = d.hackathons || [];
+  html += '<h2 class="radar-sec-title">黑客松项目<small>公开源 · 非铸造线索</small></h2>' + (hacks.length ? hacks.map((h) => '<div class="sig-card"><div class="sig-head"><span class="risk-chip mid">黑客松</span><span class="sig-sub">' + escHtml(h.organization || h.sourceKey || "") + " · " + escHtml(h.submissionPeriod || h.timeLeft || "截止待核实") + '</span></div><p class="sig-title-line">' + escHtml(h.title || "") + '</p><p class="sig-meta">' + escHtml(h.prizeText || h.note || "奖金/资格以原文为准") + '</p><div class="sig-actions">' + (h.url ? '<a class="radar-trade-link" href="' + escHtml(h.url) + '" target="_blank" rel="noopener">原文 →</a>' : "") + radarLibSaveBtn(h.title || "黑客松", "黑客松", h.url || "") + "</div></div>").join("") : '<div class="radar-empty">黑客松公开源本轮无条目或受限，不编项目。</div>');
+  html += radarRulesFold("币安 AI 打新参数（数据源/信息等级/阈值/分级/执行触发）",
+    "<p><strong>数据源（一手优先）</strong>：币安官方 Agent ID 目录/公告、项目方官网、链上合约、项目方 X 原帖为一手；QQ 邮箱、Keenable、X 镜像/KOL 只作线索标 B 级待核实，不直接当可打；无源传闻 C 级只记录。</p>" +
+    "<p><strong>信息等级</strong>：S=一手官方/链上合约已核实；A=项目方官网/X原帖已核；B=二手线索待核实；C=无源传闻只记录、不进免费可打。免费可打只收信息 S/A + 免费仅 gas + 开放中，过期自动撤下。</p>" +
+    "<p><strong>机会等级（与信息等级分开）</strong>：A=可执行（≤0.1U 打满）；B=观察排队，核实/窗口到再评；C=只记录不派。等级、风险、可信度分开，不合成总分，不喊单。</p>" +
+    "<p><strong>阈值</strong>：总手续费 ≤0.1 USDT 打满；可退款最多 2 USDT；不能亏；有市场马上卖。付费预售只记录，需本人出钱/KYC/授权停下确认。</p>" +
+    "<p>成本/截止为原文提取，提取不到标无明确截止/未核实；本站不碰私钥、不自动签名/交易、不承诺收益。</p>");
   return html;
 }
 const radarFetchBinance = () => radarFetchExtra("/api/radar-binance", (v) => radarBinance = v, ["launch"]);

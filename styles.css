@@ -1466,3 +1466,16 @@ html,body{overflow-x:clip}
 .badge.jobtype-badge{background:#123524;border-color:#2f9e6e;color:#7ee2b8;font-weight:800}
 .badge.jobtype-fulltime{background:#2a2f3a;border-color:#6b7280;color:#cbd5e1}
 
+
+/* AgentIDHub 形式：项目发现目录卡 + 信息等级徽标（石墨黑信号绿，窄屏不溢出） */
+.agenthub-card{min-width:0;overflow-wrap:anywhere}
+.agenthub-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0}
+.agenthub-info{font-weight:800;font-size:13px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);white-space:nowrap}
+.agenthub-info-S{background:#123524;color:#4ade80;border-color:#22c55e}
+.agenthub-info-A{background:#0f2e2a;color:#2dd4bf;border-color:#14b8a6}
+.agenthub-info-B{background:#2e2a12;color:#facc15;border-color:#a16207}
+.agenthub-info-C{background:#2a2a2a;color:#a3a3a3;border-color:#525252}
+.agenthub-part{font-weight:700;font-size:12px;color:var(--text);white-space:nowrap}
+.agenthub-nums{grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr))}
+.agenthub-nums strong{overflow-wrap:anywhere}
+@media (max-width:480px){.agenthub-nums{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}}

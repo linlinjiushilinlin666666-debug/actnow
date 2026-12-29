@@ -376,6 +376,62 @@ export function buildAgentMintHealth(sources, mintCount) {
   };
 }
 
+
+// ---- AgentIDHub 形式：项目目录字段（信息等级与机会等级分开）----
+// 信息等级 infoGrade：S=一手官方/链上合约已核实；A=项目方官网/X原帖已核；
+// B=二手线索待核实；C=无源传闻只记录、不进免费可打。
+// 机会等级 opportunityGrade：A可执行/B观察/C只记录，与信息等级是两根轴，
+// 不合成总分。当前源里只有币安官方公告/官方X算一手已核；KOL/镜像一律 B；
+// 疑似推广无一手源降 C。合约仅原文提取、未上链核验，不凭合约升 S。
+export function decorateAgentMintItem(it, now) {
+  const t = String(it.title || "");
+  const ended = /已结束/.test(it.stage || "");
+  let deadlineAt = null;
+  const dm = String(it.deadlineText || "").match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (dm) deadlineAt = Date.UTC(+dm[1], +dm[2] - 1, +dm[3], +(dm[4] || 23), +(dm[5] || 59));
+  const expired = deadlineAt != null && deadlineAt < now;
+  const chain = /\b(bnb chain|bsc|bnb smart chain)\b|币安智能链/i.test(t) ? "BNB Chain"
+    : /\bethereum\b|以太坊/i.test(t) ? "Ethereum"
+    : /\bsolana\b/i.test(t) ? "Solana" : "链待核实（Agent ID 生态多为 BNB Chain，未核不写死）";
+  let infoGrade, infoBasis, sourceTier;
+  if (it.sourceKey === "binance-announcements" && it.official) {
+    infoGrade = "S"; sourceTier = "一手·币安官方公告";
+    infoBasis = "币安官方公告目录原文；细则以公告/App 为准";
+  } else if (it.official) {
+    infoGrade = "S"; sourceTier = "一手·币安官方 X 原帖";
+    infoBasis = "币安官方账号原帖（镜像抓取，链接回 X 原帖核对）";
+  } else if (it.promo) {
+    infoGrade = "C"; sourceTier = "无源/疑似推广·只记录";
+    infoBasis = "疑似推广且无一手官方源，只记录不进免费可打";
+  } else {
+    infoGrade = "B"; sourceTier = "二手线索·待核实";
+    infoBasis = "KOL/镜像线索，未回项目方官网/X原帖/链上合约核实";
+  }
+  const free = it.costType === "free";
+  const paid = it.costType === "paid";
+  let participation, opportunityGrade;
+  if (ended || expired) { participation = "不可参与"; opportunityGrade = "C"; }
+  else if (paid) { participation = "不可参与"; opportunityGrade = "C"; }
+  else if (free && (infoGrade === "S" || infoGrade === "A")) { participation = "可参与"; opportunityGrade = "A"; }
+  else if (free || it.costType === "unknown") { participation = "有条件参与"; opportunityGrade = "B"; }
+  else { participation = "有条件参与"; opportunityGrade = "B"; }
+  return {
+    ...it,
+    chain, deadlineAt, expired,
+    deadlineLabel: expired ? "已过期·自动撤下免费可打"
+      : deadlineAt ? "截止 " + new Date(deadlineAt).toISOString().slice(0, 16).replace("T", " ") + " UTC"
+      : (it.deadlineText || "无明确截止 / 未核实"),
+    needsAgentId: true,
+    infoGrade, infoBasis, sourceTier,
+    opportunityGrade,
+    credibility: infoGrade === "S" ? "一手已核" : infoGrade === "A" ? "项目方已核" : infoGrade === "B" ? "二手待核实" : "无源传闻",
+    participation,
+    freeMintOpen: !!(free && !ended && !expired && participation === "可参与" && infoGrade !== "C"),
+    verifyState: infoGrade === "S" ? "一手源已核，成本/截止以原文与链上为准"
+      : "待一手核实：回官方目录/项目方官网/X原帖/合约核对后再参与",
+  };
+}
+
 export async function collectAgentMint(now) {
   const [xRes, dir, annRes, devRes] = await Promise.allSettled([
     srcXAgentMint(now), probeDirectory(),
@@ -447,7 +503,7 @@ export async function collectAgentMint(now) {
 
   // mint 合并去重（标题指纹），免费优先、付费最后（只展示）
   const seen = new Set();
-  const items = sortMintItems([...xItems, ...annMint].filter((x) => {
+  const items = sortMintItems([...xItems, ...annMint].map((x) => decorateAgentMintItem(x, now)).filter((x) => !x.expired).filter((x) => {
     const k = x.title.replace(/\s+/g, "").slice(0, 60).toLowerCase();
     if (seen.has(k)) return false;
     seen.add(k); return true;
@@ -482,6 +538,11 @@ export async function collectAgentMint(now) {
       paid: items.filter((i) => i.costType === "paid").length,
       unknownCost: items.filter((i) => i.costType === "unknown").length,
       hackathons: hackathons.length,
+      freeOpen: items.filter((i) => i.freeMintOpen).length,
+      infoS: items.filter((i) => i.infoGrade === "S").length,
+      infoA: items.filter((i) => i.infoGrade === "A").length,
+      infoB: items.filter((i) => i.infoGrade === "B").length,
+      infoC: items.filter((i) => i.infoGrade === "C").length,
     },
     items, hackathons, sources, official,
     fallback: {
