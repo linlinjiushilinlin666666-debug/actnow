@@ -1,0 +1,83 @@
+/* ActNow 动效层：液态玻璃强化 + NumberFlow 数字滚动 + Motion 弹簧 + 按钮微交互
+   原生复刻 Liquid Glass / NumberFlow / Motion / Magic UI 的核心效果，不引 React。
+   只改呈现，不改数据口径与业务逻辑。PC 与手机窄屏共用，reduced-motion 全关。 */
+:root{
+  --spring:cubic-bezier(.34,1.56,.64,1);       /* 弹簧回弹 */
+  --spring-soft:cubic-bezier(.22,1.25,.36,1);  /* 柔和弹簧 */
+  --ease-out:cubic-bezier(.16,1,.3,1);
+}
+
+/* ---- 1. 液态玻璃强化：顶栏 / dock / 抽屉 / sheet ---- */
+.topbar{
+  background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.02) 55%,rgba(46,189,133,.05)),rgba(10,15,13,.62);
+  backdrop-filter:blur(22px) saturate(170%);-webkit-backdrop-filter:blur(22px) saturate(170%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(61,213,152,.28),0 12px 32px -18px rgba(0,0,0,.85);
+}
+.sheet,.gloss-sheet{
+  background:linear-gradient(165deg,rgba(255,255,255,.12),rgba(255,255,255,.03) 42%,rgba(46,189,133,.05)),rgba(13,19,17,.72);
+  backdrop-filter:blur(30px) saturate(170%);-webkit-backdrop-filter:blur(30px) saturate(170%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.32),inset 1px 0 0 rgba(255,255,255,.10),inset -1px 0 0 rgba(255,255,255,.06),0 -24px 56px -24px rgba(0,0,0,.92);
+  animation:motionSheetIn .42s var(--spring-soft);
+}
+@keyframes motionSheetIn{from{transform:translateY(56px);opacity:.35}to{transform:translateY(0);opacity:1}}
+.sheet-mask,.gloss-mask{backdrop-filter:blur(10px) saturate(130%);-webkit-backdrop-filter:blur(10px) saturate(130%)}
+@media(max-width:767px){
+  .dock{
+    background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.03) 55%,rgba(46,189,133,.06)),rgba(10,15,13,.60);
+    backdrop-filter:blur(28px) saturate(175%);-webkit-backdrop-filter:blur(28px) saturate(175%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.34),inset 0 -1px 0 rgba(61,213,152,.22),0 20px 44px -16px rgba(0,0,0,.88);
+  }
+  .dock-item{transition:color .25s var(--ease-out),background .35s var(--spring-soft),transform .35s var(--spring)}
+  .dock-item.active{transform:translateY(-2px)}
+  .dock-item:active{transform:scale(.92)}
+}
+/* PC 顶栏导航胶囊弹簧 */
+.nav a{transition:color .25s var(--ease-out),background .35s var(--spring-soft),transform .35s var(--spring)}
+.nav a:active{transform:scale(.94)}
+
+/* ---- 2. NumberFlow 式逐位滚动 ---- */
+.nf{display:inline-flex;align-items:baseline;font-variant-numeric:tabular-nums;white-space:nowrap}
+.nf-digit{display:inline-block;height:1em;line-height:1;overflow:hidden;vertical-align:baseline}
+.nf-col{display:flex;flex-direction:column;transition:transform .55s var(--spring-soft);will-change:transform}
+.nf-col>span{display:block;height:1em;line-height:1;text-align:center}
+.nf-static{display:inline-block}
+
+/* ---- 3. Motion 式弹簧：折叠 / 页签 / 卡片 ---- */
+details.fold>summary,details>summary{transition:color .2s var(--ease-out)}
+.fold-body{animation:motionFoldIn .38s var(--spring-soft);transform-origin:top center}
+@keyframes motionFoldIn{from{opacity:0;transform:translateY(-6px) scale(.995)}to{opacity:1;transform:translateY(0) scale(1)}}
+.auto-tab,.pf-tab,.radar-tabs button,.radar-filter button,.wool-tab,.sub-tabs .auto-tab{
+  transition:color .25s var(--ease-out),background .35s var(--spring-soft),border-color .3s var(--ease-out),transform .35s var(--spring);
+}
+.auto-tab:active,.pf-tab:active,.radar-tabs button:active,.radar-filter button:active,.wool-tab:active{transform:scale(.96)}
+.card,.sig-card,.wool-card,.panel{transition:transform .4s var(--spring-soft),border-color .3s var(--ease-out),box-shadow .4s var(--ease-out)}
+@media(hover:hover) and (min-width:768px){
+  .card:hover,.sig-card:hover,.wool-card:hover{transform:translateY(-3px);box-shadow:0 18px 36px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.14)}
+}
+section.page{animation:motionPageIn .45s var(--spring-soft)}
+@keyframes motionPageIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.decision{transition:background .45s var(--ease-out),border-color .45s var(--ease-out),transform .45s var(--spring-soft)}
+.meter-needle{transition:left .6s var(--spring-soft)}
+
+/* ---- 4. 按钮微交互：按压回弹 + 复制成功态 ---- */
+button,.btn,.plan-btn,.wool-mini-btn,.wool-did-btn,.sig-actions button,.sheet-row{
+  transition:transform .32s var(--spring),background .3s var(--ease-out),border-color .3s var(--ease-out),color .25s var(--ease-out),box-shadow .35s var(--ease-out);
+  -webkit-tap-highlight-color:transparent;
+}
+button:active,.btn:active,.plan-btn:active,.sheet-row:active{transform:scale(.95)}
+button.motion-copied,.btn.motion-copied{
+  background:rgba(46,189,133,.28)!important;border-color:rgba(61,213,152,.75)!important;color:#d6ffef!important;
+  box-shadow:0 0 0 3px rgba(46,189,133,.22),inset 0 1px 0 rgba(255,255,255,.3);
+  animation:motionCopied .45s var(--spring);
+}
+@keyframes motionCopied{0%{transform:scale(.92)}55%{transform:scale(1.05)}100%{transform:scale(1)}}
+
+/* ---- 无障碍：关动画 ---- */
+@media(prefers-reduced-motion:reduce){
+  .sheet,.gloss-sheet,.fold-body,section.page,button.motion-copied{animation:none!important}
+  .topbar,.dock,.dock-item,.nav a,.card,.sig-card,.wool-card,.panel,button,.btn,.plan-btn,
+  .auto-tab,.pf-tab,.radar-tabs button,.radar-filter button,.wool-tab,.decision,.meter-needle,.nf-col{
+    transition:none!important;
+  }
+  .dock-item.active,.card:hover,.sig-card:hover,.wool-card:hover{transform:none!important}
+}
