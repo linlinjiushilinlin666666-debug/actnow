@@ -10,21 +10,21 @@
 /* ---- 1. 液态玻璃强化：顶栏 / dock / 抽屉 / sheet ---- */
 .topbar{
   background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.02) 55%,rgba(46,189,133,.05)),rgba(10,15,13,.62);
-  backdrop-filter:blur(22px) saturate(170%);-webkit-backdrop-filter:blur(22px) saturate(170%);
+  backdrop-filter:blur(8px) saturate(115%);-webkit-backdrop-filter:blur(8px) saturate(115%);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -1px 0 rgba(61,213,152,.28),0 12px 32px -18px rgba(0,0,0,.85);
 }
 .sheet,.gloss-sheet{
   background:linear-gradient(165deg,rgba(255,255,255,.12),rgba(255,255,255,.03) 42%,rgba(46,189,133,.05)),rgba(13,19,17,.72);
-  backdrop-filter:blur(30px) saturate(170%);-webkit-backdrop-filter:blur(30px) saturate(170%);
+  backdrop-filter:blur(12px) saturate(115%);-webkit-backdrop-filter:blur(12px) saturate(115%);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.32),inset 1px 0 0 rgba(255,255,255,.10),inset -1px 0 0 rgba(255,255,255,.06),0 -24px 56px -24px rgba(0,0,0,.92);
   animation:motionSheetIn .42s var(--spring-soft);
 }
 @keyframes motionSheetIn{from{transform:translateY(56px);opacity:.35}to{transform:translateY(0);opacity:1}}
-.sheet-mask,.gloss-mask{backdrop-filter:blur(10px) saturate(130%);-webkit-backdrop-filter:blur(10px) saturate(130%)}
+.sheet-mask,.gloss-mask{backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
 @media(max-width:767px){
   .dock{
     background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.03) 55%,rgba(46,189,133,.06)),rgba(10,15,13,.60);
-    backdrop-filter:blur(28px) saturate(175%);-webkit-backdrop-filter:blur(28px) saturate(175%);
+    backdrop-filter:blur(8px) saturate(115%);-webkit-backdrop-filter:blur(8px) saturate(115%);
     box-shadow:inset 0 1px 0 rgba(255,255,255,.34),inset 0 -1px 0 rgba(61,213,152,.22),0 20px 44px -16px rgba(0,0,0,.88);
   }
   .dock-item{transition:color .25s var(--ease-out),background .35s var(--spring-soft),transform .35s var(--spring)}
@@ -38,26 +38,26 @@
 /* ---- 2. NumberFlow 式逐位滚动 ---- */
 .nf{display:inline-flex;align-items:baseline;font-variant-numeric:tabular-nums;white-space:nowrap}
 .nf-digit{display:inline-block;height:1em;line-height:1;overflow:hidden;vertical-align:baseline}
-.nf-col{display:flex;flex-direction:column;transition:transform .55s var(--spring-soft);will-change:transform}
+.nf-col{display:flex;flex-direction:column;transition:transform .35s var(--ease-out)}
 .nf-col>span{display:block;height:1em;line-height:1;text-align:center}
 .nf-static{display:inline-block}
 
 /* ---- 3. Motion 式弹簧：折叠 / 页签 / 卡片 ---- */
 details.fold>summary,details>summary{transition:color .2s var(--ease-out)}
-.fold-body{animation:motionFoldIn .38s var(--spring-soft);transform-origin:top center}
+.fold-body{animation:motionFoldIn .18s var(--ease-out)}
 @keyframes motionFoldIn{from{opacity:0;transform:translateY(-6px) scale(.995)}to{opacity:1;transform:translateY(0) scale(1)}}
 .auto-tab,.pf-tab,.radar-tabs button,.radar-filter button,.wool-tab,.sub-tabs .auto-tab{
   transition:color .25s var(--ease-out),background .35s var(--spring-soft),border-color .3s var(--ease-out),transform .35s var(--spring);
 }
 .auto-tab:active,.pf-tab:active,.radar-tabs button:active,.radar-filter button:active,.wool-tab:active{transform:scale(.96)}
-.card,.sig-card,.wool-card,.panel{transition:transform .4s var(--spring-soft),border-color .3s var(--ease-out),box-shadow .4s var(--ease-out)}
+/* 卡片不挂常驻 transition，避免列表重排/滚动卡顿 */
 @media(hover:hover) and (min-width:768px){
   .card:hover,.sig-card:hover,.wool-card:hover{transform:translateY(-3px);box-shadow:0 18px 36px -20px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.14)}
 }
-section.page{animation:motionPageIn .45s var(--spring-soft)}
+section.page{animation:motionPageIn .18s var(--ease-out)}
 @keyframes motionPageIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 .decision{transition:background .45s var(--ease-out),border-color .45s var(--ease-out),transform .45s var(--spring-soft)}
-.meter-needle{transition:left .6s var(--spring-soft)}
+.meter-needle{transition:left .3s var(--ease-out)}
 
 /* ---- 4. 按钮微交互：按压回弹 + 复制成功态 ---- */
 button,.btn,.plan-btn,.wool-mini-btn,.wool-did-btn,.sig-actions button,.sheet-row{

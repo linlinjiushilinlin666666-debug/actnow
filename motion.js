@@ -25,10 +25,9 @@
   if (reduced) return;
 
   /* NumberFlow：白名单关键数字（预测 + 多空），避免干扰业务读数 */
-  var IDS = ["livePrice", "openPrice", "deviation", "stake", "evValue", "countdown",
-             "lsMark", "lsOracle", "lsFunding", "lsFunding8", "lsOi", "lsOiUsd", "lsPremium", "lsVolume"];
+  var IDS = ["livePrice", "deviation", "stake", "evValue"]; // 只滚关键数字，倒计时/多空不滚
   var last = {};   // id -> 上次纯文本
-  var busy = {};   // id -> 正在重写 DOM，忽略自触发
+  var busy = {}; var lastRoll = {}; var pending = {};
 
   function render(el, text) {
     var frag = document.createDocumentFragment();
@@ -64,7 +63,13 @@
 
   function handle(el) {
     var id = el.id;
-    if (busy[id]) return;
+    if (document.hidden) return;
+    var now = Date.now();
+    if (busy[id] || (lastRoll[id] && now - lastRoll[id] < 1500)) {
+      if (!pending[id]) pending[id] = setTimeout(function(){ pending[id]=null; handle(el); }, 1600);
+      return;
+    }
+    lastRoll[id] = now;
     var text = (el.textContent || "").trim();
     if (!text || text === last[id]) return;
     if (!/\d/.test(text)) { last[id] = text; return; }  // 无数字不滚
@@ -85,7 +90,7 @@
               di++;
             }
           }
-          setTimeout(function () { busy[id] = false; }, 600);
+          setTimeout(function () { busy[id] = false; }, 380);
         });
       });
     } else {
