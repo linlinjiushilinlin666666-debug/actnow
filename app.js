@@ -424,7 +424,7 @@ function renderPredict() {
   const cd = $("countdown");
   const cdBox = cd.parentElement;
   let remain, label;
-  if (elapsed < 180000) { remain = 180000 - elapsed; label = "距决策（3分钟K线定格）"; }
+  if (elapsed < DECIDE_AT) { remain = DECIDE_AT - elapsed; label = "距决策（2分半）"; }
   else if (elapsed < CUTOFF_AT) { remain = CUTOFF_AT - elapsed; label = "距下注截止"; }
   else { remain = roundStart + ROUND_MS - now; label = "距下一局"; }
   const rs = Math.ceil(remain / 1000);
@@ -434,7 +434,7 @@ function renderPredict() {
   if (homeCd) homeCd.textContent = cd.textContent;
   if (homeCdLabel) homeCdLabel.textContent = label;
   if (homeRange) homeRange.textContent = $("roundRange").textContent;
-  cdBox.classList.toggle("urgent", elapsed >= 180000 && elapsed < CUTOFF_AT);
+  cdBox.classList.toggle("urgent", elapsed >= DECIDE_AT && elapsed < CUTOFF_AT);
 
   $("livePrice").textContent = fmtUSD(livePrice);
   $("openPrice").textContent = fmtUSD(openPrice);
@@ -480,12 +480,21 @@ function renderPredict() {
     $("meterNeedle").style.left = ((clamped + 0.3) / 0.6) * 100 + "%";
   }
 
-  // 决策唯一口径（2026-12-29 分支统一）：决策价=(第2、3根1分钟K线收盘均值)，
-  // 与历史记录重建、回测胜率完全同口径。第3根K线开盘后3分钟收盘，故决策在
-  // 3分钟定格播报（原2分半实时价口径与K线口径在0.05/0.08附近会翻档，近3天
-  // 863局以3分钟收盘价代理实时价估算档位不一致约22%）；截止4分钟，仍留约1分钟下注。
-  // 2分半前实时偏离只作预览，不锁定、不播报。
-  if (elapsed >= 180000 && elapsed < ROUND_MS &&
+  // 决策时点开盘后2分半（用户2026-12-29确认保留，不用3分钟K线定格）：
+  // 决策窗口（2分半后45秒内）用实时偏离锁定并播报；窗口外首次见到该局，
+  // 用与历史记录相同的K线重建口径锁定并标注来源。实时口径与K线重算口径
+  // 在0.05/0.08阈值附近可能翻档，记录行会标一致/不一致，如实呈现不掩盖。
+  if (elapsed >= DECIDE_AT && elapsed < DECIDE_AT + 45000 && dev != null &&
+      (!lockedDecision || lockedDecision.roundStart !== roundStart)) {
+    lockedDecision = {
+      roundStart, deviation: dev,
+      dir: Math.abs(dev) < SMALL_THRESHOLD ? "skip" : dev > 0 ? "up" : "down",
+      stake: stakeForDeviation(initial, Math.abs(dev)),
+      decisionPrice: livePrice, openPrice, decideTs: now,
+      lockTs: now, source: "live",
+    };
+    saveLocked(lockedDecision);
+  } else if (elapsed >= DECIDE_AT + 45000 && elapsed < ROUND_MS &&
       (!lockedDecision || lockedDecision.roundStart !== roundStart) &&
       (rebuildLockFor !== roundStart || now - (rebuildLockAt || 0) > 5000)) {
     rebuildLockFor = roundStart; rebuildLockAt = now;
@@ -498,8 +507,8 @@ function renderPredict() {
         roundStart, deviation: rdev,
         dir: Math.abs(rdev) < SMALL_THRESHOLD ? "skip" : rdev > 0 ? "up" : "down",
         stake: stakeForDeviation(dailyInitial(roundStart), Math.abs(rdev)),
-        decisionPrice: decidePx, openPrice: m0.c, decideTs: roundStart + 180000,
-        lockTs: Date.now(), source: "candle-unified",
+        decisionPrice: decidePx, openPrice: m0.c, decideTs: roundStart + DECIDE_AT,
+        lockTs: Date.now(), source: "candle-rebuild",
       };
       if (currentRoundStart === roundStart && !lockedDecision) lockedDecision = dec;
       saveLocked(dec);
@@ -544,18 +553,18 @@ function renderPredict() {
     sub.textContent = "公开行情接口连接失败，正在自动重试；没有价格就不给方向，不编造数据。";
   } else if (openPrice == null) {
     tag.textContent = "等待开盘价定格";
-    main.textContent = "开盘后 3 分钟K线定格出方向";
+    main.textContent = "开盘后 2 分半出方向";
     sub.textContent = "TopNod 开盘价取起始 1 分钟 K 线收盘价，开盘后 1 分钟定格；定格后显示偏离。";
-  } else if (elapsed < 180000) {
+  } else if (elapsed < DECIDE_AT) {
     tag.textContent = "等待决策时点";
-    main.textContent = "开盘后 3 分钟K线定格出方向";
+    main.textContent = "开盘后 2 分半出方向";
     sub.textContent =
-      "当前偏离 " + fmtPct(dev) + "（实时预览，会变；决策以3分钟K线口径定格）。偏离 ≥0.08% 主押 " + mainStake +
+      "当前偏离 " + fmtPct(dev) + "（实时预览，会变；2分半时点锁定决策）。偏离 ≥0.08% 主押 " + mainStake +
       " 分，0.05%–0.08% 小押 " + smallStake + " 分，<0.05% 不押。";
-  } else if (elapsed >= 180000 && !lockedDecision) {
-    tag.textContent = "决策重建中";
+  } else if (elapsed >= DECIDE_AT && !lockedDecision) {
+    tag.textContent = "决策核对中";
     main.textContent = "按 K 线口径核对本局决策";
-    sub.textContent = "正在用与历史记录/回测相同的 K 线口径（决策价=(第2、3根K线收盘均值)）定格决策；实时偏离 " + fmtPct(dev) + "。";
+    sub.textContent = "已过2分半决策窗口，正在用与历史记录相同的 K 线口径（决策价=(第2、3根K线收盘均值)）重建本局决策；实时偏离 " + fmtPct(dev) + "。";
   } else if (lockedDecision) {
     const d = lockedDecision;
     box.classList.add(d.dir);
@@ -570,7 +579,7 @@ function renderPredict() {
       sub.textContent =
         "决策时偏离 " + fmtPct(d.deviation) + "（决策价 " + fmtUSD(d.decisionPrice) +
         "，决策时刻 " + bjTime(d.decideTs || roundStart + DECIDE_AT) +
-        "（K线统一口径）" + "），实时偏离 " + fmtPct(dev) +
+        (d.source === "candle-rebuild" ? "（K线重建锁定）" : "（2分半实时锁定）") + "），实时偏离 " + fmtPct(dev) +
         "。顺偏离方向，" +
         (Math.abs(d.deviation) >= MAIN_THRESHOLD ? "主押当日初始分 10%。" : "小押当日初始分 4%。") +
         "本局 EV 估算 " + fmtSigned(evEstimate(d.stake, Math.abs(d.deviation))) +
