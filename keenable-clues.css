@@ -1,0 +1,13 @@
+/* Keenable 搜索线索：折叠区，石墨黑+信号绿，窄屏不溢出 */
+.kc-sec{box-sizing:border-box;max-width:100%;overflow:hidden}
+.kc-sec summary{cursor:pointer;overflow-wrap:anywhere}
+.kc-note{color:#9fb3ad;font-size:13px;line-height:1.6;margin:8px 0;overflow-wrap:anywhere}
+.kc-row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;min-width:0}
+.kc-row input{flex:1 1 160px;min-width:0;box-sizing:border-box;background:#0b1114;color:#eceff1;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:9px 12px;font-size:14px}
+.kc-row button{flex:0 1 auto}
+.kc-list{min-width:0}
+.kc-empty{color:#9fb3ad;font-size:14px;margin:8px 0}
+.kc-item{margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,.08);overflow-wrap:anywhere}
+.kc-item a{color:#7ee2b8;text-decoration:none;font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+.kc-meta{display:block;color:#71837c;font-size:12px;margin-top:3px}
+.kc-item p{margin:6px 0 0;color:#c7d2cd;font-size:14px;line-height:1.6}
