@@ -119,7 +119,7 @@ export async function onRequest(context) {
   const px = Number(q.get("px"));
   const pxTxt = Number.isFinite(px) ? "$" + px.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "--";
   const chg = Number(q.get("chg24"));
-  const chgTxt = Number.isFinite(chg) ? (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%" : "--";
+  const chgTxt = Number.isFinite(chg) ? (chg >= 0 ? "+" : "") + chg.toFixed(2) + "%" : "--"; // chg24=24小时涨跌，图面标注区间
   const theme = pickTheme({ theme: q.get("theme"), headline, event, impact, stance });
   const bgPick = pickBg({ theme, headline, event, impact, coin, variant: q.get("variant") === null ? null : Number(q.get("variant")) });
   const mood = pickMood({ mood: q.get("mood"), headline, event, impact, stance });
@@ -151,8 +151,9 @@ ${textLines(headLines, 59, 185, headSize, headLh, "#000000", "bold")}
 ${textLines(headLines, 56, 182, headSize, headLh, "#ffffff", "bold")}
 <rect x="58" y="${182 + (headLines.length - 1) * headLh + 20}" width="${mkt ? 190 : 120}" height="${mkt ? 10 : 5}" rx="5" fill="${mkt ? dir.color : "#22d3ee"}"/>
 <text x="56" y="${182 + (headLines.length - 1) * headLh + (mkt ? 118 : 96)}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="${numSize}" font-weight="bold" fill="${chgColor}">${esc(chgTxt)}</text>
+<text x="56" y="${182 + (headLines.length - 1) * headLh + (mkt ? 152 : 128)}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="24" fill="#c3cad6">24h涨跌</text>
 <text x="${mkt ? 470 : 428}" y="${182 + (headLines.length - 1) * headLh + (mkt ? 118 : 96)}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="${mkt ? 44 : 38}" fill="#f5f7fa">现价 ${esc(pxTxt)}</text>
-<text x="56" y="${182 + (headLines.length - 1) * headLh + (mkt ? 164 : 142)}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="${mkt ? 30 : 28}" fill="#c3cad6">${esc(event)} → ${esc(impact)} · 费率年化 ${esc(num(q.get("funding"), 1, "%"))}</text>
+<text x="56" y="${182 + (headLines.length - 1) * headLh + (mkt ? 198 : 176)}" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="${mkt ? 30 : 28}" fill="#c3cad6">${esc(event)} → ${esc(impact)} · 费率年化 ${esc(num(q.get("funding"), 1, "%"))}</text>
 <rect x="216" y="508" width="470" height="60" rx="16" fill="#1d212b"/>
 <path d="M232 508 h-0 a16 16 0 0 0 -16 16 v28 a16 16 0 0 0 16 16 h0 z" fill="${dir.color}"/>
 <text x="244" y="548" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="34" font-weight="bold" fill="#f5f7fa">应对 · ${esc(action)}</text>
@@ -9209,8 +9210,9 @@ async function renderPng(o) {
   roundRect(58, headBot + 20, mkt ? 190 : 120, mkt ? 10 : 5, 5, mkt ? dirRgb : hexRgb("#22d3ee"));
   const numY = headBot + (mkt ? 118 : 96);
   drawText(o.chgTxt, 56, numY, numSize, o.chgColor);
+  drawText("24h涨跌", 56, numY + 34, 24, "#c3cad6");
   drawText("现价 " + o.pxTxt, mkt ? 470 : 428, numY, mkt ? 44 : 38, "#f5f7fa");
-  drawText(o.event + " → " + o.impact + " · 费率年化 " + o.fundingTxt, 56, numY + (mkt ? 46 : 46), mkt ? 30 : 28, "#c3cad6");
+  drawText(o.event + " → " + o.impact + " · 费率年化 " + o.fundingTxt, 56, numY + 80, mkt ? 30 : 28, "#c3cad6");
   roundRect(216, 508, 470, 60, 16, hexRgb("#1d212b"), 0.96);
   // 应对条左侧色条：只露左端圆角
   for (let j = 0; j < 60; j++) for (let i = 0; i < 10; i++) {
