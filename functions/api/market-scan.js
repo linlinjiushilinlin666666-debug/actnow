@@ -95,8 +95,13 @@ function jin10Match(content) {
   const low = content.toLowerCase();
   // 「算力/矿企」是歧义词：AI算力/算力租赁等非加密语境不触发，须与挖矿语境共现
   const MINING_CONTEXT = /比特币|BTC|挖矿|矿工|哈希率|难度调整|矿机|矿场|区块奖励|减半/i;
+  // 歧义词须语境共现：算力/矿企/难度调整/哈希率→挖矿语境；
+  // 巨鲸转账/交易所余额/长期持有者→加密语境（防海洋/银行/股市同词误触发）
+  const AMBIG = { "算力": MINING_CONTEXT, "矿企": MINING_CONTEXT,
+    "难度调整": MINING_CONTEXT, "哈希率": MINING_CONTEXT,
+    "巨鲸转账": CRYPTO_CONTEXT, "交易所余额": CRYPTO_CONTEXT, "长期持有者": CRYPTO_CONTEXT };
   const strong = JIN10_KEYWORDS.find(([k]) => low.includes(k.toLowerCase()) &&
-    !((k === "算力" || k === "矿企") && !MINING_CONTEXT.test(content)));
+    !(AMBIG[k] && !AMBIG[k].test(content)));
   if (strong) return strong;
   // 歧义词：先剔基建搭配，再要求语境共现
   const cleaned = content.replace(JIN10_INFRA, " ");
