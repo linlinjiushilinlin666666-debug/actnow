@@ -1217,7 +1217,7 @@ function metaPick(obj, keys) {
 function dealIsJob(d) {
   if (d.jobMeta && typeof d.jobMeta === "object") return true;
   const hay = [d.source, d.category, d.platform, (d.tags || []).join("/")].join(" ");
-  return /外包|接单|电鸭|悬赏任务/.test(hay);
+  return /外包|接单|悬赏任务/.test(hay);
 }
 function dealJobType(d) {
   const jt = d.jobType || (d.jobMeta && d.jobMeta.jobType);
@@ -1225,7 +1225,7 @@ function dealJobType(d) {
   if (!dealIsJob(d) && !d.publicContact) return "";
   const t = [d.title,d.summary,d.note,d.source,(d.tags||[]).join("/")].join(" ");
   if (/猎头|内推|猎聘|futuretalent/i.test(t)) return "headhunter";
-  if (/兼职|外包|按单|零活|电鸭|周结|日结(?!束)|\d+\s*元\s*\/\s*(?:小时|天|条)/.test(t)) return "gig";
+  if (/兼职|外包|按单|零活|周结|日结(?!束)|\d+\s*元\s*\/\s*(?:小时|天|条)/.test(t)) return "gig";
   if (/全职|总监|月薪|年薪|薪资|招聘/.test(t)) return "fulltime";
   return dealIsJob(d) ? "gig" : "";
 }
@@ -1359,7 +1359,7 @@ function renderDealOverview() {
 }
 function dealBadges(d) {
   const v = dealVerify(d);
-  // 现金线索徽标置于所有分支之前:电鸭等国内聚合接单源也走电商精简分支,
+  // 现金线索徽标置于所有分支之前:国内聚合接单源也走电商精简分支,
   // 徽标不能被精简吞掉(首页首条须一眼看出是现金线索·须人工核/投递)
   const jt = dealJobType(d);
   const cashBadge = dealCashJobRank(d) <= 1
@@ -7324,25 +7324,3 @@ woolRenderLedger();
   render();
   setInterval(render, 1000);
 })();
-
-/* 电鸭投递包复制文案(首页/羊毛页共用):只复制到剪贴板,不自动投递 */
-document.addEventListener("click", async (e) => {
-  const btn = e.target.closest ? e.target.closest("[data-copy-target]") : null;
-  if (!btn) return;
-  const el = document.getElementById(btn.dataset.copyTarget);
-  if (!el) return;
-  const text = el.textContent.trim();
-  const orig = btn.textContent;
-  try {
-    if (navigator.clipboard) await navigator.clipboard.writeText(text);
-    else throw new Error("no clipboard");
-    btn.textContent = "已复制 ✓";
-  } catch (err) {
-    const ta = document.createElement("textarea");
-    ta.value = text; document.body.appendChild(ta); ta.select();
-    try { document.execCommand("copy"); btn.textContent = "已复制 ✓"; }
-    catch (e2) { btn.textContent = "复制失败·长按文案复制"; }
-    ta.remove();
-  }
-  setTimeout(() => { btn.textContent = orig; }, 2000);
-});

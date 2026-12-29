@@ -26,7 +26,7 @@ async function fetchJson(url, opts) {
 const text = await fetchText(url, "utf-8", opts && opts.timeoutMs, opts);
 return JSON.parse(text);
 }
-// 慢源重试(2026-12-28电鸭CF出口超时):首试走边缘缓存,失败再试一次绕缓存;
+// 慢源重试:首试走边缘缓存,失败再试一次绕缓存;
 // attempts/timeout可注入便于单测,全部失败抛最后错误如实标failed不编条目。
 export async function fetchJsonRetry(url, opts = {}) {
 const attempts = Math.max(1, opts.attempts || 2);
@@ -584,32 +584,6 @@ export function v2exJobsSeedFromPayload(payload){
   const items=(payload.deals||[]).filter(d=>d&&/V2EX外包/.test(String(d.source||"")));
   return items.length?{at:payload.updatedAt||Date.now(),items}:null;
 }
-let lastGoodEleduck = null;
-export function rememberEleduckSnapshot(items, now) {
-if (!Array.isArray(items) || !items.length) return null;
-lastGoodEleduck = { at: now, items: JSON.parse(JSON.stringify(items)) };
-return lastGoodEleduck;
-}
-export function resetEleduckSnapshot() { lastGoodEleduck = null; }
-export function eleduckSnapshotFallback(snapshot, now, errorReason) {
-if (!snapshot || !Array.isArray(snapshot.items) || !snapshot.items.length) return null;
-const usable = snapshot.items.filter((raw) =>
-(!raw.expiresAt || raw.expiresAt > now) &&
-(!raw.publishedAt || now - raw.publishedAt < 7 * 86400000));
-if (!usable.length) return null;
-const age = formatSnapshotAge(now - snapshot.at);
-return { items: usable.map((raw) => ({ ...JSON.parse(JSON.stringify(raw)), stale: true })),
-source: { key: "eleduck-jobs", name: "电鸭社区(接单线索)", status: "快照兜底", state: "stale",
-count: usable.length, error: errorReason || "",
-note: "本轮抓取失败" + (errorReason ? "(" + errorReason + ")" : "") +
-",已用上轮成功快照兜底·快照" + age + "·条目标stale,gig线索不砍,投递前人工核帖未关闭" } };
-}
-export function eleduckSeedFromPayload(payload){
-  if(!payload||typeof payload!=="object")return null;
-  if(Array.isArray(payload.items)&&payload.at)return payload;
-  const items=(payload.deals||[]).filter(d=>d&&/电鸭社区/.test(String(d.source||"")));
-  return items.length?{at:payload.updatedAt||Date.now(),items}:null;
-}
 function rssSource(name, url, encoding, filter, category) {
 return async () => {
 const xml = await fetchText(url, encoding);
@@ -730,56 +704,6 @@ if (!ok.length) throw rs[0].reason;
 return mapV2exJobTopics(ok.flatMap((r) => Array.isArray(r.value) ? r.value : []), now);
 }
 
-// 电鸭接单线索(2026-12-28 WorkBuddy线索,svc公开API实测200):只收线上兼职/外包零活
-// 标签+7天内+未关闭;0成本投递但需竞争不保证中选,绝不算已入账,instantCash只到possible。
-// 绕过人机验证类接单帖不进流(2026-12-28 ZXf8Lz类实样):标题/摘要明写绕过/
-// 人机验证/captcha破解直接过滤,map层拦截不进normalize。
-const CAPTCHA_BYPASS = /绕过|人机验证|captcha\s*破解|破解\s*captcha/i;
-export function isCaptchaBypassPost(p) {
-return CAPTCHA_BYPASS.test((p.title || "") + " " + stripTags(p.summary || ""));
-}
-// 接单结构化字段:报酬复用原文提取,工期只认原文工期/周期/交付时限明写,
-// 评论/浏览取接口原值(缺失null不编0),竞争热度按评论数分档并带原数可核。
-export function eleduckJobMeta(p, pay) {
-const text = (p.title || "") + " " + stripTags(p.summary || "");
-const dur = text.match(/(?:工期|周期|时长|交付周期|开发周期)\s*[:：]?\s*(\d+(?:\.\d+)?\s*(?:天|周|个月|月|小时)(?:以内|左右)?|长期|短期)/) ||
-text.match(/(\d+(?:\.\d+)?\s*(?:天|周|个月)内(?:交付|完成|交稿))/) ||
-text.match(/(长期合作|长期兼职)/);
-const comments = Number.isFinite(p.comments_count) ? p.comments_count : null;
-const views = Number.isFinite(p.views_count) ? p.views_count : null;
-const competition = comments == null ? "竞争未知·评论数未提供"
-: comments <= 2 ? "竞争低·评论" + comments
-: comments <= 9 ? "竞争中·评论" + comments
-: comments <= 29 ? "竞争高·评论" + comments
-: "竞争激烈·评论" + comments;
-return { pay: pay || "原文未明写", duration: dur ? dur[1].replace(/\s+/g, "") : "原文未明写",
-comments, views, competition };
-}
-export function mapEleduckPosts(posts, now) {
-return (Array.isArray(posts) ? posts : []).filter((p) => {
-const tags = (p.tags || []).map((t) => t.name);
-const ts = Date.parse(p.published_at || "");
-return p.id && p.title && !p.closed && !p.deleted && isFinite(ts) && now - ts < 7 * 86400000 &&
-tags.some((t) => t === "线上兼职" || t === "外包零活") && !isCaptchaBypassPost(p);
-}).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at)).slice(0, 20).map((p) => {
-const tags = (p.tags || []).map((t) => t.name).join("/");
-const text = p.title + " " + (p.summary || "");
-const pay = (text.match(/\d+(?:\.\d+)?\s*[-~至]?\s*\d*\s*元\s*\/\s*(?:天|小时|条|人|月)|\d+(?:\.\d+)?\s*(?:元|人民币)\s*\/\s*(?:天|小时|条|人|月)|周结|月结|日结(?!束)/g) || []).filter((v,i,a)=>a.indexOf(v)===i).slice(0, 3).join(" · ");
-return { title: p.title, url: "https://eleduck.com/posts/" + p.id,
-source: "电鸭社区(接单线索)", publishedAt: Date.parse(p.published_at),
-summary: stripTags(p.summary || "").slice(0, 200), hot: p.views_count || 0, category: "其他",
-joinWay: "原文投递/联系雇主(需投递竞争,不保证中选)",
-note: "0成本接单线索·需投递竞争·不保证中选·未入账" + (pay ? " · 原文报酬信号:" + pay : " · 报酬原文未明写") + " · 标签:" + tags,
-jobType: "gig", jobMeta: { ...eleduckJobMeta(p, pay), jobType: "gig" },
-tags: ["接单线索", "需投递竞争", "外包/兼职/按单"] };
-});
-}
-async function srcEleduck(now) {
-// 本机实测2.1-2.7s/53KB,CF出口曾>7s超时:放宽到8s+重试11s,首试边缘缓存1800s
-const data = await fetchJsonRetry("https://svc.eleduck.com/api/v1/posts?category=5&page=1",
-{ attempts: 2, timeoutMs: 8000 });
-return mapEleduckPosts(data && data.posts, now);
-}
 // 反斗限免RSS(2026-12-28实测200,当天多条):正版软件/字体限时0元,真0元但非现金;
 // 只认标题限免/免费/→0且7天内,领取入口在原文。
 export function mapApprcnItems(items, now) {
@@ -813,6 +737,11 @@ statusText: "真领条件已核·填邮箱或分享换下载·窗口内装+激�
 joinWay: "原文页填邮箱或社交分享换下载链接→窗口内下载安装并注册激活(约24h,以原文倒计时为准)",
 note: "真0元限免·非现金·已核:无需付款/银行卡/注册账号,填邮箱或分享换下载,须窗口内装+激活,过期作废·授权以原文为准",
 tags: ["真0元", "限免"] }));
+}
+// 绕过人机验证类接单帖不进流:标题/摘要明写绕过/人机验证/captcha破解直接过滤。
+const CAPTCHA_BYPASS = /绕过|人机验证|captcha\s*破解|破解\s*captcha/i;
+export function isCaptchaBypassPost(p) {
+return CAPTCHA_BYPASS.test((p.title || "") + " " + stripTags(p.summary || ""));
 }
 // Freelancer 公开项目(2026-12-28实测公开API 200,免登录可看):真按单预算的
 // 海外接单线索,只登记不自动投递;投递须本人注册后站内竞标表单,竞争/平台费
@@ -1433,7 +1362,6 @@ const SOURCES = [
 { key: "epic", name: "Epic免费游戏", run: srcEpic, game: true},
 { key: "steam", name: "Steam中国区特惠", run: srcSteam, game: true},
 { key: "gamerpower", name: "GamerPower", run: srcGamerPower, game: true},
-{ key: "eleduck-jobs", name: "电鸭社区(接单线索)", run: srcEleduck},
 { key: "apprcn-free", name: "反斗限免(真0元)", run: srcApprcn},
 { key: "gotd-free", name: "GOTD每日限免(真0元)", run: srcGotd},
 { key: "freelancer-jobs", name: "Freelancer公开项目(接单线索)", run: srcFreelancer},
@@ -1625,7 +1553,6 @@ cryptoFiltered ? "币圈打新/合约类已过滤 " + cryptoFiltered + " 条" : 
 offlineFiltered ? "线下活动已过滤 " + offlineFiltered + " 条(只收线上完成)" : ""].filter(Boolean).join("；")});
 if (s.key === "manmanbuy" && kept.length) rememberManmanbuySnapshot(kept, now);
 if (s.key === "v2ex-jobs" && kept.length) rememberV2exJobsSnapshot(kept, now);
-if (s.key === "eleduck-jobs" && kept.length) rememberEleduckSnapshot(kept, now);
 deals.push(...kept.map((raw) => normalize(raw, now)));
 } else {
 const rawErr = String(r.reason && r.reason.message || r.reason || "抓取失败");
@@ -1636,7 +1563,7 @@ const reason = /429/.test(rawErr) ? "429 限流(云端出口被限,稍后重试)
 // 慢慢买失败不塌板块:有上轮快照用快照兜底(state=stale,条目标stale),无快照如实failed
 const fallback = s.key === "manmanbuy" ? manmanbuySnapshotFallback(lastGoodManmanbuy || options.manmanbuySnapshot, now, reason)
 : s.key === "v2ex-jobs" ? v2exJobsSnapshotFallback(lastGoodV2exJobs || options.v2exJobsSnapshot, now, reason)
-: s.key === "eleduck-jobs" ? eleduckSnapshotFallback(lastGoodEleduck || options.eleduckSnapshot, now, reason) : null;
+: null;
 if (fallback) {
 sources.push(fallback.source);
 deals.push(...fallback.items.map((raw) => normalize(raw, now)));
@@ -1674,28 +1601,22 @@ if (hit) return hit;
 }
 let payload;
 try {
-let seed=null, v2seed=null, elseed=null;
+let seed=null, v2seed=null;
 if(cache){try{
  const snapHit=await cache.match(new Request(url.origin+"/api/deals-manmanbuy-snapshot"));
  if(snapHit)seed=manmanbuySeedFromPayload(await snapHit.clone().json().catch(()=>null));
  const v2Hit=await cache.match(new Request(url.origin+"/api/deals-v2ex-jobs-snapshot"));
  if(v2Hit)v2seed=v2exJobsSeedFromPayload(await v2Hit.clone().json().catch(()=>null));
- const elHit=await cache.match(new Request(url.origin+"/api/deals-eleduck-snapshot"));
- if(elHit)elseed=eleduckSeedFromPayload(await elHit.clone().json().catch(()=>null));
- if(!seed||!v2seed||!elseed){const oldHit=await cache.match(cacheKey);
+ if(!seed||!v2seed){const oldHit=await cache.match(cacheKey);
   if(oldHit){const oldPayload=await oldHit.clone().json().catch(()=>null);
    if(!seed)seed=manmanbuySeedFromPayload(oldPayload);
    if(!v2seed)v2seed=v2exJobsSeedFromPayload(oldPayload);
-   if(!elseed)elseed=eleduckSeedFromPayload(oldPayload);}}
+}}
 }catch(e){}}
-const data = await collectDeals(Date.now(), { skipCrypto: true, manmanbuySnapshot: seed, v2exJobsSnapshot: v2seed, eleduckSnapshot: elseed });
+const data = await collectDeals(Date.now(), { skipCrypto: true, manmanbuySnapshot: seed, v2exJobsSnapshot: v2seed });
 payload = { ok: true,...data};
 const mm=(data.sources||[]).find(x=>x.key==="manmanbuy");
 const v2j=(data.sources||[]).find(x=>x.key==="v2ex-jobs");
-const elj=(data.sources||[]).find(x=>x.key==="eleduck-jobs");
-if(cache&&elj&&elj.state==="ok"){const items=data.deals.filter(d=>/电鸭社区/.test(d.source||""));
- if(items.length)context.waitUntil(cache.put(new Request(url.origin+"/api/deals-eleduck-snapshot"),
-  new Response(JSON.stringify({at:Date.now(),items}),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=604800"}})));}
 if(cache&&v2j&&v2j.state==="ok"){const items=data.deals.filter(d=>/V2EX外包/.test(d.source||""));
  if(items.length)context.waitUntil(cache.put(new Request(url.origin+"/api/deals-v2ex-jobs-snapshot"),
   new Response(JSON.stringify({at:Date.now(),items}),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=604800"}})));}
