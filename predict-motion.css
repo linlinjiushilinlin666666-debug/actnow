@@ -1,0 +1,47 @@
+/* ActNow 预测卡隔离动效试点：只作用 #page-predict 的决策/数字卡。
+   液态玻璃 + NumberFlow 逐位滚动 + 弹簧入场。不套全站。 */
+#page-predict .predict-panel{position:relative;overflow:hidden}
+#page-predict #decisionBox{
+  position:relative;overflow:hidden;isolation:isolate;
+  backdrop-filter:blur(18px) saturate(165%);-webkit-backdrop-filter:blur(18px) saturate(165%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(255,255,255,.08),inset 1px 0 0 rgba(255,255,255,.12),0 24px 60px -24px rgba(0,0,0,.85);
+}
+#page-predict #decisionBox::before{
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;border-radius:inherit;
+  background:
+    radial-gradient(420px circle at var(--pm-x,50%) var(--pm-y,0%),rgba(255,255,255,.22),rgba(255,255,255,.05) 38%,transparent 62%),
+    linear-gradient(115deg,transparent 30%,rgba(255,255,255,.14) 45%,transparent 60%);
+  background-size:100% 100%,220% 100%;background-position:0 0,120% 0;
+  transition:background-position .9s cubic-bezier(.22,1.4,.36,1);
+}
+#page-predict #decisionBox.pm-sheen::before{background-position:0 0,-60% 0}
+#page-predict #decisionBox::after{
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;border-radius:inherit;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 18px 28px -18px rgba(255,255,255,.35);
+}
+#page-predict #decisionBox>*{position:relative;z-index:1}
+@keyframes pm-spring-in{
+  0%{transform:translateY(14px) scale(.965);opacity:.35}
+  55%{transform:translateY(-3px) scale(1.012);opacity:1}
+  78%{transform:translateY(1.5px) scale(.998)}
+  100%{transform:translateY(0) scale(1);opacity:1}
+}
+#page-predict #decisionBox.pm-enter{animation:pm-spring-in .72s cubic-bezier(.22,1.45,.36,1) both;will-change:transform,opacity}
+@keyframes pm-pop{
+  0%{transform:scale(.94)}55%{transform:scale(1.045)}80%{transform:scale(.992)}100%{transform:scale(1)}
+}
+#page-predict #decisionMain.pm-pop{animation:pm-pop .55s cubic-bezier(.22,1.6,.36,1) both;display:block;will-change:transform}
+/* NumberFlow 逐位滚动：只预测四数 */
+#page-predict .pm-nf{display:inline-flex;align-items:baseline;font-variant-numeric:tabular-nums}
+#page-predict .pm-digit{display:inline-block;height:1em;line-height:1;overflow:hidden;vertical-align:baseline}
+#page-predict .pm-col{display:flex;flex-direction:column;transition:transform .62s cubic-bezier(.22,1.35,.36,1);will-change:transform}
+#page-predict .pm-col>span{display:block;height:1em;line-height:1;text-align:center}
+#page-predict .pm-static{display:inline-block}
+@media (max-width:480px){
+  #page-predict #decisionBox{backdrop-filter:blur(12px) saturate(145%);-webkit-backdrop-filter:blur(12px) saturate(145%)}
+}
+@media (prefers-reduced-motion:reduce){
+  #page-predict #decisionBox.pm-enter,#page-predict #decisionMain.pm-pop{animation:none}
+  #page-predict .pm-col{transition:none}
+  #page-predict #decisionBox::before{transition:none}
+}
