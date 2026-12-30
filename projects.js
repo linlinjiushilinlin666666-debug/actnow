@@ -105,15 +105,16 @@
     }
     return out;
   }
-  function cautionLines(text) {
+  function listLines(text, max) {
     var arr = String(text || "").split(/\r?\n/);
     var out = [];
-    for (var i = 0; i < arr.length && out.length < 8; i++) {
+    for (var i = 0; i < arr.length && out.length < (max || 8); i++) {
       var t = arr[i].replace(/^\s*(?:\d+[.、)）]|[一二三四五六七八九十]+[.、)）]|[•·\-*])\s*/, "").trim();
       if (t) out.push(t);
     }
     return out;
   }
+  function cautionLines(text) { return listLines(text, 8); }
   /* 归一化：本地读取与导入共用，脏数据直接丢弃或降级，不让坏字段进账本 */
   function norm(raw) {
     if (!raw || typeof raw !== "object") return null;
@@ -131,12 +132,16 @@
     return {
       id: String(raw.id || uid("p")).slice(0, 40),
       name: name,
+      platform: String(raw.platform || "").trim().slice(0, 40),
       chain: String(raw.chain || "").trim().slice(0, 40),
       sector: String(raw.sector || "").trim().slice(0, 40),
       status: STATUS[raw.status] ? raw.status : "watch",
       priority: PRIORITIES.indexOf(prio) >= 0 ? prio : "",
       cost: numOrNull(raw.cost),
+      wear: numOrNull(raw.wear),
       gain: numOrNull(raw.gain),
+      rewardText: String(raw.rewardText || "").trim().slice(0, 200),
+      rewardUsd: numOrNull(raw.rewardUsd),
       nextDate: validDateStr(raw.nextDate) ? raw.nextDate : "",
       startDate: validDateStr(raw.startDate) ? raw.startDate : "",
       endDate: validDateStr(raw.endDate) ? raw.endDate : "",
@@ -145,9 +150,13 @@
       wallet: String(raw.wallet || "").trim().slice(0, 60),
       tags: Array.isArray(raw.tags) ? splitTags(raw.tags.join(" ")) : splitTags(raw.tags || ""),
       note: String(raw.note || "").trim().slice(0, 1000),
+      steps: String(raw.steps || "").trim().slice(0, 1600),
+      missingSteps: String(raw.missingSteps || "").trim().slice(0, 800),
       caution: String(raw.caution || "").trim().slice(0, 1200),
       cautionSources: normSources(raw.cautionSources),
       cautionAt: typeof raw.cautionAt === "number" && isFinite(raw.cautionAt) ? raw.cautionAt : null,
+      aiAt: typeof raw.aiAt === "number" && isFinite(raw.aiAt) ? raw.aiAt : null,
+      aiProvider: String(raw.aiProvider || "").trim().slice(0, 60),
       completed: raw.completed === true,
       completedAt: typeof raw.completedAt === "number" && isFinite(raw.completedAt) ? raw.completedAt : null,
       editCount: typeof raw.editCount === "number" && isFinite(raw.editCount) && raw.editCount > 0 ? Math.min(9999, Math.floor(raw.editCount)) : 0,
@@ -178,6 +187,10 @@
 
   /* ---------- 派生数据 ---------- */
   function netOf(p) {
+    if (p.wear != null) {
+      if (p.gain == null) return null;
+      return Math.round(((p.gain || 0) - p.wear) * 100) / 100;
+    }
     if (p.cost == null && p.gain == null) return null;
     return Math.round(((p.gain || 0) - (p.cost || 0)) * 100) / 100;
   }
@@ -199,7 +212,7 @@
   }
   function matches(p, q) {
     if (!q) return true;
-    var hay = [p.name, p.chain, p.sector, p.wallet, p.event, p.note, p.caution, p.startDate, p.endDate,
+    var hay = [p.name, p.platform, p.chain, p.sector, p.wallet, p.event, p.note, p.caution, p.steps, p.missingSteps, p.rewardText, p.startDate, p.endDate,
       p.completed ? "已完成" : "未完成", p.tags.join(" ")].join(" ").toLowerCase();
     var words = q.toLowerCase().split(/\s+/).filter(Boolean);
     for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) < 0) return false;
@@ -258,7 +271,7 @@
     var total = projects.length;
     box.hidden = total === 0;
     if (!total) { box.innerHTML = ""; return; }
-    var active = 0, done = 0, finished = 0, cost = 0, gain = 0, hasCost = false, hasGain = false;
+    var active = 0, done = 0, finished = 0, cost = 0, gain = 0, hasCost = false, hasGain = false, net = 0, hasNet = false;
     for (var i = 0; i < total; i++) {
       var p = projects[i];
       if (ACTIVE[p.status]) active++;
@@ -266,8 +279,10 @@
       if (p.completed) finished++;
       if (p.cost != null) { cost += p.cost; hasCost = true; }
       if (p.gain != null) { gain += p.gain; hasGain = true; }
+      var pn = netOf(p);
+      if (pn != null) { net += pn; hasNet = true; }
     }
-    var net = Math.round((gain - cost) * 100) / 100;
+    net = Math.round(net * 100) / 100;
     box.innerHTML =
       '<div class="pj-stat"><span>项目总数</span><strong>' + total + "</strong></div>" +
       '<div class="pj-stat"><span>已完成</span><strong class="' + (finished > 0 ? "pos" : "") + '">' + finished + "</strong></div>" +
@@ -276,7 +291,7 @@
       '<div class="pj-stat"><span>已发币 / 已领取</span><strong>' + done + "</strong></div>" +
       '<div class="pj-stat"><span>总投入</span><strong>' + (hasCost ? esc(fmtUsd(cost)) : "—") + "</strong></div>" +
       '<div class="pj-stat"><span>已实现收益</span><strong class="' + (gain > 0 ? "pos" : "") + '">' + (hasGain ? esc(fmtUsd(gain)) : "—") + "</strong></div>" +
-      '<div class="pj-stat"><span title="已实现收益 − 总投入">净额</span><strong class="' + (net > 0 ? "pos" : net < 0 ? "neg" : "") + '">' + ((hasCost || hasGain) ? esc(signedUsd(net)) : "—") + "</strong></div>";
+      '<div class="pj-stat"><span title="已实现收益 − 磨损（未填磨损时按投入）">净额</span><strong class="' + (net > 0 ? "pos" : net < 0 ? "neg" : "") + '">' + (hasNet ? esc(signedUsd(net)) : "—") + "</strong></div>";
   }
 
   function renderDue() {
@@ -381,21 +396,45 @@
       list + srcHTML + "</section>";
   }
 
+  function stepsHTML(p) {
+    var steps = listLines(p.steps, 12);
+    var missing = listLines(p.missingSteps, 8);
+    if (!steps.length && !missing.length) return "";
+    var h = '<section class="pj-steps" aria-label="标准步骤">';
+    if (steps.length) {
+      h += '<div class="pj-steps-head"><strong>标准步骤</strong><span class="pj-steps-badge">AI 补全</span></div>' +
+        '<ol class="pj-steps-list">' + steps.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ol>";
+    }
+    if (missing.length) {
+      h += '<div class="pj-missing"><strong>你漏掉的步骤</strong><ul>' +
+        missing.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul></div>";
+    }
+    return h + "</section>";
+  }
+
   function cardHTML(p) {
     var net = netOf(p);
     var netCls = net == null ? "" : net > 0 ? " pos" : net < 0 ? " neg" : " zero";
-    var netHTML = net == null ? "" : '<span class="pj-net' + netCls + '" title="净额 = 已实现收益 − 投入成本">' + esc(signedUsd(net)) + "</span>";
+    var netTitle = p.wear != null ? "净额 = 已实现收益 − 磨损" : "净额 = 已实现收益 − 投入成本";
+    var netHTML = net == null ? "" : '<span class="pj-net' + netCls + '" title="' + netTitle + '">' + esc(signedUsd(net)) + "</span>";
 
-    var metaBits = [p.chain, p.sector, p.wallet].filter(Boolean);
+    var metaBits = [p.platform, p.chain, p.sector, p.wallet].filter(Boolean);
     var metaHTML = metaBits.length ? '<p class="pj-meta">' + esc(metaBits.join(" · ")) + "</p>" : "";
 
     var metricsHTML = "";
-    if (p.cost != null || p.gain != null) {
+    if (p.cost != null || p.wear != null || p.gain != null) {
       metricsHTML = '<div class="pj-metrics">' +
         "<span>投入<b>" + esc(p.cost == null ? "—" : fmtUsd(p.cost)) + "</b></span>" +
+        (p.wear != null ? "<span>磨损<b" + (p.wear > 0 ? ' class="neg"' : "") + ">" + esc(fmtUsd(p.wear)) + "</b></span>" : "") +
         "<span>已实现<b>" + esc(p.gain == null ? "—" : fmtUsd(p.gain)) + "</b></span>" +
         "</div>";
     }
+    var rewardBits = [];
+    if (p.rewardText) rewardBits.push(esc(p.rewardText));
+    if (p.rewardUsd != null) rewardBits.push("≈ " + esc(fmtUsd(p.rewardUsd)));
+    var rewardHTML = rewardBits.length ? '<p class="pj-reward"><span>奖励</span><b>' + rewardBits.join(" · ") + "</b></p>" : "";
+
+    var aiTag = p.aiAt ? '<span class="pj-ai-tag" title="' + esc(p.aiProvider || "AI 生成") + '">' + (p.cautionSources && p.cautionSources.length ? "AI 生成 · 已核实" : "AI 生成 · 待核实") + "</span>" : "";
 
     var dateHTML = "";
     if (p.nextDate) {
@@ -431,12 +470,13 @@
       '<h3 class="pj-name">' + esc(p.name) + "</h3>" +
       '<span class="pj-badge pj-st-' + p.status + '">' + STATUS[p.status] + "</span>" +
       '<span class="pj-done-badge ' + (p.completed ? "done" : "todo") + '">' + (p.completed ? "✓ 已完成" : "未完成") + "</span>" +
+      aiTag +
       (p.priority ? '<span class="pj-prio pj-prio-' + p.priority + '" title="优先级 ' + p.priority + '">' + p.priority + "</span>" : "") +
       (p.url ? '<a class="pj-link" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer" aria-label="打开项目链接" title="打开项目链接">↗</a>' : "") +
       "</div>" + metaHTML +
       "</div>" + netHTML +
       "</div>" +
-      metricsHTML + rangeHTML(p) + dateHTML + cautionHTML(p) + noteHTML + tagsHTML + footHTML + logsHTML(p) +
+      metricsHTML + rewardHTML + rangeHTML(p) + dateHTML + stepsHTML(p) + cautionHTML(p) + noteHTML + tagsHTML + footHTML + logsHTML(p) +
       "</article>";
   }
 
@@ -483,13 +523,17 @@
     $("pjFormTitle").textContent = p ? ("编辑项目 · 第 " + ((p.editCount || 0) + 1) + " 次编辑") : "新增项目";
     $("pjFId").value = p ? p.id : "";
     $("pjFName").value = p ? p.name : "";
+    $("pjFPlatform").value = p ? p.platform : "";
     $("pjFChain").value = p ? p.chain : "";
     $("pjFSector").value = p ? p.sector : "";
     $("pjFStatus").value = p ? p.status : "watch";
     $("pjFDone").value = p && p.completed ? "done" : "todo";
     $("pjFPriority").value = p ? p.priority : "";
     $("pjFCost").value = p && p.cost != null ? p.cost : "";
+    $("pjFWear").value = p && p.wear != null ? p.wear : "";
     $("pjFGain").value = p && p.gain != null ? p.gain : "";
+    $("pjFReward").value = p ? p.rewardText : "";
+    $("pjFRewardUsd").value = p && p.rewardUsd != null ? p.rewardUsd : "";
     $("pjFStart").value = p ? p.startDate : "";
     $("pjFEnd").value = p ? p.endDate : "";
     $("pjFDate").value = p ? p.nextDate : "";
@@ -497,6 +541,8 @@
     $("pjFUrl").value = p ? p.url : "";
     $("pjFWallet").value = p ? p.wallet : "";
     $("pjFTags").value = p ? p.tags.join(" ") : "";
+    $("pjFSteps").value = p ? p.steps : "";
+    $("pjFMissing").value = p ? p.missingSteps : "";
     $("pjFCaution").value = p ? p.caution : "";
     $("pjFNote").value = p ? p.note : "";
     formAi = p && p.caution ? { cautionText: p.caution, sources: normSources(p.cautionSources), at: p.cautionAt || null } : null;
@@ -522,11 +568,17 @@
     var name = $("pjFName").value.trim();
     if (!name) { formError("先填项目名。"); $("pjFName").focus(); return null; }
     var costRaw = $("pjFCost").value.trim();
+    var wearRaw = $("pjFWear").value.trim();
     var gainRaw = $("pjFGain").value.trim();
+    var rewardUsdRaw = $("pjFRewardUsd").value.trim();
     var cost = costRaw === "" ? null : parseFloat(costRaw);
+    var wear = wearRaw === "" ? null : parseFloat(wearRaw);
     var gain = gainRaw === "" ? null : parseFloat(gainRaw);
-    if (costRaw !== "" && (!isFinite(cost) || cost < 0)) { formError("投入成本要填 ≥ 0 的数字，或留空。"); $("pjFCost").focus(); return null; }
+    var rewardUsd = rewardUsdRaw === "" ? null : parseFloat(rewardUsdRaw);
+    if (costRaw !== "" && (!isFinite(cost) || cost < 0)) { formError("投入本金要填 ≥ 0 的数字，或留空。"); $("pjFCost").focus(); return null; }
+    if (wearRaw !== "" && (!isFinite(wear) || wear < 0)) { formError("磨损成本要填 ≥ 0 的数字，或留空。"); $("pjFWear").focus(); return null; }
     if (gainRaw !== "" && (!isFinite(gain) || gain < 0)) { formError("已实现收益要填 ≥ 0 的数字，或留空。"); $("pjFGain").focus(); return null; }
+    if (rewardUsdRaw !== "" && (!isFinite(rewardUsd) || rewardUsd < 0)) { formError("奖励折算要填 ≥ 0 的数字，或留空。"); $("pjFRewardUsd").focus(); return null; }
     var urlRaw = $("pjFUrl").value.trim();
     var url = normUrl(urlRaw);
     if (urlRaw && !url) { formError("链接格式不对，换一个 http(s) 地址试试。"); $("pjFUrl").focus(); return null; }
@@ -546,12 +598,16 @@
     var rec = {
       id: exist ? exist.id : uid("p"),
       name: name.slice(0, 80),
+      platform: $("pjFPlatform").value.trim().slice(0, 40),
       chain: $("pjFChain").value.trim().slice(0, 40),
       sector: $("pjFSector").value.trim().slice(0, 40),
       status: STATUS[$("pjFStatus").value] ? $("pjFStatus").value : "watch",
       priority: PRIORITIES.indexOf($("pjFPriority").value) >= 0 ? $("pjFPriority").value : "",
       cost: cost == null ? null : Math.round(cost * 100) / 100,
+      wear: wear == null ? null : Math.round(wear * 100) / 100,
       gain: gain == null ? null : Math.round(gain * 100) / 100,
+      rewardText: $("pjFReward").value.trim().slice(0, 200),
+      rewardUsd: rewardUsd == null ? null : Math.round(rewardUsd * 100) / 100,
       startDate: startDate,
       endDate: endDate,
       nextDate: validDateStr($("pjFDate").value) ? $("pjFDate").value : "",
@@ -560,9 +616,13 @@
       wallet: $("pjFWallet").value.trim().slice(0, 60),
       tags: splitTags($("pjFTags").value),
       note: $("pjFNote").value.trim().slice(0, 1000),
+      steps: $("pjFSteps").value.trim().slice(0, 1600),
+      missingSteps: $("pjFMissing").value.trim().slice(0, 800),
       caution: caution,
       cautionSources: cautionSources,
       cautionAt: cautionAt,
+      aiAt: exist ? exist.aiAt : null,
+      aiProvider: exist ? exist.aiProvider : "",
       completed: completed,
       completedAt: completed ? (exist && exist.completed && exist.completedAt ? exist.completedAt : now) : null,
       editCount: exist ? (exist.editCount || 0) + 1 : 0,
@@ -611,18 +671,19 @@
   function exportJson() {
     if (!projects.length) { alert("还没有项目记录，先新增一条再导出。"); return; }
     download("actnow-projects-" + todayStr() + ".json",
-      JSON.stringify({ app: "ActNow", type: "projects", version: 2, exportedAt: new Date().toISOString(), projects: projects }, null, 2),
+      JSON.stringify({ app: "ActNow", type: "projects", version: 3, exportedAt: new Date().toISOString(), projects: projects }, null, 2),
       "application/json");
   }
   function exportCsv() {
     if (!projects.length) { alert("还没有项目记录，先新增一条再导出。"); return; }
-    var head = ["项目名", "链/生态", "赛道", "状态", "完成情况", "优先级", "开始日期", "结束日期", "投入USD", "已实现收益USD", "净额USD", "关键日期", "关键事件", "注意事项", "核实来源", "链接", "参与账号", "标签", "备注", "编辑次数", "进度条数", "最近进度", "创建时间", "更新时间"];
+    var head = ["项目名", "平台/渠道", "链/生态", "赛道", "状态", "完成情况", "优先级", "开始日期", "结束日期", "投入本金USD", "磨损USD", "已实现收益USD", "奖励明细", "奖励折算USD", "净额USD", "关键日期", "关键事件", "标准步骤", "易漏步骤核对", "注意事项", "核实来源", "链接", "参与账号", "标签", "备注", "编辑次数", "进度条数", "最近进度", "创建时间", "更新时间"];
     var rows = projects.map(function (p) {
       var ls = sortedLogs(p);
       var latest = ls.length ? ls[0].date + " " + ls[0].text : "";
-      return [p.name, p.chain, p.sector, STATUS[p.status], p.completed ? "已完成" : "未完成", p.priority, p.startDate, p.endDate,
-        p.cost == null ? "" : p.cost, p.gain == null ? "" : p.gain,
-        netOf(p) == null ? "" : netOf(p), p.nextDate, p.event, p.caution,
+      return [p.name, p.platform, p.chain, p.sector, STATUS[p.status], p.completed ? "已完成" : "未完成", p.priority, p.startDate, p.endDate,
+        p.cost == null ? "" : p.cost, p.wear == null ? "" : p.wear, p.gain == null ? "" : p.gain,
+        p.rewardText, p.rewardUsd == null ? "" : p.rewardUsd,
+        netOf(p) == null ? "" : netOf(p), p.nextDate, p.event, p.steps, p.missingSteps, p.caution,
         (p.cautionSources || []).map(function (s) { return (s.title || "") + " " + s.url; }).join(" | "),
         p.url, p.wallet, p.tags.join(" "), p.note, p.editCount || 0,
         p.logs.length, latest, fmtDateTime(p.createdAt), fmtDateTime(p.updatedAt)];
@@ -766,9 +827,89 @@
     });
   }
 
+  /* ---------- 一键生成 / 一键录入 ---------- */
+  function setGenStatus(msg, cls) {
+    var el = $("pjGenStatus");
+    if (!el) { if (cls === "err" && msg) alert(msg); return; }
+    if (!msg) { el.hidden = true; el.textContent = ""; el.className = "pj-gen-status"; return; }
+    el.hidden = false;
+    el.textContent = msg;
+    el.className = "pj-gen-status" + (cls ? " " + cls : "");
+  }
+
+  function runGenerate() {
+    var textEl = $("pjGenText"), urlEl = $("pjGenUrl"), btn = $("pjGenBtn");
+    if (!textEl || !btn) return;
+    var text = textEl.value.trim();
+    if (text.length < 2) {
+      setGenStatus("先写一句项目的大致信息，例如：平台 + 做了什么 + 投入/磨损/得到多少。", "err");
+      textEl.focus();
+      return;
+    }
+    var urlRaw = urlEl ? urlEl.value.trim() : "";
+    var url = normUrl(urlRaw);
+    if (urlRaw && !url) {
+      setGenStatus("链接格式不对，换一个 http(s) 地址，或把链接清空再试。", "err");
+      if (urlEl) urlEl.focus();
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "检索 + AI 生成中…";
+    setGenStatus("正在检索公开资料并让 AI 标准化字段、补全步骤与注意事项（约 10–25 秒）…", "");
+    requestAi({ mode: "generate", text: text, url: url }).then(function (d) {
+      var p = d && d.project;
+      if (!p) throw new Error("接口没有返回生成结果");
+      var now = Date.now();
+      var rec = norm(p);
+      if (!rec) throw new Error("生成结果缺少项目名");
+      rec.id = uid("p");
+      rec.createdAt = now;
+      rec.updatedAt = now;
+      rec.editCount = 0;
+      rec.logs = [];
+      if (!rec.aiAt) rec.aiAt = d.generatedAt || now;
+      if (!rec.aiProvider) rec.aiProvider = d.provider || "Keenable 检索 + AI 分析核实";
+      projects.unshift(rec);
+      save(projects);
+      state.status = "all";
+      state.done = "all";
+      state.search = "";
+      $("pjSearch").value = "";
+      var df = $("pjDoneFilter");
+      if (df) df.value = "all";
+      render();
+      scrollToCard(rec.id, true);
+      textEl.value = "";
+      if (urlEl) urlEl.value = "";
+      btn.disabled = false;
+      btn.textContent = "一键生成并录入";
+      var bits = [];
+      bits.push("投入 " + (rec.cost == null ? "未识别" : fmtUsd(rec.cost)));
+      bits.push("磨损 " + (rec.wear == null ? "未识别" : fmtUsd(rec.wear)));
+      if (rec.rewardText) bits.push("奖励 " + rec.rewardText);
+      else if (rec.rewardUsd != null) bits.push("奖励 " + fmtUsd(rec.rewardUsd));
+      if (rec.startDate || rec.endDate) bits.push("时间 " + (rec.startDate || "?") + " → " + (rec.endDate || "?"));
+      bits.push("步骤 " + listLines(rec.steps, 12).length + " 条");
+      if (listLines(rec.missingSteps, 8).length) bits.push("补漏 " + listLines(rec.missingSteps, 8).length + " 条");
+      bits.push("注意事项 " + cautionLines(rec.caution).length + " 条");
+      setGenStatus("已一键录入「" + rec.name + "」：" + bits.join(" · ") + "。可点卡片上的「编辑」继续补改。", "ok");
+      setToast("已一键录入：" + rec.name + "（" + (rec.completed ? "已完成" : STATUS[rec.status]) + "）");
+    }).catch(function (e) {
+      btn.disabled = false;
+      btn.textContent = "一键生成并录入";
+      setGenStatus("一键生成失败：" + ((e && e.message) || "网络错误") + "。已保留你写的内容，可稍后重试。", "err");
+    });
+  }
+
   /* ---------- 事件绑定 ---------- */
   function bind() {
     $("pjAddBtn").addEventListener("click", function () { openForm(null); });
+    var genBtn = $("pjGenBtn");
+    if (genBtn) genBtn.addEventListener("click", runGenerate);
+    var genText = $("pjGenText");
+    if (genText) genText.addEventListener("keydown", function (ev) {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); runGenerate(); }
+    });
 
     $("pjSearch").addEventListener("input", function () { state.search = this.value; renderList(); });
     $("pjSort").addEventListener("change", function () { state.sort = this.value; renderList(); });

@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="/glossary.css">
 <link rel="stylesheet" href="/keenable-clues.css">
 <link rel="stylesheet" href="/predict-motion.css">
-<link rel="stylesheet" href="/projects.css?v=20261230b">
+<link rel="stylesheet" href="/projects.css?v=20261230c">
 <link rel="stylesheet" href="/nav-custom.css">
 </head>
 <body>
@@ -778,6 +778,25 @@
     </div>
     <p class="pj-note">账本只存在这台设备的浏览器本地（localStorage），不登录、不上云，换设备不同步；重要记录请定期导出 JSON 备份。<strong>只写别名与进度，绝不填写私钥、助记词、密码或验证码。</strong></p>
 
+    <section class="panel pj-gen" aria-labelledby="pjGenTitle">
+      <div class="pj-gen-head">
+        <div class="pj-gen-intro">
+          <h2 id="pjGenTitle">一键生成 · 一键录入</h2>
+          <p>把知道的大概情况写成一段话：什么平台、做了什么、投入多少、磨损多少、到手多少。AI 会把它标准化成一条项目记录，并用站内检索补全遗漏步骤、活动时间和注意事项；点一次直接写入下面的卡片。</p>
+        </div>
+        <span class="pj-gen-badge">AI 标准化 + Keenable 检索核实</span>
+      </div>
+      <label class="pj-sr-only" for="pjGenText">项目大致信息</label>
+      <textarea id="pjGenText" class="pj-gen-text" rows="3" maxlength="1200" placeholder="例 1：币安项目卡券，币安奖励中心交易 10 USDT bStocks 领了 1.5 USDC 代币券，投入 10U，磨损约 0.2U，做完了。&#10;例 2：华泰证券新客理财，买入 5 万持有 7 天得 263 元，还没做；或者说“币安项目卡券”只写个名字也行，AI 会去搜步骤和注意事项。"></textarea>
+      <div class="pj-gen-row">
+        <label class="pj-sr-only" for="pjGenUrl">活动链接（可选）</label>
+        <input id="pjGenUrl" class="pj-gen-url" type="url" inputmode="url" maxlength="300" placeholder="活动链接 / 公告链接（可选，填了搜得更准）" autocomplete="off">
+        <button type="button" class="pj-btn pj-btn-main pj-gen-btn" id="pjGenBtn">一键生成并录入</button>
+      </div>
+      <p class="pj-gen-status" id="pjGenStatus" role="status" aria-live="polite" hidden></p>
+      <p class="pj-gen-hint">数字只认你写的或检索资料里明确的，不估算；查不到日期或注意事项会留空并标「待核实」，不会编造。生成后仍可点卡片上的「编辑」反复修改，也可以按 Ctrl / ⌘ + Enter 直接提交。</p>
+    </section>
+
     <div class="pj-stats" id="pjStats"></div>
 
     <div class="panel pj-due" id="pjDue" hidden></div>
@@ -820,7 +839,15 @@
         <form id="pjForm" class="pj-form" novalidate autocomplete="off">
           <input type="hidden" id="pjFId">
           <label class="pj-wide"><span>项目名 <em class="pj-req" aria-hidden="true">*</em></span>
-            <input id="pjFName" required maxlength="80" placeholder="如：Monad / Hyperliquid" autocomplete="off">
+            <input id="pjFName" required maxlength="80" placeholder="如：Monad / 币安奖励中心：交易 10 USDT bStocks 得 1.5 USDC 代币券" autocomplete="off">
+          </label>
+          <label>平台 / 渠道
+            <input id="pjFPlatform" list="pjPlatformList" maxlength="40" placeholder="选或填，如 币安 / 华泰证券" autocomplete="off">
+            <datalist id="pjPlatformList">
+              <option value="币安"></option><option value="OKX"></option><option value="华泰证券"></option>
+              <option value="京东"></option><option value="淘宝"></option><option value="拼多多"></option>
+              <option value="抖音"></option><option value="其他"></option>
+            </datalist>
           </label>
           <label>链 / 生态
             <input id="pjFChain" list="pjChainList" maxlength="40" placeholder="选或填" autocomplete="off">
@@ -829,7 +856,7 @@
               <option value="Arbitrum"></option><option value="Optimism"></option><option value="Ethereum"></option>
               <option value="Sui"></option><option value="Monad"></option><option value="Hyperliquid"></option>
               <option value="MegaETH"></option><option value="TON"></option><option value="Plasma"></option>
-              <option value="多链"></option>
+              <option value="Binance"></option><option value="A股"></option><option value="多链"></option>
             </datalist>
           </label>
           <label>赛道
@@ -868,11 +895,20 @@
               <option value="C">C · 有余力再说</option>
             </select>
           </label>
-          <label>投入成本（USD）
-            <input id="pjFCost" type="number" inputmode="decimal" step="any" min="0" placeholder="如 120，没有就留空">
+          <label>投入本金（USD）
+            <input id="pjFCost" type="number" inputmode="decimal" step="any" min="0" placeholder="占用的本金，如 10 / 50000；没有就留空">
+          </label>
+          <label>磨损成本（USD）
+            <input id="pjFWear" type="number" inputmode="decimal" step="any" min="0" placeholder="手续费/滑点/价差/小亏，没有就留空">
           </label>
           <label>已实现收益（USD）
             <input id="pjFGain" type="number" inputmode="decimal" step="any" min="0" placeholder="已落袋/已卖出才填，未发放留空">
+          </label>
+          <label>奖励折算（USD，可选）
+            <input id="pjFRewardUsd" type="number" inputmode="decimal" step="any" min="0" placeholder="奖励面值参考；混合券不确定就留空">
+          </label>
+          <label class="pj-wide">奖励明细
+            <input id="pjFReward" maxlength="200" placeholder="如：1.5 USDC 代币券 + 20 USDT 合约仓位券" autocomplete="off">
           </label>
           <label>开始日期
             <input id="pjFStart" type="date" max="2099-12-31" aria-label="项目开始日期">
@@ -902,11 +938,17 @@
           <div class="pj-ai-box pj-wide">
             <div class="pj-ai-text">
               <strong>AI 分析 + 检索核实</strong>
-              <span>按项目名 / 链 / 赛道 / 链接检索公开资料，生成「注意事项」「开始日期」「结束日期」，并附核实来源；检索不到明确日期就留空，不编造。</span>
+              <span>按项目名 / 平台 / 链 / 赛道 / 链接检索公开资料，只更新「开始日期」「结束日期」「注意事项」并附核实来源；不会改你填的投入、磨损、奖励和步骤。检索不到明确日期就留空，不编造。</span>
             </div>
             <button type="button" class="pj-btn pj-btn-ai" id="pjAiBtn">AI 分析并检索核实</button>
             <p class="pj-ai-status pj-wide" id="pjAiStatus" role="status" hidden></p>
           </div>
+          <label class="pj-wide">标准步骤（每行一步）
+            <textarea id="pjFSteps" rows="5" maxlength="1600" placeholder="按先后顺序写清登录/报名、完成任务、领取、使用/核销、核对有效期；一键生成会自动填在这里，也可以手动改…"></textarea>
+          </label>
+          <label class="pj-wide">你漏掉的步骤 / 易漏核对（每行一条）
+            <textarea id="pjFMissing" rows="3" maxlength="800" placeholder="AI 对照检索资料后标出你原描述没提到的关键步骤…"></textarea>
+          </label>
           <label class="pj-wide">注意事项（容易出错 / 做错的点）
             <textarea id="pjFCaution" rows="4" maxlength="1200" placeholder="AI 核实后会自动填在这里；核心是容易出错或做错的点，也可以手动补充…"></textarea>
           </label>
@@ -914,7 +956,7 @@
             <textarea id="pjFNote" rows="3" maxlength="1000" placeholder="规则要点、成本口径、下一步计划…"></textarea>
           </label>
           <p class="pj-form-err pj-wide" id="pjFormErr" role="alert" hidden></p>
-          <p class="pj-form-hint pj-wide">记录只保存在本机浏览器。投入 / 收益按美元填；还没到账的预期收益不要填进「已实现收益」。项目可反复编辑，日志与完成标记都会保留。</p>
+          <p class="pj-form-hint pj-wide">记录只保存在本机浏览器。投入本金、磨损、已实现收益按美元填；还没到账的代币券 / 仓位券写进「奖励明细」，不要当成已实现收益。项目可反复编辑，日志、步骤与完成标记都会保留。</p>
           <div class="pj-form-btns pj-wide">
             <button type="submit" class="btn btn-primary pj-submit">保存项目</button>
             <button type="button" class="pj-btn" data-pj-close>取消</button>
@@ -957,7 +999,7 @@
 <script src="/glossary.js" defer></script>
 <script src="/keenable-clues.js" defer></script>
 <script src="/predict-motion.js" defer></script>
-<script src="/projects.js?v=20261230b" defer></script>
+<script src="/projects.js?v=20261230c" defer></script>
 <script src="/nav-custom.js?v=20261230" defer></script>
 </body>
 </html>
