@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="/glossary.css">
 <link rel="stylesheet" href="/keenable-clues.css">
 <link rel="stylesheet" href="/predict-motion.css">
+<link rel="stylesheet" href="/projects.css">
 </head>
 <body>
 <header class="topbar">
@@ -28,6 +29,7 @@
     <a href="#radar" data-route="radar">机会雷达</a>
     <a href="#predict" data-route="predict">平台预测</a>
     <a href="#deals" data-route="deals">羊毛</a>
+    <a href="#projects" data-route="projects">项目记录</a>
     <a href="#automation" data-route="automation">内容工厂</a>
     <a href="#tutorials" data-route="tutorials">搞懂再押</a>
     <a href="#models" data-route="models">模型资源</a>
@@ -73,11 +75,12 @@
     </div>
     <div class="land-sec">
       <h2>主要板块</h2>
-      <p class="sec-sub">雷达扫机会，预测看方向，情报薅羊毛，教程补认知。</p>
+      <p class="sec-sub">雷达扫机会，预测看方向，羊毛薅情报，项目记进度，教程补认知。</p>
       <div class="cards">
         <a class="card glass-green" data-sec="predict" href="#predict"><span class="card-icon">▲</span><h2>平台预测</h2><p>TopNod · BTC 5分钟局</p><span class="card-go">进入 →</span></a>
         <a class="card" data-sec="radar" href="#radar"><span class="card-icon">◎</span><h2>机会雷达</h2><p>打狗 · 套利 · 抄底 · 打新，信号分级与复盘账本</p><span class="card-go">进入 →</span></a>
         <a class="card" data-sec="deals" href="#deals"><span class="card-icon">✦</span><h2>今日羊毛</h2><p>好价与免费领，去重评分</p><span class="card-go">进入 →</span></a>
+        <a class="card" data-sec="projects" href="#projects"><span class="card-icon">▦</span><h2>项目记录</h2><p>跟进的每个项目：进度、投入与关键日期</p><span class="card-go">进入 →</span></a>
         <a class="card" data-sec="tutorials" href="#tutorials"><span class="card-icon">▤</span><h2>搞懂再押</h2><p>把术语讲成人话</p><span class="card-go">进入 →</span></a>
       </div>
     </div>
@@ -762,6 +765,134 @@
     <div class="mr-grid"><article class="mr-card"><h3>Qwen 系列（阿里）</h3><p class="mr-tags">文本 / 多模态 · 开源自托管</p><p><strong>说明：</strong>Apache 2.0 为主，小参数到 MoE，中文/视觉/OCR 较强；本地可用 Ollama 一键拉取。许可证逐模型核对。</p><p class="mr-links"><a href="https://huggingface.co/Qwen" target="_blank" rel="noopener">Hugging Face ↗</a></p></article><article class="mr-card"><h3>DeepSeek 开源权重</h3><p class="mr-tags">文本 · 开源自托管</p><p><strong>说明：</strong>MIT 为主，V3/R1 系，偏推理/代码/数学。算力门槛高，许可证逐模型核对。</p><p class="mr-links"><a href="https://huggingface.co/deepseek-ai" target="_blank" rel="noopener">Hugging Face ↗</a></p></article><article class="mr-card"><h3>GLM 开源（智谱）</h3><p class="mr-tags">文本 / 多模态 · 开源自托管</p><p><strong>说明：</strong>智谱开源权重，许可证与算力门槛逐模型核对。</p><p class="mr-links"><a href="https://huggingface.co/THUDM" target="_blank" rel="noopener">Hugging Face ↗</a></p></article><article class="mr-card"><h3>Gemma（Google）</h3><p class="mr-tags">轻量文本 · 开源自托管</p><p><strong>说明：</strong>轻量端侧/本地方向，许可证逐模型核对。</p><p class="mr-links"><a href="https://huggingface.co/google" target="_blank" rel="noopener">Hugging Face ↗</a></p></article><article class="mr-card"><h3>Ollama</h3><p class="mr-tags">本地运行工具</p><p><strong>说明：</strong>本地拉取运行开源模型；选 GGUF 量化版，先在本机硬件验证可跑再投入。</p><p class="mr-links"><a href="https://ollama.com" target="_blank" rel="noopener">官网 ↗</a></p></article><article class="mr-card"><h3>edge-tts</h3><p class="mr-tags">语音 TTS · 非官方客户端</p><p><strong>说明：</strong>非官方 Python 客户端，免 key 免注册、需联网；可能被微软调整或返回 403。</p><p class="mr-links"><a href="https://github.com/rany2/edge-tts" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>Piper TTS</h3><p class="mr-tags">语音 TTS · 离线</p><p><strong>说明：</strong>纯 CPU 可实时；仓库 OHF-Voice/piper1-gpl，GPL-3.0-or-later。</p><p class="mr-links"><a href="https://github.com/OHF-Voice/piper1-gpl" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>CosyVoice（阿里）</h3><p class="mr-tags">语音 TTS · 自托管</p><p><strong>说明：</strong>阿里官方多音色/可控 TTS，许可证逐版本核对。</p><p class="mr-links"><a href="https://github.com/FunAudioLLM/CosyVoice" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>ChatTTS</h3><p class="mr-tags">语音 TTS · 自托管</p><p><strong>说明：</strong>对话式 TTS，许可证逐版本核对。</p><p class="mr-links"><a href="https://github.com/2noise/ChatTTS" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>Zonos / Zonos2（Zyphra）</h3><p class="mr-tags">语音 TTS · 自托管</p><p><strong>说明：</strong>Apache 2.0，多语种 TTS；Zonos2 为 8B MoE，算力门槛较高。</p><p class="mr-links"><a href="https://github.com/Zyphra/Zonos2" target="_blank" rel="noopener">GitHub ↗</a></p></article><article class="mr-card"><h3>图像 / 视频</h3><p class="mr-tags">FLUX · SD · Qwen-Image · Wan2.2 · LTX-Video</p><p><strong>说明：</strong>算力门槛高，暂未实测，先登记候选；许可证逐模型核对，本机现有硬件不承担成片产能。</p></article></div>
     <p class="fineprint">本板块为官方免费层入口与规则整理，信息以各厂商官方页面实时展示为准；免费层可能随时调整或下线，不构成任何额度承诺。</p>
   </section>
+
+  <!-- 项目记录 -->
+  <section class="page" id="page-projects" hidden>
+    <div class="section-head pj-head">
+      <div class="pj-head-text">
+        <h1>项目记录</h1>
+        <p>跟进的每个项目一张卡：进度、投入、关键日期与收益，一步步记下来。</p>
+      </div>
+      <button type="button" class="btn btn-primary pj-add-btn" id="pjAddBtn">+ 新增项目</button>
+    </div>
+    <p class="pj-note">账本只存在这台设备的浏览器本地（localStorage），不登录、不上云，换设备不同步；重要记录请定期导出 JSON 备份。<strong>只写别名与进度，绝不填写私钥、助记词、密码或验证码。</strong></p>
+
+    <div class="pj-stats" id="pjStats"></div>
+
+    <div class="panel pj-due" id="pjDue" hidden></div>
+
+    <div class="pj-toolbar">
+      <div class="chip-row pj-chips" id="pjChips" role="group" aria-label="按状态筛选"></div>
+      <div class="pj-filters">
+        <input type="search" id="pjSearch" class="pj-search" placeholder="搜项目名 / 链 / 标签 / 备注" aria-label="搜索项目" autocomplete="off">
+        <select id="pjSort" aria-label="排序方式">
+          <option value="updated">最近更新</option>
+          <option value="date">关键日期最近</option>
+          <option value="pnl">净额高 → 低</option>
+          <option value="cost">投入高 → 低</option>
+          <option value="name">按名称</option>
+        </select>
+      </div>
+      <div class="pj-backup">
+        <button type="button" class="pj-btn" id="pjExportJson">导出 JSON</button>
+        <button type="button" class="pj-btn" id="pjExportCsv">导出 CSV</button>
+        <label class="pj-btn pj-import-label">导入备份<input type="file" id="pjImportFile" accept=".json,application/json" hidden></label>
+      </div>
+    </div>
+
+    <div class="pj-list" id="pjList"></div>
+
+    <!-- 新增 / 编辑项目弹窗 -->
+    <div class="pj-modal" id="pjModal" hidden>
+      <div class="pj-modal-mask" data-pj-close></div>
+      <div class="pj-modal-card" role="dialog" aria-modal="true" aria-labelledby="pjFormTitle">
+        <div class="pj-modal-head">
+          <h3 id="pjFormTitle">新增项目</h3>
+          <button type="button" class="pj-close" data-pj-close aria-label="关闭">✕</button>
+        </div>
+        <form id="pjForm" class="pj-form" novalidate autocomplete="off">
+          <input type="hidden" id="pjFId">
+          <label class="pj-wide"><span>项目名 <em class="pj-req" aria-hidden="true">*</em></span>
+            <input id="pjFName" required maxlength="80" placeholder="如：Monad / Hyperliquid" autocomplete="off">
+          </label>
+          <label>链 / 生态
+            <input id="pjFChain" list="pjChainList" maxlength="40" placeholder="选或填" autocomplete="off">
+            <datalist id="pjChainList">
+              <option value="Solana"></option><option value="BSC"></option><option value="Base"></option>
+              <option value="Arbitrum"></option><option value="Optimism"></option><option value="Ethereum"></option>
+              <option value="Sui"></option><option value="Monad"></option><option value="Hyperliquid"></option>
+              <option value="MegaETH"></option><option value="TON"></option><option value="Plasma"></option>
+              <option value="多链"></option>
+            </datalist>
+          </label>
+          <label>赛道
+            <input id="pjFSector" list="pjSectorList" maxlength="40" placeholder="选或填" autocomplete="off">
+            <datalist id="pjSectorList">
+              <option value="L1 / L2"></option><option value="DeFi"></option><option value="DePIN"></option>
+              <option value="AI"></option><option value="游戏"></option><option value="社交"></option>
+              <option value="基础设施"></option><option value="预测市场"></option><option value="空投任务"></option>
+              <option value="测试网"></option><option value="交易所活动"></option><option value="其他"></option>
+            </datalist>
+          </label>
+          <label>状态
+            <select id="pjFStatus">
+              <option value="watch">观望</option>
+              <option value="interact">已交互</option>
+              <option value="farm">持续交互</option>
+              <option value="snapshot">已快照</option>
+              <option value="tge">已发币</option>
+              <option value="claimed">已领取</option>
+              <option value="ended">已了结</option>
+              <option value="dropped">已放弃</option>
+            </select>
+          </label>
+          <label>优先级
+            <select id="pjFPriority">
+              <option value="">不设</option>
+              <option value="S">S · 重点盯</option>
+              <option value="A">A · 优先做</option>
+              <option value="B">B · 顺手做</option>
+              <option value="C">C · 有余力再说</option>
+            </select>
+          </label>
+          <label>投入成本（USD）
+            <input id="pjFCost" type="number" inputmode="decimal" step="any" min="0" placeholder="如 120，没有就留空">
+          </label>
+          <label>已实现收益（USD）
+            <input id="pjFGain" type="number" inputmode="decimal" step="any" min="0" placeholder="已落袋/已卖出才填，未发放留空">
+          </label>
+          <label>关键日期
+            <input id="pjFDate" type="date">
+          </label>
+          <label>关键事件
+            <input id="pjFEvent" list="pjEventList" maxlength="30" placeholder="选或填，如 快照 / TGE" autocomplete="off">
+            <datalist id="pjEventList">
+              <option value="快照"></option><option value="TGE"></option><option value="领取截止"></option>
+              <option value="交互截止"></option><option value="任务截止"></option><option value="解锁"></option>
+            </datalist>
+          </label>
+          <label class="pj-wide">项目链接
+            <input id="pjFUrl" type="url" inputmode="url" maxlength="300" placeholder="官网 / 活动页 / 文档（可选）" autocomplete="off">
+          </label>
+          <label>参与账号 / 钱包别名
+            <input id="pjFWallet" maxlength="60" placeholder="如：主钱包 / 账号A（只写别名）" autocomplete="off">
+          </label>
+          <label>标签
+            <input id="pjFTags" maxlength="120" placeholder="空格或逗号分隔，如：空投 测试网" autocomplete="off">
+          </label>
+          <label class="pj-wide">备注
+            <textarea id="pjFNote" rows="3" maxlength="1000" placeholder="规则要点、成本口径、下一步计划…"></textarea>
+          </label>
+          <p class="pj-form-err pj-wide" id="pjFormErr" role="alert" hidden></p>
+          <p class="pj-form-hint pj-wide">记录只保存在本机浏览器。投入 / 收益按美元填；还没到账的预期收益不要填进「已实现收益」。</p>
+          <div class="pj-form-btns pj-wide">
+            <button type="submit" class="btn btn-primary pj-submit">保存项目</button>
+            <button type="button" class="pj-btn" data-pj-close>取消</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
 </main>
 
 <footer class="footer">
@@ -784,6 +915,7 @@
   <div class="sheet" role="dialog" aria-modal="true" aria-label="更多板块">
     <div class="sheet-grab" aria-hidden="true"></div>
     <div class="sheet-head"><strong>更多</strong><button class="sheet-close" type="button" data-sheet-close aria-label="关闭">×</button></div>
+    <a class="sheet-row" href="#projects"><span>项目记录</span><span aria-hidden="true">›</span></a>
     <a class="sheet-row" href="#automation"><span>内容工厂</span><span aria-hidden="true">›</span></a>
     <a class="sheet-row" href="#tutorials"><span>搞懂再押</span><span aria-hidden="true">›</span></a>
     <a class="sheet-row" href="#models"><span>模型资源</span><span aria-hidden="true">›</span></a>
@@ -791,9 +923,10 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261229"></script>
+<script src="/app.js?v=20261230"></script>
 <script src="/glossary.js" defer></script>
 <script src="/keenable-clues.js" defer></script>
 <script src="/predict-motion.js" defer></script>
+<script src="/projects.js" defer></script>
 </body>
 </html>

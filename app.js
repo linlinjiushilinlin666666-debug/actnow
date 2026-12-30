@@ -1,8 +1,8 @@
 "use strict";
 
 /* ---------- 路由 ---------- */
-const routes = ["home", "radar", "predict", "longshort", "deals", "automation", "tutorials", "models"];
-const ROUTE_NAMES = { home: "总览", radar: "机会雷达", predict: "平台预测", longshort: "多空拥挤度", deals: "羊毛", automation: "内容工厂", tutorials: "搞懂再押", models: "模型资源" };
+const routes = ["home", "radar", "predict", "longshort", "deals", "projects", "automation", "tutorials", "models"];
+const ROUTE_NAMES = { home: "总览", radar: "机会雷达", predict: "平台预测", longshort: "多空拥挤度", deals: "羊毛", projects: "项目记录", automation: "内容工厂", tutorials: "搞懂再押", models: "模型资源" };
 /* 顶栏右侧数据更新时间：只用各页真实抓取/更新时间，取不到保持 —，不编时间 */
 function markDataUpdated(ts) {
   const el = document.getElementById("topbarUpdated");
@@ -28,6 +28,7 @@ function applyRoute() {
   const tu = document.getElementById("topbarUpdated");
   if (tu) {
     if (r === "tutorials" || r === "models") { tu.textContent = "静态页"; tu.hidden = false; }
+    else if (r === "projects") { tu.textContent = "本机账本"; tu.hidden = false; }
     else { tu.textContent = ""; tu.hidden = true; }
   }
   window.scrollTo({ top: 0 });

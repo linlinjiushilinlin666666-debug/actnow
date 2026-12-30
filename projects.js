@@ -1,0 +1,699 @@
+// 项目记录：纯本地账本（localStorage），独立命名空间，不与其他账本混数据，不上云。
+// 一个项目一条记录：基础信息 + 投入/已实现收益 + 关键日期 + 进度时间线（logs）。
+(function () {
+  "use strict";
+
+  var KEY = "actnow-projects-v1";
+  var STATUS = { watch: "观望", interact: "已交互", farm: "持续交互", snapshot: "已快照", tge: "已发币", claimed: "已领取", ended: "已了结", dropped: "已放弃" };
+  var STATUS_ORDER = ["watch", "interact", "farm", "snapshot", "tge", "claimed", "ended", "dropped"];
+  var ACTIVE = { interact: 1, farm: 1, snapshot: 1, tge: 1 };
+  var TERMINAL = { ended: 1, dropped: 1 };
+  var PRIORITIES = ["S", "A", "B", "C"];
+
+  var projects = [];
+  var state = { status: "all", search: "", sort: "updated" };
+  var openLogs = {};
+  var storageOk = true;
+  var lastFocus = null;
+
+  /* ---------- 小工具 ---------- */
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function todayStr() {
+    var d = new Date();
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+  function validDateStr(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || "")); }
+  /* 距今天的天数差：正 = 还有几天，负 = 已过几天，null = 没填或格式不对 */
+  function dayDiff(dateStr) {
+    if (!validDateStr(dateStr)) return null;
+    var p = dateStr.split("-").map(Number);
+    var td = todayStr().split("-").map(Number);
+    return Math.round((Date.UTC(p[0], p[1] - 1, p[2]) - Date.UTC(td[0], td[1] - 1, td[2])) / 86400000);
+  }
+  function numOrNull(v) {
+    if (v === "" || v == null) return null;
+    var n = parseFloat(v);
+    return isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+  }
+  function fmtUsd(n) {
+    if (n == null || !isFinite(n)) return "—";
+    return "$" + Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  }
+  function signedUsd(n) {
+    if (n == null || !isFinite(n)) return "—";
+    var s = Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    if (n > 0) return "+$" + s;
+    if (n < 0) return "\u2212$" + s;
+    return "$0";
+  }
+  function shortDate(ts) {
+    var d = new Date(ts);
+    var md = pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+    return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + "-" + md;
+  }
+  function fmtDateTime(ts) {
+    var d = new Date(ts);
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+  function uid(prefix) { return (prefix || "p") + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+  function splitTags(s) {
+    var arr = String(s || "").split(/[\s,，、;；]+/);
+    var out = [], seen = {};
+    for (var i = 0; i < arr.length; i++) {
+      var t = arr[i].replace(/^#+/, "").trim().slice(0, 20);
+      if (!t || seen[t]) continue;
+      seen[t] = 1;
+      out.push(t);
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+  function normUrl(u) {
+    u = String(u || "").trim().slice(0, 300);
+    if (!u) return "";
+    if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+    try {
+      var x = new URL(u);
+      return (x.protocol === "http:" || x.protocol === "https:") ? x.href : "";
+    } catch (e) { return ""; }
+  }
+  function normLog(l) {
+    if (!l || typeof l !== "object") return null;
+    var text = String(l.text || "").trim().slice(0, 500);
+    if (!text) return null;
+    return { id: String(l.id || uid("l")), date: validDateStr(l.date) ? l.date : todayStr(), text: text };
+  }
+  /* 归一化：本地读取与导入共用，脏数据直接丢弃或降级，不让坏字段进账本 */
+  function norm(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var name = String(raw.name || "").trim().slice(0, 80);
+    if (!name) return null;
+    var logs = [];
+    if (Array.isArray(raw.logs)) {
+      for (var i = 0; i < raw.logs.length && logs.length < 300; i++) {
+        var g = normLog(raw.logs[i]);
+        if (g) logs.push(g);
+      }
+    }
+    var now = Date.now();
+    var prio = String(raw.priority || "").toUpperCase();
+    return {
+      id: String(raw.id || uid("p")).slice(0, 40),
+      name: name,
+      chain: String(raw.chain || "").trim().slice(0, 40),
+      sector: String(raw.sector || "").trim().slice(0, 40),
+      status: STATUS[raw.status] ? raw.status : "watch",
+      priority: PRIORITIES.indexOf(prio) >= 0 ? prio : "",
+      cost: numOrNull(raw.cost),
+      gain: numOrNull(raw.gain),
+      nextDate: validDateStr(raw.nextDate) ? raw.nextDate : "",
+      event: String(raw.event || "").trim().slice(0, 30),
+      url: normUrl(raw.url),
+      wallet: String(raw.wallet || "").trim().slice(0, 60),
+      tags: Array.isArray(raw.tags) ? splitTags(raw.tags.join(" ")) : splitTags(raw.tags || ""),
+      note: String(raw.note || "").trim().slice(0, 1000),
+      logs: logs,
+      createdAt: typeof raw.createdAt === "number" && isFinite(raw.createdAt) ? raw.createdAt : now,
+      updatedAt: typeof raw.updatedAt === "number" && isFinite(raw.updatedAt) ? raw.updatedAt : now
+    };
+  }
+
+  /* ---------- 读写 ---------- */
+  function load() {
+    try {
+      var v = JSON.parse(localStorage.getItem(KEY) || "[]");
+      var out = [];
+      if (Array.isArray(v)) for (var i = 0; i < v.length; i++) { var p = norm(v[i]); if (p) out.push(p); }
+      return out;
+    } catch (e) { return []; }
+  }
+  function save(list) {
+    try { localStorage.setItem(KEY, JSON.stringify(list)); storageOk = true; }
+    catch (e) { storageOk = false; }
+    if (!storageOk) alert("浏览器本地存储写不进去（可能是隐私模式或空间已满），这条记录只在本次打开期间有效，请尽快导出 JSON 备份。");
+  }
+  function findProject(id) {
+    for (var i = 0; i < projects.length; i++) if (projects[i].id === id) return projects[i];
+    return null;
+  }
+
+  /* ---------- 派生数据 ---------- */
+  function netOf(p) {
+    if (p.cost == null && p.gain == null) return null;
+    return Math.round(((p.gain || 0) - (p.cost || 0)) * 100) / 100;
+  }
+  function sortedLogs(p) {
+    return p.logs.map(function (l, i) { return { l: l, i: i }; })
+      .sort(function (a, b) {
+        if (a.l.date !== b.l.date) return a.l.date < b.l.date ? 1 : -1;
+        return b.i - a.i;
+      }).map(function (x) { return x.l; });
+  }
+  function cdInfo(dateStr) {
+    var d = dayDiff(dateStr);
+    if (d == null) return null;
+    if (d < 0) return { cls: "over", text: "已过 " + (-d) + " 天" };
+    if (d === 0) return { cls: "today", text: "就是今天" };
+    if (d === 1) return { cls: "soon", text: "明天" };
+    if (d <= 7) return { cls: "soon", text: "还有 " + d + " 天" };
+    return { cls: "", text: "还有 " + d + " 天" };
+  }
+  function matches(p, q) {
+    if (!q) return true;
+    var hay = [p.name, p.chain, p.sector, p.wallet, p.event, p.note, p.tags.join(" ")].join(" ").toLowerCase();
+    var words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) < 0) return false;
+    return true;
+  }
+  function filtered() {
+    var out = projects.filter(function (p) {
+      if (state.status !== "all" && p.status !== state.status) return false;
+      return matches(p, state.search.trim());
+    });
+    var s = state.sort;
+    out.sort(function (a, b) {
+      if (s === "date") {
+        var ad = a.nextDate || "9999-12-31", bd = b.nextDate || "9999-12-31";
+        if (ad !== bd) return ad < bd ? -1 : 1;
+        return b.updatedAt - a.updatedAt;
+      }
+      if (s === "pnl") {
+        var an = netOf(a), bn = netOf(b);
+        if (an == null && bn == null) return b.updatedAt - a.updatedAt;
+        if (an == null) return 1;
+        if (bn == null) return -1;
+        if (an !== bn) return bn - an;
+        return b.updatedAt - a.updatedAt;
+      }
+      if (s === "cost") {
+        var ac = a.cost == null ? -1 : a.cost, bc = b.cost == null ? -1 : b.cost;
+        if (ac !== bc) return bc - ac;
+        return b.updatedAt - a.updatedAt;
+      }
+      if (s === "name") return a.name.localeCompare(b.name, "zh-Hans-CN");
+      return b.updatedAt - a.updatedAt;
+    });
+    return out;
+  }
+  function cardEl(id) {
+    var cards = document.querySelectorAll("#pjList .pj-card");
+    for (var i = 0; i < cards.length; i++) if (cards[i].getAttribute("data-id") === id) return cards[i];
+    return null;
+  }
+  function scrollToCard(id, flash) {
+    var el = cardEl(id);
+    if (!el) return;
+    if (el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (flash) {
+      el.classList.add("pj-flash");
+      setTimeout(function () { el.classList.remove("pj-flash"); }, 2600);
+    }
+  }
+
+  /* ---------- 渲染：统计 / 关键日期 / 状态筛选 ---------- */
+  function renderStats() {
+    var box = $("pjStats");
+    var total = projects.length;
+    box.hidden = total === 0;
+    if (!total) { box.innerHTML = ""; return; }
+    var active = 0, done = 0, cost = 0, gain = 0, hasCost = false, hasGain = false;
+    for (var i = 0; i < total; i++) {
+      var p = projects[i];
+      if (ACTIVE[p.status]) active++;
+      if (p.status === "tge" || p.status === "claimed") done++;
+      if (p.cost != null) { cost += p.cost; hasCost = true; }
+      if (p.gain != null) { gain += p.gain; hasGain = true; }
+    }
+    var net = Math.round((gain - cost) * 100) / 100;
+    box.innerHTML =
+      '<div class="pj-stat"><span>项目总数</span><strong>' + total + "</strong></div>" +
+      '<div class="pj-stat"><span>进行中</span><strong>' + active + "</strong></div>" +
+      '<div class="pj-stat"><span>已发币 / 已领取</span><strong>' + done + "</strong></div>" +
+      '<div class="pj-stat"><span>总投入</span><strong>' + (hasCost ? esc(fmtUsd(cost)) : "—") + "</strong></div>" +
+      '<div class="pj-stat"><span>已实现收益</span><strong class="' + (gain > 0 ? "pos" : "") + '">' + (hasGain ? esc(fmtUsd(gain)) : "—") + "</strong></div>" +
+      '<div class="pj-stat"><span title="已实现收益 − 总投入">净额</span><strong class="' + (net > 0 ? "pos" : net < 0 ? "neg" : "") + '">' + ((hasCost || hasGain) ? esc(signedUsd(net)) : "—") + "</strong></div>";
+  }
+
+  function renderDue() {
+    var box = $("pjDue");
+    var items = projects.filter(function (p) { return p.nextDate && !TERMINAL[p.status]; })
+      .map(function (p) { return { p: p, d: dayDiff(p.nextDate) }; })
+      .filter(function (x) { return x.d != null; })
+      .sort(function (a, b) { return a.d - b.d; });
+    if (!items.length) { box.hidden = true; box.innerHTML = ""; return; }
+    var over = items.filter(function (x) { return x.d < 0; }).length;
+    var shown = items.slice(0, 6);
+    box.hidden = false;
+    box.innerHTML = '<h3><span>关键日期</span><small>共 ' + items.length + " 个" + (over ? " · " + over + " 个已过期" : "") + "</small></h3>" +
+      shown.map(function (x) {
+        var c = cdInfo(x.p.nextDate);
+        return '<button type="button" class="pj-due-row" data-due="' + esc(x.p.id) + '">' +
+          '<span class="pj-due-name">' + esc(x.p.name) + "</span>" +
+          '<span class="pj-due-ev">' + esc(x.p.event || "关键日期") + "</span>" +
+          '<time datetime="' + esc(x.p.nextDate) + '">' + esc(x.p.nextDate) + "</time>" +
+          '<span class="pj-cd ' + c.cls + '">' + esc(c.text) + "</span></button>";
+      }).join("");
+  }
+
+  function initChips() {
+    var html = '<button type="button" class="chip" data-status="all">全部<span class="pj-chip-n" data-cnt="all"></span></button>';
+    for (var i = 0; i < STATUS_ORDER.length; i++) {
+      var k = STATUS_ORDER[i];
+      html += '<button type="button" class="chip" data-status="' + k + '">' + STATUS[k] + '<span class="pj-chip-n" data-cnt="' + k + '"></span></button>';
+    }
+    $("pjChips").innerHTML = html;
+  }
+
+  function renderChips() {
+    var box = $("pjChips");
+    box.hidden = projects.length === 0;
+    var counts = { all: projects.length };
+    for (var i = 0; i < projects.length; i++) counts[projects[i].status] = (counts[projects[i].status] || 0) + 1;
+    var btns = box.querySelectorAll("[data-status]");
+    for (var j = 0; j < btns.length; j++) {
+      var b = btns[j], k = b.getAttribute("data-status");
+      b.classList.toggle("active", k === state.status);
+      b.setAttribute("aria-pressed", k === state.status ? "true" : "false");
+      var sub = b.querySelector("[data-cnt]");
+      if (sub) sub.textContent = String(counts[k] || 0);
+    }
+  }
+
+  /* ---------- 渲染：项目卡片 ---------- */
+  function logsHTML(p) {
+    var list = sortedLogs(p);
+    var inner = list.length
+      ? '<ul class="pj-log-list">' + list.map(function (l) {
+          return "<li><time datetime=\"" + esc(l.date) + '" title="' + esc(l.date) + '">' + esc(l.date.slice(5)) + "</time>" +
+            "<p>" + esc(l.text) + "</p>" +
+            '<button type="button" class="pj-log-del" data-act="del-log" data-log="' + esc(l.id) + '" aria-label="删除这条进度记录" title="删除这条">✕</button></li>';
+        }).join("") + "</ul>"
+      : '<p class="pj-log-empty">还没有进度记录，记下第一步：做了什么、结果如何、下一步。</p>';
+    return '<div class="pj-logs"' + (openLogs[p.id] ? "" : " hidden") + ">" + inner +
+      '<form class="pj-log-form" autocomplete="off">' +
+      '<input type="date" class="pj-log-date" aria-label="进度日期" value="' + todayStr() + '" max="2099-12-31">' +
+      '<input type="text" class="pj-log-text" aria-label="进度内容" maxlength="500" placeholder="记下这一步：做了什么 / 结果 / 下一步" required>' +
+      '<button type="submit" class="pj-btn pj-btn-main">记下</button>' +
+      "</form></div>";
+  }
+
+  function cardHTML(p) {
+    var net = netOf(p);
+    var netCls = net == null ? "" : net > 0 ? " pos" : net < 0 ? " neg" : " zero";
+    var netHTML = net == null ? "" : '<span class="pj-net' + netCls + '" title="净额 = 已实现收益 − 投入成本">' + esc(signedUsd(net)) + "</span>";
+
+    var metaBits = [p.chain, p.sector, p.wallet].filter(Boolean);
+    var metaHTML = metaBits.length ? '<p class="pj-meta">' + esc(metaBits.join(" · ")) + "</p>" : "";
+
+    var metricsHTML = "";
+    if (p.cost != null || p.gain != null) {
+      metricsHTML = '<div class="pj-metrics">' +
+        "<span>投入<b>" + esc(p.cost == null ? "—" : fmtUsd(p.cost)) + "</b></span>" +
+        "<span>已实现<b>" + esc(p.gain == null ? "—" : fmtUsd(p.gain)) + "</b></span>" +
+        "</div>";
+    }
+
+    var dateHTML = "";
+    if (p.nextDate) {
+      var c = cdInfo(p.nextDate);
+      dateHTML = '<div class="pj-date' + (c && c.cls === "over" ? " over" : "") + '">' +
+        '<span class="pj-date-ev">' + esc(p.event || "关键日期") + "</span>" +
+        "<b>" + esc(p.nextDate) + "</b>" +
+        (c ? '<span class="pj-cd ' + c.cls + '">' + esc(c.text) + "</span>" : "") +
+        "</div>";
+    }
+
+    var noteHTML = p.note ? '<p class="pj-note-text" title="' + esc(p.note) + '">' + esc(p.note) + "</p>" : "";
+    var tagsHTML = p.tags.length ? '<div class="pj-tags">' + p.tags.map(function (t) { return '<span class="pj-tag">#' + esc(t) + "</span>"; }).join("") + "</div>" : "";
+
+    var logOpen = !!openLogs[p.id];
+    var footHTML = '<div class="pj-foot">' +
+      '<div class="pj-foot-info">' +
+      '<button type="button" class="pj-log-toggle" data-act="log-toggle" aria-expanded="' + (logOpen ? "true" : "false") + '" aria-label="展开或收起进度记录">进度 ' + p.logs.length + " 条 " + (logOpen ? "▴" : "▾") + "</button>" +
+      "<span>更新 " + esc(shortDate(p.updatedAt)) + "</span>" +
+      "</div>" +
+      '<div class="pj-actions">' +
+      '<button type="button" class="pj-btn pj-btn-main" data-act="log">+ 记进度</button>' +
+      '<button type="button" class="pj-btn" data-act="edit">编辑</button>' +
+      '<button type="button" class="pj-btn pj-btn-danger" data-act="del">删除</button>' +
+      "</div></div>";
+
+    return '<article class="panel pj-card' + (p.status === "dropped" ? " pj-card-dropped" : "") + '" data-id="' + esc(p.id) + '">' +
+      '<div class="pj-card-top">' +
+      '<div class="pj-card-head">' +
+      '<div class="pj-name-row">' +
+      '<h3 class="pj-name">' + esc(p.name) + "</h3>" +
+      '<span class="pj-badge pj-st-' + p.status + '">' + STATUS[p.status] + "</span>" +
+      (p.priority ? '<span class="pj-prio pj-prio-' + p.priority + '" title="优先级 ' + p.priority + '">' + p.priority + "</span>" : "") +
+      (p.url ? '<a class="pj-link" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer" aria-label="打开项目链接" title="打开项目链接">↗</a>' : "") +
+      "</div>" + metaHTML +
+      "</div>" + netHTML +
+      "</div>" +
+      metricsHTML + dateHTML + noteHTML + tagsHTML + footHTML + logsHTML(p) +
+      "</article>";
+  }
+
+  function renderList() {
+    var box = $("pjList");
+    var list = filtered();
+    if (!projects.length) {
+      box.innerHTML = '<div class="panel pj-empty">' +
+        '<div class="pj-empty-icon" aria-hidden="true">＋</div>' +
+        "<h3>还没有项目记录</h3>" +
+        "<p>把在跟的项目记下来：链、赛道、投入、关键日期，每一步进度写进时间线。只保存在本机浏览器，不上云。</p>" +
+        '<button type="button" class="pj-btn pj-btn-main pj-empty-btn" data-act="add">+ 新增第一个项目</button>' +
+        "</div>";
+      return;
+    }
+    if (!list.length) {
+      box.innerHTML = '<div class="panel pj-empty">' +
+        "<h3>没有符合条件的项目</h3>" +
+        "<p>换个关键词，或清空筛选看看全部记录。</p>" +
+        '<button type="button" class="pj-btn pj-empty-btn" data-act="clear-filter">清空筛选</button>' +
+        "</div>";
+      return;
+    }
+    box.innerHTML = list.map(cardHTML).join("");
+  }
+
+  function render() {
+    renderStats();
+    renderDue();
+    renderChips();
+    renderList();
+  }
+
+  /* ---------- 新增 / 编辑弹窗 ---------- */
+  function formError(msg) {
+    var e = $("pjFormErr");
+    if (!msg) { e.hidden = true; e.textContent = ""; return; }
+    e.textContent = msg;
+    e.hidden = false;
+  }
+
+  function openForm(p) {
+    lastFocus = document.activeElement;
+    $("pjFormTitle").textContent = p ? "编辑项目" : "新增项目";
+    $("pjFId").value = p ? p.id : "";
+    $("pjFName").value = p ? p.name : "";
+    $("pjFChain").value = p ? p.chain : "";
+    $("pjFSector").value = p ? p.sector : "";
+    $("pjFStatus").value = p ? p.status : "watch";
+    $("pjFPriority").value = p ? p.priority : "";
+    $("pjFCost").value = p && p.cost != null ? p.cost : "";
+    $("pjFGain").value = p && p.gain != null ? p.gain : "";
+    $("pjFDate").value = p ? p.nextDate : "";
+    $("pjFEvent").value = p ? p.event : "";
+    $("pjFUrl").value = p ? p.url : "";
+    $("pjFWallet").value = p ? p.wallet : "";
+    $("pjFTags").value = p ? p.tags.join(" ") : "";
+    $("pjFNote").value = p ? p.note : "";
+    formError("");
+    $("pjModal").hidden = false;
+    document.body.classList.add("pj-modal-open");
+    setTimeout(function () { try { $("pjFName").focus(); } catch (e) {} }, 30);
+  }
+
+  function closeForm() {
+    $("pjModal").hidden = true;
+    document.body.classList.remove("pj-modal-open");
+    if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) {} }
+  }
+
+  function readForm() {
+    var id = $("pjFId").value;
+    var name = $("pjFName").value.trim();
+    if (!name) { formError("先填项目名。"); $("pjFName").focus(); return null; }
+    var costRaw = $("pjFCost").value.trim();
+    var gainRaw = $("pjFGain").value.trim();
+    var cost = costRaw === "" ? null : parseFloat(costRaw);
+    var gain = gainRaw === "" ? null : parseFloat(gainRaw);
+    if (costRaw !== "" && (!isFinite(cost) || cost < 0)) { formError("投入成本要填 ≥ 0 的数字，或留空。"); $("pjFCost").focus(); return null; }
+    if (gainRaw !== "" && (!isFinite(gain) || gain < 0)) { formError("已实现收益要填 ≥ 0 的数字，或留空。"); $("pjFGain").focus(); return null; }
+    var urlRaw = $("pjFUrl").value.trim();
+    var url = normUrl(urlRaw);
+    if (urlRaw && !url) { formError("链接格式不对，换一个 http(s) 地址试试。"); $("pjFUrl").focus(); return null; }
+    var exist = id ? findProject(id) : null;
+    var now = Date.now();
+    var rec = {
+      id: exist ? exist.id : uid("p"),
+      name: name.slice(0, 80),
+      chain: $("pjFChain").value.trim().slice(0, 40),
+      sector: $("pjFSector").value.trim().slice(0, 40),
+      status: STATUS[$("pjFStatus").value] ? $("pjFStatus").value : "watch",
+      priority: PRIORITIES.indexOf($("pjFPriority").value) >= 0 ? $("pjFPriority").value : "",
+      cost: cost == null ? null : Math.round(cost * 100) / 100,
+      gain: gain == null ? null : Math.round(gain * 100) / 100,
+      nextDate: validDateStr($("pjFDate").value) ? $("pjFDate").value : "",
+      event: $("pjFEvent").value.trim().slice(0, 30),
+      url: url,
+      wallet: $("pjFWallet").value.trim().slice(0, 60),
+      tags: splitTags($("pjFTags").value),
+      note: $("pjFNote").value.trim().slice(0, 1000),
+      logs: exist ? exist.logs : [],
+      createdAt: exist ? exist.createdAt : now,
+      updatedAt: now
+    };
+    if (exist) projects[projects.indexOf(exist)] = rec;
+    else projects.unshift(rec);
+    save(projects);
+    closeForm();
+    /* 新增/编辑后回到「全部 + 空搜索」，避免刚改完的项目被当前筛选藏起来 */
+    state.status = "all";
+    state.search = "";
+    $("pjSearch").value = "";
+    render();
+    scrollToCard(rec.id, true);
+    return rec;
+  }
+
+  /* ---------- 导出 / 导入 ---------- */
+  function download(name, text, mime) {
+    try {
+      var blob = new Blob([text], { type: mime || "application/octet-stream" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        URL.revokeObjectURL(url);
+        if (a.parentNode) a.parentNode.removeChild(a);
+      }, 400);
+    } catch (e) { alert("导出失败：" + (e && e.message || e)); }
+  }
+  function csvCell(v) {
+    var s = v == null ? "" : String(v);
+    if (/[",\r\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+  function exportJson() {
+    if (!projects.length) { alert("还没有项目记录，先新增一条再导出。"); return; }
+    download("actnow-projects-" + todayStr() + ".json",
+      JSON.stringify({ app: "ActNow", type: "projects", version: 1, exportedAt: new Date().toISOString(), projects: projects }, null, 2),
+      "application/json");
+  }
+  function exportCsv() {
+    if (!projects.length) { alert("还没有项目记录，先新增一条再导出。"); return; }
+    var head = ["项目名", "链/生态", "赛道", "状态", "优先级", "投入USD", "已实现收益USD", "净额USD", "关键日期", "关键事件", "链接", "参与账号", "标签", "备注", "进度条数", "最近进度", "创建时间", "更新时间"];
+    var rows = projects.map(function (p) {
+      var ls = sortedLogs(p);
+      var latest = ls.length ? ls[0].date + " " + ls[0].text : "";
+      return [p.name, p.chain, p.sector, STATUS[p.status], p.priority, p.cost == null ? "" : p.cost, p.gain == null ? "" : p.gain,
+        netOf(p) == null ? "" : netOf(p), p.nextDate, p.event, p.url, p.wallet, p.tags.join(" "), p.note,
+        p.logs.length, latest, fmtDateTime(p.createdAt), fmtDateTime(p.updatedAt)];
+    });
+    var csv = "\ufeff" + [head].concat(rows).map(function (r) { return r.map(csvCell).join(","); }).join("\r\n");
+    download("actnow-projects-" + todayStr() + ".csv", csv, "text/csv;charset=utf-8");
+  }
+  function importFile(file) {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { alert("文件太大（超过 2MB），不像是项目记录的备份。"); return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data;
+      try { data = JSON.parse(String(reader.result || "")); }
+      catch (e) { alert("读不出这个 JSON 文件，请确认是本站导出的备份。"); return; }
+      var arr = Array.isArray(data) ? data : (data && Array.isArray(data.projects) ? data.projects : null);
+      if (!arr) { alert("文件里没有 projects 列表，请确认是「项目记录」导出的备份。"); return; }
+      var incoming = [], bad = 0;
+      for (var i = 0; i < arr.length; i++) {
+        var p = norm(arr[i]);
+        if (p) incoming.push(p); else bad++;
+      }
+      if (!incoming.length) { alert("没有可导入的有效项目（至少要有项目名）。"); return; }
+      var dup = 0;
+      for (var j = 0; j < incoming.length; j++) if (findProject(incoming[j].id)) dup++;
+      var msg = "将导入 " + incoming.length + " 个项目" + (dup ? "（其中 " + dup + " 个与现有记录同 ID，会覆盖更新）" : "") +
+        (bad ? "，跳过 " + bad + " 条无效数据" : "") + "。\n现有其他记录保留，继续？";
+      if (!confirm(msg)) return;
+      for (var k = 0; k < incoming.length; k++) {
+        var cur = findProject(incoming[k].id);
+        if (cur) projects[projects.indexOf(cur)] = incoming[k];
+        else projects.push(incoming[k]);
+      }
+      save(projects);
+      render();
+      alert("已导入 " + incoming.length + " 个项目。");
+    };
+    reader.onerror = function () { alert("读取文件失败，请重试。"); };
+    reader.readAsText(file);
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  function bind() {
+    $("pjAddBtn").addEventListener("click", function () { openForm(null); });
+
+    $("pjSearch").addEventListener("input", function () { state.search = this.value; renderList(); });
+    $("pjSort").addEventListener("change", function () { state.sort = this.value; renderList(); });
+
+    $("pjChips").addEventListener("click", function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest("[data-status]") : null;
+      if (!b) return;
+      state.status = b.getAttribute("data-status");
+      render();
+    });
+
+    $("pjDue").addEventListener("click", function (ev) {
+      var row = ev.target && ev.target.closest ? ev.target.closest("[data-due]") : null;
+      if (!row) return;
+      var id = row.getAttribute("data-due");
+      if (!findProject(id)) return;
+      state.status = "all";
+      state.search = "";
+      $("pjSearch").value = "";
+      render();
+      scrollToCard(id, true);
+    });
+
+    /* 列表内：点按钮 / 提交进度 */
+    var listBox = $("pjList");
+    listBox.addEventListener("click", function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest("[data-act]") : null;
+      if (!btn) return;
+      var act = btn.getAttribute("data-act");
+      if (act === "add") { openForm(null); return; }
+      if (act === "clear-filter") {
+        state.status = "all";
+        state.search = "";
+        $("pjSearch").value = "";
+        render();
+        return;
+      }
+      var card = btn.closest(".pj-card");
+      var p = card ? findProject(card.getAttribute("data-id")) : null;
+      if (!p) return;
+
+      if (act === "log-toggle" || act === "log") {
+        /* 「+ 记进度」只展开并聚焦输入框；「进度 n 条 ▾」才是开合开关 */
+        if (act === "log") openLogs[p.id] = true;
+        else if (openLogs[p.id]) delete openLogs[p.id];
+        else openLogs[p.id] = true;
+        renderList();
+        if (openLogs[p.id]) {
+          var nc = cardEl(p.id);
+          var inp = nc ? nc.querySelector(".pj-log-text") : null;
+          if (inp) {
+            if (inp.scrollIntoView) inp.scrollIntoView({ block: "nearest" });
+            inp.focus();
+          }
+        }
+      } else if (act === "edit") {
+        openForm(p);
+      } else if (act === "del") {
+        if (!confirm("删除项目「" + p.name + "」？\n该项目下的 " + p.logs.length + " 条进度记录会一起删除，不可恢复。")) return;
+        projects = projects.filter(function (x) { return x.id !== p.id; });
+        delete openLogs[p.id];
+        save(projects);
+        render();
+      } else if (act === "del-log") {
+        var lid = btn.getAttribute("data-log");
+        var idx = -1;
+        for (var i = 0; i < p.logs.length; i++) if (p.logs[i].id === lid) { idx = i; break; }
+        if (idx < 0) return;
+        if (!confirm("删除这条进度记录？\n「" + p.logs[idx].text.slice(0, 40) + "」")) return;
+        p.logs.splice(idx, 1);
+        p.updatedAt = Date.now();
+        save(projects);
+        render();
+      }
+    });
+
+    listBox.addEventListener("submit", function (ev) {
+      var f = ev.target;
+      if (!f || !f.classList || !f.classList.contains("pj-log-form")) return;
+      ev.preventDefault();
+      var card = f.closest ? f.closest(".pj-card") : null;
+      var p = card ? findProject(card.getAttribute("data-id")) : null;
+      if (!p) return;
+      var textEl = f.querySelector(".pj-log-text");
+      var dateEl = f.querySelector(".pj-log-date");
+      var text = textEl ? textEl.value.trim() : "";
+      if (!text) { if (textEl) textEl.focus(); return; }
+      p.logs.push({ id: uid("l"), date: dateEl && validDateStr(dateEl.value) ? dateEl.value : todayStr(), text: text.slice(0, 500) });
+      p.updatedAt = Date.now();
+      openLogs[p.id] = true;
+      save(projects);
+      render();
+      var nc = cardEl(p.id);
+      var ni = nc ? nc.querySelector(".pj-log-text") : null;
+      if (ni) ni.focus();
+    });
+
+    /* 导出 / 导入 */
+    $("pjExportJson").addEventListener("click", exportJson);
+    $("pjExportCsv").addEventListener("click", exportCsv);
+    $("pjImportFile").addEventListener("change", function () {
+      var f = this.files && this.files[0];
+      this.value = "";
+      importFile(f);
+    });
+
+    /* 弹窗 */
+    $("pjModal").addEventListener("click", function (ev) {
+      var c = ev.target && ev.target.closest ? ev.target.closest("[data-pj-close]") : null;
+      if (c) closeForm();
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && !$("pjModal").hidden) closeForm();
+    });
+    $("pjForm").addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      readForm();
+    });
+
+    /* 其他标签页改了账本时同步 */
+    window.addEventListener("storage", function (ev) {
+      if (ev.key !== KEY) return;
+      projects = load();
+      render();
+    });
+  }
+
+  function init() {
+    if (!$("page-projects") || !$("pjList")) return;
+    projects = load();
+    initChips();
+    bind();
+    render();
+  }
+
+  /* 路由切到本页时刷新一次（关键日期倒数是按「今天」实时算的） */
+  window.addEventListener("hashchange", function () {
+    if (location.hash === "#projects" && $("pjList")) render();
+  });
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+
+  /* 调试 / 回归用：纯函数外露，不影响页面 */
+  window.__actnowProjectsTest = { KEY: KEY, norm: norm, netOf: netOf, dayDiff: dayDiff, splitTags: splitTags, normUrl: normUrl };
+})();
