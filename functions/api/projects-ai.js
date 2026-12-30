@@ -299,6 +299,86 @@ function parseModelJson(raw) {
   return null;
 }
 
+/* 备选首选：DashScope 通义千问 + 联网搜索（enable_search），返回搜索来源 */
+function dashSearchPrompt(project) {
+  return [
+    "你是项目尽调分析助手。今天是 " + todayCst() + "（UTC+8）。请使用联网搜索核实下面这个项目，只输出一个 JSON 对象，不要 markdown、不要解释。",
+    "项目：" + JSON.stringify({ name: project.name, chain: project.chain || "", sector: project.sector || "", url: project.url || "", note: project.note || "" }),
+    "要求：",
+    "1. startDate：项目/活动的开始日期（首次开放交互、活动开始、规则生效日等），必须能在公开资料中核实到明确年月日，格式 YYYY-MM-DD；没有就留空字符串。不要把文章发布日期、预计日期、快照日期当开始日期。",
+    "2. endDate：项目/活动的结束日期（交互截止、任务截止、快照截止、领取截止等最关键的截止日），必须能核实到明确年月日；没有就留空字符串。不要把文章发布日期当结束日期。",
+    "3. caution：3–5 条「最容易出错或做错的点」，每条一句话、不超过 64 字、具体可操作（例如：选错网络/链、漏绑钱包或地址、KYC 或地区限制、女巫判定风险、最低质押/锁仓期、快照时资产需在钱包、Gas 不足、领取期限、时区换算、测试网资产不能混用等）。只写有公开依据或官方规则支持的点，不编规则、不编数字；检索不到就少写，不要补套话。",
+    "4. sources：列出实际参考的来源（标题 + 链接），最多 6 条；官方公告、官方文档、项目方页面优先。每条 caution 尽量带 sourceUrl（对应 sources 里的链接）。",
+    '只输出 JSON：{"startDate":"","endDate":"","caution":[{"text":"","sourceUrl":""}],"sources":[{"title":"","url":""}]}',
+  ].join("\n");
+}
+
+function extractDashSources(data, parsed) {
+  const out = [], seen = {};
+  function add(t, u) {
+    const url = safeUrl(u);
+    if (!url || seen[url] || out.length >= 6) return;
+    seen[url] = 1;
+    out.push({ title: clean(t || "检索来源", 90), url: url });
+  }
+  function scanSearchInfo(si) {
+    if (!si || typeof si !== "object") return;
+    const arr = si.search_results || si.searchResults || si.results || [];
+    if (Array.isArray(arr)) for (const r of arr) if (r) add(r.title || r.site_name || "检索来源", r.url || r.link || r.uri);
+  }
+  scanSearchInfo(data && data.search_info);
+  scanSearchInfo(data && data.output && data.output.search_info);
+  const msg = (((data && data.choices) || [])[0] || {}).message || {};
+  const ann = msg.annotations || (data && data.output && data.output.choices && data.output.choices[0] && data.output.choices[0].message && data.output.choices[0].message.annotations) || [];
+  if (Array.isArray(ann)) for (const a of ann) {
+    const c = a && (a.url_citation || a.citation || a);
+    if (c) add(c.title || "检索来源", c.url || c.link || c.uri);
+  }
+  if (parsed && Array.isArray(parsed.sources)) for (const s of parsed.sources) if (s) add(s.title || s.site_name || "检索来源", s.url || s.link || s.uri);
+  if (parsed && Array.isArray(parsed.caution)) for (const c of parsed.caution) if (c && typeof c === "object") add(c.sourceTitle || "检索来源", c.sourceUrl);
+  return out;
+}
+
+async function tryDashscopeSearch(project, env, deadline) {
+  if (!env || !env.DASHSCOPE_API_KEY) return { error: "no-dashscope-key" };
+  const models = [];
+  if (env.DASHSCOPE_SEARCH_MODEL) models.push(clean(env.DASHSCOPE_SEARCH_MODEL, 60));
+  for (const m of ["qwen-plus", "qwen-max"]) if (!models.includes(m)) models.push(m);
+  const attempts = [];
+  const prompt = dashSearchPrompt(project);
+  for (const model of models.slice(0, 2)) {
+    const remain = deadline - Date.now();
+    if (remain < 5000) { attempts.push({ model, result: "no-time" }); break; }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), Math.min(20000, remain - 1500));
+    try {
+      const res = await fetch("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions", {
+        method: "POST", signal: ctrl.signal,
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + env.DASHSCOPE_API_KEY },
+        body: JSON.stringify({
+          model: model,
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.1, max_tokens: 1400, stream: false,
+          enable_search: true,
+          search_options: { forced_search: true, enable_source: true },
+        }),
+      });
+      if (!res.ok) { attempts.push({ model, result: "http-" + res.status }); continue; }
+      const data = await res.json().catch(() => null);
+      const msg = (((data && data.choices) || [])[0] || {}).message || {};
+      const raw = String(msg.content || (data && data.output && data.output.text) || "").trim();
+      const parsed = parseModelJson(raw);
+      if (!parsed || typeof parsed !== "object") { attempts.push({ model, result: "parse-fail" }); continue; }
+      const sources = extractDashSources(data, parsed);
+      attempts.push({ model, result: "ok", sources: sources.length });
+      return { parsed, sources, model, attempts, grounded: sources.length > 0 };
+    } catch (e) {
+      attempts.push({ model, result: e && e.name === "AbortError" ? "timeout" : "network" });
+    } finally { clearTimeout(timer); }
+  }
+  return { error: "dashscope-search-failed", attempts };
+}
+
 /* 首选：Gemini + Google 搜索（网站已配置 GEMINI_API_KEY，检索由 Google Search 工具完成） */
 function geminiPrompt(project) {
   return [
@@ -445,20 +525,53 @@ export async function onRequest(context) {
     }
   }
 
-  // 备选：公开检索资料 + DashScope 分析（校验日期原文 / 来源编号）
+  // 第二选择：DashScope 通义千问 + 联网搜索（enable_search）
+  let dashSearchDebug = null;
+  if (env.DASHSCOPE_API_KEY) {
+    const d = await tryDashscopeSearch(project, env, deadline);
+    if (d && d.parsed) {
+      const norm = normalizeAiResult(d.parsed, d.sources || []);
+      if (norm.items.length && (d.grounded || (d.sources || []).length)) {
+        const notes = [];
+        notes.push(norm.startDate ? "开始日期已由 AI 联网检索核实" : "没有检索到明确的开始日期，已留空");
+        notes.push(norm.endDate ? "结束日期已由 AI 联网检索核实" : "没有检索到明确的结束日期，已留空");
+        return json({
+          ok: true,
+          startDate: norm.startDate,
+          endDate: norm.endDate,
+          caution: norm.items,
+          cautionText: norm.items.map((t, i) => (i + 1) + ". " + t).join("\n"),
+          sources: d.sources || [],
+          verifiedCount: norm.items.length,
+          cautionCount: norm.items.length,
+          evidenceCount: (d.sources || []).length,
+          generatedAt: Date.now(),
+          notes: notes,
+          provider: "通义千问 + 联网检索（DashScope）",
+          model: d.model,
+          debug: { gemini: geminiDebug, dashSearch: { model: d.model, attempts: d.attempts || [] } },
+        });
+      }
+      dashSearchDebug = { attempts: d.attempts || [], sources: (d.sources || []).length, items: norm.items.length };
+    } else {
+      dashSearchDebug = { error: d && d.error, attempts: (d && d.attempts) || [] };
+    }
+  }
+
+  // 最后备选：公开检索资料 + DashScope 分析（校验日期原文 / 来源编号）
   if (!env.DASHSCOPE_API_KEY) {
-    return json({ ok: false, error: "AI 检索核实暂时不可用，请稍后再试。", debug: geminiDebug });
+    return json({ ok: false, error: "AI 检索核实暂时不可用，请稍后再试。", debug: { gemini: geminiDebug, dashSearch: dashSearchDebug } });
   }
   const evidence = await collectEvidence(project, deadline);
   if (!evidence.length) {
-    return json({ ok: false, error: "没有检索到公开资料，无法核实。请检查项目名是否准确，或补上官网/活动链接后再试。", debug: geminiDebug });
+    return json({ ok: false, error: "没有检索到公开资料，无法核实。请检查项目名是否准确，或补上官网/活动链接后再试。", debug: { gemini: geminiDebug, dashSearch: dashSearchDebug } });
   }
 
   const prompt = buildPrompt(project, evidence);
   const llm = await callDashscope(env, prompt, deadline);
-  if (llm.error) return json({ ok: false, error: "AI 分析暂时失败（" + llm.error + "），请稍后再试。", evidenceCount: evidence.length, debug: geminiDebug });
+  if (llm.error) return json({ ok: false, error: "AI 分析暂时失败（" + llm.error + "），请稍后再试。", evidenceCount: evidence.length, debug: { gemini: geminiDebug, dashSearch: dashSearchDebug } });
   const parsed = parseModelJson(llm.raw);
-  if (!parsed || typeof parsed !== "object") return json({ ok: false, error: "AI 返回内容无法解析，请稍后再试。", evidenceCount: evidence.length, debug: geminiDebug });
+  if (!parsed || typeof parsed !== "object") return json({ ok: false, error: "AI 返回内容无法解析，请稍后再试。", evidenceCount: evidence.length, debug: { gemini: geminiDebug, dashSearch: dashSearchDebug } });
 
   // 校验日期：必须在检索资料正文里逐字找到完整年月日，否则丢弃
   const cited = [];
@@ -535,7 +648,7 @@ export async function onRequest(context) {
     generatedAt: Date.now(),
     notes: notes,
     provider: "DashScope + 公开检索",
-    debug: geminiDebug,
+    debug: { gemini: geminiDebug, dashSearch: dashSearchDebug },
   });
 }
 
