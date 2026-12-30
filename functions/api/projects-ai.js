@@ -6,7 +6,7 @@
 // 输出：startDate / endDate / caution / sources / verifiedCount
 // 密钥只读 Cloudflare Pages 环境变量 KEENABLE_API_KEY / DASHSCOPE_API_KEY，绝不写进代码或响应。
 
-const MAX_EVIDENCE = 8;
+const MAX_EVIDENCE = 9;
 const TOTAL_BUDGET_MS = 26000;
 
 function json(body, status) {
@@ -127,9 +127,13 @@ function dedupeResults(list) {
 function collectKeenableEvidence(project, env, deadline) {
   const name = project.name;
   const base = [name, project.chain, project.sector].filter(Boolean).join(" ");
+  let host = "";
+  try { if (project.url) host = new URL(project.url).hostname.replace(/^www\./, ""); } catch (e) { host = ""; }
+  const officialHint = host ? " site:" + host : "";
   const queries = [
-    base + " 项目 怎么参与 教程 开始时间 截止时间 注意事项 常见错误 风险",
-    name + " official guide how to participate start date deadline common mistakes risks pitfalls airdrop",
+    base + officialHint + " 官方公告 开始时间 截止时间 时间线 上线 空投 规则 风险",
+    name + " official announcement start date deadline timeline launch token airdrop common mistakes risks",
+    base + " 交互教程 参与步骤 避坑 注意事项 常见错误 截止时间",
   ];
   return Promise.all(queries.map((q) => keenableSearch(q, env, deadline).catch(() => []))).then((settled) => {
     let merged = dedupeResults([].concat.apply([], settled));
@@ -162,8 +166,9 @@ function buildPrompt(project, evidence) {
     "【检索资料】",
     evidenceText(evidence),
     "任务：",
-    "1. startDate：项目/活动的开始日期（首次开放交互、活动开始、规则生效日、任务开始日等），必须是检索资料里明确写出的年月日，格式 YYYY-MM-DD；资料没写就留空字符串。不要把网页/文章发布日期、预计日期、快照日期当成开始日期。",
+    "1. startDate：项目/活动的开始日期（首次开放交互、测试网/主网上线、活动开始、规则生效日等），必须是检索资料里明确写出的年月日，格式 YYYY-MM-DD；资料没写就留空字符串。不要把网页/文章发布日期、预计日期、快照日期当成开始日期。",
     "2. endDate：项目/活动的结束日期（交互截止、任务截止、快照截止、领取截止等最关键的截止日），必须是检索资料里明确写出的年月日，格式 YYYY-MM-DD；资料没写就留空字符串。不要把网页/文章发布日期当成结束日期。",
+    "   若资料同时出现多个日期：startDate 取项目最早的明确开始/上线日期；endDate 取资料原文明确写为截止/结束/领取窗口结束的日期（活动仍在进行且没有明确结束日则留空）。",
     "3. caution：3–5 条「最容易出错或做错的点」，核心是用户实际操作时容易踩的坑，每条一句话、不超过 60 字、具体可操作。例如：选错网络/链（测试网 vs 主网）、漏绑钱包/地址或填错地址、错过开始或截止时间、误以为已结束的活动还能领、仿冒官网/钓鱼签名、快照时资产没在钱包、质押锁仓期或最低额、女巫判定、Gas 不足、领取期限、时区换算、重复交互、KYC/地区限制。",
     "   【硬性要求】每条必须来自对应编号检索资料原文明确提到的规则、风险、失败案例、官方说明或常见问答；资料没有直接依据就删掉，不要补常见套话、不要编规则、不要编数字。每条必须带 sourceIndex（1 到 " + evidence.length + " 的整数），不允许填 0。",
     "4. startDateSource / endDateSource：该日期出自的资料编号（1 到 " + evidence.length + "）；日期留空时填 0。",
