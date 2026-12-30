@@ -11,10 +11,12 @@
   var PRIORITIES = ["S", "A", "B", "C"];
 
   var projects = [];
-  var state = { status: "all", search: "", sort: "updated" };
+  var state = { status: "all", done: "all", search: "", sort: "updated" };
   var openLogs = {};
   var storageOk = true;
   var lastFocus = null;
+  var formAi = null;
+  var toastTimer = null;
 
   /* ---------- 小工具 ---------- */
   function $(id) { return document.getElementById(id); }
@@ -90,6 +92,28 @@
     if (!text) return null;
     return { id: String(l.id || uid("l")), date: validDateStr(l.date) ? l.date : todayStr(), text: text };
   }
+  function normSources(raw) {
+    var out = [], seen = {};
+    if (!Array.isArray(raw)) return out;
+    for (var i = 0; i < raw.length && out.length < 6; i++) {
+      var it = raw[i];
+      var u = normUrl(typeof it === "string" ? it : (it && (it.url || it.uri)));
+      if (!u || seen[u]) continue;
+      seen[u] = 1;
+      var title = it && typeof it === "object" ? String(it.title || "").trim().slice(0, 90) : "";
+      out.push({ title: title || u, url: u });
+    }
+    return out;
+  }
+  function cautionLines(text) {
+    var arr = String(text || "").split(/\r?\n/);
+    var out = [];
+    for (var i = 0; i < arr.length && out.length < 8; i++) {
+      var t = arr[i].replace(/^\s*(?:\d+[.、)）]|[一二三四五六七八九十]+[.、)）]|[•·\-*])\s*/, "").trim();
+      if (t) out.push(t);
+    }
+    return out;
+  }
   /* 归一化：本地读取与导入共用，脏数据直接丢弃或降级，不让坏字段进账本 */
   function norm(raw) {
     if (!raw || typeof raw !== "object") return null;
@@ -114,11 +138,19 @@
       cost: numOrNull(raw.cost),
       gain: numOrNull(raw.gain),
       nextDate: validDateStr(raw.nextDate) ? raw.nextDate : "",
+      startDate: validDateStr(raw.startDate) ? raw.startDate : "",
+      endDate: validDateStr(raw.endDate) ? raw.endDate : "",
       event: String(raw.event || "").trim().slice(0, 30),
       url: normUrl(raw.url),
       wallet: String(raw.wallet || "").trim().slice(0, 60),
       tags: Array.isArray(raw.tags) ? splitTags(raw.tags.join(" ")) : splitTags(raw.tags || ""),
       note: String(raw.note || "").trim().slice(0, 1000),
+      caution: String(raw.caution || "").trim().slice(0, 1200),
+      cautionSources: normSources(raw.cautionSources),
+      cautionAt: typeof raw.cautionAt === "number" && isFinite(raw.cautionAt) ? raw.cautionAt : null,
+      completed: raw.completed === true,
+      completedAt: typeof raw.completedAt === "number" && isFinite(raw.completedAt) ? raw.completedAt : null,
+      editCount: typeof raw.editCount === "number" && isFinite(raw.editCount) && raw.editCount > 0 ? Math.min(9999, Math.floor(raw.editCount)) : 0,
       logs: logs,
       createdAt: typeof raw.createdAt === "number" && isFinite(raw.createdAt) ? raw.createdAt : now,
       updatedAt: typeof raw.updatedAt === "number" && isFinite(raw.updatedAt) ? raw.updatedAt : now
@@ -167,7 +199,8 @@
   }
   function matches(p, q) {
     if (!q) return true;
-    var hay = [p.name, p.chain, p.sector, p.wallet, p.event, p.note, p.tags.join(" ")].join(" ").toLowerCase();
+    var hay = [p.name, p.chain, p.sector, p.wallet, p.event, p.note, p.caution, p.startDate, p.endDate,
+      p.completed ? "已完成" : "未完成", p.tags.join(" ")].join(" ").toLowerCase();
     var words = q.toLowerCase().split(/\s+/).filter(Boolean);
     for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) < 0) return false;
     return true;
@@ -175,6 +208,8 @@
   function filtered() {
     var out = projects.filter(function (p) {
       if (state.status !== "all" && p.status !== state.status) return false;
+      if (state.done === "done" && !p.completed) return false;
+      if (state.done === "todo" && p.completed) return false;
       return matches(p, state.search.trim());
     });
     var s = state.sort;
@@ -223,17 +258,20 @@
     var total = projects.length;
     box.hidden = total === 0;
     if (!total) { box.innerHTML = ""; return; }
-    var active = 0, done = 0, cost = 0, gain = 0, hasCost = false, hasGain = false;
+    var active = 0, done = 0, finished = 0, cost = 0, gain = 0, hasCost = false, hasGain = false;
     for (var i = 0; i < total; i++) {
       var p = projects[i];
       if (ACTIVE[p.status]) active++;
       if (p.status === "tge" || p.status === "claimed") done++;
+      if (p.completed) finished++;
       if (p.cost != null) { cost += p.cost; hasCost = true; }
       if (p.gain != null) { gain += p.gain; hasGain = true; }
     }
     var net = Math.round((gain - cost) * 100) / 100;
     box.innerHTML =
       '<div class="pj-stat"><span>项目总数</span><strong>' + total + "</strong></div>" +
+      '<div class="pj-stat"><span>已完成</span><strong class="' + (finished > 0 ? "pos" : "") + '">' + finished + "</strong></div>" +
+      '<div class="pj-stat"><span>未完成</span><strong>' + (total - finished) + "</strong></div>" +
       '<div class="pj-stat"><span>进行中</span><strong>' + active + "</strong></div>" +
       '<div class="pj-stat"><span>已发币 / 已领取</span><strong>' + done + "</strong></div>" +
       '<div class="pj-stat"><span>总投入</span><strong>' + (hasCost ? esc(fmtUsd(cost)) : "—") + "</strong></div>" +
@@ -304,6 +342,45 @@
       "</form></div>";
   }
 
+  function rangeHTML(p) {
+    if (!p.startDate && !p.endDate) return "";
+    var bits = [];
+    if (p.startDate) bits.push('<span class="pj-range-item"><small>开始</small><b>' + esc(p.startDate) + "</b></span>");
+    if (p.startDate && p.endDate) bits.push('<span class="pj-range-sep" aria-hidden="true">→</span>');
+    if (p.endDate) {
+      var d = dayDiff(p.endDate);
+      var tail = "";
+      if (d != null) {
+        if (d < 0) tail = '<em class="pj-range-cd over">已结束 ' + (-d) + " 天</em>";
+        else if (d === 0) tail = '<em class="pj-range-cd today">今天结束</em>';
+        else if (d <= 7) tail = '<em class="pj-range-cd soon">还有 ' + d + " 天结束</em>";
+        else tail = '<em class="pj-range-cd">还有 ' + d + " 天结束</em>";
+      }
+      bits.push('<span class="pj-range-item"><small>结束</small><b>' + esc(p.endDate) + "</b>" + tail + "</span>");
+    }
+    return '<div class="pj-range">' + bits.join("") + "</div>";
+  }
+
+  function cautionHTML(p) {
+    var lines = cautionLines(p.caution);
+    if (!p.caution && !lines.length) return "";
+    var src = p.cautionSources || [];
+    var verified = src.length > 0;
+    var badge = verified ? "AI 分析 · 已检索核实" : "AI 分析 · 待核实";
+    var list = lines.length
+      ? '<ul class="pj-caution-list">' + lines.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>"
+      : '<p class="pj-caution-text">' + esc(p.caution) + "</p>";
+    var srcHTML = src.length
+      ? '<div class="pj-caution-src"><span>核实来源</span>' + src.map(function (s) {
+          return '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.title || s.url) + " ↗</a>";
+        }).join("") + "</div>"
+      : "";
+    var when = p.cautionAt ? " · 核实于 " + esc(shortDate(p.cautionAt)) : "";
+    return '<section class="pj-caution' + (verified ? " verified" : "") + '" aria-label="注意事项">' +
+      '<div class="pj-caution-head"><strong>注意事项</strong><span class="pj-caution-badge">' + badge + when + "</span></div>" +
+      list + srcHTML + "</section>";
+  }
+
   function cardHTML(p) {
     var net = netOf(p);
     var netCls = net == null ? "" : net > 0 ? " pos" : net < 0 ? " neg" : " zero";
@@ -337,26 +414,29 @@
     var footHTML = '<div class="pj-foot">' +
       '<div class="pj-foot-info">' +
       '<button type="button" class="pj-log-toggle" data-act="log-toggle" aria-expanded="' + (logOpen ? "true" : "false") + '" aria-label="展开或收起进度记录">进度 ' + p.logs.length + " 条 " + (logOpen ? "▴" : "▾") + "</button>" +
-      "<span>更新 " + esc(shortDate(p.updatedAt)) + "</span>" +
+      "<span>更新 " + esc(shortDate(p.updatedAt)) + (p.editCount ? " · 已编辑 " + p.editCount + " 次" : "") + "</span>" +
       "</div>" +
       '<div class="pj-actions">' +
       '<button type="button" class="pj-btn pj-btn-main" data-act="log">+ 记进度</button>' +
+      '<button type="button" class="pj-btn pj-btn-ai" data-act="ai">AI 核实</button>' +
       '<button type="button" class="pj-btn" data-act="edit">编辑</button>' +
+      '<button type="button" class="pj-btn pj-btn-done' + (p.completed ? " is-done" : "") + '" data-act="toggle-done">' + (p.completed ? "改回未完成" : "标记已完成") + "</button>" +
       '<button type="button" class="pj-btn pj-btn-danger" data-act="del">删除</button>' +
       "</div></div>";
 
-    return '<article class="panel pj-card' + (p.status === "dropped" ? " pj-card-dropped" : "") + '" data-id="' + esc(p.id) + '">' +
+    return '<article class="panel pj-card' + (p.status === "dropped" ? " pj-card-dropped" : "") + (p.completed ? " pj-card-done" : "") + '" data-id="' + esc(p.id) + '">' +
       '<div class="pj-card-top">' +
       '<div class="pj-card-head">' +
       '<div class="pj-name-row">' +
       '<h3 class="pj-name">' + esc(p.name) + "</h3>" +
       '<span class="pj-badge pj-st-' + p.status + '">' + STATUS[p.status] + "</span>" +
+      '<span class="pj-done-badge ' + (p.completed ? "done" : "todo") + '">' + (p.completed ? "✓ 已完成" : "未完成") + "</span>" +
       (p.priority ? '<span class="pj-prio pj-prio-' + p.priority + '" title="优先级 ' + p.priority + '">' + p.priority + "</span>" : "") +
       (p.url ? '<a class="pj-link" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer" aria-label="打开项目链接" title="打开项目链接">↗</a>' : "") +
       "</div>" + metaHTML +
       "</div>" + netHTML +
       "</div>" +
-      metricsHTML + dateHTML + noteHTML + tagsHTML + footHTML + logsHTML(p) +
+      metricsHTML + rangeHTML(p) + dateHTML + cautionHTML(p) + noteHTML + tagsHTML + footHTML + logsHTML(p) +
       "</article>";
   }
 
@@ -400,21 +480,30 @@
 
   function openForm(p) {
     lastFocus = document.activeElement;
-    $("pjFormTitle").textContent = p ? "编辑项目" : "新增项目";
+    $("pjFormTitle").textContent = p ? ("编辑项目 · 第 " + ((p.editCount || 0) + 1) + " 次编辑") : "新增项目";
     $("pjFId").value = p ? p.id : "";
     $("pjFName").value = p ? p.name : "";
     $("pjFChain").value = p ? p.chain : "";
     $("pjFSector").value = p ? p.sector : "";
     $("pjFStatus").value = p ? p.status : "watch";
+    $("pjFDone").value = p && p.completed ? "done" : "todo";
     $("pjFPriority").value = p ? p.priority : "";
     $("pjFCost").value = p && p.cost != null ? p.cost : "";
     $("pjFGain").value = p && p.gain != null ? p.gain : "";
+    $("pjFStart").value = p ? p.startDate : "";
+    $("pjFEnd").value = p ? p.endDate : "";
     $("pjFDate").value = p ? p.nextDate : "";
     $("pjFEvent").value = p ? p.event : "";
     $("pjFUrl").value = p ? p.url : "";
     $("pjFWallet").value = p ? p.wallet : "";
     $("pjFTags").value = p ? p.tags.join(" ") : "";
+    $("pjFCaution").value = p ? p.caution : "";
     $("pjFNote").value = p ? p.note : "";
+    formAi = p && p.caution ? { cautionText: p.caution, sources: normSources(p.cautionSources), at: p.cautionAt || null } : null;
+    var aiBtn = $("pjAiBtn");
+    if (aiBtn) { aiBtn.disabled = false; aiBtn.textContent = "AI 分析并检索核实"; }
+    var aiStatus = $("pjAiStatus");
+    if (aiStatus) { aiStatus.hidden = true; aiStatus.textContent = ""; aiStatus.className = "pj-ai-status"; }
     formError("");
     $("pjModal").hidden = false;
     document.body.classList.add("pj-modal-open");
@@ -424,6 +513,7 @@
   function closeForm() {
     $("pjModal").hidden = true;
     document.body.classList.remove("pj-modal-open");
+    formAi = null;
     if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) {} }
   }
 
@@ -440,8 +530,19 @@
     var urlRaw = $("pjFUrl").value.trim();
     var url = normUrl(urlRaw);
     if (urlRaw && !url) { formError("链接格式不对，换一个 http(s) 地址试试。"); $("pjFUrl").focus(); return null; }
+    var startDate = validDateStr($("pjFStart").value) ? $("pjFStart").value : "";
+    var endDate = validDateStr($("pjFEnd").value) ? $("pjFEnd").value : "";
+    if (startDate && endDate && startDate > endDate) {
+      formError("开始日期不能晚于结束日期，请改一下。"); $("pjFStart").focus(); return null;
+    }
     var exist = id ? findProject(id) : null;
     var now = Date.now();
+    var caution = $("pjFCaution").value.trim().slice(0, 1200);
+    var aiSame = formAi && caution && formAi.cautionText === caution;
+    var oldSame = exist && caution && exist.caution === caution;
+    var cautionSources = aiSame ? normSources(formAi.sources) : (oldSame ? normSources(exist.cautionSources) : []);
+    var cautionAt = cautionSources.length ? (aiSame ? (formAi.at || now) : (oldSame ? exist.cautionAt : now)) : null;
+    var completed = $("pjFDone").value === "done";
     var rec = {
       id: exist ? exist.id : uid("p"),
       name: name.slice(0, 80),
@@ -451,12 +552,20 @@
       priority: PRIORITIES.indexOf($("pjFPriority").value) >= 0 ? $("pjFPriority").value : "",
       cost: cost == null ? null : Math.round(cost * 100) / 100,
       gain: gain == null ? null : Math.round(gain * 100) / 100,
+      startDate: startDate,
+      endDate: endDate,
       nextDate: validDateStr($("pjFDate").value) ? $("pjFDate").value : "",
       event: $("pjFEvent").value.trim().slice(0, 30),
       url: url,
       wallet: $("pjFWallet").value.trim().slice(0, 60),
       tags: splitTags($("pjFTags").value),
       note: $("pjFNote").value.trim().slice(0, 1000),
+      caution: caution,
+      cautionSources: cautionSources,
+      cautionAt: cautionAt,
+      completed: completed,
+      completedAt: completed ? (exist && exist.completed && exist.completedAt ? exist.completedAt : now) : null,
+      editCount: exist ? (exist.editCount || 0) + 1 : 0,
       logs: exist ? exist.logs : [],
       createdAt: exist ? exist.createdAt : now,
       updatedAt: now
@@ -465,10 +574,14 @@
     else projects.unshift(rec);
     save(projects);
     closeForm();
+    formAi = null;
     /* 新增/编辑后回到「全部 + 空搜索」，避免刚改完的项目被当前筛选藏起来 */
     state.status = "all";
+    state.done = "all";
     state.search = "";
     $("pjSearch").value = "";
+    var df = $("pjDoneFilter");
+    if (df) df.value = "all";
     render();
     scrollToCard(rec.id, true);
     return rec;
@@ -498,17 +611,20 @@
   function exportJson() {
     if (!projects.length) { alert("还没有项目记录，先新增一条再导出。"); return; }
     download("actnow-projects-" + todayStr() + ".json",
-      JSON.stringify({ app: "ActNow", type: "projects", version: 1, exportedAt: new Date().toISOString(), projects: projects }, null, 2),
+      JSON.stringify({ app: "ActNow", type: "projects", version: 2, exportedAt: new Date().toISOString(), projects: projects }, null, 2),
       "application/json");
   }
   function exportCsv() {
     if (!projects.length) { alert("还没有项目记录，先新增一条再导出。"); return; }
-    var head = ["项目名", "链/生态", "赛道", "状态", "优先级", "投入USD", "已实现收益USD", "净额USD", "关键日期", "关键事件", "链接", "参与账号", "标签", "备注", "进度条数", "最近进度", "创建时间", "更新时间"];
+    var head = ["项目名", "链/生态", "赛道", "状态", "完成情况", "优先级", "开始日期", "结束日期", "投入USD", "已实现收益USD", "净额USD", "关键日期", "关键事件", "注意事项", "核实来源", "链接", "参与账号", "标签", "备注", "编辑次数", "进度条数", "最近进度", "创建时间", "更新时间"];
     var rows = projects.map(function (p) {
       var ls = sortedLogs(p);
       var latest = ls.length ? ls[0].date + " " + ls[0].text : "";
-      return [p.name, p.chain, p.sector, STATUS[p.status], p.priority, p.cost == null ? "" : p.cost, p.gain == null ? "" : p.gain,
-        netOf(p) == null ? "" : netOf(p), p.nextDate, p.event, p.url, p.wallet, p.tags.join(" "), p.note,
+      return [p.name, p.chain, p.sector, STATUS[p.status], p.completed ? "已完成" : "未完成", p.priority, p.startDate, p.endDate,
+        p.cost == null ? "" : p.cost, p.gain == null ? "" : p.gain,
+        netOf(p) == null ? "" : netOf(p), p.nextDate, p.event, p.caution,
+        (p.cautionSources || []).map(function (s) { return (s.title || "") + " " + s.url; }).join(" | "),
+        p.url, p.wallet, p.tags.join(" "), p.note, p.editCount || 0,
         p.logs.length, latest, fmtDateTime(p.createdAt), fmtDateTime(p.updatedAt)];
     });
     var csv = "\ufeff" + [head].concat(rows).map(function (r) { return r.map(csvCell).join(","); }).join("\r\n");
@@ -548,12 +664,116 @@
     reader.readAsText(file);
   }
 
+  /* ---------- AI 分析 + 检索核实 ---------- */
+  function setToast(msg, isErr) {
+    var el = $("pjToast");
+    if (!el) { if (isErr) alert(msg); return; }
+    el.textContent = msg;
+    el.classList.toggle("err", !!isErr);
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, isErr ? 6500 : 4800);
+  }
+
+  function aiPayload(o) {
+    return {
+      name: String(o.name || "").trim(),
+      chain: String(o.chain || "").trim(),
+      sector: String(o.sector || "").trim(),
+      url: normUrl(o.url || ""),
+      note: String(o.note || "").trim().slice(0, 400),
+      status: String(o.status || "").trim()
+    };
+  }
+
+  function requestAi(payload) {
+    return fetch("/api/projects-ai", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, error: "接口返回异常（HTTP " + r.status + "）" }; });
+    }).then(function (d) {
+      if (!d || !d.ok) throw new Error((d && d.error) || "AI 分析失败");
+      return d;
+    });
+  }
+
+  function runAiForProject(p, btn) {
+    var oldText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "检索核实中…"; }
+    setToast("正在检索公开来源并让 AI 分析，约 10–25 秒…");
+    requestAi(aiPayload(p)).then(function (d) {
+      if (d.startDate) p.startDate = d.startDate;
+      if (d.endDate) p.endDate = d.endDate;
+      if (d.cautionText) p.caution = String(d.cautionText).slice(0, 1200);
+      p.cautionSources = normSources(d.sources || []);
+      p.cautionAt = d.generatedAt || Date.now();
+      p.updatedAt = Date.now();
+      save(projects);
+      render();
+      var msg = "已完成 AI 核实：生成 " + (d.cautionCount || cautionLines(p.caution).length) + " 条注意事项";
+      msg += d.startDate ? " · 开始 " + d.startDate : " · 未检索到明确开始日期";
+      msg += d.endDate ? " · 结束 " + d.endDate : " · 未检索到明确结束日期";
+      if (p.cautionSources.length) msg += " · 已附 " + p.cautionSources.length + " 个核实来源";
+      setToast(msg);
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = oldText || "AI 核实"; }
+      setToast("AI 核实失败：" + ((e && e.message) || "网络错误") + "。已保留原有内容。", true);
+    });
+  }
+
+  function runAiForForm() {
+    var nameEl = $("pjFName");
+    var name = nameEl.value.trim();
+    if (!name) { formError("先填项目名，再让 AI 分析。"); nameEl.focus(); return; }
+    var urlRaw = $("pjFUrl").value.trim();
+    var url = normUrl(urlRaw);
+    if (urlRaw && !url) { formError("链接格式不对，先改好链接再让 AI 分析。"); $("pjFUrl").focus(); return; }
+    formError("");
+    var btn = $("pjAiBtn");
+    var st = $("pjAiStatus");
+    btn.disabled = true;
+    btn.textContent = "正在检索核实…";
+    st.hidden = false;
+    st.className = "pj-ai-status";
+    st.textContent = "正在检索公开来源并让 AI 分析（约 10–25 秒），请稍等…";
+    var payload = aiPayload({
+      name: name, chain: $("pjFChain").value, sector: $("pjFSector").value,
+      url: urlRaw, note: $("pjFNote").value, status: $("pjFStatus").value
+    });
+    requestAi(payload).then(function (d) {
+      if (d.startDate) $("pjFStart").value = d.startDate;
+      if (d.endDate) $("pjFEnd").value = d.endDate;
+      var ct = String(d.cautionText || "").slice(0, 1200);
+      if (ct) $("pjFCaution").value = ct;
+      var srcs = normSources(d.sources || []);
+      formAi = { cautionText: ct, sources: srcs, at: d.generatedAt || Date.now() };
+      var parts = [];
+      parts.push(d.startDate ? "开始 " + d.startDate : "开始日期未检索到明确日期，已保留原值");
+      parts.push(d.endDate ? "结束 " + d.endDate : "结束日期未检索到明确日期，已保留原值");
+      parts.push("注意事项 " + (d.cautionCount || cautionLines(ct).length) + " 条");
+      parts.push(srcs.length ? "已附 " + srcs.length + " 个核实来源" : "未返回公开来源");
+      st.className = "pj-ai-status ok";
+      st.textContent = "AI 分析完成：" + parts.join(" · ") + "。请核对内容后点「保存项目」。";
+      btn.disabled = false;
+      btn.textContent = "重新 AI 分析并检索核实";
+    }).catch(function (e) {
+      st.className = "pj-ai-status err";
+      st.textContent = "AI 分析失败：" + ((e && e.message) || "网络错误") + "。已保留原内容。";
+      btn.disabled = false;
+      btn.textContent = "AI 分析并检索核实";
+    });
+  }
+
   /* ---------- 事件绑定 ---------- */
   function bind() {
     $("pjAddBtn").addEventListener("click", function () { openForm(null); });
 
     $("pjSearch").addEventListener("input", function () { state.search = this.value; renderList(); });
     $("pjSort").addEventListener("change", function () { state.sort = this.value; renderList(); });
+    var doneFilter = $("pjDoneFilter");
+    if (doneFilter) doneFilter.addEventListener("change", function () { state.done = this.value; renderList(); });
 
     $("pjChips").addEventListener("click", function (ev) {
       var b = ev.target && ev.target.closest ? ev.target.closest("[data-status]") : null;
@@ -568,8 +788,11 @@
       var id = row.getAttribute("data-due");
       if (!findProject(id)) return;
       state.status = "all";
+      state.done = "all";
       state.search = "";
       $("pjSearch").value = "";
+      var df = $("pjDoneFilter");
+      if (df) df.value = "all";
       render();
       scrollToCard(id, true);
     });
@@ -583,8 +806,11 @@
       if (act === "add") { openForm(null); return; }
       if (act === "clear-filter") {
         state.status = "all";
+        state.done = "all";
         state.search = "";
         $("pjSearch").value = "";
+        var df0 = $("pjDoneFilter");
+        if (df0) df0.value = "all";
         render();
         return;
       }
@@ -608,6 +834,15 @@
         }
       } else if (act === "edit") {
         openForm(p);
+      } else if (act === "toggle-done") {
+        p.completed = !p.completed;
+        p.completedAt = p.completed ? Date.now() : null;
+        p.updatedAt = Date.now();
+        save(projects);
+        render();
+        setToast(p.completed ? "已标记为「已完成」" : "已改回「未完成」");
+      } else if (act === "ai") {
+        runAiForProject(p, btn);
       } else if (act === "del") {
         if (!confirm("删除项目「" + p.name + "」？\n该项目下的 " + p.logs.length + " 条进度记录会一起删除，不可恢复。")) return;
         projects = projects.filter(function (x) { return x.id !== p.id; });
@@ -658,6 +893,8 @@
     });
 
     /* 弹窗 */
+    var aiBtn = $("pjAiBtn");
+    if (aiBtn) aiBtn.addEventListener("click", runAiForForm);
     $("pjModal").addEventListener("click", function (ev) {
       var c = ev.target && ev.target.closest ? ev.target.closest("[data-pj-close]") : null;
       if (c) closeForm();
@@ -695,5 +932,5 @@
   else init();
 
   /* 调试 / 回归用：纯函数外露，不影响页面 */
-  window.__actnowProjectsTest = { KEY: KEY, norm: norm, netOf: netOf, dayDiff: dayDiff, splitTags: splitTags, normUrl: normUrl };
+  window.__actnowProjectsTest = { KEY: KEY, norm: norm, netOf: netOf, dayDiff: dayDiff, splitTags: splitTags, normUrl: normUrl, normSources: normSources, cautionLines: cautionLines };
 })();

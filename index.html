@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="/glossary.css">
 <link rel="stylesheet" href="/keenable-clues.css">
 <link rel="stylesheet" href="/predict-motion.css">
-<link rel="stylesheet" href="/projects.css">
+<link rel="stylesheet" href="/projects.css?v=20261230b">
 <link rel="stylesheet" href="/nav-custom.css">
 </head>
 <body>
@@ -772,7 +772,7 @@
     <div class="section-head pj-head">
       <div class="pj-head-text">
         <h1>项目记录</h1>
-        <p>跟进的每个项目一张卡：进度、投入、关键日期与收益，一步步记下来。</p>
+        <p>跟进的每个项目一张卡：进度、投入、开始/结束日期、注意事项与收益，一步步记下来。</p>
       </div>
       <button type="button" class="btn btn-primary pj-add-btn" id="pjAddBtn">+ 新增项目</button>
     </div>
@@ -785,7 +785,12 @@
     <div class="pj-toolbar">
       <div class="chip-row pj-chips" id="pjChips" role="group" aria-label="按状态筛选"></div>
       <div class="pj-filters">
-        <input type="search" id="pjSearch" class="pj-search" placeholder="搜项目名 / 链 / 标签 / 备注" aria-label="搜索项目" autocomplete="off">
+        <input type="search" id="pjSearch" class="pj-search" placeholder="搜项目名 / 链 / 标签 / 注意事项 / 备注" aria-label="搜索项目" autocomplete="off">
+        <select id="pjDoneFilter" aria-label="按完成情况筛选">
+          <option value="all">全部完成情况</option>
+          <option value="todo">未完成</option>
+          <option value="done">已完成</option>
+        </select>
         <select id="pjSort" aria-label="排序方式">
           <option value="updated">最近更新</option>
           <option value="date">关键日期最近</option>
@@ -802,6 +807,7 @@
     </div>
 
     <div class="pj-list" id="pjList"></div>
+    <div class="pj-toast" id="pjToast" role="status" aria-live="polite" hidden></div>
 
     <!-- 新增 / 编辑项目弹窗 -->
     <div class="pj-modal" id="pjModal" hidden>
@@ -847,6 +853,12 @@
               <option value="dropped">已放弃</option>
             </select>
           </label>
+          <label>完成情况
+            <select id="pjFDone">
+              <option value="todo">未完成</option>
+              <option value="done">已完成</option>
+            </select>
+          </label>
           <label>优先级
             <select id="pjFPriority">
               <option value="">不设</option>
@@ -862,8 +874,14 @@
           <label>已实现收益（USD）
             <input id="pjFGain" type="number" inputmode="decimal" step="any" min="0" placeholder="已落袋/已卖出才填，未发放留空">
           </label>
+          <label>开始日期
+            <input id="pjFStart" type="date" max="2099-12-31" aria-label="项目开始日期">
+          </label>
+          <label>结束日期
+            <input id="pjFEnd" type="date" max="2099-12-31" aria-label="项目结束日期">
+          </label>
           <label>关键日期
-            <input id="pjFDate" type="date">
+            <input id="pjFDate" type="date" max="2099-12-31">
           </label>
           <label>关键事件
             <input id="pjFEvent" list="pjEventList" maxlength="30" placeholder="选或填，如 快照 / TGE" autocomplete="off">
@@ -873,7 +891,7 @@
             </datalist>
           </label>
           <label class="pj-wide">项目链接
-            <input id="pjFUrl" type="url" inputmode="url" maxlength="300" placeholder="官网 / 活动页 / 文档（可选）" autocomplete="off">
+            <input id="pjFUrl" type="url" inputmode="url" maxlength="300" placeholder="官网 / 活动页 / 文档（可选，AI 核实会更准）" autocomplete="off">
           </label>
           <label>参与账号 / 钱包别名
             <input id="pjFWallet" maxlength="60" placeholder="如：主钱包 / 账号A（只写别名）" autocomplete="off">
@@ -881,11 +899,22 @@
           <label>标签
             <input id="pjFTags" maxlength="120" placeholder="空格或逗号分隔，如：空投 测试网" autocomplete="off">
           </label>
+          <div class="pj-ai-box pj-wide">
+            <div class="pj-ai-text">
+              <strong>AI 分析 + 检索核实</strong>
+              <span>按项目名 / 链 / 赛道 / 链接检索公开资料，生成「注意事项」「开始日期」「结束日期」，并附核实来源；检索不到明确日期就留空，不编造。</span>
+            </div>
+            <button type="button" class="pj-btn pj-btn-ai" id="pjAiBtn">AI 分析并检索核实</button>
+            <p class="pj-ai-status pj-wide" id="pjAiStatus" role="status" hidden></p>
+          </div>
+          <label class="pj-wide">注意事项（容易出错 / 做错的点）
+            <textarea id="pjFCaution" rows="4" maxlength="1200" placeholder="AI 核实后会自动填在这里；核心是容易出错或做错的点，也可以手动补充…"></textarea>
+          </label>
           <label class="pj-wide">备注
             <textarea id="pjFNote" rows="3" maxlength="1000" placeholder="规则要点、成本口径、下一步计划…"></textarea>
           </label>
           <p class="pj-form-err pj-wide" id="pjFormErr" role="alert" hidden></p>
-          <p class="pj-form-hint pj-wide">记录只保存在本机浏览器。投入 / 收益按美元填；还没到账的预期收益不要填进「已实现收益」。</p>
+          <p class="pj-form-hint pj-wide">记录只保存在本机浏览器。投入 / 收益按美元填；还没到账的预期收益不要填进「已实现收益」。项目可反复编辑，日志与完成标记都会保留。</p>
           <div class="pj-form-btns pj-wide">
             <button type="submit" class="btn btn-primary pj-submit">保存项目</button>
             <button type="button" class="pj-btn" data-pj-close>取消</button>
@@ -928,7 +957,7 @@
 <script src="/glossary.js" defer></script>
 <script src="/keenable-clues.js" defer></script>
 <script src="/predict-motion.js" defer></script>
-<script src="/projects.js" defer></script>
+<script src="/projects.js?v=20261230b" defer></script>
 <script src="/nav-custom.js?v=20261230" defer></script>
 </body>
 </html>
