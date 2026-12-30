@@ -535,6 +535,7 @@ export async function onRequest(context) {
     generatedAt: Date.now(),
     notes: notes,
     provider: "DashScope + 公开检索",
+    debug: geminiDebug,
   });
 }
 
