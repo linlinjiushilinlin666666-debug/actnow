@@ -1,9 +1,12 @@
-// 项目记录：纯本地账本（localStorage），独立命名空间，不与其他账本混数据，不上云。
+// 项目记录：本地账本（localStorage）+ 自动云备份（按浏览器生成的备份码存 Supabase）。
 // 一个项目一条记录：基础信息 + 投入/已实现收益 + 关键日期 + 进度时间线（logs）。
 (function () {
   "use strict";
 
   var KEY = "actnow-projects-v1";
+  var CLOUD_KEY = "actnow-projects-cloud-v1";
+  var CLOUD_API = "/api/projects-backup";
+  var CLOUD_ID_RE = /^AN(?:-[0-9A-F]{4}){5}$/;
   var STATUS = { watch: "观望", interact: "已交互", farm: "持续交互", snapshot: "已快照", tge: "已发币", claimed: "已领取", ended: "已了结", dropped: "已放弃" };
   var STATUS_ORDER = ["watch", "interact", "farm", "snapshot", "tge", "claimed", "ended", "dropped"];
   var ACTIVE = { interact: 1, farm: 1, snapshot: 1, tge: 1 };
@@ -17,6 +20,7 @@
   var lastFocus = null;
   var formAi = null;
   var toastTimer = null;
+  var cloudState = { id: "", syncing: false, pending: false, dirty: false, error: "", retry: 0, timer: null, retryTimer: null };
 
   /* ---------- 小工具 ---------- */
   function $(id) { return document.getElementById(id); }
@@ -179,6 +183,262 @@
     try { localStorage.setItem(KEY, JSON.stringify(list)); storageOk = true; }
     catch (e) { storageOk = false; }
     if (!storageOk) alert("浏览器本地存储写不进去（可能是隐私模式或空间已满），这条记录只在本次打开期间有效，请尽快导出 JSON 备份。");
+    cloudQueueSave();
+  }
+
+  /* ---------- 云备份（自动上传；按备份码存云端，可跨设备恢复） ---------- */
+  function cloudLoadMeta() {
+    try {
+      var m = JSON.parse(localStorage.getItem(CLOUD_KEY) || "null");
+      return m && typeof m === "object" ? m : {};
+    } catch (e) { return {}; }
+  }
+  function cloudStoreMeta(patch) {
+    try {
+      var m = cloudLoadMeta();
+      for (var k in patch) if (Object.prototype.hasOwnProperty.call(patch, k)) m[k] = patch[k];
+      localStorage.setItem(CLOUD_KEY, JSON.stringify(m));
+    } catch (e) { /* 云备份元信息写不进也不影响本地账本 */ }
+  }
+  function cloudValidId(id) { return CLOUD_ID_RE.test(String(id || "").trim().toUpperCase()); }
+  function cloudNewId() {
+    var bytes = new Uint8Array(10);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
+    else for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    var hex = "";
+    for (var j = 0; j < bytes.length; j++) hex += ("0" + bytes[j].toString(16)).slice(-2).toUpperCase();
+    return "AN-" + hex.match(/.{4}/g).join("-");
+  }
+  function ensureCloudId() {
+    var m = cloudLoadMeta();
+    var id = String(m.id || cloudState.id || "").trim().toUpperCase();
+    if (!cloudValidId(id)) {
+      id = cloudNewId();
+      cloudState.id = id;
+      cloudStoreMeta({ id: id, syncedAt: 0, count: null, lastError: "" });
+    } else {
+      cloudState.id = id;
+      if (m.id !== id) cloudStoreMeta({ id: id });
+    }
+    return id;
+  }
+  function cloudRenderStatus() {
+    var bar = $("pjCloudBar"), el = $("pjCloudStatus");
+    if (!el) return;
+    var m = cloudLoadMeta();
+    if (bar) bar.classList.remove("ok", "err", "syncing");
+    var cls = "", text = "";
+    if (cloudState.syncing) {
+      cls = "syncing"; text = "正在自动备份到云端…";
+    } else if (cloudState.pending) {
+      cls = "syncing"; text = "有改动，马上自动备份…";
+    } else if (cloudState.error) {
+      cls = "err";
+      text = "云备份失败：" + cloudState.error + "（本地已保存" +
+        ((cloudState.retry || 0) >= 5 ? "，点「立即备份」重试" : "，稍后自动重试") + "）";
+    } else if (m.syncedAt) {
+      cls = "ok";
+      text = "已自动云备份 · " + fmtDateTime(m.syncedAt) + " · 共 " +
+        (m.count == null ? projects.length : m.count) + " 条";
+    } else {
+      text = "已开启：新增或修改项目后自动备份到云端";
+    }
+    if (bar && cls) bar.classList.add(cls);
+    el.textContent = text;
+  }
+  function cloudRevealCode() {
+    var row = $("pjCloudCodeRow"), input = $("pjCloudCode");
+    if (!row || !input) return;
+    input.value = ensureCloudId();
+    row.hidden = false;
+  }
+  function cloudCopyCode() {
+    var input = $("pjCloudCode");
+    if (!input) return;
+    if (!input.value) input.value = ensureCloudId();
+    var text = input.value;
+    var done = function (ok) {
+      setToast(ok ? "已复制备份码，请保存到手机备忘录；换电脑或清缓存后用它恢复。"
+        : "请长按或选中备份码复制保存。");
+    };
+    var fallback = function () {
+      input.focus();
+      try { input.select(); } catch (e) {}
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e2) {}
+      done(ok);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+    } else fallback();
+  }
+  function cloudQueueSave() {
+    cloudState.pending = true;
+    cloudState.error = "";
+    cloudState.dirty = true;
+    cloudState.retry = 0;
+    if (cloudState.retryTimer) { clearTimeout(cloudState.retryTimer); cloudState.retryTimer = null; }
+    if (cloudState.timer) clearTimeout(cloudState.timer);
+    cloudState.timer = setTimeout(function () {
+      cloudState.timer = null;
+      cloudState.pending = false;
+      cloudSaveNow(false);
+    }, 650);
+    cloudRenderStatus();
+  }
+  function cloudScheduleRetry() {
+    if ((cloudState.retry || 0) >= 5) return;
+    cloudState.retry = (cloudState.retry || 0) + 1;
+    var delay = Math.min(60000, 8000 * Math.pow(2, cloudState.retry - 1));
+    if (cloudState.retryTimer) clearTimeout(cloudState.retryTimer);
+    cloudState.retryTimer = setTimeout(function () {
+      cloudState.retryTimer = null;
+      if (cloudState.dirty && !cloudState.syncing) cloudSaveNow(false);
+    }, delay);
+  }
+  function cloudSaveNow(manual) {
+    if (cloudState.syncing) {
+      cloudState.dirty = true;
+      if (manual) setToast("正在备份，完成后会自动同步最新改动");
+      return;
+    }
+    if (cloudState.timer) { clearTimeout(cloudState.timer); cloudState.timer = null; }
+    if (cloudState.retryTimer) { clearTimeout(cloudState.retryTimer); cloudState.retryTimer = null; }
+    cloudState.pending = false;
+    cloudState.dirty = false;
+    cloudState.syncing = true;
+    cloudState.error = "";
+    var id = ensureCloudId();
+    var snapshot = projects.slice();
+    cloudRenderStatus();
+    fetch(CLOUD_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "save", id: id, projects: snapshot }),
+      cache: "no-store"
+    }).then(function (r) {
+      return r.json().catch(function () {
+        return { ok: false, error: "接口返回异常（HTTP " + r.status + "）" };
+      }).then(function (d) {
+        if (!r.ok || !d || !d.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+        return d;
+      });
+    }).then(function (d) {
+      cloudState.syncing = false;
+      cloudState.retry = 0;
+      cloudState.error = "";
+      var firstSync = !cloudLoadMeta().syncedAt;
+      cloudStoreMeta({
+        id: id,
+        syncedAt: Date.parse(d.savedAt) || Date.now(),
+        count: typeof d.count === "number" ? d.count : snapshot.length,
+        lastError: ""
+      });
+      cloudRenderStatus();
+      if (firstSync) {
+        var row = $("pjCloudCodeRow");
+        if (row && row.hidden) {
+          cloudRevealCode();
+          setToast("已自动云备份。请复制并保存备份码，换电脑或清缓存后用它恢复。");
+        }
+      } else if (manual) {
+        setToast("已备份到云端（" + snapshot.length + " 条）");
+      }
+      if (cloudState.dirty) cloudQueueSave();
+    }).catch(function (e) {
+      cloudState.syncing = false;
+      cloudState.dirty = true;
+      cloudState.error = String((e && e.message) || "网络错误").slice(0, 60);
+      cloudStoreMeta({ lastError: cloudState.error, lastErrorAt: Date.now() });
+      cloudRenderStatus();
+      if (manual) setToast("云备份失败：" + cloudState.error + "。本地记录已保存，稍后会自动重试。", true);
+      cloudScheduleRetry();
+    });
+  }
+  function cloudRestore() {
+    var cur = "";
+    try { cur = String(cloudLoadMeta().id || cloudState.id || "").trim().toUpperCase(); } catch (e) { cur = ""; }
+    var input = prompt("输入云备份码，从云端恢复全部项目记录（本机已填当前备份码）：", cur);
+    if (input == null) return;
+    var id = String(input).trim().toUpperCase();
+    if (!cloudValidId(id)) {
+      alert("备份码格式不对，应为 AN-XXXX-XXXX-XXXX-XXXX-XXXX（字母和数字）。");
+      return;
+    }
+    var btn = $("pjCloudRestore");
+    if (btn) { btn.disabled = true; btn.textContent = "恢复中…"; }
+    fetch(CLOUD_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "get", id: id }),
+      cache: "no-store"
+    }).then(function (r) {
+      return r.json().catch(function () {
+        return { ok: false, error: "接口返回异常（HTTP " + r.status + "）" };
+      }).then(function (d) {
+        if (!r.ok || !d || !d.ok) throw new Error((d && d.error) || ("HTTP " + r.status));
+        return d;
+      });
+    }).then(function (d) {
+      if (btn) { btn.disabled = false; btn.textContent = "从云备份恢复"; }
+      if (!d.found) {
+        alert("云端没有找到这个备份码的记录。请核对备份码，或确认之前已成功备份过。");
+        return;
+      }
+      var incoming = [];
+      if (Array.isArray(d.projects)) {
+        for (var i = 0; i < d.projects.length; i++) {
+          var p = norm(d.projects[i]);
+          if (p) incoming.push(p);
+        }
+      }
+      if (!incoming.length) { alert("云端备份是空的（0 条记录），没有可恢复的项目。"); return; }
+      var when = Date.parse(d.savedAt) || Date.now();
+      var msg = "云端找到 " + incoming.length + " 条项目（备份时间 " + fmtDateTime(when) + "）。\n";
+      if (projects.length) {
+        msg += "将用云端记录覆盖本地现有 " + projects.length + " 条，未在云端的本地记录会被移除（建议先导出 JSON）。\n";
+      }
+      msg += "确定恢复？";
+      if (!confirm(msg)) return;
+      projects = incoming;
+      cloudState.id = id;
+      cloudState.error = "";
+      cloudStoreMeta({ id: id, syncedAt: when, count: incoming.length, lastError: "" });
+      save(projects);
+      state.status = "all";
+      state.done = "all";
+      state.search = "";
+      if ($("pjSearch")) $("pjSearch").value = "";
+      var df = $("pjDoneFilter");
+      if (df) df.value = "all";
+      render();
+      cloudRenderStatus();
+      setToast("已从云备份恢复 " + incoming.length + " 条项目");
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = "从云备份恢复"; }
+      alert("恢复失败：" + ((e && e.message) || "网络错误") + "。本地记录未改动。");
+    });
+  }
+  function initCloud() {
+    var m = cloudLoadMeta();
+    if (cloudValidId(m.id)) cloudState.id = String(m.id).toUpperCase();
+    cloudRenderStatus();
+    var nowBtn = $("pjCloudNow");
+    if (nowBtn) nowBtn.addEventListener("click", function () { cloudSaveNow(true); });
+    var restoreBtn = $("pjCloudRestore");
+    if (restoreBtn) restoreBtn.addEventListener("click", cloudRestore);
+    var codeBtn = $("pjCloudCodeBtn");
+    if (codeBtn) codeBtn.addEventListener("click", function () { cloudRevealCode(); cloudCopyCode(); });
+    var copyBtn = $("pjCloudCopy");
+    if (copyBtn) copyBtn.addEventListener("click", cloudCopyCode);
+    var codeInput = $("pjCloudCode");
+    if (codeInput) codeInput.addEventListener("focus", function () { this.select(); });
+    window.addEventListener("online", function () {
+      if (cloudState.dirty || cloudState.error) {
+        cloudState.retry = 0;
+        cloudSaveNow(false);
+      }
+    });
   }
   function findProject(id) {
     for (var i = 0; i < projects.length; i++) if (projects[i].id === id) return projects[i];
@@ -1061,6 +1321,7 @@
     projects = load();
     initChips();
     bind();
+    initCloud();
     render();
   }
 
@@ -1073,5 +1334,5 @@
   else init();
 
   /* 调试 / 回归用：纯函数外露，不影响页面 */
-  window.__actnowProjectsTest = { KEY: KEY, norm: norm, netOf: netOf, dayDiff: dayDiff, splitTags: splitTags, normUrl: normUrl, normSources: normSources, cautionLines: cautionLines };
+  window.__actnowProjectsTest = { KEY: KEY, CLOUD_KEY: CLOUD_KEY, norm: norm, netOf: netOf, dayDiff: dayDiff, splitTags: splitTags, normUrl: normUrl, normSources: normSources, cautionLines: cautionLines, cloudNewId: cloudNewId, cloudValidId: cloudValidId };
 })();

@@ -8,6 +8,21 @@
 .pj-note{color:#5f6b72;font-size:13px;line-height:1.7;margin:0 0 14px}
 .pj-note strong{color:var(--warn);font-weight:700}
 
+/* 云备份状态条 */
+.pj-cloud{margin:0 0 14px;padding:12px 14px;border-color:rgba(143,179,255,.26);background:linear-gradient(160deg,rgba(143,179,255,.08),rgba(46,189,133,.05))}
+.pj-cloud-main{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0}
+.pj-cloud-dot{flex:0 0 auto;width:9px;height:9px;border-radius:50%;background:#8fb3ff;box-shadow:0 0 0 4px rgba(143,179,255,.12)}
+.pj-cloud.ok .pj-cloud-dot{background:#3dd598;box-shadow:0 0 0 4px rgba(61,213,152,.16)}
+.pj-cloud.syncing .pj-cloud-dot{background:#fbbf24;box-shadow:0 0 0 4px rgba(251,191,36,.16)}
+.pj-cloud.err .pj-cloud-dot{background:#fb7185;box-shadow:0 0 0 4px rgba(251,113,133,.16)}
+.pj-cloud-title{flex:0 0 auto;font-size:14px;font-weight:800;line-height:1.4;color:var(--text);white-space:nowrap}
+.pj-cloud-status{flex:1 1 220px;min-width:0;font-size:13px;line-height:1.55;color:var(--ink-2);overflow-wrap:anywhere}
+.pj-cloud-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+.pj-cloud-code-row{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-top:9px;padding-top:9px;border-top:1px dashed rgba(255,255,255,.14)}
+.pj-cloud-code-row[hidden]{display:none}
+.pj-cloud-code-input{flex:1 1 220px;min-width:0;min-height:38px;padding:8px 11px;border-radius:10px;border:1px solid var(--line);background:rgba(0,0,0,.22);color:var(--text);font-size:14px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.02em}
+.pj-cloud-code-hint{flex:1 1 100%;margin:0;color:var(--ink-3);font-size:12px;line-height:1.6}
+
 /* 统计 */
 .pj-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
 .pj-stat{background:rgba(255,255,255,.035);border:1px solid rgba(46,189,133,.22);border-radius:14px;padding:12px 14px;min-width:0}

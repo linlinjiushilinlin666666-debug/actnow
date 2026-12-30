@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="/glossary.css">
 <link rel="stylesheet" href="/keenable-clues.css">
 <link rel="stylesheet" href="/predict-motion.css">
-<link rel="stylesheet" href="/projects.css?v=20261230d">
+<link rel="stylesheet" href="/projects.css?v=20261230e">
 <link rel="stylesheet" href="/nav-custom.css">
 </head>
 <body>
@@ -776,7 +776,26 @@
       </div>
       <button type="button" class="btn btn-primary pj-add-btn" id="pjAddBtn">+ 新增项目</button>
     </div>
-    <p class="pj-note">账本只存在这台设备的浏览器本地（localStorage），不登录、不上云，换设备不同步；重要记录请定期导出 JSON 备份。<strong>只写别名与进度，绝不填写私钥、助记词、密码或验证码。</strong></p>
+    <p class="pj-note">账本保存在这台设备的浏览器本地（localStorage），每次新增或修改会自动备份到云端；换电脑、换浏览器或清缓存后，可用「备份码」恢复。仍可定期导出 JSON 做第二份备份。<strong>只写别名与进度，绝不填写私钥、助记词、密码或验证码。</strong></p>
+
+    <div class="panel pj-cloud" id="pjCloudBar">
+      <div class="pj-cloud-main">
+        <span class="pj-cloud-dot" aria-hidden="true"></span>
+        <strong class="pj-cloud-title">云备份</strong>
+        <span class="pj-cloud-status" id="pjCloudStatus" role="status" aria-live="polite">正在检查云备份状态…</span>
+      </div>
+      <div class="pj-cloud-actions">
+        <button type="button" class="pj-btn" id="pjCloudNow">立即备份</button>
+        <button type="button" class="pj-btn" id="pjCloudRestore">从云备份恢复</button>
+        <button type="button" class="pj-btn" id="pjCloudCodeBtn">备份码 / 换设备恢复</button>
+      </div>
+      <div class="pj-cloud-code-row" id="pjCloudCodeRow" hidden>
+        <label class="pj-sr-only" for="pjCloudCode">云备份码</label>
+        <input id="pjCloudCode" class="pj-cloud-code-input" type="text" readonly value="">
+        <button type="button" class="pj-btn pj-btn-main" id="pjCloudCopy">复制备份码</button>
+        <p class="pj-cloud-code-hint">换电脑、换浏览器或清缓存后，在「从云备份恢复」里输入这串备份码，即可拉回全部项目记录。请保存到手机备忘录或微信收藏。</p>
+      </div>
+    </div>
 
     <section class="panel pj-gen" aria-labelledby="pjGenTitle">
       <div class="pj-gen-head">
@@ -956,7 +975,7 @@
             <textarea id="pjFNote" rows="3" maxlength="1000" placeholder="规则要点、成本口径、下一步计划…"></textarea>
           </label>
           <p class="pj-form-err pj-wide" id="pjFormErr" role="alert" hidden></p>
-          <p class="pj-form-hint pj-wide">记录只保存在本机浏览器。投入本金、磨损、已实现收益按美元填；还没到账的代币券 / 仓位券写进「奖励明细」，不要当成已实现收益。项目可反复编辑，日志、步骤与完成标记都会保留。</p>
+          <p class="pj-form-hint pj-wide">记录先保存在本机浏览器，保存后自动备份到云端。投入本金、磨损、已实现收益按美元填；还没到账的代币券 / 仓位券写进「奖励明细」，不要当成已实现收益。项目可反复编辑，日志、步骤与完成标记都会保留。</p>
           <div class="pj-form-btns pj-wide">
             <button type="submit" class="btn btn-primary pj-submit">保存项目</button>
             <button type="button" class="pj-btn" data-pj-close>取消</button>
@@ -995,11 +1014,11 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261230"></script>
+<script src="/app.js?v=20261230e"></script>
 <script src="/glossary.js" defer></script>
 <script src="/keenable-clues.js" defer></script>
 <script src="/predict-motion.js" defer></script>
-<script src="/projects.js?v=20261230d" defer></script>
+<script src="/projects.js?v=20261230e" defer></script>
 <script src="/nav-custom.js?v=20261230" defer></script>
 </body>
 </html>

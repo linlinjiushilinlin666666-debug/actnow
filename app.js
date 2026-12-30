@@ -28,7 +28,7 @@ function applyRoute() {
   const tu = document.getElementById("topbarUpdated");
   if (tu) {
     if (r === "tutorials" || r === "models") { tu.textContent = "静态页"; tu.hidden = false; }
-    else if (r === "projects") { tu.textContent = "本机账本"; tu.hidden = false; }
+    else if (r === "projects") { tu.textContent = "本机 + 云备份"; tu.hidden = false; }
     else { tu.textContent = ""; tu.hidden = true; }
   }
   window.scrollTo({ top: 0 });
