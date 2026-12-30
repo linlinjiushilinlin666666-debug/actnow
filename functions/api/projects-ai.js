@@ -292,8 +292,8 @@ function buildGeneratePrompt(text, url, evidence) {
     "1. name：标准项目/活动名（80 字内），具体到能一眼认出（例如“币安奖励中心：交易 10 USDT bStocks 得 1.5 USDC 代币券”“华泰证券新客理财 263 元福利”）；不要只写“币安项目卡券”这种模糊词。",
     "2. platform：平台/渠道（如 币安、华泰证券、京东），没有就空字符串。chain：链/生态（如 Binance、Solana、A股），没有留空。",
     "3. sector：只能从这些里选一个：" + SECTORS.join("、") + "。币安奖励中心/交易所活动选“交易所活动”；券商/股票/新客理财选“证券”。",
-    "4. status：从 watch（观望）、interact（已交互）、farm（持续交互）、snapshot（已快照）、tge（已发币）、claimed（已领取）、ended（已了结）、dropped（已放弃）里选。用户说做完了/已领取/已获得/已卖出入账 → claimed；还没开始/只是计划 → watch；正在做/已参与未领完 → interact 或 farm。",
-    "5. completed：true 表示已做完并拿到结果；false 表示未完成/仍在做。用户说“做完了/已完成/已领取/已到账/已卖”才填 true。priority：S/A/B/C 或 \"\"，通常留空。",
+    "4. status：从 watch（观望）、interact（已交互）、farm（持续交互）、snapshot（已快照）、tge（已发币）、claimed（已领取）、ended（已了结）、dropped（已放弃）里选。用户说做完了/已完成/已领取/已获得/已卖出入账 → claimed；还没开始/只是计划 → watch；正在做/已参与未领完 → interact 或 farm。",
+    "5. completed：true 表示任务已做完；false 表示未完成/仍在做。用户说“做完了/都做完了/已完成/已领取/已到账/已卖”就填 true（即使奖励券还没使用，也算已完成任务）；说“还没做/没做完/未完成”才填 false。priority：S/A/B/C 或 \"\"，通常留空。",
     "6. cost：投入本金 USD，number 或 null。用户说本金/买入/充值多少就填多少；未说或无法确认 USD 换算就 null，不要拿奖励金额当投入。若用户给的金额单位是人民币元（如“5 万”“263 元”），按 1 USD = 7.1 元折算成 USD 填入（保留 2 位小数），并在 note 里保留原币种金额（如“投入5万元、收益263元”）；不要把 5 万元直接填成 50000 USD。",
     "7. wear：磨损成本 USD（手续费、滑点、价差、资金成本、账面小亏等），正数 number 或 null；用户明确说磨损/手续费多少就填；没说不填 0 也不乱算。若用户给的是持仓亏损 -4.10（人民币元），按 7.1 折算成 USD 正数。",
     "8. gain：已实现收益 USD，number 或 null；只有已到账/已落袋/已卖出/已发放且能当现金的才填；“代币券/仓位券/体验金/未领取奖励”不算已实现，填 null（写进 rewardText/rewardUsd）。人民币收益同样按 7.1 折算 USD，原金额写进 rewardText/note。",
@@ -428,9 +428,12 @@ function verifyGenerate(parsed, evidence, userText, userUrl) {
 
   let name = clean(parsed.name, 80);
   if (!name) name = clean(userText, 60);
-  const completed = parsed.completed === true || (parsed.completed !== false && (parsed.status === "claimed" || parsed.status === "ended"));
+  const doneNegated = /(?:还没|没|未|没有)(?:有)?(?:做|做完|完成|开始|参与|领取|领到|到账|卖出|卖)|未做|未完成|未开始|未参与|未领取|未到账/.test(userText);
+  const doneSaid = /做完了|都做完了|做完了都|已经做完|已做完|都做完|已完成|全部完成|已完成任务|已领取|已到账|已卖出|已了结/.test(userText);
+  const userDone = doneSaid && !doneNegated;
+  let completed = userDone || parsed.completed === true || (parsed.completed !== false && (parsed.status === "claimed" || parsed.status === "ended"));
   let status = STATUS_KEYS.indexOf(parsed.status) >= 0 ? parsed.status : (completed ? "claimed" : "interact");
-  if (completed && (status === "watch" || status === "dropped")) status = "claimed";
+  if (completed && (status === "watch" || status === "dropped" || status === "interact" || status === "farm")) status = "claimed";
   const priority = PRIORITY_KEYS.indexOf(String(parsed.priority || "").toUpperCase()) >= 0 ? String(parsed.priority).toUpperCase() : "";
   const platform = inferPlatform(parsed.platform, name, userText);
   const sector = pickSector(parsed.sector, name, userText);
