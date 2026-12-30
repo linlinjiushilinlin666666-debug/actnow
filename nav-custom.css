@@ -1,0 +1,97 @@
+/* 导航自定义排序：拖动反馈与更多菜单手柄 */
+#nav a[data-route],
+.dock a[data-route],
+#moreSheet .sheet-row {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#nav a[data-route] {
+  cursor: grab;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  #nav a[data-route]:hover { cursor: grab; }
+  #nav a[data-route]:active { cursor: grabbing; }
+}
+.dock a[data-route] {
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#nav.nav-sorting,
+.dock.nav-sorting { cursor: grabbing; }
+
+#nav a.nav-dragging,
+.dock a.nav-dragging {
+  opacity: .62;
+  transform: scale(1.06);
+  background: rgba(46, 189, 133, .26);
+  color: #d8ffec;
+  box-shadow: inset 0 0 0 1px rgba(61, 213, 152, .62), 0 6px 16px rgba(0, 0, 0, .35);
+  z-index: 2;
+  pointer-events: none;
+}
+.dock a.nav-dragging {
+  opacity: .66;
+  transform: scale(1.08);
+}
+
+#moreSheet .sheet-row .nav-drag-handle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 36px;
+  margin: -6px 2px -6px -8px;
+  border-radius: 10px;
+  color: var(--ink-3);
+  font-size: 15px;
+  line-height: 1;
+  letter-spacing: -3px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#moreSheet .sheet-row .nav-drag-handle:active {
+  cursor: grabbing;
+  color: #9af0c8;
+  background: rgba(46, 189, 133, .14);
+}
+#moreSheet .sheet-row .nav-drag-handle + span {
+  flex: 1 1 auto;
+  margin-left: 8px;
+}
+#moreSheet .sheet-row.nav-dragging {
+  opacity: .7;
+  border-color: rgba(61, 213, 152, .55);
+  background: linear-gradient(160deg, rgba(46, 189, 133, .22), rgba(255, 255, 255, .04)), var(--glass-1);
+  pointer-events: none;
+}
+
+#moreSheet .nav-sheet-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -2px 4px 10px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+#moreSheet .nav-sheet-hint .nav-sheet-reset {
+  border: 0;
+  background: transparent;
+  color: #7ee2b8;
+  font: inherit;
+  font-weight: 700;
+  padding: 4px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#moreSheet .nav-sheet-hint .nav-sheet-reset:active {
+  background: rgba(46, 189, 133, .14);
+}
