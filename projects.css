@@ -220,7 +220,7 @@ body.pj-modal-open{overflow:hidden}
 .pj-gen-intro h2{font-size:17px;font-weight:800;line-height:1.35;margin:0 0 4px}
 .pj-gen-intro p{margin:0;color:var(--ink-2);font-size:13px;line-height:1.65}
 .pj-gen-badge{flex:0 0 auto;font-size:11px;font-weight:700;color:#8fe8c4;background:rgba(46,189,133,.12);border:1px solid rgba(61,213,152,.32);border-radius:999px;padding:3px 9px;white-space:nowrap}
-.pj-gen-text{display:block;width:100%;min-height:96px;padding:11px 12px;border-radius:13px;border:1px solid var(--line);background:rgba(0,0,0,.18);color:var(--text);font-size:15px;font-family:inherit;line-height:1.6;resize:vertical;color-scheme:dark}
+.pj-gen-text{display:block;width:100%;min-height:132px;padding:11px 12px;border-radius:13px;border:1px solid var(--line);background:rgba(0,0,0,.18);color:var(--text);font-size:15px;font-family:inherit;line-height:1.6;resize:vertical;color-scheme:dark}
 .pj-gen-text:focus,.pj-gen-url:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(46,189,133,.18);outline:none}
 .pj-gen-text::placeholder,.pj-gen-url::placeholder{color:var(--ink-3)}
 .pj-gen-row{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;margin-top:9px}
