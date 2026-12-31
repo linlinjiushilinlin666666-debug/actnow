@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="/glossary.css">
 <link rel="stylesheet" href="/keenable-clues.css">
 <link rel="stylesheet" href="/predict-motion.css">
-<link rel="stylesheet" href="/projects.css?v=20261230e">
+<link rel="stylesheet" href="/projects.css?v=20261231a">
 <link rel="stylesheet" href="/nav-custom.css">
 </head>
 <body>
@@ -783,8 +783,9 @@
         <span class="pj-cloud-dot" aria-hidden="true"></span>
         <strong class="pj-cloud-title">云备份</strong>
         <span class="pj-cloud-status" id="pjCloudStatus" role="status" aria-live="polite">正在检查云备份状态…</span>
+        <button type="button" class="pj-btn pj-cloud-manage" id="pjCloudManage" aria-expanded="false">管理</button>
       </div>
-      <div class="pj-cloud-actions">
+      <div class="pj-cloud-actions" id="pjCloudActions" hidden>
         <button type="button" class="pj-btn" id="pjCloudNow">立即备份</button>
         <button type="button" class="pj-btn" id="pjCloudRestore">从云备份恢复</button>
         <button type="button" class="pj-btn" id="pjCloudCodeBtn">备份码 / 换设备恢复</button>
@@ -801,19 +802,18 @@
       <div class="pj-gen-head">
         <div class="pj-gen-intro">
           <h2 id="pjGenTitle">一键生成 · 一键录入</h2>
-          <p>把知道的大概情况写成一段话：什么平台、做了什么、投入多少、磨损多少、到手多少。AI 会把它标准化成一条项目记录，并用站内检索补全遗漏步骤、活动时间和注意事项；点一次直接写入下面的卡片。</p>
+          <details class="pj-gen-more"><summary>说明与示例</summary><p>把知道的大概情况写成一段话：什么平台、做了什么、投入多少、磨损多少、到手多少。AI 会把它标准化成一条项目记录，并用站内检索补全遗漏步骤、活动时间和注意事项；点一次直接写入下面的卡片。例：币安项目卡券，在奖励中心交易 10 USDT bStocks 领了 1.5 USDC 代币券，投入 10U，磨损 0.2U，做完了。只写项目名也行（如“币安项目卡券”），AI 会去搜步骤、活动时间和注意事项。数字只认你写的或检索资料里明确的，不估算；查不到日期或注意事项会留空并标「待核实」，不会编造。生成后仍可点卡片上的「编辑」反复修改，也可以按 Ctrl / ⌘ + Enter 直接提交。</p></details>
         </div>
         <span class="pj-gen-badge">AI 标准化 + Keenable 检索核实</span>
       </div>
       <label class="pj-sr-only" for="pjGenText">项目大致信息</label>
-      <textarea id="pjGenText" class="pj-gen-text" rows="4" maxlength="1200" placeholder="一句话说清：什么平台、做了什么、投入多少、磨损多少、到手什么、做没做完。&#10;例：币安项目卡券，在奖励中心交易 10 USDT bStocks 领了 1.5 USDC 代币券，投入 10U，磨损 0.2U，做完了。&#10;只写项目名也行（如“币安项目卡券”），AI 会去搜步骤、活动时间和注意事项。"></textarea>
+      <textarea id="pjGenText" class="pj-gen-text" rows="2" maxlength="1200" placeholder="一句话说清：什么平台、做了什么、投入多少、磨损多少、到手什么、做没做完。只写项目名也行。"></textarea>
       <div class="pj-gen-row">
         <label class="pj-sr-only" for="pjGenUrl">活动链接（可选）</label>
         <input id="pjGenUrl" class="pj-gen-url" type="url" inputmode="url" maxlength="300" placeholder="活动链接 / 公告链接（可选，填了搜得更准）" autocomplete="off">
         <button type="button" class="pj-btn pj-btn-main pj-gen-btn" id="pjGenBtn">一键生成并录入</button>
       </div>
       <p class="pj-gen-status" id="pjGenStatus" role="status" aria-live="polite" hidden></p>
-      <p class="pj-gen-hint">数字只认你写的或检索资料里明确的，不估算；查不到日期或注意事项会留空并标「待核实」，不会编造。生成后仍可点卡片上的「编辑」反复修改，也可以按 Ctrl / ⌘ + Enter 直接提交。</p>
     </section>
 
     <div class="pj-stats" id="pjStats"></div>
@@ -836,11 +836,14 @@
           <option value="cost">投入高 → 低</option>
           <option value="name">按名称</option>
         </select>
-      </div>
-      <div class="pj-backup">
-        <button type="button" class="pj-btn" id="pjExportJson">导出 JSON</button>
-        <button type="button" class="pj-btn" id="pjExportCsv">导出 CSV</button>
-        <label class="pj-btn pj-import-label">导入备份<input type="file" id="pjImportFile" accept=".json,application/json" hidden></label>
+        <details class="pj-export-menu">
+          <summary class="pj-btn">导出 ▾</summary>
+          <div class="pj-export-pop">
+            <button type="button" class="pj-btn" id="pjExportJson">导出 JSON</button>
+            <button type="button" class="pj-btn" id="pjExportCsv">导出 CSV</button>
+            <label class="pj-btn pj-import-label">导入备份<input type="file" id="pjImportFile" accept=".json,application/json" hidden></label>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -1018,7 +1021,7 @@
 <script src="/glossary.js" defer></script>
 <script src="/keenable-clues.js" defer></script>
 <script src="/predict-motion.js" defer></script>
-<script src="/projects.js?v=20261230e" defer></script>
+<script src="/projects.js?v=20261231a" defer></script>
 <script src="/nav-custom.js?v=20261230" defer></script>
 </body>
 </html>

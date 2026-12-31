@@ -687,6 +687,7 @@
         "<span>投入<b>" + esc(p.cost == null ? "—" : fmtUsd(p.cost)) + "</b></span>" +
         (p.wear != null ? "<span>磨损<b" + (p.wear > 0 ? ' class="neg"' : "") + ">" + esc(fmtUsd(p.wear)) + "</b></span>" : "") +
         "<span>已实现<b>" + esc(p.gain == null ? "—" : fmtUsd(p.gain)) + "</b></span>" +
+        '<span class="pj-src-tag">' + (p.aiAt ? ((p.cautionSources && p.cautionSources.length) ? "AI 补 · 已核实" : "AI 补 · 待核实") : "你填") + "</span>" +
         "</div>";
     }
     var rewardBits = [];
@@ -748,7 +749,7 @@
         '<div class="pj-empty-icon" aria-hidden="true">＋</div>' +
         "<h3>还没有项目记录</h3>" +
         "<p>把在跟的项目记下来：链、赛道、投入、关键日期，每一步进度写进时间线。只保存在本机浏览器，不上云。</p>" +
-        '<button type="button" class="pj-btn pj-btn-main pj-empty-btn" data-act="add">+ 新增第一个项目</button>' +
+        '<button type="button" class="pj-btn pj-btn-main pj-empty-btn" data-act="add">＋ 新建项目记录</button>' +
         "</div>";
       return;
     }
@@ -760,7 +761,8 @@
         "</div>";
       return;
     }
-    box.innerHTML = list.map(cardHTML).join("");
+    box.innerHTML = list.map(cardHTML).join("") +
+      '<button type="button" class="pj-new-card" data-act="add">＋ 新建项目记录</button>';
   }
 
   function render() {
@@ -1164,6 +1166,14 @@
   /* ---------- 事件绑定 ---------- */
   function bind() {
     $("pjAddBtn").addEventListener("click", function () { openForm(null); });
+    var cloudManage = $("pjCloudManage");
+    if (cloudManage) cloudManage.addEventListener("click", function () {
+      var acts = $("pjCloudActions");
+      var open = acts.hidden;
+      acts.hidden = !open;
+      cloudManage.setAttribute("aria-expanded", open ? "true" : "false");
+      cloudManage.textContent = open ? "收起" : "管理";
+    });
     var genBtn = $("pjGenBtn");
     if (genBtn) genBtn.addEventListener("click", runGenerate);
     var genText = $("pjGenText");

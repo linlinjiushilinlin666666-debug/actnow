@@ -286,3 +286,27 @@ body.pj-modal-open{overflow:hidden}
   .pj-card.pj-flash{animation:none;border-color:rgba(61,213,152,.65)}
   .pj-btn{transition:none}
 }
+
+/* 2026-12-31 版式优化（已批准预览）：桌面放宽两列、云备份收起、录入压矮、工具栏一行 */
+@media (min-width:900px){
+  main:has(> #page-projects:not([hidden])){max-width:1320px}
+  .pj-list{display:grid;grid-template-columns:1fr 1fr;align-items:start}
+  .pj-list .pj-empty{grid-column:1/-1}
+}
+#page-projects{padding-top:14px}
+.pj-cloud{padding:9px 14px;border-radius:999px}
+.pj-cloud:has(.pj-cloud-actions:not([hidden])){border-radius:16px}
+.pj-cloud-manage{margin-left:auto;min-height:32px}
+.pj-cloud-actions[hidden]{display:none}
+.pj-gen{padding:12px 16px}
+.pj-gen-head{margin-bottom:8px}
+.pj-gen-text{min-height:52px}
+.pj-gen-more summary{color:var(--accent2);font-size:12px;font-weight:700;cursor:pointer}
+.pj-gen-more p{margin:6px 0 0;color:var(--ink-2);font-size:13px;line-height:1.65}
+.pj-export-menu{position:relative}
+.pj-export-menu summary{list-style:none;cursor:pointer}
+.pj-export-menu summary::-webkit-details-marker{display:none}
+.pj-export-pop{position:absolute;right:0;top:calc(100% + 6px);z-index:30;display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:14px;background:#171c1f;border:1px solid var(--line);box-shadow:0 18px 40px -16px rgba(0,0,0,.85)}
+.pj-src-tag{font-size:11px;font-weight:700;color:var(--accent2);border:1px solid rgba(61,213,152,.32);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.pj-new-card{display:flex;align-items:center;justify-content:center;min-height:120px;border:1px dashed rgba(255,255,255,.22);border-radius:16px;background:transparent;color:var(--muted);font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
+.pj-new-card:hover{color:var(--accent2);border-color:rgba(61,213,152,.45)}
