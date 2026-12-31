@@ -105,7 +105,8 @@
       if (!u || seen[u]) continue;
       seen[u] = 1;
       var title = it && typeof it === "object" ? String(it.title || "").trim().slice(0, 90) : "";
-      out.push({ title: title || u, url: u });
+      var grade = it && typeof it === "object" && ["S", "A", "B", "C"].indexOf(it.grade) >= 0 ? it.grade : "";
+      out.push(grade ? { title: title || u, url: u, grade: grade } : { title: title || u, url: u });
     }
     return out;
   }
@@ -119,6 +120,20 @@
     return out;
   }
   function cautionLines(text) { return listLines(text, 8); }
+  function normEligibility(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var st = ["reviewing", "announced", "unannounced", "unknown"].indexOf(raw.status) >= 0 ? raw.status : "unknown";
+    return {
+      status: st,
+      eligibilityDate: validDateStr(raw.eligibilityDate) ? raw.eligibilityDate : "",
+      eligibilityMethod: String(raw.eligibilityMethod || "").trim().slice(0, 120),
+      mintDate: validDateStr(raw.mintDate) ? raw.mintDate : "",
+      summary: String(raw.summary || "").trim().slice(0, 200),
+      sources: normSources(raw.sources),
+      checkedAt: typeof raw.checkedAt === "number" && isFinite(raw.checkedAt) ? raw.checkedAt : null,
+      verified: raw.verified === true
+    };
+  }
   /* 归一化：本地读取与导入共用，脏数据直接丢弃或降级，不让坏字段进账本 */
   function norm(raw) {
     if (!raw || typeof raw !== "object") return null;
@@ -161,6 +176,7 @@
       cautionAt: typeof raw.cautionAt === "number" && isFinite(raw.cautionAt) ? raw.cautionAt : null,
       aiAt: typeof raw.aiAt === "number" && isFinite(raw.aiAt) ? raw.aiAt : null,
       aiProvider: String(raw.aiProvider || "").trim().slice(0, 60),
+      eligibility: normEligibility(raw.eligibility),
       completed: raw.completed === true,
       completedAt: typeof raw.completedAt === "number" && isFinite(raw.completedAt) ? raw.completedAt : null,
       editCount: typeof raw.editCount === "number" && isFinite(raw.editCount) && raw.editCount > 0 ? Math.min(9999, Math.floor(raw.editCount)) : 0,
@@ -672,6 +688,55 @@
     return h + "</section>";
   }
 
+
+  var ELIG_STATUS = { reviewing: "审核中", announced: "已公布", unannounced: "未公布", unknown: "待核实" };
+  function eligCountdown(dateStr, label) {
+    var d = dayDiff(dateStr);
+    if (d == null) return "";
+    if (d < 0) return label + "已过 " + (-d) + " 天";
+    if (d === 0) return label + "就是今天";
+    if (d === 1) return label + "明天";
+    return "距" + label + "还有 " + d + " 天";
+  }
+  function eligibilityAlertHTML(p) {
+    var e = p.eligibility;
+    if (!e || p.completed) return "";
+    var items = [["资格公布", e.eligibilityDate], ["铸造/公开", e.mintDate]];
+    var msgs = [];
+    for (var i = 0; i < items.length; i++) {
+      var d = dayDiff(items[i][1]);
+      if (d != null && d <= 2) msgs.push(eligCountdown(items[i][1], items[i][0]) + "（" + items[i][1] + "）");
+    }
+    if (!msgs.length) return "";
+    return '<div class="pj-elig-alert" role="alert">⏰ 时间提醒（页面内）：' + esc(msgs.join("；")) + "，请到官方渠道确认资格。</div>";
+  }
+  function eligibilityHTML(p) {
+    var e = p.eligibility;
+    if (!e) return "";
+    var badge = e.verified ? "AI 检索 · 已核实" : "AI 检索 · 待核实";
+    var when = e.checkedAt ? " · 查询于 " + esc(fmtDateTime(e.checkedAt)) : "";
+    var rows = [];
+    rows.push('<div class="pj-elig-row"><span>资格状态</span><b>' + esc(ELIG_STATUS[e.status] || "待核实") + "</b></div>");
+    if (e.eligibilityDate) rows.push('<div class="pj-elig-row"><span>资格公布</span><b>' + esc(e.eligibilityDate) + '</b><em>' + esc(eligCountdown(e.eligibilityDate, "公布")) + "</em></div>");
+    else rows.push('<div class="pj-elig-row"><span>资格公布</span><b>官方未公布 · 待核实</b></div>');
+    if (e.eligibilityMethod) rows.push('<div class="pj-elig-row"><span>公布方式</span><b>' + esc(e.eligibilityMethod) + "</b></div>");
+    if (e.mintDate) rows.push('<div class="pj-elig-row"><span>铸造/公开</span><b>' + esc(e.mintDate) + '</b><em>' + esc(eligCountdown(e.mintDate, "铸造")) + "</em></div>");
+    else rows.push('<div class="pj-elig-row"><span>铸造/公开</span><b>官方未公布 · 待核实</b></div>');
+    var srcHTML = e.sources && e.sources.length
+      ? '<div class="pj-caution-src"><span>来源</span>' + e.sources.map(function (src) {
+          return '<a href="' + esc(src.url) + '" target="_blank" rel="noopener noreferrer">' +
+            (src.grade ? "[" + esc(src.grade) + "] " : "") + esc(src.title || src.url) + " ↗</a>";
+        }).join("") + "</div>"
+      : "";
+    return '<section class="pj-elig' + (e.verified ? " verified" : "") + '" aria-label="资格与时间查询结果">' +
+      '<div class="pj-elig-head"><strong>资格 / 时间</strong><span class="pj-elig-badge">' + badge + when + "</span></div>" +
+      rows.join("") +
+      (e.summary ? '<p class="pj-elig-summary">' + esc(e.summary) + "</p>" : "") +
+      srcHTML +
+      '<p class="pj-elig-note">提醒为页面内提醒：打开本页时临近 48 小时或已过时间会在卡片顶部高亮，无后台推送。</p>' +
+      "</section>";
+  }
+
   function cardHTML(p) {
     var net = netOf(p);
     var netCls = net == null ? "" : net > 0 ? " pos" : net < 0 ? " neg" : " zero";
@@ -719,6 +784,7 @@
       '<div class="pj-actions">' +
       '<button type="button" class="pj-btn pj-btn-main" data-act="log">+ 记进度</button>' +
       '<button type="button" class="pj-btn pj-btn-ai" data-act="ai">AI 核实</button>' +
+      '<button type="button" class="pj-btn pj-btn-ai" data-act="eligibility">' + (p.eligibility ? "重新查询资格/时间" : "查询资格/时间") + "</button>" +
       '<button type="button" class="pj-btn" data-act="edit">编辑</button>' +
       '<button type="button" class="pj-btn pj-btn-done' + (p.completed ? " is-done" : "") + '" data-act="toggle-done">' + (p.completed ? "改回未完成" : "标记已完成") + "</button>" +
       '<button type="button" class="pj-btn pj-btn-danger" data-act="del">删除</button>' +
@@ -737,7 +803,7 @@
       "</div>" + metaHTML +
       "</div>" + netHTML +
       "</div>" +
-      metricsHTML + rewardHTML + rangeHTML(p) + dateHTML + stepsHTML(p) + cautionHTML(p) + noteHTML + tagsHTML + footHTML + logsHTML(p) +
+      eligibilityAlertHTML(p) + metricsHTML + rewardHTML + rangeHTML(p) + dateHTML + eligibilityHTML(p) + stepsHTML(p) + cautionHTML(p) + noteHTML + tagsHTML + footHTML + logsHTML(p) +
       "</article>";
   }
 
@@ -1046,6 +1112,37 @@
     });
   }
 
+
+  function runEligibilityForProject(p, btn) {
+    var oldText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "查询中…"; }
+    setToast("正在检索官方来源查询资格/时间，约 10–25 秒…");
+    var payload = aiPayload(p);
+    payload.mode = "eligibility";
+    payload.platform = p.platform || "";
+    payload.note = [p.note, p.rewardText, listLines(p.steps, 4).join("；")].filter(Boolean).join(" ").slice(0, 600);
+    requestAi(payload).then(function (d) {
+      var e = normEligibility(d.eligibility);
+      if (!e) throw new Error("接口没有返回查询结果");
+      p.eligibility = e;
+      var next = e.mintDate || e.eligibilityDate;
+      if (next && !p.nextDate && dayDiff(next) != null && dayDiff(next) >= 0) {
+        p.nextDate = next;
+        if (!p.event) p.event = e.mintDate ? "铸造/公开" : "资格公布";
+      }
+      p.updatedAt = Date.now();
+      save(projects);
+      render();
+      var bits = ["资格状态：" + (ELIG_STATUS[e.status] || "待核实")];
+      bits.push(e.eligibilityDate ? "公布 " + e.eligibilityDate : "公布时间官方未公布");
+      bits.push(e.mintDate ? "铸造 " + e.mintDate : "铸造时间官方未公布");
+      setToast("查询完成：" + bits.join(" · ") + (e.sources.length ? " · 来源 " + e.sources.length + " 个" : " · 未检索到来源"));
+    }).catch(function (err) {
+      if (btn) { btn.disabled = false; btn.textContent = oldText || "查询资格/时间"; }
+      setToast("资格/时间查询失败：" + ((err && err.message) || "网络错误") + "。已保留原有内容，可点按钮重试。", true);
+    });
+  }
+
   function runAiForForm() {
     var nameEl = $("pjFName");
     var name = nameEl.value.trim();
@@ -1254,6 +1351,8 @@
         setToast(p.completed ? "已标记为「已完成」" : "已改回「未完成」");
       } else if (act === "ai") {
         runAiForProject(p, btn);
+      } else if (act === "eligibility") {
+        runEligibilityForProject(p, btn);
       } else if (act === "del") {
         if (!confirm("删除项目「" + p.name + "」？\n该项目下的 " + p.logs.length + " 条进度记录会一起删除，不可恢复。")) return;
         projects = projects.filter(function (x) { return x.id !== p.id; });

@@ -2,6 +2,7 @@
 // 两种模式：
 //   1) 核实模式（默认）：输入项目名/链/赛道/链接/备注 → 只补 startDate / endDate / caution / sources
 //   2) 一键生成（mode:"generate"）：输入一段大白话项目描述 → 标准化字段 + 补步骤 + 查漏 + 日期/注意事项核实
+//   3) 资格/时间查询（mode:"eligibility"）：检索官方来源提取资格公布/铸造时间与状态，查不到明确日期标官方未公布
 // 流程：Keenable 搜索（与站点百科/线索相同的检索配置，有 KEENABLE_API_KEY 走 keyed，否则走 public）
 //       → 合并去重检索资料 → DashScope 分析（只依据资料；查不到日期留空不编造）
 //       → 服务端校验日期是否在资料/用户原文出现、注意事项是否对应资料编号
@@ -669,6 +670,121 @@ async function handleGenerate(body, env) {
   }, out));
 }
 
+/* ---------- 资格/时间查询 ---------- */
+function gradeSource(url, project) {
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase().replace(/^www\./, ""); } catch (e) { return "C"; }
+  let pHost = "";
+  try { if (project && project.url) pHost = new URL(project.url).hostname.toLowerCase().replace(/^www\./, ""); } catch (e) { pHost = ""; }
+  if (pHost && (host === pHost || host.endsWith("." + pHost))) return "S";
+  if (host === "opensea.io" || host.endsWith(".opensea.io") || host === "x.com" || host === "twitter.com") return "A";
+  return "B";
+}
+
+function collectEligibilityEvidence(project, env, deadline) {
+  const name = project.name;
+  const base = [name, project.chain, project.platform].filter(Boolean).join(" ");
+  let host = "";
+  try { if (project.url) host = new URL(project.url).hostname.replace(/^www\./, ""); } catch (e) { host = ""; }
+  const queries = [
+    base + " 白名单 资格公布 GTD Allowlist 审核结果 铸造时间 mint date announcement",
+    name + " whitelist allowlist GTD FCFS mint date eligibility announcement official",
+    host ? "site:" + host + " " + name + " whitelist mint allowlist" : name + " OpenSea mint whitelist announcement",
+    name + " site:x.com OR site:opensea.io mint whitelist",
+  ];
+  return Promise.all(queries.map((q) => keenableSearch(q, env, deadline).catch(() => []))).then((settled) => {
+    let merged = dedupeResults([].concat.apply([], settled));
+    merged = rankByRelevance(name + " whitelist allowlist mint 白名单 资格 铸造", merged);
+    if (project.url) {
+      const i = merged.findIndex((x) => x.url === project.url);
+      if (i > 0) merged = [merged[i]].concat(merged.slice(0, i), merged.slice(i + 1));
+    }
+    const rich = merged.filter((x) => x.snippet && x.snippet.length >= 12);
+    const rest = merged.filter((x) => !rich.includes(x));
+    return rich.concat(rest).slice(0, MAX_EVIDENCE);
+  });
+}
+
+function buildEligibilityPrompt(project, evidence) {
+  return [
+    "你是项目资格与时间查询助手。今天是 " + todayCst() + "（UTC+8）。",
+    "只根据下面的【检索资料】提取资格公布与铸造/公开时间，只输出一个 JSON 对象，不要 markdown、不要解释。",
+    "用户项目：",
+    JSON.stringify({ name: project.name, chain: project.chain || "", platform: project.platform || "", url: project.url || "", note: project.note || "", status: project.status || "" }),
+    "【检索资料】",
+    evidenceText(evidence),
+    "任务：",
+    "1. status：只能填 reviewing（资料明确说审核中/申请中/等待公布）、announced（资格名单或结果已公布）、unannounced（资料明确说尚未公布/时间待定/TBA）、unknown（资料不足以判断）。没有明确依据填 unknown，不要猜。",
+    "2. eligibilityDate：资格/白名单结果公布日期，YYYY-MM-DD；必须是检索资料原文明确写出的年月日，没写留空。不要把文章发布日期、申请截止日期当公布日期。",
+    "3. eligibilityMethod：公布/查询方式（如官网查询、X 公布名单、OpenSea 显示档位、邮件通知），资料没写留空，不超过 60 字。",
+    "4. mintDate：铸造/公开开售日期，YYYY-MM-DD；必须是检索资料原文明确写出的年月日，没写留空。不要把预计/TBA 推算成日期。",
+    "5. summary：一句话现状（80 字内），只写资料能支撑的事实；查不到明确日期就写官方未公布相关表述，不要编日期、不要编大约多久。",
+    "6. eligibilityDateSource / mintDateSource / statusSource：对应资料编号 1 到 " + evidence.length + "；无依据填 0。",
+    "输出格式：",
+    '{"status":"unknown","eligibilityDate":"","eligibilityDateSource":0,"eligibilityMethod":"","mintDate":"","mintDateSource":0,"statusSource":0,"summary":""}',
+  ].join("\n");
+}
+
+async function handleEligibility(body, env) {
+  const project = {
+    name: clean(body.name, 80), chain: clean(body.chain, 40), platform: clean(body.platform, 40),
+    sector: clean(body.sector, 40), url: safeUrl(body.url), note: clean(body.note, 600), status: clean(body.status, 20),
+  };
+  if (!project.name) return json({ ok: false, error: "先填项目名，再查询资格/时间" }, 400);
+  if (!env.DASHSCOPE_API_KEY) return json({ ok: false, error: "网站还没配置 AI 分析（缺少 DASHSCOPE_API_KEY）" });
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
+  const evidence = await collectEligibilityEvidence(project, env, deadline);
+  const now = Date.now();
+  if (!evidence.length) {
+    return json({ ok: true, mode: "eligibility", evidenceCount: 0, generatedAt: now,
+      eligibility: { status: "unannounced", eligibilityDate: "", eligibilityMethod: "", mintDate: "",
+        summary: "未检索到官方公布信息，官方未公布·待核实", sources: [], checkedAt: now, verified: false } });
+  }
+  const llm = await callDashscope(env, buildEligibilityPrompt(project, evidence), deadline, 900);
+  if (llm.error) return json({ ok: false, error: "AI 查询暂时失败（" + llm.error + "），请稍后重试。", evidenceCount: evidence.length });
+  const parsed = parseModelJson(llm.raw);
+  if (!parsed || typeof parsed !== "object") return json({ ok: false, error: "AI 返回内容无法解析，请稍后重试。", evidenceCount: evidence.length });
+
+  const cited = [];
+  function verifyDate(rawDate, rawIdx) {
+    const d = String(rawDate || "").trim();
+    if (!isValidDate(d)) return "";
+    const hits = evidence.filter((e) => dateInText(d, e.snippet + " " + e.title));
+    if (!hits.length) return "";
+    let src = hits[0];
+    const idx = Number(rawIdx);
+    if (idx >= 1 && idx <= evidence.length && hits.indexOf(evidence[idx - 1]) >= 0) src = evidence[idx - 1];
+    cited.push(src);
+    return d;
+  }
+  const eligibilityDate = verifyDate(parsed.eligibilityDate, parsed.eligibilityDateSource);
+  const mintDate = verifyDate(parsed.mintDate, parsed.mintDateSource);
+  const statusKeys = ["reviewing", "announced", "unannounced", "unknown"];
+  let status = statusKeys.indexOf(parsed.status) >= 0 ? parsed.status : "unknown";
+  const sIdx = Number(parsed.statusSource || 0);
+  if (sIdx >= 1 && sIdx <= evidence.length) cited.push(evidence[sIdx - 1]);
+  else if (status !== "unknown" && !eligibilityDate && !mintDate) status = "unknown";
+  let summary = clean(parsed.summary, 160);
+  if (!eligibilityDate && !mintDate) {
+    if (!summary || /\d{4}[-/年]/.test(summary)) summary = "检索资料未写明资格公布/铸造日期，官方未公布·待核实";
+    if (status === "unknown") status = "unannounced";
+  }
+  const sources = [], seenUrl = {};
+  function addSource(src) {
+    if (!src || !src.url || seenUrl[src.url] || sources.length >= 6) return;
+    seenUrl[src.url] = 1;
+    sources.push({ title: clean(src.title || "来源", 90), url: src.url, grade: gradeSource(src.url, project) });
+  }
+  cited.forEach(addSource);
+  evidence.forEach(addSource);
+  const verified = !!(eligibilityDate || mintDate) && cited.length > 0;
+  return json({ ok: true, mode: "eligibility", evidenceCount: evidence.length, generatedAt: now,
+    eligibility: { status: status, eligibilityDate: eligibilityDate,
+      eligibilityMethod: clean(parsed.eligibilityMethod, 120), mintDate: mintDate,
+      summary: summary, sources: sources, checkedAt: now, verified: verified } });
+}
+
+
 export async function onRequest(context) {
   const ctx = context || {};
   const request = ctx.request, env = ctx.env || {};
@@ -677,11 +793,12 @@ export async function onRequest(context) {
   try { body = await request.json(); } catch (e) { body = null; }
   if (!body || typeof body !== "object") return json({ ok: false, error: "请求格式不对" }, 400);
   if (String(body.mode || "") === "generate") return handleGenerate(body, env);
+  if (String(body.mode || "") === "eligibility") return handleEligibility(body, env);
   return handleVerify(body, env);
 }
 
 export const __test = {
   keenableSearch, dateInText, dateInUserText, isValidDate, parseModelJson,
   buildPrompt, buildGeneratePrompt, collectKeenableEvidence, collectGenerateEvidence,
-  verifyGenerate, rankByRelevance, cleanLines, cleanTags, pickSector,
+  verifyGenerate, rankByRelevance, cleanLines, cleanTags, pickSector, gradeSource, buildEligibilityPrompt, collectEligibilityEvidence,
 };

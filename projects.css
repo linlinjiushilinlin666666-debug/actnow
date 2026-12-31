@@ -310,3 +310,15 @@ body.pj-modal-open{overflow:hidden}
 .pj-src-tag{font-size:11px;font-weight:700;color:var(--accent2);border:1px solid rgba(61,213,152,.32);border-radius:999px;padding:1px 8px;white-space:nowrap}
 .pj-new-card{display:flex;align-items:center;justify-content:center;min-height:120px;border:1px dashed rgba(255,255,255,.22);border-radius:16px;background:transparent;color:var(--muted);font-size:15px;font-weight:700;cursor:pointer;font-family:inherit}
 .pj-new-card:hover{color:var(--accent2);border-color:rgba(61,213,152,.45)}
+
+/* 资格/时间查询 */
+.pj-elig{margin-top:10px;padding:10px 12px;border-radius:13px;background:rgba(61,213,152,.05);border:1px solid rgba(61,213,152,.24)}
+.pj-elig-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.pj-elig-head strong{font-size:13px;font-weight:800;color:var(--accent2)}
+.pj-elig-badge{font-size:11px;font-weight:700;color:var(--accent2);border:1px solid rgba(61,213,152,.32);border-radius:999px;padding:2px 8px;white-space:nowrap}
+.pj-elig-row{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:13px;color:var(--ink-2);line-height:1.7}
+.pj-elig-row span{min-width:64px;color:var(--muted)}
+.pj-elig-row em{font-style:normal;color:var(--warn);font-weight:700}
+.pj-elig-summary{margin:6px 0 0;font-size:13px;color:var(--ink-2);line-height:1.65;overflow-wrap:anywhere}
+.pj-elig-note{margin:6px 0 0;font-size:11px;color:var(--muted);line-height:1.6}
+.pj-elig-alert{margin-top:10px;padding:9px 12px;border-radius:12px;background:rgba(240,185,11,.14);border:1px solid rgba(240,185,11,.55);color:#fde68a;font-size:13px;font-weight:700;line-height:1.6;overflow-wrap:anywhere}
