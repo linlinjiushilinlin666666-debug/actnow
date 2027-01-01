@@ -200,6 +200,7 @@
     catch (e) { storageOk = false; }
     if (!storageOk) alert("浏览器本地存储写不进去（可能是隐私模式或空间已满），这条记录只在本次打开期间有效，请尽快导出 JSON 备份。");
     cloudQueueSave();
+    if (window.ActNowAuth && window.ActNowAuth.queueSave) window.ActNowAuth.queueSave(list);
   }
 
   /* ---------- 云备份（自动上传；按备份码存云端，可跨设备恢复） ---------- */
@@ -1420,6 +1421,12 @@
     /* 其他标签页改了账本时同步 */
     window.addEventListener("storage", function (ev) {
       if (ev.key !== KEY) return;
+      projects = load();
+      render();
+    });
+
+    /* 账号云同步合并完成后刷新列表（本机旧记录导入/云端记录拉取） */
+    window.addEventListener("actnow-projects-synced", function () {
       projects = load();
       render();
     });

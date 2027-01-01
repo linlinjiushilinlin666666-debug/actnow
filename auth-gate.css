@@ -1,0 +1,35 @@
+/* 未登录门禁：全屏循环视频 + 登录/注册；已登录不显示，不影响站内板块 */
+html.actnow-gated body > *:not(#actnowGate) { display: none !important; }
+html.actnow-gated body { overflow: hidden; background: #05080a; }
+#actnowGate { position: fixed; inset: 0; z-index: 9999; background: #05080a; color: #eceff1;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+#actnowGate[hidden] { display: none !important; }
+#actnowGate video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#actnowGate .gate-shade { position: absolute; inset: 0;
+  background: linear-gradient(to top, rgba(5,8,10,.88) 0%, rgba(5,8,10,.25) 45%, rgba(5,8,10,0) 70%); }
+#actnowGate .gate-panel { position: absolute; left: 50%; bottom: max(28px, env(safe-area-inset-bottom));
+  transform: translateX(-50%); width: min(92vw, 380px); box-sizing: border-box;
+  background: rgba(14,17,19,.82); border: 1px solid #262d31; border-radius: 16px;
+  padding: 20px 20px 16px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+#actnowGate .gate-brand { font-size: 26px; font-weight: 800; letter-spacing: -.5px; }
+#actnowGate .gate-brand em { font-style: normal; color: #2ebd85; }
+#actnowGate .gate-sub { margin: 4px 0 16px; font-size: 13px; color: #9aa7ad; }
+#actnowGate .gate-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+#actnowGate .gate-tabs button { flex: 1; padding: 9px 0; border-radius: 10px; cursor: pointer;
+  border: 1px solid #262d31; background: transparent; color: #9aa7ad; font-size: 15px; }
+#actnowGate .gate-tabs button.on { background: #2ebd85; border-color: #2ebd85; color: #06281a; font-weight: 700; }
+#actnowGate input { display: block; width: 100%; box-sizing: border-box; margin-bottom: 10px;
+  padding: 12px 14px; border-radius: 10px; border: 1px solid #262d31;
+  background: rgba(255,255,255,.06); color: #eceff1; font-size: 16px; outline: none; }
+#actnowGate input:focus { border-color: #2ebd85; }
+#actnowGate .gate-submit { width: 100%; padding: 13px 0; border: 0; border-radius: 10px; cursor: pointer;
+  background: #2ebd85; color: #06281a; font-size: 16px; font-weight: 700; }
+#actnowGate .gate-submit:disabled { opacity: .55; }
+#actnowGate .gate-err { min-height: 18px; margin: 10px 0 0; font-size: 13px; color: #f6465d; }
+#actnowGate .gate-note { margin: 6px 0 0; font-size: 12px; color: #9aa7ad; line-height: 1.6; }
+#actnowAccountChip { position: fixed; left: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 9000;
+  display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px;
+  background: rgba(14,17,19,.85); border: 1px solid #262d31; color: #9aa7ad; font-size: 12px;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+#actnowAccountChip button { border: 0; background: transparent; color: #2ebd85; font-size: 12px; cursor: pointer; padding: 0; }
+#actnowAccountChip[hidden] { display: none !important; }

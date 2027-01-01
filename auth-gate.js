@@ -1,0 +1,246 @@
+/* ActNow 账号门禁 + 项目记录云同步
+ * 未登录：全屏循环视频 + 登录/注册，站内内容不显示。
+ * 已登录：正常站内；项目记录登录时与云端合并（按 id 取 updatedAt 较新者，
+ * 本机已有记录自动导入账号），之后每次修改自动保存云端，跨设备同步。 */
+(function () {
+  "use strict";
+  var AUTH_KEY = "actnow-auth-v1";
+  var PROJECTS_KEY = "actnow-projects-v1";
+  var API = "/api/auth";
+  var VIDEO_B64 = "/assets/gate-video.b64.txt";
+  var mode = "login";
+  var saveTimer = null;
+  var pendingList = null;
+
+  function loadAuth() {
+    try { return JSON.parse(localStorage.getItem(AUTH_KEY) || "null"); } catch (e) { return null; }
+  }
+  function storeAuth(a) {
+    try {
+      if (a) localStorage.setItem(AUTH_KEY, JSON.stringify(a));
+      else localStorage.removeItem(AUTH_KEY);
+    } catch (e) { /* 存不进则本次会话有效 */ }
+  }
+  function isLoggedIn() {
+    var a = loadAuth();
+    return !!(a && a.accessToken);
+  }
+
+  function api(action, body, useToken) {
+    var a = loadAuth();
+    var headers = { "content-type": "application/json" };
+    if (useToken && a && a.accessToken) headers.authorization = "Bearer " + a.accessToken;
+    return fetch(API, {
+      method: "POST",
+      headers: headers,
+      body: JSON.stringify(Object.assign({ action: action }, body || {}))
+    }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, error: "服务返回异常（" + r.status + "）" }; })
+        .then(function (d) { d._status = r.status; return d; });
+    });
+  }
+
+  function refreshIfNeeded() {
+    var a = loadAuth();
+    if (!a || !a.refreshToken) return Promise.resolve(false);
+    return api("refresh", { refreshToken: a.refreshToken }).then(function (d) {
+      if (d.ok && d.accessToken) {
+        storeAuth({ accessToken: d.accessToken, refreshToken: d.refreshToken, email: d.email || a.email });
+        return true;
+      }
+      return false;
+    }).catch(function () { return false; });
+  }
+
+  /* ---------- 项目记录同步 ---------- */
+  function localProjects() {
+    try {
+      var v = JSON.parse(localStorage.getItem(PROJECTS_KEY) || "[]");
+      return Array.isArray(v) ? v : [];
+    } catch (e) { return []; }
+  }
+  function mergeProjects(local, cloud) {
+    var byId = {};
+    function put(p) {
+      if (!p || !p.id) return;
+      var old = byId[p.id];
+      if (!old || (p.updatedAt || 0) >= (old.updatedAt || 0)) byId[p.id] = p;
+    }
+    cloud.forEach(put);
+    local.forEach(put);
+    return Object.keys(byId).map(function (k) { return byId[k]; });
+  }
+  function uploadProjects(list) {
+    return api("projects-save", { projects: list, updatedAt: Date.now() }, true).then(function (d) {
+      if (d._status === 401) {
+        return refreshIfNeeded().then(function (ok) {
+          return ok ? api("projects-save", { projects: list, updatedAt: Date.now() }, true) : d;
+        });
+      }
+      return d;
+    });
+  }
+  function syncProjects() {
+    if (!isLoggedIn()) return Promise.resolve();
+    return api("projects-get", {}, true).then(function (d) {
+      if (d._status === 401) {
+        return refreshIfNeeded().then(function (ok) { return ok ? syncProjects() : logout(true); });
+      }
+      if (!d.ok) return;
+      var local = localProjects();
+      var merged = mergeProjects(local, d.projects || []);
+      try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(merged)); } catch (e) { /* 本地写失败不阻断云端 */ }
+      window.dispatchEvent(new CustomEvent("actnow-projects-synced", { detail: { count: merged.length } }));
+      var cloudIds = (d.projects || []).map(function (p) { return p && p.id; }).sort().join(",");
+      var mergedIds = merged.map(function (p) { return p.id; }).sort().join(",");
+      if (cloudIds !== mergedIds || JSON.stringify(merged) !== JSON.stringify(d.projects || [])) {
+        return uploadProjects(merged);
+      }
+    }).catch(function () { /* 离线时本地照常使用，下次登录再同步 */ });
+  }
+  function queueSave(list) {
+    if (!isLoggedIn()) return;
+    pendingList = list;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      var l = pendingList; pendingList = null;
+      if (l) uploadProjects(l).catch(function () { /* 失败保留本地，下次修改再传 */ });
+    }, 1500);
+  }
+
+  /* ---------- 门禁界面 ---------- */
+  function buildGate() {
+    var gate = document.createElement("div");
+    gate.id = "actnowGate";
+    gate.innerHTML =
+      '<video id="actnowGateVideo" autoplay muted loop playsinline></video>' +
+      '<div class="gate-shade"></div>' +
+      '<div class="gate-panel">' +
+      '<div class="gate-brand">Act<em>Now</em></div>' +
+      '<p class="gate-sub">登录后进入，项目记录自动同步到你的账号</p>' +
+      '<div class="gate-tabs">' +
+      '<button type="button" id="gateTabLogin" class="on">登录</button>' +
+      '<button type="button" id="gateTabRegister">注册</button></div>' +
+      '<input id="gateEmail" type="email" autocomplete="email" placeholder="邮箱">' +
+      '<input id="gatePassword" type="password" autocomplete="current-password" placeholder="密码（至少 6 位）">' +
+      '<button type="button" class="gate-submit" id="gateSubmit">登录进入</button>' +
+      '<p class="gate-err" id="gateErr"></p>' +
+      '<p class="gate-note">第一次登录会自动把这台设备已有的项目记录导入你的账号，换手机登录同一账号即可看到。</p>' +
+      "</div>";
+    document.body.appendChild(gate);
+
+    var chip = document.createElement("div");
+    chip.id = "actnowAccountChip";
+    chip.hidden = true;
+    chip.innerHTML = '<span id="actnowAccountEmail"></span><button type="button" id="actnowLogout">退出登录</button>';
+    document.body.appendChild(chip);
+
+    function setMode(m) {
+      mode = m;
+      document.getElementById("gateTabLogin").classList.toggle("on", m === "login");
+      document.getElementById("gateTabRegister").classList.toggle("on", m === "register");
+      document.getElementById("gateSubmit").textContent = m === "login" ? "登录进入" : "注册并进入";
+      document.getElementById("gatePassword").autocomplete = m === "login" ? "current-password" : "new-password";
+      document.getElementById("gateErr").textContent = "";
+    }
+    document.getElementById("gateTabLogin").addEventListener("click", function () { setMode("login"); });
+    document.getElementById("gateTabRegister").addEventListener("click", function () { setMode("register"); });
+    document.getElementById("gateSubmit").addEventListener("click", submit);
+    document.getElementById("gatePassword").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") submit();
+    });
+    document.getElementById("actnowLogout").addEventListener("click", function () { logout(false); });
+
+    function submit() {
+      var email = document.getElementById("gateEmail").value.trim();
+      var password = document.getElementById("gatePassword").value;
+      var err = document.getElementById("gateErr");
+      var btn = document.getElementById("gateSubmit");
+      err.textContent = "";
+      btn.disabled = true;
+      btn.textContent = mode === "login" ? "登录中…" : "注册中…";
+      api(mode, { email: email, password: password }).then(function (d) {
+        btn.disabled = false;
+        btn.textContent = mode === "login" ? "登录进入" : "注册并进入";
+        if (!d.ok || !d.accessToken) {
+          err.textContent = d.error || "失败，请重试";
+          return;
+        }
+        storeAuth({ accessToken: d.accessToken, refreshToken: d.refreshToken, email: d.email || email });
+        enterSite();
+        syncProjects();
+      }).catch(function () {
+        btn.disabled = false;
+        btn.textContent = mode === "login" ? "登录进入" : "注册并进入";
+        err.textContent = "网络异常，请重试";
+      });
+    }
+  }
+
+  function loadGateVideo() {
+    var video = document.getElementById("actnowGateVideo");
+    if (!video || video.src) return;
+    fetch(VIDEO_B64).then(function (r) { return r.text(); }).then(function (b64) {
+      var bin = atob(b64.trim());
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      video.src = URL.createObjectURL(new Blob([bytes], { type: "video/mp4" }));
+      video.muted = true;
+      var p = video.play();
+      if (p && p.catch) p.catch(function () { /* 自动播放被拦时保持静帧，点任意处再播 */ });
+    }).catch(function () { /* 视频加载失败不挡登录 */ });
+    document.getElementById("actnowGate").addEventListener("click", function () {
+      if (video.paused) video.play().catch(function () {});
+    });
+  }
+
+  function enterSite() {
+    document.documentElement.classList.remove("actnow-gated");
+    var gate = document.getElementById("actnowGate");
+    if (gate) gate.hidden = true;
+    var video = document.getElementById("actnowGateVideo");
+    if (video) video.pause();
+    var a = loadAuth();
+    var chip = document.getElementById("actnowAccountChip");
+    if (chip && a) {
+      document.getElementById("actnowAccountEmail").textContent = a.email || "已登录";
+      chip.hidden = false;
+    }
+  }
+
+  function logout(silent) {
+    storeAuth(null);
+    var chip = document.getElementById("actnowAccountChip");
+    if (chip) chip.hidden = true;
+    document.documentElement.classList.add("actnow-gated");
+    var gate = document.getElementById("actnowGate");
+    if (gate) gate.hidden = false;
+    loadGateVideo();
+    if (!silent) window.scrollTo(0, 0);
+  }
+
+  function init() {
+    buildGate();
+    if (isLoggedIn()) {
+      enterSite();
+      api("me", {}, true).then(function (d) {
+        if (d._status === 401) {
+          return refreshIfNeeded().then(function (ok) {
+            if (ok) return syncProjects();
+            logout(true);
+          });
+        }
+        if (d.ok) return syncProjects();
+      }).catch(function () { /* 离线先放行本地使用 */ });
+    } else {
+      document.documentElement.classList.add("actnow-gated");
+      loadGateVideo();
+    }
+  }
+
+  window.ActNowAuth = { queueSave: queueSave, syncProjects: syncProjects, isLoggedIn: isLoggedIn };
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
