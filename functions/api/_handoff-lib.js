@@ -622,20 +622,23 @@ export async function callModel(env, system, user, opts) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.min(HANDOFF.MODEL_TIMEOUT_MS, o.timeoutMs || HANDOFF.MODEL_TIMEOUT_MS));
   try {
+    const payload = {
+      model: cfg.model,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      temperature: typeof o.temperature === 'number' ? o.temperature : 0.15,
+      max_tokens: o.maxTokens || 1400,
+      stream: false,
+    };
+    // DashScope 的 deepseek 等混合推理模型默认先输出思考过程；关闭思考，避免正文为空（model-empty）。
+    if (/dashscope\.aliyuncs\.com/i.test(cfg.url)) payload.enable_thinking = false;
     const res = await fetch(cfg.url, {
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key },
-      body: JSON.stringify({
-        model: cfg.model,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-        temperature: typeof o.temperature === 'number' ? o.temperature : 0.15,
-        max_tokens: o.maxTokens || 1400,
-        stream: false,
-      }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) return { ok: false, error: 'model-http-' + res.status };
     const data = await res.json().catch(() => null);
