@@ -255,6 +255,14 @@ export async function onRequestPost(context) {
         return json({ ok: true, deleted: true });
       }
 
+      if (action === "admin-confirm-email") {
+        const r = await supaFetch(s, "/auth/v1/admin/users/" + encodeURIComponent(targetId), {
+          method: "PUT", headers: adminHeaders(s), body: { email_confirm: true }
+        });
+        if (r.status >= 400) return json({ ok: false, error: "手动确认失败：" + ((r.data && (r.data.msg || r.data.message)) || r.status) }, 502);
+        return json({ ok: true, confirmed: true });
+      }
+
       if (action === "admin-reset-password") {
         const pwd = tempPassword();
         const r = await supaFetch(s, "/auth/v1/admin/users/" + encodeURIComponent(targetId), {

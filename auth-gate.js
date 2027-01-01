@@ -315,6 +315,7 @@
         var banned = !!(u.bannedUntil && new Date(u.bannedUntil).getTime() > Date.now());
         var ops = u.isAdmin ? '<span class="admin-tag">管理员</span>' :
           '<button type="button" data-act="' + (banned ? "admin-unban" : "admin-ban") + '" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">' + (banned ? "解禁" : "禁用") + "</button>" +
+          (u.emailConfirmed === false ? '<button type="button" data-act="admin-confirm-email" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">手动确认</button>' : '') +
           '<button type="button" data-act="admin-reset-password" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">重置密码</button>' +
           '<button type="button" class="danger" data-act="admin-delete" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">删除</button>';
         return "<tr><td>" + esc(u.email) + "</td><td>" + fmtTime(u.createdAt) + "</td><td>" + fmtTime(u.lastSignInAt) +
@@ -334,6 +335,8 @@
             adminAction(act, btn.getAttribute("data-id"));
           } else if (act === "admin-ban") {
             adminAction(act, btn.getAttribute("data-id"), "确定禁用 " + email + "？禁用后该账号无法登录。");
+          } else if (act === "admin-confirm-email") {
+            adminAction(act, btn.getAttribute("data-id"), "确定手动确认 " + email + " 的邮箱？确认后该账号不用点验证链接即可登录。仅在你确认这是本人时使用。");
           } else if (act === "admin-reset-password") {
             adminAction(act, btn.getAttribute("data-id"), "确定重置 " + email + " 的密码？旧密码立即失效，系统生成临时密码。");
           } else {
