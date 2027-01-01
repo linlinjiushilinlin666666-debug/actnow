@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 协作办公室 · NPC 气泡视觉预览</title>
+<link rel="stylesheet" href="../../office-agent-theme.css?v=20270105a">
+<style>
+  /* 仅预览脚手架：模拟 3D 舞台背景与小人站位，气泡样式全部来自 office-agent-theme.css */
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:#070b14;color:#e9eefb;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;overflow-x:hidden}
+  .pv-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid rgba(140,170,255,.16);background:linear-gradient(180deg,rgba(16,24,46,.96),rgba(10,15,30,.92))}
+  .pv-top h1{margin:0;font-size:16px;font-weight:800}
+  .pv-top p{margin:0;font-size:12px;color:#8fa3c8}
+  .pv-states{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+  .pv-states button{font:inherit;font-size:12px;font-weight:700;color:#e9eefb;background:rgba(255,255,255,.06);border:1px solid rgba(140,170,255,.28);border-radius:999px;padding:6px 12px;cursor:pointer;min-height:32px}
+  .pv-states button[aria-pressed="true"]{background:#ffc857;color:#1b1204;border-color:transparent}
+  .pv-stage{position:relative;min-height:calc(100vh - 57px);overflow:hidden;
+    background:
+      radial-gradient(900px 420px at 50% -8%,rgba(90,167,255,.16),transparent 62%),
+      radial-gradient(700px 380px at 12% 110%,rgba(255,154,98,.10),transparent 60%),
+      radial-gradient(700px 380px at 88% 110%,rgba(62,224,143,.10),transparent 60%),
+      linear-gradient(180deg,#0a1122 0%,#070b14 58%,#0b1226 100%)}
+  .pv-floor{position:absolute;left:4%;right:4%;bottom:44px;height:120px;border-radius:50%;
+    background:radial-gradient(50% 50% at 50% 50%,rgba(90,167,255,.16),rgba(90,167,255,.03) 62%,transparent 72%);
+    border:1px solid rgba(140,170,255,.10)}
+  .pv-npc{position:absolute;bottom:34px;width:210px;max-width:22vw;transform:translateX(-50%);pointer-events:none;filter:drop-shadow(0 18px 22px rgba(0,0,0,.55))}
+  .pv-npc--doubao{left:14%}.pv-npc--workbuddy{left:38%}.pv-npc--muse-1{left:62%}.pv-npc--muse-2{left:86%}
+  .pv-pos-doubao{transform:translate3d(calc(14vw - 132px),205px,0)}
+  .pv-pos-workbuddy{transform:translate3d(calc(38vw - 132px),385px,0)}
+  .pv-pos-muse-1{transform:translate3d(calc(62vw - 132px),385px,0)}
+  .pv-pos-muse-2{transform:translate3d(calc(86vw - 132px),385px,0)}
+  .pv-note{position:absolute;left:18px;bottom:14px;font-size:12px;color:#6c7c9c}
+  @media (max-width:760px){
+    .pv-stage{min-height:0;padding:14px 10px 18px}
+    .pv-floor{display:none}
+    #ofBubbles.of-bubbles{position:relative;inset:auto;display:flex;flex-direction:column;gap:22px;align-items:center}
+    #ofBubbles .of-bubble{position:relative;transform:none!important;width:min(320px,calc(100vw - 20px));max-width:calc(100vw - 20px)}
+    .pv-npcs{display:flex;justify-content:space-between;gap:6px;margin-top:18px}
+    .pv-npc{position:static;width:21vw;max-width:88px;transform:none}
+    .pv-note{position:static;margin-top:12px;text-align:center}
+  }
+  @media (min-width:761px){.pv-npcs{display:contents}}
+</style>
+</head>
+<body>
+<header class="pv-top">
+  <h1>AI 协作办公室 · NPC 气泡预览</h1>
+  <p>豆包 guiding · WorkBuddy welcome · Muse-1 blocked · Muse-2 可切换状态</p>
+  <div class="pv-states" role="group" aria-label="切换 Muse-2 状态">
+    <button type="button" data-set-state="success" aria-pressed="true">success</button>
+    <button type="button" data-set-state="offline" aria-pressed="false">offline</button>
+    <button type="button" data-set-state="message" aria-pressed="false">message</button>
+    <button type="button" data-set-state="welcome" aria-pressed="false">welcome</button>
+  </div>
+</header>
+
+<main class="pv-stage">
+  <div class="pv-floor" aria-hidden="true"></div>
+
+  <div id="ofBubbles" class="of-bubbles" aria-live="polite">
+    <section class="of-bubble of-bubble--doubao pv-pos-doubao" data-agent="doubao" data-state="guiding">
+      <img class="of-bubble-avatar" src="../../assets/office/agents/doubao.png" alt="豆包">
+      <div class="of-bubble-head">
+        <span class="of-bubble-name">豆包</span>
+        <span class="of-bubble-role">总控 / 任务教练</span>
+        <span class="of-bubble-status">在线</span>
+      </div>
+      <p class="of-bubble-text">我来带你做这一单，先把账号绑好，后面每一步我都会在旁边盯着。</p>
+      <div class="of-bubble-step">
+        <span class="of-bubble-badge">第 1/7 步</span>
+        <strong>绑定账号</strong>
+        <div class="of-bubble-progress"><i style="width:14%"></i></div>
+      </div>
+      <input class="of-bubble-evidence" type="url" placeholder="证据链接 https://…（可选）">
+      <div class="of-bubble-actions">
+        <button type="button" class="of-bubble-btn of-bubble-btn--primary" data-of="bubble-done" data-agent="doubao">我做完了</button>
+        <button type="button" class="of-bubble-btn of-bubble-btn--danger" data-of="bubble-stuck" data-agent="doubao">卡住了</button>
+        <button type="button" class="of-bubble-btn of-bubble-btn--ghost" data-of="bubble-open" data-agent="doubao">打开完整面板</button>
+      </div>
+      <span class="of-bubble-tail"></span>
+    </section>
+
+    <section class="of-bubble of-bubble--workbuddy pv-pos-workbuddy" data-agent="workbuddy" data-state="welcome">
+      <img class="of-bubble-avatar" src="../../assets/office/agents/workbuddy.png" alt="WorkBuddy">
+      <div class="of-bubble-head">
+        <span class="of-bubble-name">WorkBuddy</span>
+        <span class="of-bubble-role">系统 / 数据</span>
+        <span class="of-bubble-status">在线</span>
+      </div>
+      <p class="of-bubble-text">我是 WorkBuddy，队列、数据和结算口径我来核对，有对不上的先问我。</p>
+      <div class="of-bubble-actions">
+        <button type="button" class="of-bubble-btn of-bubble-btn--primary" data-of="bubble-assist" data-agent="workbuddy">我需要协助</button>
+        <button type="button" class="of-bubble-btn of-bubble-btn--ghost" data-of="bubble-open" data-agent="workbuddy">打开完整面板</button>
+      </div>
+      <span class="of-bubble-tail"></span>
+    </section>
+
+    <section class="of-bubble of-bubble--muse-1 pv-pos-muse-1" data-agent="muse-1" data-state="blocked">
+      <img class="of-bubble-avatar" src="../../assets/office/agents/muse-1.png" alt="Muse-1">
+      <div class="of-bubble-head">
+        <span class="of-bubble-name">Muse-1</span>
+        <span class="of-bubble-role">执行 / 取证</span>
+        <span class="of-bubble-status">卡住了</span>
+      </div>
+      <p class="of-bubble-text">这一步卡在登录验证了，我先停在这里，不会硬闯。你确认一下用哪个账号继续。</p>
+      <div class="of-bubble-actions">
+        <button type="button" class="of-bubble-btn of-bubble-btn--primary" data-of="bubble-assist" data-agent="muse-1">我来处理</button>
+        <button type="button" class="of-bubble-btn of-bubble-btn--ghost" data-of="bubble-open" data-agent="muse-1">打开完整面板</button>
+      </div>
+      <span class="of-bubble-tail"></span>
+    </section>
+
+    <section class="of-bubble of-bubble--muse-2 pv-pos-muse-2" data-agent="muse-2" data-state="success" id="pvSwitchBubble">
+      <img class="of-bubble-avatar" src="../../assets/office/agents/muse-2.png" alt="Muse-2">
+      <div class="of-bubble-head">
+        <span class="of-bubble-name">Muse-2</span>
+        <span class="of-bubble-role">监控 / 质检播报</span>
+        <span class="of-bubble-status" id="pvSwitchStatus">在线</span>
+      </div>
+      <p class="of-bubble-text" id="pvSwitchText">这一单质检通过，证据齐全，已经记进账本了。</p>
+      <div class="of-bubble-actions">
+        <button type="button" class="of-bubble-btn of-bubble-btn--primary" data-of="bubble-done" data-agent="muse-2">知道了</button>
+        <button type="button" class="of-bubble-btn of-bubble-btn--ghost" data-of="bubble-open" data-agent="muse-2">打开完整面板</button>
+      </div>
+      <span class="of-bubble-tail"></span>
+    </section>
+  </div>
+
+  <div class="pv-npcs" aria-hidden="true">
+    <img class="pv-npc pv-npc--doubao" src="../../assets/office/agents/doubao.png" alt="">
+    <img class="pv-npc pv-npc--workbuddy" src="../../assets/office/agents/workbuddy.png" alt="">
+    <img class="pv-npc pv-npc--muse-1" src="../../assets/office/agents/muse-1.png" alt="">
+    <img class="pv-npc pv-npc--muse-2" src="../../assets/office/agents/muse-2.png" alt="">
+  </div>
+  <p class="pv-note">独立静态预览 · 气泡样式来自 office-agent-theme.css · 羊毛同事视角</p>
+</main>
+
+<script>
+  var bubble = document.getElementById('pvSwitchBubble');
+  var status = document.getElementById('pvSwitchStatus');
+  var text = document.getElementById('pvSwitchText');
+  var copy = {
+    success: ['在线', '这一单质检通过，证据齐全，已经记进账本了。'],
+    offline: ['离线', '我暂时离线，恢复后会先补一轮巡检再播报。'],
+    message: ['在线', '刚收到一条真实推送：新任务已进入队列。'],
+    welcome: ['在线', '我是 Muse-2，监控和质检交给我，异常我会第一时间喊你。']
+  };
+  document.querySelectorAll('[data-set-state]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var s = btn.getAttribute('data-set-state');
+      bubble.setAttribute('data-state', s);
+      status.textContent = copy[s][0];
+      text.textContent = copy[s][1];
+      document.querySelectorAll('[data-set-state]').forEach(function (b) {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
+    });
+  });
+</script>
+</body>
+</html>

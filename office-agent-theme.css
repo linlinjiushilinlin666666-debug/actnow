@@ -1,0 +1,240 @@
+/* ActNow · AI 协作办公室 · NPC 气泡皮肤（追加样式）
+ * 引入顺序：office.css 之后
+ *   <link rel="stylesheet" href="/office-agent-theme.css?v=20270105a">
+ * 作用域：仅 #ofBubbles / .of-bubbles 及其子元素，不覆盖办公室既有组件。
+ * 定位约定：WorkBuddy 用 inline transform: translate3d(x,y,0) 放气泡，
+ * 因此入场动效只用 opacity + 独立的 translate 属性，绝不占用 transform。
+ * 视觉：游戏 NPC 对话框 + 轻科幻 HUD，深色玻璃 + Agent 强调色。 */
+
+#ofBubbles.of-bubbles{
+  position:absolute; inset:0; z-index:30;
+  pointer-events:none; overflow:visible;
+  font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+}
+#ofBubbles .of-bubble{
+  --of-agent:#8fa3c8; --of-agent-rgb:143,163,200;
+  position:absolute; top:0; left:0;
+  width:264px; max-width:min(280px,calc(100vw - 24px));
+  box-sizing:border-box; pointer-events:auto;
+  display:grid; grid-template-columns:48px minmax(0,1fr);
+  column-gap:10px; row-gap:8px; align-items:start;
+  padding:12px 12px 11px; border-radius:16px;
+  color:#e9eefb;
+  background:linear-gradient(165deg,rgba(20,28,52,.94),rgba(9,15,32,.90) 55%,rgba(9,15,32,.93));
+  border:1px solid rgba(var(--of-agent-rgb),.42);
+  box-shadow:0 18px 44px -16px rgba(0,0,0,.85),
+             0 0 0 1px rgba(255,255,255,.03) inset,
+             0 1px 0 rgba(255,255,255,.08) inset,
+             0 10px 28px -18px rgba(var(--of-agent-rgb),.55);
+  -webkit-backdrop-filter:blur(14px) saturate(1.15);
+  backdrop-filter:blur(14px) saturate(1.15);
+  animation:of-bubble-in 190ms ease-out both;
+}
+#ofBubbles .of-bubble--doubao{--of-agent:#ff9a62;--of-agent-rgb:255,154,98}
+#ofBubbles .of-bubble--workbuddy{--of-agent:#5aa7ff;--of-agent-rgb:90,167,255}
+#ofBubbles .of-bubble--muse-1{--of-agent:#a78bfa;--of-agent-rgb:167,139,250}
+#ofBubbles .of-bubble--muse-2{--of-agent:#3ee08f;--of-agent-rgb:62,224,143}
+
+@keyframes of-bubble-in{
+  from{opacity:0; translate:0 6px}
+  to{opacity:1; translate:0 0}
+}
+
+/* 头像与头部 */
+#ofBubbles .of-bubble-avatar{
+  grid-column:1; grid-row:1;
+  width:48px; height:48px; border-radius:14px; object-fit:contain; object-position:50% 100%;
+  padding:2px; box-sizing:border-box;
+  background:radial-gradient(120% 120% at 50% 0%,rgba(var(--of-agent-rgb),.30),rgba(9,15,32,.72) 72%);
+  border:1px solid rgba(var(--of-agent-rgb),.45);
+  box-shadow:0 6px 16px -8px rgba(var(--of-agent-rgb),.8);
+  user-select:none; -webkit-user-drag:none;
+}
+#ofBubbles .of-bubble-head{
+  grid-column:2; grid-row:1; min-width:0; align-self:center;
+  display:flex; flex-wrap:wrap; align-items:baseline; column-gap:7px; row-gap:2px;
+}
+#ofBubbles .of-bubble-name{font-size:13px; font-weight:800; letter-spacing:.02em; line-height:1.35; color:#fff}
+#ofBubbles .of-bubble-role{font-size:11px; line-height:1.35; color:rgba(233,238,251,.62); white-space:nowrap}
+#ofBubbles .of-bubble-status{
+  margin-left:auto; display:inline-flex; align-items:center; gap:5px;
+  font-size:11px; font-weight:700; line-height:1.35; color:#8ff0c0; white-space:nowrap;
+}
+#ofBubbles .of-bubble-status::before{
+  content:""; width:7px; height:7px; border-radius:50%; flex:0 0 auto;
+  background:#3ee08f; box-shadow:0 0 0 3px rgba(62,224,143,.18),0 0 8px rgba(62,224,143,.75);
+}
+
+/* 正文 */
+#ofBubbles .of-bubble-text{
+  grid-column:1 / -1; margin:0;
+  font-size:13px; line-height:1.55; color:rgba(233,238,251,.94);
+  overflow-wrap:anywhere; white-space:pre-wrap;
+  display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden;
+}
+#ofBubbles .of-bubble[data-state="guiding"] .of-bubble-text{-webkit-line-clamp:6}
+
+/* 步骤区（guiding） */
+#ofBubbles .of-bubble-step{
+  grid-column:1 / -1;
+  padding:8px 10px 9px; border-radius:11px;
+  background:rgba(var(--of-agent-rgb),.10);
+  border:1px solid rgba(var(--of-agent-rgb),.30);
+}
+#ofBubbles .of-bubble-badge{
+  display:inline-block; margin-right:7px; padding:1px 8px; border-radius:999px;
+  font-size:11px; font-weight:800; line-height:1.6; color:#10131c;
+  background:var(--of-agent); vertical-align:1px; white-space:nowrap;
+}
+#ofBubbles .of-bubble-step strong{font-size:13px; font-weight:800; color:#fff; line-height:1.45}
+#ofBubbles .of-bubble-progress{
+  margin-top:7px; height:6px; border-radius:999px; overflow:hidden;
+  background:rgba(255,255,255,.10); box-shadow:0 0 0 1px rgba(255,255,255,.04) inset;
+}
+#ofBubbles .of-bubble-progress i{
+  display:block; height:100%; border-radius:inherit;
+  background:linear-gradient(90deg,rgba(var(--of-agent-rgb),.65),var(--of-agent));
+  box-shadow:0 0 10px rgba(var(--of-agent-rgb),.65);
+  transition:width 320ms ease;
+}
+
+/* 证据输入 */
+#ofBubbles .of-bubble-evidence{
+  grid-column:1 / -1; width:100%; box-sizing:border-box;
+  height:34px; padding:6px 10px; border-radius:9px;
+  font:inherit; font-size:12.5px; color:#e9eefb; color-scheme:dark;
+  background:rgba(4,8,18,.72); border:1px solid rgba(255,255,255,.14);
+  outline:none; transition:border-color 140ms ease, box-shadow 140ms ease;
+}
+#ofBubbles .of-bubble-evidence::placeholder{color:rgba(233,238,251,.42)}
+#ofBubbles .of-bubble-evidence:focus{
+  border-color:rgba(var(--of-agent-rgb),.75);
+  box-shadow:0 0 0 3px rgba(var(--of-agent-rgb),.20);
+}
+
+/* 操作按钮 */
+#ofBubbles .of-bubble-actions{
+  grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:6px;
+}
+#ofBubbles .of-bubble-btn{
+  flex:1 1 42%; min-height:32px; padding:5px 10px; box-sizing:border-box;
+  font:inherit; font-size:12.5px; font-weight:700; line-height:1.3;
+  border-radius:10px; cursor:pointer; white-space:nowrap;
+  color:#e9eefb; background:rgba(255,255,255,.07);
+  border:1px solid rgba(255,255,255,.16);
+  transition:background 140ms ease, border-color 140ms ease, filter 140ms ease;
+}
+#ofBubbles .of-bubble-btn:hover{background:rgba(255,255,255,.13)}
+#ofBubbles .of-bubble-btn:active{filter:brightness(.94)}
+#ofBubbles .of-bubble-btn:focus-visible{
+  outline:2px solid var(--of-agent); outline-offset:2px;
+}
+#ofBubbles .of-bubble-btn:disabled{opacity:.45; cursor:default; pointer-events:none}
+#ofBubbles .of-bubble-btn--primary{
+  color:#10131c; border-color:transparent;
+  background:linear-gradient(160deg,var(--of-agent),rgba(var(--of-agent-rgb),.78));
+  box-shadow:0 8px 18px -10px rgba(var(--of-agent-rgb),.95),0 1px 0 rgba(255,255,255,.35) inset;
+}
+#ofBubbles .of-bubble-btn--primary:hover{filter:brightness(1.07); background:linear-gradient(160deg,var(--of-agent),rgba(var(--of-agent-rgb),.78))}
+#ofBubbles .of-bubble-btn--danger{
+  color:#ffb3c0; background:rgba(251,113,133,.10); border-color:rgba(251,113,133,.48);
+}
+#ofBubbles .of-bubble-btn--danger:hover{background:rgba(251,113,133,.18)}
+#ofBubbles .of-bubble-btn--ghost{
+  color:rgba(233,238,251,.78); background:transparent; border-color:rgba(255,255,255,.14);
+}
+#ofBubbles .of-bubble-btn--ghost:hover{background:rgba(255,255,255,.06); color:#e9eefb}
+
+/* 小尾巴：朝下指向小人 */
+#ofBubbles .of-bubble-tail{
+  position:absolute; left:50%; bottom:-7px; width:13px; height:13px;
+  translate:-50% 0; rotate:45deg; border-radius:0 0 3px 0;
+  background:rgba(9,15,32,.94);
+  border-right:1px solid rgba(var(--of-agent-rgb),.42);
+  border-bottom:1px solid rgba(var(--of-agent-rgb),.42);
+  pointer-events:none;
+}
+
+/* ---------- 状态 ---------- */
+/* guiding：边框更亮 + 轻微外发光 */
+#ofBubbles .of-bubble[data-state="guiding"]{
+  border-color:rgba(var(--of-agent-rgb),.72);
+  box-shadow:0 18px 44px -16px rgba(0,0,0,.85),
+             0 0 0 1px rgba(var(--of-agent-rgb),.22) inset,
+             0 0 22px -6px rgba(var(--of-agent-rgb),.55);
+}
+/* success：绿色光晕，按钮弱化 */
+#ofBubbles .of-bubble[data-state="success"]{
+  border-color:rgba(62,224,143,.65);
+  box-shadow:0 18px 44px -16px rgba(0,0,0,.85),
+             0 0 24px -8px rgba(62,224,143,.65);
+}
+#ofBubbles .of-bubble[data-state="success"] .of-bubble-name::after{
+  content:" ✓"; color:#3ee08f; font-weight:900;
+}
+#ofBubbles .of-bubble[data-state="success"] .of-bubble-actions{opacity:.55}
+/* blocked：玫红提醒 + 轻量脉冲（只动阴影/边框，不动 transform） */
+#ofBubbles .of-bubble[data-state="blocked"]{
+  border-color:rgba(251,113,133,.72);
+  animation:of-bubble-in 190ms ease-out both, of-bubble-blocked 1.8s ease-in-out 220ms infinite;
+}
+#ofBubbles .of-bubble[data-state="blocked"] .of-bubble-status{color:#ffb3c0}
+#ofBubbles .of-bubble[data-state="blocked"] .of-bubble-status::before{
+  background:#fb7185; box-shadow:0 0 0 3px rgba(251,113,133,.18),0 0 8px rgba(251,113,133,.8);
+}
+@keyframes of-bubble-blocked{
+  0%,100%{box-shadow:0 18px 44px -16px rgba(0,0,0,.85),0 0 0 0 rgba(251,113,133,0)}
+  50%{box-shadow:0 18px 44px -16px rgba(0,0,0,.85),0 0 22px -4px rgba(251,113,133,.55)}
+}
+/* message：真实 Agent 推送，右上角实时消息小标 */
+#ofBubbles .of-bubble[data-state="message"]::after{
+  content:"实时消息"; position:absolute; top:-9px; right:12px;
+  padding:1px 8px; border-radius:999px;
+  font-size:10.5px; font-weight:800; line-height:1.6; color:#10131c;
+  background:var(--of-agent);
+  box-shadow:0 6px 14px -8px rgba(var(--of-agent-rgb),.95);
+  pointer-events:none;
+}
+/* offline：降饱和 + 虚线边框 + 明确离线标签，不伪装在线 */
+#ofBubbles .of-bubble[data-state="offline"]{
+  border-style:dashed; border-color:rgba(143,163,200,.45);
+  filter:saturate(.35); opacity:.82;
+  box-shadow:0 14px 34px -18px rgba(0,0,0,.85);
+}
+#ofBubbles .of-bubble[data-state="offline"] .of-bubble-status{color:#9fb0cc}
+#ofBubbles .of-bubble[data-state="offline"] .of-bubble-status::before{
+  background:#8fa3c8; box-shadow:none;
+}
+#ofBubbles .of-bubble[data-state="offline"] .of-bubble-tail{border-color:rgba(143,163,200,.45)}
+
+/* 紧凑折叠态（辅助类，手机多气泡时 WorkBuddy 可加） */
+#ofBubbles .of-bubble--compact{width:196px; padding:9px 10px}
+#ofBubbles .of-bubble--compact .of-bubble-avatar{width:38px; height:38px; border-radius:11px}
+#ofBubbles .of-bubble--compact{grid-template-columns:38px minmax(0,1fr)}
+#ofBubbles .of-bubble--compact .of-bubble-text,
+#ofBubbles .of-bubble--compact .of-bubble-step,
+#ofBubbles .of-bubble--compact .of-bubble-evidence,
+#ofBubbles .of-bubble--compact .of-bubble-actions{display:none}
+
+/* ---------- 响应式 ---------- */
+@media (max-width:760px){
+  #ofBubbles .of-bubble{
+    width:min(220px,calc(100vw - 20px));
+    max-width:calc(100vw - 20px);
+    grid-template-columns:42px minmax(0,1fr);
+    column-gap:8px; padding:10px 10px 9px; border-radius:14px;
+  }
+  #ofBubbles .of-bubble-avatar{width:42px; height:42px; border-radius:12px}
+  #ofBubbles .of-bubble-name{font-size:12.5px}
+  #ofBubbles .of-bubble-role{font-size:11px}
+  #ofBubbles .of-bubble-text{font-size:12.5px}
+  #ofBubbles .of-bubble-evidence{height:38px; font-size:12.5px}
+  #ofBubbles .of-bubble-btn{min-height:40px; font-size:12.5px}
+}
+@media (prefers-reduced-motion:reduce){
+  #ofBubbles .of-bubble,
+  #ofBubbles .of-bubble[data-state="blocked"]{animation:none}
+  #ofBubbles .of-bubble-progress i,
+  #ofBubbles .of-bubble-btn,
+  #ofBubbles .of-bubble-evidence{transition:none}
+}
