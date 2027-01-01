@@ -686,13 +686,15 @@ function buildRecords(map, currentRoundStart) {
 }
 
 async function fetchRecords() {
+  let rows = [];
   const roundStart = Math.floor(Date.now() / ROUND_MS) * ROUND_MS;
   if (recordsLoading || recordsForRound === roundStart) return;
   recordsLoading = true;
+  rows = [];
   try {
     const start = roundStart - RECORD_ROUNDS * ROUND_MS;
     const { map, source } = await fetchCandles1m(start, roundStart + 60000);
-    const rows = buildRecords(map, roundStart);
+    rows = buildRecords(map, roundStart);
     try {
       const bRes = await fetch("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=" + start + "&endTime=" + (roundStart + 60000) + "&limit=1000");
       if (bRes.ok) {

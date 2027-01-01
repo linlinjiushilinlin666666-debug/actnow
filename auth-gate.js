@@ -440,7 +440,12 @@
     }
   }
 
-  window.ActNowAuth = { queueSave: queueSave, syncProjects: syncProjects, isLoggedIn: isLoggedIn };
+  // 立即把本机项目记录上传到账号云端（对外交接前调用，确保服务端读到的项目记录是最新的）
+  function syncNow() {
+    if (!isLoggedIn()) return Promise.resolve(false);
+    return uploadProjects(localProjects()).then(function (d) { return !!(d && d.ok); }).catch(function () { return false; });
+  }
+  window.ActNowAuth = { queueSave: queueSave, syncProjects: syncProjects, isLoggedIn: isLoggedIn, syncNow: syncNow };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

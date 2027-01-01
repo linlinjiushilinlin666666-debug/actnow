@@ -936,6 +936,7 @@
       '<button type="button" class="pj-btn pj-btn-main" data-act="log">+ 记进度</button>' +
       '<button type="button" class="pj-btn pj-btn-ai" data-act="ai">AI 核实</button>' +
       '<button type="button" class="pj-btn pj-btn-ai" data-act="eligibility">' + (p.eligibility ? "重新查询资格/时间" : "查询资格/时间") + "</button>" +
+      '<button type="button" class="pj-btn pj-btn-handoff" data-act="handoff" title="生成可对外公开的交接包，分享给朋友或对方的 Agent 提问">对外交接</button>' +
       '<button type="button" class="pj-btn" data-act="edit">编辑</button>' +
       '<button type="button" class="pj-btn pj-btn-done' + (p.completed ? " is-done" : "") + '" data-act="toggle-done">' + (p.completed ? "改回未完成" : "标记已完成") + "</button>" +
       '<button type="button" class="pj-btn pj-btn-danger" data-act="del">删除</button>' +
