@@ -33,7 +33,7 @@
 | `projects.js` | 卡片操作区新增「对外交接」按钮（1 行） |
 | `auth-gate.js` | 新增并导出 `ActNowAuth.syncNow()`：打开交接面板前把本机项目记录立即上传到 `user_metadata.actnow_projects` |
 | `index.html` | 引入 `handoff-owner.css` / `handoff-owner.js`，更新 `projects.js` / `auth-gate.js` 版本参数 |
-| `sw.js` | 缓存版本 `actnow-shell-v9 → v10`（让老用户刷新到新版静态资源） |
+| `sw.js` | 采用远端最新 `actnow-shell-v11` 缓存策略（变基时保留上游改动，未额外改缓存版本号） |
 | `app.js` | 修复一个**既有 bug**：`fetchRecords()` 的 `catch` 块引用了 `try` 内 `const rows`，行情接口失败时会抛 `ReferenceError: rows is not defined`（改动 4 行：`let rows = []` 提到函数作用域）。与本功能无关，但会让页面出现未捕获报错，测试中发现后顺手修复 |
 
 **新增**
@@ -48,7 +48,7 @@
 | `handoff-owner.js` / `handoff-owner.css` | 作者端面板（编辑、发布、分享卡、会话/待确认/回复、总结、反馈审核） |
 | `handoff.html` / `handoff.js` / `handoff.css` | 游客页（独立、移动端适配、Agent 接入说明弹窗） |
 | `docs/project-handoff-agent-api.md` | 外部 Agent 接入文档（请求/响应/错误码/轮询/限流/示例） |
-| `docs/project-handoff-test/` | 16 张真实验收截图 |
+| `docs/project-handoff-test/` | 21 张真实验收截图（桌面 + 393px 移动端） |
 | `scripts/handoff/*` | 本地测试运行时与自动化脚本（仅测试用，不参与线上逻辑）：`local-supabase.mjs`（PGlite 上的 Auth + PostgREST 兼容层）、`local-model-stub.mjs`（OpenAI 兼容模型桩）、`local-pages.mjs`（把仓库 Functions 原样挂到本地 HTTP）、`runtime.mjs`、`api-smoke.mjs`、`e2e.mjs`、`last-e2e-result.json` |
 
 > 说明：`scripts/handoff/` 与 `docs/project-handoff-agent-api.md` 位于站点静态目录下，Cloudflare Pages 会原样托管（与仓库现有 `scripts/`、`docs/` 做法一致）。测试脚本中**不含任何真实密钥**。
@@ -163,17 +163,22 @@
 | `02-owner-published.png` | 发布成功：分享链接、邀请码（只显示一次）、已发布锁定态 |
 | `03-guest-gate.png` | 游客页邀请码门（桌面） |
 | `04-guest-package.png` | 公开交接包（桌面） |
+| `05-guest-chat-answer.png` | 聊天：基于交接资料的范围内回答 |
 | `06-guest-pending.png` | 聊天：回答 + 4 个「待本人确认」问题 + 提示条 |
 | `07-owner-sessions.png` | 作者后台：待我确认的问题 + 回复框 + 会话列表 |
+| `08-guest-owner-reply.png` | 游客端看到「作者本人 · 已确认回复」 |
 | `09-guest-summary.png` | 双方总结（5 板块） |
 | `10-guest-feedback-pending.png` | 游客提交反馈（待作者确认） |
 | `11-owner-feedback.png` | 作者反馈审核页（通过并生成新版本 / 驳回） |
+| `12-guest-package-v3.png` | 通过反馈后公开包更新到 v3（实操补充） |
 | `13-mobile-gate.png` / `14-mobile-package.png` / `15-mobile-chat.png` / `16-mobile-summary.png` | 393px 移动端各视图 |
 | `17-mobile-agent-guide.png` | 移动端「复制给 Agent 的接入说明」弹窗 |
+| `18-owner-revoked.png` | 作者端撤销后的状态 |
 | `19-guest-revoked.png` | 撤销后游客页明确提示 |
+| `20-guest-expired.png` | 过期后游客页明确提示 |
 | `21-mobile-owner.png` | 393px 作者端面板 |
 
-> 截图由 `e2e.mjs` 自动生成；重跑会重新写出全部 22 张（仓库中保留了 16 张代表性截图，其余中间态已删除）。
+> 截图由 `e2e.mjs` 自动生成；重跑会重新写出全部 21 张并全部保留在仓库中（含 5 张关键中间态：范围外回答待确认、作者回复、v3 更新、作者端已撤销、过期提示）。
 
 ---
 
