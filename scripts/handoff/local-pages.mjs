@@ -21,6 +21,8 @@ const ROUTES = {
   '/api/projects-ai': 'functions/api/projects-ai.js',
   '/api/office/state': 'functions/api/office/state.js',
   '/api/office/action': 'functions/api/office/action.js',
+  '/api/office/agent-inbox': 'functions/api/office/agent-inbox.js',
+  '/api/office/coach-chat': 'functions/api/office/coach-chat.js',
 };
 
 function readBody(req) {

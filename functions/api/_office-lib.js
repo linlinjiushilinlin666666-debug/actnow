@@ -20,6 +20,7 @@ export const OFFICE = {
   EVIDENCE_URL_MAX: 400,
   BUBBLE_TEXT_MAX: 500,
   BUBBLE_CTA_LABEL_MAX: 40,
+  COACH_CHAT_KEEP: 20,
 };
 
 // Agent 气泡消息（真实 Agent 通过 agent_message 推送；不是演示文案）
@@ -53,9 +54,10 @@ export const STEP_STATUS_LABELS = {
   done: '已完成', blocked: '卡住', skipped: '已跳过',
 };
 
-export const LOG_KINDS = ['done', 'stuck', 'skip', 'evidence', 'verify', 'assign', 'note'];
+export const LOG_KINDS = ['done', 'stuck', 'skip', 'evidence', 'verify', 'assign', 'note', 'agent_claim', 'agent_progress', 'agent_result'];
 export const LOG_KIND_LABELS = {
   done: '上报完成', stuck: '上报卡住', skip: '跳过', evidence: '补充证据', verify: '核验通过', assign: '指派', note: '备注',
+  agent_claim: 'Agent 接单', agent_progress: 'Agent 进度', agent_result: 'Agent 回传',
 };
 
 export class OfficeError extends Error {
@@ -443,6 +445,25 @@ export function normalizeProgressLogs(raw) {
   return out;
 }
 
+// 豆包教练对话记录（随项目主记录保存，最近 20 条；只保留 role/text/at/stepId）
+export function normalizeCoachChat(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  raw.slice(-80).forEach((m, i) => {
+    if (!m || typeof m !== 'object') return;
+    const role = m.role === 'user' || m.role === 'assistant' ? m.role : '';
+    if (!role) return;
+    const text = str(m.text, OFFICE.COACH_TEXT_MAX);
+    if (!text) return;
+    out.push({ id: str(m.id, 40) || ('cc' + i), role, text, at: isoOrNull(m.at) || '', stepId: str(m.stepId, 24) });
+  });
+  return out.slice(-OFFICE.COACH_CHAT_KEEP);
+}
+
+export function newLogId() {
+  return 'pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
 export function enrichProject(raw) {
   const p = raw && typeof raw === 'object' ? raw : {};
   const roles = normalizeRoles(p.roles, p.createdAt);
@@ -451,6 +472,7 @@ export function enrichProject(raw) {
   const earnings = normalizeEarnings(p.earnings, p);
   const reminders = normalizeReminders(p.reminders, p, earnings);
   const progressLogs = normalizeProgressLogs(p.progressLogs);
+  const coachChat = normalizeCoachChat(p.coachChat);
   const cur = currentStepOf(stepsTrack);
   const roleNames = {};
   ROLE_KEYS.forEach((k) => { roleNames[k] = agentDisplayName(roles[k]); });
@@ -458,7 +480,7 @@ export function enrichProject(raw) {
     roles, roleMeta, roleNames, stepsTrack,
     stepsProgress: stepsProgress(stepsTrack),
     currentStepId: cur ? cur.id : '',
-    earnings, reminders, progressLogs,
+    earnings, reminders, progressLogs, coachChat,
   });
 }
 

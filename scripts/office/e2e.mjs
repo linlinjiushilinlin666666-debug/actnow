@@ -2,10 +2,11 @@
 // 运行：node scripts/office/e2e.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { startRuntime } from '../handoff/runtime.mjs';
-import { DARKHORSE, ACTIVE_PROJECT, BUBBLE_PROJECT } from './fixtures.mjs';
+import { DARKHORSE, ACTIVE_PROJECT, BUBBLE_PROJECT, LIVE_PROJECT, LOOP_PROJECT, CHAT_PROJECT } from './fixtures.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '../..');
@@ -28,6 +29,7 @@ async function step(name, fn) {
     const msg = String((e && e.message) || e).split('\n')[0].slice(0, 300);
     results.push({ name, pass: false, detail: msg });
     log('FAIL | ' + name + ' | ' + msg);
+    if (process.env.E2E_DEBUG) log('DEBUG STACK | ' + name + ' | ' + String((e && e.stack) || e).replace(/\n/g, ' <= ').slice(0, 900));
     return false;
   }
 }
@@ -93,7 +95,7 @@ try {
   const page = await ownerCtx.newPage();
   watch(page, 'office-desktop');
   page.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
-  await page.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
+  await page.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
   await waitReady(page);
 
   await step('办公室真实数据加载：KPI 全部来自项目记录（进行中 1 / 即将到期 1），无演示假数字', async () => {
@@ -182,7 +184,7 @@ try {
     await page.waitForFunction(() => /Muse-1/.test(document.getElementById('ofEvents').textContent) && /卡在/.test(document.getElementById('ofEvents').textContent), null, { timeout: 10000 }).catch(() => {});
     // 页面状态
     const drawer = await page.evaluate(() => document.getElementById('ofDrawer').innerText);
-    assert(/卡住 · Muse-1/.test(drawer), '步骤状态应显示 卡住 · Muse-1');
+    assert(/卡住 · Muse-1/.test(drawer), '步骤状态应显示 卡住 · Muse-1: ' + drawer.replace(/\s+/g, ' ').slice(0, 500));
     assert(/上报卡住/.test(drawer) && /每日领取总是忘记/.test(drawer) && /下一步：已生成阻塞任务并指派 Muse-1/.test(drawer), '进度日志未显示完整（上报人/文字/下一步）');
     assert(await kpi(page, 'blocked') === '1', 'KPI 阻塞应为 1，实际 ' + await kpi(page, 'blocked'));
     const ev = await page.evaluate(() => document.getElementById('ofEvents').innerText);
@@ -407,7 +409,7 @@ try {
   const mobCtx = await newCtx({ width: 393, height: 852 }, ownerToken, OWNER_EMAIL);
   const mob = await mobCtx.newPage();
   watch(mob, 'office-mobile');
-  await mob.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
+  await mob.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
   await waitReady(mob);
 
   await step('393px 手机端办公室：全景 / 作战桌 / 教练 / 会客区 均无横向滚动', async () => {
@@ -471,7 +473,7 @@ try {
     const pg = await ctx.newPage();
     watch(pg, 'office-bubble-' + ((vp && vp.width) || 1440));
     pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
-    await pg.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
+    await pg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
     await waitReady(pg);
     await pg.waitForFunction(() => {
       const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {};
@@ -1082,7 +1084,7 @@ try {
   await step('WebGL 不可用降级：4 个职位胶囊 + 点击展开完整卡片，引导/按钮可用，点空白可收起，无横向滚动', async () => {
     const { ctx, pg } = await freshBubblePage({ width: 1280, height: 800 });
     try {
-      await pg.goto(BASE + '/office.html?nogl=1', { waitUntil: 'load', timeout: 45000 });
+      await pg.goto(BASE + '/office.html?nogl=1&poll=600000', { waitUntil: 'load', timeout: 45000 });
       await waitReady(pg);
       await pg.waitForSelector('#ofBubbles.of-bubbles--fallback .of-bubble', { timeout: 10000 });
       await pg.waitForTimeout(400);
@@ -1197,7 +1199,7 @@ try {
     const miss = await missCtx.newPage();
     watch(miss, 'office-missing-assets');
     try {
-      await miss.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
+      await miss.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
       await waitReady(miss);
       await miss.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'fallback'); }, null, { timeout: 15000 });
       await miss.waitForTimeout(300);
@@ -1226,9 +1228,9 @@ try {
     const r = await fetch(BASE + '/docs/office-agent-bubble-api.md');
     assert(r.status === 200, '气泡接入文档未随站点提供');
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
-    for (const f of ['office.css', 'office-agent-theme.css', 'office3d.js', 'office.js']) {
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
       const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(m && m[1] === '20270106b', f + ' 版本号应为 20270106b: ' + (m && m[1]));
+      assert(m && m[1] === '20270107b', f + ' 版本号应为 20270107b: ' + (m && m[1]));
     }
     for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
       const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
@@ -1239,15 +1241,870 @@ try {
       const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
       assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
     }
-    return 'docs 文档可访问；office.html 4 个资源版本 20270106b；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
+    return 'docs 文档可访问；office.html 5 个资源版本 20270107b；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
   });
 
   await bubbleCtx.close();
 
+
+  /* ================================================================ 第 2 块：实时自动刷新 + Agent 任务闭环 + 豆包 AI 对话教练 */
+  const RT_SHOTS = path.join(REPO, 'docs', 'office-realtime-test');
+  fs.mkdirSync(RT_SHOTS, { recursive: true });
+  for (const f of fs.readdirSync(RT_SHOTS)) { if (/\.png$/i.test(f)) fs.unlinkSync(path.join(RT_SHOTS, f)); }
+  const rtShot = (pg, name) => pg.screenshot({ path: path.join(RT_SHOTS, name) });
+  const actApi = (tk, body) => fetch(BASE + '/api/office/action', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tk }, body: JSON.stringify(body),
+  }).then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
+  const agentAct = (body) => actApi(AGENT_TOKEN, body);
+  const agentMsg = (agentId, text, extra) => agentAct(Object.assign({ action: 'agent_message', agentId, text, kind: 'status' }, extra || {}));
+  const inboxApi = (agentId) => fetch(BASE + '/api/office/agent-inbox?agentId=' + encodeURIComponent(agentId), { headers: { authorization: 'Bearer ' + AGENT_TOKEN } })
+    .then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
+  const coachApi = (tk, body) => fetch(BASE + '/api/office/coach-chat', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tk }, body: JSON.stringify(body),
+  }).then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
+  function storedOf(email, id) {
+    const u = rt.supabase.getUserByEmail(email);
+    return ((u && u.user_metadata && u.user_metadata.actnow_projects) || []).find((p) => p && p.id === id) || null;
+  }
+  async function taskRows(where) { return (await rt.supabase.query('select * from public.office_agent_tasks where ' + where + ' order by id asc')).rows; }
+  function agentCli(args, agentId) {
+    // 注意：本地 runtime 的 HTTP 服务就跑在本进程里，必须异步子进程，不能用 execFileSync 阻塞事件循环
+    const env = Object.assign({}, process.env, { ACTNOW_BASE: BASE, AGENT_TASK_TOKEN: AGENT_TOKEN, AGENT_ID: agentId || 'muse-1' });
+    return new Promise((resolve, reject) => {
+      execFile(process.execPath, [path.join(REPO, 'scripts/office/agent-client.mjs')].concat(args), { env, encoding: 'utf8', timeout: 20000 }, (err, stdout, stderr) => {
+        if (err) return reject(new Error('agent-client ' + args.join(' ') + ' 失败: ' + String((stderr || err.message || err)).slice(0, 300)));
+        try { resolve(JSON.parse(stdout)); } catch (e) { reject(new Error('agent-client 输出不是 JSON: ' + String(stdout).slice(0, 200))); }
+      });
+    });
+  }
+  async function ctxWithStateCounter(viewport, token, email) {
+    const ctx = await newCtx(viewport, token, email);
+    await ctx.addInitScript(() => {
+      try {
+        const orig = window.fetch;
+        window.__stateCalls = 0;
+        window.fetch = function (u, o) {
+          try {
+            const s = String(u && u.url ? u.url : u);
+            if (s.indexOf('/api/office/state') >= 0) window.__stateCalls++;
+          } catch (e) { /* ignore */ }
+          return orig.apply(this, arguments);
+        };
+      } catch (e) { /* ignore */ }
+    });
+    return ctx;
+  }
+  const MODEL_ENV_KEYS = ['HANDOFF_MODEL_BASE_URL', 'HANDOFF_MODEL_API_KEY', 'HANDOFF_MODEL', 'AI_RELAY_BASE_URL', 'AI_RELAY_API_KEY', 'AI_RELAY_MODEL', 'DASHSCOPE_API_KEY', 'DASHSCOPE_BASE_URL', 'DASHSCOPE_MODEL', 'DASHSCOPE_HANDOFF_MODEL'];
+  async function withModelCleared(fn) {
+    const saved = {};
+    for (const k of MODEL_ENV_KEYS) saved[k] = rt.env[k];
+    try {
+      for (const k of MODEL_ENV_KEYS) rt.env[k] = '';
+      return await fn();
+    } finally {
+      for (const k of MODEL_ENV_KEYS) { if (saved[k] !== undefined) rt.env[k] = saved[k]; else delete rt.env[k]; }
+    }
+  }
+  const pollInfo = (pg) => pg.evaluate(() => window.__actnowOfficeTest.pollInfo());
+  const stepsUntouched = (p) => { const st = (p && p.stepsTrack) || []; return st.every((x) => x.status === 'pending') && !((p && p.progressLogs) || []).length && p.steps === CHAT_PROJECT.steps; };
+  const syncText = (pg) => pg.evaluate(() => { const e = document.getElementById('ofSync'); return { text: (e.textContent || '').replace(/\s+/g, ' ').trim(), state: e.getAttribute('data-state') }; });
+
+  await step('自动轮询：默认 15s（测试注入可调且最小 1000ms）；无变化不重绘 DOM；心跳/agent_message/卡住后不点刷新，一个周期内自动更新在线/提示点/KPI（不自动展开、不泄露正文）', async () => {
+    const LIVE_EMAIL = 'office-live@test.local';
+    rt.supabase.createConfirmedUser(LIVE_EMAIL, OWNER_PASSWORD, [LIVE_PROJECT]);
+    const liveToken = rt.supabase.signIn(LIVE_EMAIL, OWNER_PASSWORD).access_token;
+
+    // 默认间隔 15s；?poll=50 被夹到最小 1000ms（禁止高频轮询）
+    const defCtx = await newCtx({ width: 1280, height: 800 }, liveToken, LIVE_EMAIL);
+    const defPg = await defCtx.newPage();
+    watch(defPg, 'office-poll-default');
+    await defPg.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(defPg);
+    const defInfo = await pollInfo(defPg);
+    assert(defInfo.intervalMs === 15000 && defInfo.enabled === true, '默认轮询间隔应为 15000ms 且已开启: ' + JSON.stringify(defInfo));
+    await defPg.goto(BASE + '/office.html?poll=50', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(defPg);
+    const clampInfo = await pollInfo(defPg);
+    assert(clampInfo.intervalMs === 1000, '?poll=50 应被夹到最小 1000ms: ' + JSON.stringify(clampInfo));
+    await defCtx.close();
+
+    const liveCtx = await ctxWithStateCounter({ width: 1440, height: 900 }, liveToken, LIVE_EMAIL);
+    const pg = await liveCtx.newPage();
+    watch(pg, 'office-live-poll');
+    pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    await pg.goto(BASE + '/office.html?poll=1000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pg);
+    await pg.waitForFunction(() => window.__actnowOfficeTest.pollInfo().state === 'ok', null, { timeout: 6000 });
+    let info = await pollInfo(pg);
+    assert(info.intervalMs === 1000 && info.enabled && info.state === 'ok' && info.lastOkAt > 0, '轮询应已成功一轮: ' + JSON.stringify(info));
+    let sync = await syncText(pg);
+    assert(sync.state === 'ok' && /^自动同步 · 上次更新 \d{2}:\d{2}:\d{2}$/.test(sync.text), '同步指示文案不符: ' + JSON.stringify(sync));
+    assert(await kpi(pg, 'blocked') === '0', '初始 KPI 阻塞应 0');
+    assert(/\d \/ 5 在线/.test(await pg.textContent('#ofTeamOnline')), '在岗摘要应为 N / 5 在线');
+    let bub = await inspectBubbles(pg);
+    assertAllCollapsed(bub, '轮询页初始');
+    assert(bub.list.every((b) => !b.ping), '初始不应有提示点');
+
+    // 状态签名不变：连续两次轮询成功但不重绘 DOM（保留节点标记）
+    await pg.evaluate(() => {
+      document.getElementById('ofQueueList').__keepMe = 'yes';
+      document.querySelector('.of-bubble[data-agent="doubao"]').__keepBubble = 'b1';
+      window.__callsAtIdle = window.__stateCalls;
+    });
+    await pg.waitForFunction(() => window.__stateCalls >= window.__callsAtIdle + 2, null, { timeout: 8000 });
+    const idle = await pg.evaluate(() => ({
+      queue: document.getElementById('ofQueueList').__keepMe, bub: document.querySelector('.of-bubble[data-agent="doubao"]').__keepBubble,
+      calls: window.__stateCalls, lastOkAt: window.__actnowOfficeTest.pollInfo().lastOkAt, state: window.__actnowOfficeTest.pollInfo().state,
+    }));
+    assert(idle.queue === 'yes' && idle.bub === 'b1', 'state 签名未变时不应重绘 DOM（节点标记被清掉）: ' + JSON.stringify(idle));
+    assert(idle.state === 'ok', '轮询状态应为 ok: ' + idle.state);
+
+    // 心跳：不点刷新，一个轮询周期内 Agent 在线状态自动更新
+    const hb = await agentAct({ action: 'heartbeat', agentId: 'muse-2', status: 'working', currentTask: '自动轮询心跳检查' });
+    assert(hb.status === 200 && hb.j.ok, '心跳失败');
+    await pg.waitForFunction(() => /自动轮询心跳检查/.test(document.getElementById('ofTeamList').textContent), null, { timeout: 5000 });
+    const m2Row = await pg.evaluate(() => Array.from(document.querySelectorAll('#ofTeamList .of-agent')).map((e) => ({ t: e.innerText.replace(/\s+/g, ' '), c: e.className })).find((x) => /Muse-2/.test(x.t)));
+    assert(m2Row && /online/.test(m2Row.c) && /工作中/.test(m2Row.t), 'Muse-2 应自动变为在线/工作中: ' + JSON.stringify(m2Row));
+
+    // agent_message：不点刷新，一个周期内自动出现提示点/高亮（不自动展开、DOM 不泄露正文）
+    const liveMsg = '实时轮询推送：WorkBuddy 已核对收益口径（不可估值）。';
+    const pushed = await agentMsg('workbuddy', liveMsg, { projectId: LIVE_PROJECT.id, cta: { label: '打开收益与提醒', action: 'desk' } });
+    assert(pushed.status === 200 && pushed.j.ok, 'agent_message 推送失败: ' + JSON.stringify(pushed.j).slice(0, 160));
+    await pg.waitForFunction((txt) => {
+      const w = document.querySelector('.of-bubble[data-agent="workbuddy"]');
+      return w && w.classList.contains('of-bubble--ping') && w.getAttribute('data-ping') === 'true' && !document.getElementById('ofBubbles').innerHTML.includes(txt);
+    }, liveMsg, { timeout: 5000 }).catch(async (e) => { throw new Error('一个轮询周期内应自动出现提示点且不泄露正文: ' + JSON.stringify(await inspectBubbles(pg))); });
+    bub = await inspectBubbles(pg);
+    assertAllCollapsed(bub, '自动提示后');
+    assert(bub.list.find((b) => b.agent === 'workbuddy').ping === true && /（有新消息）/.test(bub.list.find((b) => b.agent === 'workbuddy').capLabel), 'workbuddy 胶囊应有新消息提示与 aria 提示');
+    assert(bub.list.filter((b) => b.agent !== 'workbuddy').every((b) => !b.ping), '其它胶囊不应被误标提示点: ' + JSON.stringify(bub.list.map((b) => b.agent + ':' + b.ping)));
+    assert(bub.html.indexOf(liveMsg) < 0 && !/实时轮询推送|收益口径/.test(bub.html), '折叠 DOM 不应泄露实时消息正文');
+    assert(bub.openCount === 0 && bub.bubbleOpen === '', '轮询不得自动展开气泡');
+    await rtShot(pg, '01-auto-poll-ping.png');
+
+    // 另一处（别的端）把步骤标卡住：KPI 阻塞与事件条自动更新
+    const stuck = await actApi(liveToken, { action: 'coach', projectId: LIVE_PROJECT.id, stepId: 's1', op: 'stuck', text: '自动轮询 KPI 检查' });
+    assert(stuck.status === 200 && stuck.j.ok, 'stuck 失败: ' + JSON.stringify(stuck.j).slice(0, 160));
+    await pg.waitForFunction(() => {
+      const k = document.querySelector('.of-kpi[data-key="blocked"] b').textContent.trim();
+      const ev = document.getElementById('ofEvents').textContent;
+      return k === '1' && /自动轮询测试项目|卡在|阻塞/.test(ev);
+    }, null, { timeout: 5000 });
+    assert(await kpi(pg, 'blocked') === '1', 'KPI 阻塞应自动更新为 1');
+    const after = await pollInfo(pg);
+    assert(after.state === 'ok' && after.lastOkAt >= info.lastOkAt, '轮询成功状态应保持');
+    const callsNow = await pg.evaluate(() => window.__stateCalls);
+    assert(callsNow >= 4, '轮询应持续发出 state 请求: ' + callsNow);
+    await liveCtx.close();
+    return '默认 15000ms / ?poll=50 夹到 1000ms；无变化两轮不重绘 DOM；心跳→1/5 在线；agent_message→仅 workbuddy 提示点且 DOM 无正文/不展开；卡住→KPI 阻塞 0→1；共 ' + callsNow + ' 次 state 请求均非点击触发';
+  });
+
+  await step('自动轮询：抽屉输入/气泡证据输入聚焦时不打断、不冲掉内容与滚动位置，失焦后补应用并保留打开状态', async () => {
+    const LIVE2_EMAIL = 'office-live2@test.local';
+    rt.supabase.createConfirmedUser(LIVE2_EMAIL, OWNER_PASSWORD, [LIVE_PROJECT]);
+    const live2Token = rt.supabase.signIn(LIVE2_EMAIL, OWNER_PASSWORD).access_token;
+    const ctx = await ctxWithStateCounter({ width: 1440, height: 900 }, live2Token, LIVE2_EMAIL);
+    const pg = await ctx.newPage();
+    watch(pg, 'office-live-defer');
+    await pg.goto(BASE + '/office.html?poll=1000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pg);
+    await pg.waitForFunction(() => window.__actnowOfficeTest.pollInfo().state === 'ok', null, { timeout: 6000 });
+
+    // 打开抽屉 → 教练面板，在补充说明里输入；记录滚动位置
+    await pg.click('#ofQueueList .of-pj:has-text("实时轮询测试项目")');
+    await pg.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 10000 });
+    await pg.click('#ofDrawer .of-dtab:has-text("教练")');
+    await pg.waitForSelector('#ofDrawer .of-coach-card', { timeout: 8000 });
+    await pg.fill('#ofCoachText', '正在输入的补充说明，轮询不能冲掉');
+    const drawerScroll = await pg.evaluate(() => { const b = document.getElementById('ofDrawerBody'); b.scrollTop = Math.min(90, b.scrollHeight - b.clientHeight); return b.scrollTop; });
+    const active1 = await pg.evaluate(() => document.activeElement && document.activeElement.id);
+    assert(active1 === 'ofCoachText', '输入后焦点应在 #ofCoachText: ' + active1);
+
+    // 聚焦输入期间推送两条变更：轮询应跳过/延后 apply
+    const msg2 = '延迟应用测试：豆包新消息不该在输入时冲进来。';
+    await agentMsg('doubao', msg2, { projectId: LIVE_PROJECT.id });
+    await agentAct({ action: 'heartbeat', agentId: 'workbuddy', status: 'working', currentTask: '输入期间的在线变更' });
+    await pg.waitForTimeout(2300);
+    let info = await pollInfo(pg);
+    assert(info.state === 'deferred', '输入期间轮询应处于 deferred: ' + JSON.stringify(info));
+    let sync = await syncText(pg);
+    assert(sync.state === 'deferred' && /正在输入，稍后应用/.test(sync.text), '同步指示应提示稍后应用: ' + JSON.stringify(sync));
+    let d1 = await pg.evaluate(() => ({
+      val: document.getElementById('ofCoachText').value, active: document.activeElement && document.activeElement.id,
+      drawerScroll: document.getElementById('ofDrawerBody').scrollTop, drawerOpen: !document.getElementById('ofDrawer').hidden,
+      doubaoText: (window.__actnowOfficeTest.state().data.agents.find((a) => a.id === 'doubao') || { bubble: {} }).bubble.text || '',
+      team: document.getElementById('ofTeamOnline').textContent,
+      ping: document.querySelector('.of-bubble[data-agent="doubao"]').classList.contains('of-bubble--ping'),
+    }));
+    assert(d1.val === '正在输入的补充说明，轮询不能冲掉' && d1.active === 'ofCoachText', '输入内容/焦点被冲掉: ' + JSON.stringify(d1));
+    assert(d1.drawerOpen && Math.abs(d1.drawerScroll - drawerScroll) <= 2, '抽屉打开状态/滚动位置被冲掉: ' + JSON.stringify({ got: d1.drawerScroll, want: drawerScroll }));
+    assert(d1.doubaoText !== msg2 && !d1.ping, '聚焦输入时应延后 apply（新消息不应立即生效）: ' + JSON.stringify(d1.doubaoText));
+    await rtShot(pg, '02-poll-deferred-typing.png');
+
+    // 失焦 → 补应用：新消息生效并出现提示点，输入内容/滚动位置保留
+    await pg.evaluate(() => document.getElementById('ofCoachText').blur());
+    await pg.waitForFunction(() => document.querySelector('.of-bubble[data-agent="doubao"]').classList.contains('of-bubble--ping'), null, { timeout: 4000 });
+    await pg.waitForTimeout(200);
+    const d2 = await pg.evaluate(() => ({
+      val: document.getElementById('ofCoachText').value, drawerOpen: !document.getElementById('ofDrawer').hidden,
+      drawerScroll: document.getElementById('ofDrawerBody').scrollTop,
+      doubaoText: (window.__actnowOfficeTest.state().data.agents.find((a) => a.id === 'doubao') || { bubble: {} }).bubble.text || '',
+      team: document.getElementById('ofTeamOnline').textContent,
+      wbRow: (function () { var e = Array.from(document.querySelectorAll('#ofTeamList .of-agent')).find(function (x) { return /WorkBuddy/.test(x.innerText); }); return e ? e.innerText.replace(/\s+/g, ' ') : ''; })(),
+      ping: document.querySelector('.of-bubble[data-agent="doubao"]').classList.contains('of-bubble--ping'),
+      bubbleOpen: window.__actnowOfficeTest.state().bubbleOpen,
+    }));
+    assert(d2.doubaoText === msg2 && d2.ping, '失焦后应补应用未读消息并标提示点: ' + JSON.stringify(d2));
+    assert(/输入期间的在线变更/.test(d2.wbRow) && /工作中/.test(d2.wbRow), '失焦后心跳变更应补应用: ' + d2.wbRow);
+    assert(d2.val === '正在输入的补充说明，轮询不能冲掉', '失焦补应用后输入内容应保留: ' + JSON.stringify(d2.val));
+    assert(d2.drawerOpen && Math.abs(d2.drawerScroll - drawerScroll) <= 2, '失焦补应用后抽屉应保持打开且滚动位置保留: ' + JSON.stringify({ got: d2.drawerScroll, want: drawerScroll }));
+    assert(d2.bubbleOpen === '', '气泡应保持折叠');
+    await pg.click('#ofDrawer [data-of="close-drawer"]');
+    await pg.waitForFunction(() => document.getElementById('ofDrawer').hidden === true, null, { timeout: 5000 });
+    await pg.waitForTimeout(300);
+
+    // 打开豆包气泡 → 引导 → 在证据输入框输入并保持焦点；期间再次推送心跳
+    await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 6000 });
+    await pg.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
+    await pg.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding'; }, null, { timeout: 6000 });
+    await pg.fill('.of-bubble-evidence', 'https://example.com/keep-during-poll.png');
+    const bubScroll = await pg.evaluate(() => document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-scroll').scrollTop);
+    const m1RowBefore = await pg.evaluate(() => { const e = Array.from(document.querySelectorAll('#ofTeamList .of-agent')).find((x) => /Muse-1/.test(x.innerText)); return e ? e.innerText.replace(/\s+/g, ' ') : ''; });
+    await agentAct({ action: 'heartbeat', agentId: 'muse-1', status: 'working', currentTask: '气泡输入期间的在线变更' });
+    await pg.waitForTimeout(2300);
+    info = await pollInfo(pg);
+    const b1 = await pg.evaluate(() => {
+      const e = document.querySelector('.of-bubble[data-agent="doubao"]');
+      return {
+        open: e.getAttribute('data-open'), state: e.getAttribute('data-state'), bubbleOpen: window.__actnowOfficeTest.state().bubbleOpen,
+        val: e.querySelector('.of-bubble-evidence') ? e.querySelector('.of-bubble-evidence').value : '',
+        activeIsEvidence: document.activeElement && document.activeElement.classList.contains('of-bubble-evidence'),
+        scroll: e.querySelector('.of-bubble-scroll').scrollTop,
+        team: document.getElementById('ofTeamOnline').textContent,
+        m1Row: (function () { var r = Array.from(document.querySelectorAll('#ofTeamList .of-agent')).find(function (x) { return /Muse-1/.test(x.innerText); }); return r ? r.innerText.replace(/\s+/g, ' ') : ''; })(),
+      };
+    });
+    assert(info.state === 'deferred', '气泡内输入期间也应 deferred: ' + JSON.stringify(info));
+    assert(b1.open === 'true' && b1.bubbleOpen === 'doubao' && b1.state === 'guiding', '气泡应保持展开且仍为引导态: ' + JSON.stringify(b1));
+    assert(b1.val === 'https://example.com/keep-during-poll.png' && b1.activeIsEvidence, '证据输入内容/焦点被冲掉: ' + JSON.stringify(b1));
+    assert(Math.abs(b1.scroll - bubScroll) <= 1, '气泡滚动位置被冲掉: ' + JSON.stringify({ got: b1.scroll, want: bubScroll }));
+    assert(!/气泡输入期间的在线变更/.test(b1.m1Row) && b1.m1Row === m1RowBefore, '聚焦时不应立即应用心跳变更: ' + b1.m1Row);
+    // 失焦后补应用：气泡仍展开、输入内容与引导态保留，心跳生效
+    await pg.evaluate(() => { const e = document.querySelector('.of-bubble-evidence'); if (e) e.blur(); });
+    await pg.waitForFunction(() => /气泡输入期间的在线变更/.test(document.getElementById('ofTeamList').textContent), null, { timeout: 4000 });
+    await pg.waitForTimeout(200);
+    const b2 = await pg.evaluate(() => {
+      const e = document.querySelector('.of-bubble[data-agent="doubao"]');
+      return {
+        open: e.getAttribute('data-open'), state: e.getAttribute('data-state'), bubbleOpen: window.__actnowOfficeTest.state().bubbleOpen,
+        val: e.querySelector('.of-bubble-evidence') ? e.querySelector('.of-bubble-evidence').value : '',
+        text: (e.querySelector('.of-bubble-text') || {}).textContent || '',
+        m1Row: (function () { var r = Array.from(document.querySelectorAll('#ofTeamList .of-agent')).find(function (x) { return /Muse-1/.test(x.innerText); }); return r ? r.innerText.replace(/\s+/g, ' ') : ''; })(),
+      };
+    });
+    assert(/气泡输入期间的在线变更/.test(b2.m1Row) && /工作中/.test(b2.m1Row), '失焦补应用后心跳变更应生效: ' + b2.m1Row);
+    assert(b2.open === 'true' && b2.bubbleOpen === 'doubao' && b2.state === 'guiding', '失焦补应用后气泡应保持展开引导态: ' + JSON.stringify(b2));
+    assert(b2.val === 'https://example.com/keep-during-poll.png', '失焦补应用后证据输入应保留: ' + JSON.stringify(b2.val));
+    assert(/第 1\/3 步/.test(b2.text), '引导内容应保持: ' + b2.text);
+    await pg.keyboard.press('Escape');
+    await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    const sw = await pg.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth));
+    assert(sw <= 1440, '出现横向滚动: ' + sw);
+    await ctx.close();
+    return '抽屉输入：deferred 期间输入/焦点/抽屉滚动(90)不变，失焦后补应用且内容与滚动保留；气泡证据输入：deferred 期间不收起/不丢输入/不改滚动，失焦后保留 guiding+证据并应用心跳';
+  });
+
+  await step('自动轮询：document.hidden 暂停、切回可见立即补一次；连续失败退避 2x/4x 并恢复；401 停止轮询并提示登录过期（控制台 0 错）', async () => {
+    const LIVE3_EMAIL = 'office-live3@test.local';
+    rt.supabase.createConfirmedUser(LIVE3_EMAIL, OWNER_PASSWORD, [LIVE_PROJECT]);
+    const live3Token = rt.supabase.signIn(LIVE3_EMAIL, OWNER_PASSWORD).access_token;
+
+    // A. 页面隐藏暂停 / 可见立即补一次
+    const ctxA = await ctxWithStateCounter({ width: 1280, height: 800 }, live3Token, LIVE3_EMAIL);
+    const pgA = await ctxA.newPage();
+    watch(pgA, 'office-live-hidden');
+    await pgA.goto(BASE + '/office.html?poll=1000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pgA);
+    await pgA.waitForFunction(() => window.__actnowOfficeTest.pollInfo().state === 'ok', null, { timeout: 6000 });
+    await pgA.evaluate(() => {
+      window.__forceHidden = false;
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__forceHidden === true });
+      window.__forceHidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    const cHidden = await pgA.evaluate(() => window.__stateCalls);
+    await pgA.waitForTimeout(1900);
+    const hiddenInfo = await pollInfo(pgA);
+    const cAfterHidden = await pgA.evaluate(() => window.__stateCalls);
+    assert(cAfterHidden === cHidden, 'document.hidden 时不应发出 state 请求: ' + cHidden + ' → ' + cAfterHidden);
+    assert(hiddenInfo.state === 'paused', '隐藏时轮询状态应为 paused: ' + JSON.stringify(hiddenInfo));
+    const syncPaused = await syncText(pgA);
+    assert(syncPaused.state === 'paused' && /已暂停/.test(syncPaused.text), '隐藏时指示器应显示已暂停: ' + JSON.stringify(syncPaused));
+    await pgA.evaluate(() => { window.__forceHidden = false; document.dispatchEvent(new Event('visibilitychange')); });
+    await pgA.waitForFunction((n) => window.__stateCalls >= n + 1 && window.__actnowOfficeTest.pollInfo().state === 'ok', cAfterHidden, { timeout: 2500 });
+    assert((await pollInfo(pgA)).state === 'ok', '切回可见应立即补一次并恢复 ok');
+    await ctxA.close();
+
+    // B. 连续失败退避：1000 → 2000 → 4000 → 成功后恢复 1000
+    const ctxB = await ctxWithStateCounter({ width: 1280, height: 800 }, live3Token, LIVE3_EMAIL);
+    const pgB = await ctxB.newPage();
+    watch(pgB, 'office-live-backoff');
+    let failState = false;
+    await pgB.route('**/api/office/state*', (route) => (failState ? route.abort() : route.fallback()));
+    await pgB.goto(BASE + '/office.html?poll=1000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pgB);
+    await pgB.waitForFunction(() => window.__actnowOfficeTest.pollInfo().state === 'ok', null, { timeout: 6000 });
+    failState = true;
+    await pgB.waitForFunction(() => window.__actnowOfficeTest.pollInfo().failures === 1, null, { timeout: 3500 });
+    const f1 = await pollInfo(pgB);
+    const syncErr = await syncText(pgB);
+    assert(f1.nextDelayMs === 2000 && f1.state === 'error', '第 1 次失败后下次应 2000ms 且状态 error: ' + JSON.stringify(f1));
+    assert(syncErr.state === 'error' && /连接失败，2 秒后重试/.test(syncErr.text), '连接失败指示器不符: ' + JSON.stringify(syncErr));
+    await pgB.waitForFunction(() => window.__actnowOfficeTest.pollInfo().failures === 2, null, { timeout: 3500 });
+    const f2 = await pollInfo(pgB);
+    assert(f2.nextDelayMs === 4000 && f2.failures === 2, '第 2 次连续失败后下次应 4000ms: ' + JSON.stringify(f2));
+    await pgB.waitForTimeout(3200);
+    const stillF2 = await pollInfo(pgB);
+    assert(stillF2.failures === 2, '退避 4s 期间不应提前重试: ' + JSON.stringify(stillF2));
+    failState = false;
+    await pgB.waitForFunction(() => window.__actnowOfficeTest.pollInfo().state === 'ok' && window.__actnowOfficeTest.pollInfo().failures === 0, null, { timeout: 5000 });
+    const f3 = await pollInfo(pgB);
+    assert(f3.intervalMs === 1000 && f3.nextDelayMs === 1000, '成功后应恢复基础间隔 1000ms: ' + JSON.stringify(f3));
+    await ctxB.close();
+
+    // C. 401：停止轮询并显示登录过期提示
+    const ctxC = await ctxWithStateCounter({ width: 1280, height: 800 }, live3Token, LIVE3_EMAIL);
+    const pgC = await ctxC.newPage();
+    watch(pgC, 'office-live-401');
+    await pgC.goto(BASE + '/office.html?poll=1000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pgC);
+    await pgC.waitForFunction(() => window.__actnowOfficeTest.pollInfo().state === 'ok', null, { timeout: 6000 });
+    await pgC.evaluate(() => localStorage.setItem('actnow-auth-v1', JSON.stringify({ accessToken: 'expired-token-for-test', refreshToken: 'x', email: 'expired@test.local' })));
+    await pgC.waitForFunction(() => window.__actnowOfficeTest.pollInfo().stopped === true && window.__actnowOfficeTest.pollInfo().state === 'unauthorized', null, { timeout: 4000 });
+    const c401 = await pgC.evaluate(() => window.__stateCalls);
+    const sync401 = await syncText(pgC);
+    assert(sync401.state === 'unauthorized' && /登录已过期/.test(sync401.text), '401 指示器应显示登录过期/已停止: ' + JSON.stringify(sync401));
+    await pgC.waitForTimeout(2300);
+    const after401 = await pollInfo(pgC);
+    const c401b = await pgC.evaluate(() => window.__stateCalls);
+    assert(c401b === c401 && after401.stopped === true && after401.timer === false, '401 后应停止轮询（不再发请求）: ' + JSON.stringify({ c401, c401b, after401 }));
+    await ctxC.close();
+    return '隐藏 1900ms 0 请求→可见立即补 1 次；失败退避 1000→2000→4000→成功恢复 1000；401 停止轮询并显示登录已过期';
+  });
+
+  await step('Agent 任务闭环（页面自动同步 + agent-client.mjs）：卡住生成 pending → 脚本 inbox/claim → 「Agent 处理中 · Muse-1」+ 日志 + 气泡已接单 → progress → result 带证据「待你核验」→ 用户核验通过 → verified；done/skip 取消任务', async () => {
+    const LOOP_EMAIL = 'office-loop@test.local';
+    rt.supabase.createConfirmedUser(LOOP_EMAIL, OWNER_PASSWORD, [LOOP_PROJECT]);
+    const loopToken = rt.supabase.signIn(LOOP_EMAIL, OWNER_PASSWORD).access_token;
+    const ctx = await ctxWithStateCounter({ width: 1440, height: 900 }, loopToken, LOOP_EMAIL);
+    const pg = await ctx.newPage();
+    watch(pg, 'office-agent-loop');
+    pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    await pg.goto(BASE + '/office.html?poll=1000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pg);
+    await pg.waitForFunction(() => window.__actnowOfficeTest.pollInfo().state === 'ok', null, { timeout: 6000 });
+
+    // 1) 在教练面板点「卡住了」→ 步骤 blocked + pending 任务
+    await pg.click('#ofQueueList .of-pj:has-text("Agent 闭环测试项目")');
+    await pg.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 10000 });
+    await pg.click('#ofDrawer .of-dtab:has-text("教练")');
+    await pg.waitForSelector('#ofDrawer .of-coach-card', { timeout: 8000 });
+    await pg.fill('#ofCoachText', '钱包连不上，一直转圈');
+    await pg.click('#ofDrawer [data-of="coach"][data-op="stuck"]');
+    await pg.waitForFunction(() => /已记录卡住/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 10000 });
+    await pg.waitForFunction(() => /卡住 · Muse-1/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 8000 });
+    let saved = storedOf(LOOP_EMAIL, LOOP_PROJECT.id);
+    assert(saved.stepsTrack[0].status === 'blocked' && saved.stepsTrack[0].assignee === 'muse-1', '卡住后步骤应 blocked + muse-1');
+    const hbM1 = await agentAct({ action: 'heartbeat', agentId: 'muse-1', status: 'working', currentTask: '处理 Agent 闭环任务' });
+    assert(hbM1.status === 200 && hbM1.j.agent.online === true, 'Muse-1 心跳失败');
+    const inbox1 = await agentCli(['inbox'], 'muse-1');
+    assert(inbox1.ok && Array.isArray(inbox1.tasks), 'agent-client inbox 应返回任务列表: ' + JSON.stringify(inbox1).slice(0, 160));
+    const task = inbox1.tasks.find((t) => t.projectId === LOOP_PROJECT.id && t.stepId === 's1');
+    assert(task && task.status === 'pending' && task.agentId === 'muse-1' && task.projectName === 'Agent 闭环测试项目' && task.stepTitle === '打开官网并连接钱包' && task.note === '钱包连不上，一直转圈', 'inbox 任务不符: ' + JSON.stringify(task));
+    assert(task.instruction === '打开官网并连接钱包' && task.evidenceRequired === false && task.stepIndex === 1 && task.totalSteps === 3, 'inbox 任务上下文不符: ' + JSON.stringify(task));
+
+    // 2) agent-client claim → 页面自动（不点刷新）出现 Agent 处理中 + 日志 + 气泡提示点
+    const claimOut = await agentCli(['claim', '--task', task.id, '--text', '已接单，先排查 RPC'], 'muse-1');
+    assert(claimOut.ok && claimOut.task.status === 'claimed' && claimOut.task.claimedAt, 'agent-client claim 失败: ' + JSON.stringify(claimOut).slice(0, 200));
+    await pg.waitForFunction(() => /Agent 处理中 · Muse-1/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 5000 });
+    await pg.waitForFunction(() => /Agent 接单/.test(document.getElementById('ofDrawer').innerText) && /Muse-1/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 5000 });
+    await pg.waitForFunction(() => document.querySelector('.of-bubble[data-agent="muse-1"]').classList.contains('of-bubble--ping'), null, { timeout: 5000 });
+    let drawerInfo = await pg.evaluate(() => ({ text: document.getElementById('ofDrawer').innerText, pill: (document.querySelector('#ofDrawer .of-step.current .of-step-st') || {}).textContent || '', logs: Array.from(document.querySelectorAll('#ofDrawer .of-log')).map((e) => e.innerText.replace(/\s+/g, ' ')) }));
+    assert(/Agent 处理中 · Muse-1/.test(drawerInfo.text), '教练面板应显示 Agent 处理中 · Muse-1');
+    assert(/Agent 接单/.test(drawerInfo.logs[0]) && /Muse-1/.test(drawerInfo.logs[0]) && /已接单，先排查 RPC/.test(drawerInfo.logs[0]) && /\d{2}-\d{2} \d{2}:\d{2}/.test(drawerInfo.logs[0]), '进度日志应显示 Agent 接单/名称/时间/内容: ' + JSON.stringify(drawerInfo.logs[0]));
+    let bub = await inspectBubbles(pg);
+    assertAllCollapsed(bub, 'claim 后');
+    assert(bub.list.find((b) => b.agent === 'muse-1').ping && bub.html.indexOf('已接单') < 0, 'Muse-1 折叠胶囊只做提示点、不泄露正文');
+    saved = storedOf(LOOP_EMAIL, LOOP_PROJECT.id);
+    assert(saved.stepsTrack[0].status === 'in_progress' && saved.stepsTrack[0].assignee === 'muse-1', '主记录步骤应 in_progress + muse-1');
+    assert(saved.progressLogs[saved.progressLogs.length - 1].kind === 'agent_claim' && saved.progressLogs[saved.progressLogs.length - 1].actor === 'muse-1', '主记录应追加 agent_claim 日志');
+    await rtShot(pg, '03-agent-claimed.png');
+
+    // 3) progress → 日志/气泡自动更新
+    const progText = '已定位到 RPC 超时，正在切换备用节点重试';
+    const progOut = await agentCli(['progress', '--task', task.id, '--text', progText], 'muse-1');
+    assert(progOut.ok && progOut.task.status === 'in_progress' && progOut.task.progressText === progText, 'agent-client progress 失败: ' + JSON.stringify(progOut).slice(0, 200));
+    await pg.waitForFunction((txt) => /Agent 进度/.test(document.getElementById('ofDrawer').innerText) && document.getElementById('ofDrawer').innerText.includes(txt), progText, { timeout: 5000 });
+    saved = storedOf(LOOP_EMAIL, LOOP_PROJECT.id);
+    const lastBefore = saved.progressLogs[saved.progressLogs.length - 1];
+    assert(lastBefore.kind === 'agent_progress' && lastBefore.actor === 'muse-1' && lastBefore.actorName === 'Muse-1' && lastBefore.text === progText, 'agent_progress 主记录不符: ' + JSON.stringify(lastBefore));
+    // 抽屉打开时 #ofMask 会盖住舞台：先关抽屉再点气泡
+    await pg.click('#ofDrawer [data-of="close-drawer"]');
+    await pg.waitForFunction(() => document.getElementById('ofDrawer').hidden === true, null, { timeout: 5000 });
+    await pg.waitForTimeout(250);
+    // 打开 Muse-1 气泡可看到真实进度消息（agent_message）
+    await pg.click('.of-bubble[data-agent="muse-1"] .of-bubble-cap');
+    await pg.waitForFunction((txt) => {
+      const b = document.querySelector('.of-bubble[data-agent="muse-1"]');
+      return b && b.getAttribute('data-open') === 'true' && b.querySelector('.of-bubble-text') && b.querySelector('.of-bubble-text').textContent.includes(txt);
+    }, progText, { timeout: 6000 });
+    await pg.keyboard.press('Escape');
+    await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    // 重新打开项目教练抽屉，继续观察 Agent 回传后的页面状态
+    await pg.click('#ofQueueList .of-pj:has-text("Agent 闭环测试项目")');
+    await pg.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 10000 });
+    await pg.click('#ofDrawer .of-dtab:has-text("教练")');
+    await pg.waitForSelector('#ofDrawer .of-coach-card', { timeout: 8000 });
+
+    // 4) result：坏证据 400；合法证据 → submitted + 步骤待你核验（不得 done）+ 事件 + 气泡 CTA
+    const badRes = await agentAct({ action: 'agent_result', taskId: task.id, agentId: 'muse-1', text: '坏证据', evidenceUrl: 'javascript:alert(1)' });
+    assert(badRes.status === 400 && badRes.j.code === 'bad_evidence_url', '坏证据链接应 400 bad_evidence_url: ' + badRes.status + JSON.stringify(badRes.j));
+    const resText = '已完成：切换节点后领取成功';
+    const resOut = await agentCli(['result', '--task', task.id, '--text', resText, '--evidence', 'https://example.com/proof/loop-s1.png'], 'muse-1');
+    assert(resOut.ok && resOut.task.status === 'submitted' && resOut.task.evidenceUrl === 'https://example.com/proof/loop-s1.png', 'agent-client result 失败: ' + JSON.stringify(resOut).slice(0, 240));
+    saved = storedOf(LOOP_EMAIL, LOOP_PROJECT.id);
+    assert(saved.stepsTrack[0].status === 'verify_pending' && saved.stepsTrack[0].evidenceUrl === 'https://example.com/proof/loop-s1.png' && saved.stepsTrack[0].verifiedBy !== 'owner', '有证据应 verify_pending 且不得 done/verified: ' + JSON.stringify(saved.stepsTrack[0]));
+    await pg.waitForFunction(() => {
+      const dr = document.getElementById('ofDrawer').innerText;
+      const ev = document.getElementById('ofEvents').textContent;
+      return /待你核验/.test(dr) && /Agent 回传/.test(dr) && dr.includes('已完成：切换节点后领取成功') && /已回传/.test(ev) && /待你核验/.test(ev);
+    }, null, { timeout: 5000 });
+    drawerInfo = await pg.evaluate(() => ({
+      text: document.getElementById('ofDrawer').innerText,
+      pill: (document.querySelector('#ofDrawer .of-coach-card h3 .of-step-st') || {}).textContent || '',
+      verifyBtn: !!document.querySelector('#ofDrawer [data-of="coach"][data-op="verify"]'),
+      logs: Array.from(document.querySelectorAll('#ofDrawer .of-log')).map((e) => e.innerText.replace(/\s+/g, ' ')),
+      evLinks: Array.from(document.querySelectorAll('#ofDrawer .of-log a')).map((a) => a.getAttribute('href')),
+    }));
+    assert(drawerInfo.pill === '待你核验' || /待你核验/.test(drawerInfo.pill), '步骤标签应显示待你核验: ' + JSON.stringify(drawerInfo.pill));
+    assert(drawerInfo.verifyBtn, '用户仍应可点「核验通过」');
+    assert(/Agent 回传/.test(drawerInfo.logs[0]) && /Muse-1/.test(drawerInfo.logs[0]) && drawerInfo.logs[0].includes(resText) && /\d{2}-\d{2} \d{2}:\d{2}/.test(drawerInfo.logs[0]) && /证据/.test(drawerInfo.logs[0]), '回传日志应含 Agent 名称/时间/内容/证据: ' + JSON.stringify(drawerInfo.logs[0]));
+    assert(drawerInfo.evLinks.includes('https://example.com/proof/loop-s1.png'), '日志/步骤应带真实证据链接: ' + JSON.stringify(drawerInfo.evLinks));
+    bub = await inspectBubbles(pg);
+    assertAllCollapsed(bub, 'result 后');
+    assert(bub.list.find((b) => b.agent === 'muse-1').ping && bub.html.indexOf('已完成：切换节点后领取成功') < 0 && bub.html.indexOf('请核验') < 0, '折叠胶囊不应泄露 Agent 回传正文');
+    await rtShot(pg, '04-agent-submitted.png');
+    await pg.click('#ofDrawer [data-of="close-drawer"]');
+    await pg.waitForFunction(() => document.getElementById('ofDrawer').hidden === true, null, { timeout: 5000 });
+    await pg.waitForTimeout(250);
+    // 展开 Muse-1 气泡：真实 agent_message + CTA 打开作战桌核验
+    await pg.click('.of-bubble[data-agent="muse-1"] .of-bubble-cap');
+    await pg.waitForFunction((txt) => {
+      const b = document.querySelector('.of-bubble[data-agent="muse-1"]');
+      return b && b.getAttribute('data-open') === 'true' && (b.querySelector('.of-bubble-text') || {}).textContent && b.querySelector('.of-bubble-text').textContent.includes(txt);
+    }, resText, { timeout: 6000 });
+    const m1b = await pg.evaluate(() => {
+      const b = document.querySelector('.of-bubble[data-agent="muse-1"]');
+      const btn = Array.from(b.querySelectorAll('.of-bubble-actions button')).find((x) => /打开作战桌核验/.test(x.textContent));
+      return { text: b.querySelector('.of-bubble-text').textContent, state: b.getAttribute('data-state'), btn: btn ? btn.getAttribute('data-cta') : '', label: btn ? btn.textContent.trim() : '' };
+    });
+    assert(/已完成第 1\/3 步/.test(m1b.text) && /请核验/.test(m1b.text) && m1b.state === 'message' && m1b.btn === 'desk' && m1b.label === '打开作战桌核验', 'Muse-1 回传气泡不符: ' + JSON.stringify(m1b));
+    await pg.click('.of-bubble[data-agent="muse-1"] [data-act="cta"]');
+    await pg.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 8000 });
+    await pg.keyboard.press('Escape');
+    await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+
+    // 5) 用户核验通过 → 步骤 done、任务 verified、事件归档
+    await pg.click('#ofDrawer .of-dtab:has-text("教练")');
+    await pg.waitForSelector('#ofDrawer .of-coach-card', { timeout: 8000 });
+    await pg.click('#ofDrawer [data-of="coach"][data-op="verify"]');
+    await pg.waitForFunction(() => /核验通过/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 10000 });
+    await pg.waitForTimeout(400);
+    saved = storedOf(LOOP_EMAIL, LOOP_PROJECT.id);
+    assert(saved.stepsTrack[0].status === 'done' && saved.stepsTrack[0].verifiedBy === 'owner', '核验后步骤应 done + verifiedBy=owner: ' + JSON.stringify(saved.stepsTrack[0]));
+    const row = (await taskRows('id = ' + task.id))[0];
+    assert(row && row.status === 'verified', '任务应 verified: ' + JSON.stringify(row && row.status));
+    const evRow = (await rt.supabase.query("select status from public.office_events where dedupe_key = $1", ['agent_result:' + task.id])).rows[0];
+    assert(evRow && evRow.status === 'read', 'agent_result 事件应归档为已读: ' + JSON.stringify(evRow));
+    const logKinds = saved.progressLogs.map((l) => l.kind);
+    assert(['stuck', 'agent_claim', 'agent_progress', 'agent_result', 'verify'].every((k) => logKinds.includes(k)), '主记录应包含完整闭环日志: ' + logKinds.join(','));
+    await pg.waitForFunction(() => /当前第 2 步/.test(document.getElementById('ofDrawer').innerText) || /第 2 步/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 5000 });
+
+    // 6) 另一条链路：stuck → pending；done 取消任务；skip 取消任务
+    const st2 = await actApi(loopToken, { action: 'coach', projectId: LOOP_PROJECT.id, stepId: 's2', op: 'stuck', text: '第 2 步卡住' });
+    assert(st2.status === 200 && st2.j.agentTask && st2.j.agentTask.status === 'pending', 's2 stuck 应生成 pending 任务');
+    const d2 = await actApi(loopToken, { action: 'coach', projectId: LOOP_PROJECT.id, stepId: 's2', op: 'done', text: '自己完成了' });
+    assert(d2.status === 200 && (await taskRows('id = ' + st2.j.agentTask.id))[0].status === 'cancelled', 'done 应取消未完成任务');
+    const st3 = await actApi(loopToken, { action: 'coach', projectId: LOOP_PROJECT.id, stepId: 's3', op: 'assign_muse', text: '让 Muse 代做第 3 步' });
+    assert(st3.status === 200 && st3.j.agentTask && st3.j.agentTask.agentId === 'muse-1' && st3.j.agentTask.status === 'pending', 'assign_muse 应生成 pending 任务');
+    const sk3 = await actApi(loopToken, { action: 'coach', projectId: LOOP_PROJECT.id, stepId: 's3', op: 'skip', text: '先跳过第 3 步' });
+    assert(sk3.status === 200 && (await taskRows('id = ' + st3.j.agentTask.id))[0].status === 'cancelled', 'skip 应取消任务');
+    // 页面自动同步跳过后的当前步骤
+    await pg.waitForFunction((pid) => {
+      const s = window.__actnowOfficeTest.state();
+      const p = s.data && s.data.projects.find((x) => x.id === pid);
+      return p && p.stepsTrack[1].status === 'self_reported' && p.stepsTrack[2].status === 'skipped';
+    }, LOOP_PROJECT.id, { timeout: 5000 });
+    await ctx.close();
+    return '卡住→pending；脚本 inbox/claim→Agent 处理中·Muse-1+日志+气泡提示点；progress→日志/气泡；坏证据 400；result 带证据→待你核验（非 done）+事件+CTA；用户核验→verified+事件归档；done/skip 取消任务';
+  });
+
+  await step('豆包对话教练（桌面端）：气泡内对话区发送→loading→豆包回复（引用当前步骤/证据）、不收起气泡、不冲掉证据输入、不改步骤；刷新后历史仍在；教练抽屉对话+主按钮真实写回；模型未配置 503 清晰降级', async () => {
+    const CHAT_EMAIL = 'office-chat@test.local';
+    rt.supabase.createConfirmedUser(CHAT_EMAIL, OWNER_PASSWORD, [CHAT_PROJECT]);
+    const chatToken = rt.supabase.signIn(CHAT_EMAIL, OWNER_PASSWORD).access_token;
+    const ctx = await newCtx({ width: 1440, height: 900 }, chatToken, CHAT_EMAIL);
+    const pg = await ctx.newPage();
+    watch(pg, 'office-coach-chat');
+    pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    // 让 /api/office/coach-chat 延迟 500ms，便于观察 loading 态（不改响应）
+    await pg.route('**/api/office/coach-chat', async (route) => { await new Promise((r) => setTimeout(r, 500)); return route.fallback(); });
+    await pg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pg);
+
+    // 1) 气泡内对话区：打开豆包胶囊 → 欢迎态即显示对话区；协助进入引导态后对话区仍在
+    await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 6000 });
+    let chatInfo = await pg.evaluate(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      const c = b.querySelector('.of-chat[data-chat-scope="bubble"]');
+      const inp = c && c.querySelector('.of-chat-input');
+      const btn = c && c.querySelector('.of-chat-send');
+      return {
+        hasChat: !!c, placeholder: inp ? inp.getAttribute('placeholder') : '', btn: btn ? btn.textContent.trim() : '',
+        state: b.getAttribute('data-state'), empty: c ? (c.querySelector('.of-chat-empty') || {}).textContent || '' : '',
+        sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
+      };
+    });
+    assert(chatInfo.hasChat && chatInfo.placeholder === '告诉豆包：我做到哪了 / 卡在哪…' && chatInfo.btn === '发送', '豆包欢迎态应显示对话区与约定 placeholder: ' + JSON.stringify(chatInfo));
+    assert(/可以问豆包/.test(chatInfo.empty) && chatInfo.sw <= 1440, '对话区初始提示/横向滚动异常: ' + JSON.stringify(chatInfo));
+    await pg.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
+    await pg.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding' && /第 1\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || ''); }, null, { timeout: 8000 });
+    await pg.fill('.of-bubble-evidence', 'https://example.com/keep-evidence.png');
+    await pg.fill('.of-chat-input[data-scope="bubble"]', '这一步我该怎么做？');
+    await pg.click('.of-chat-send[data-scope="bubble"]');
+    // loading 态（500ms 延迟内）
+    await pg.waitForFunction(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      const c = b.querySelector('.of-chat[data-chat-scope="bubble"]');
+      const btn = c.querySelector('.of-chat-send');
+      return c.getAttribute('data-chat-busy') === 'true' && btn.disabled && /发送中/.test(btn.textContent) && c.querySelector('.of-chat-loading');
+    }, null, { timeout: 2000 });
+    const loading = await pg.evaluate(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      return {
+        open: b.getAttribute('data-open'), bubbleOpen: window.__actnowOfficeTest.state().bubbleOpen,
+        evidence: b.querySelector('.of-bubble-evidence') ? b.querySelector('.of-bubble-evidence').value : '',
+        pending: (b.querySelector('.of-chat-msg--pending') || {}).textContent || '',
+        loadingText: (b.querySelector('.of-chat-loading') || {}).textContent || '',
+      };
+    });
+    assert(loading.open === 'true' && loading.bubbleOpen === 'doubao', '发送对话时气泡不应收起: ' + JSON.stringify(loading));
+    assert(loading.evidence === 'https://example.com/keep-evidence.png' && /这一步我该怎么做/.test(loading.pending) && /豆包正在想/.test(loading.loadingText), 'loading 态应显示用户消息/思考中且保留证据输入: ' + JSON.stringify(loading));
+    // 回复到达
+    await pg.waitForFunction(() => {
+      const c = document.querySelector('.of-bubble[data-agent="doubao"] .of-chat[data-chat-scope="bubble"]');
+      if (!c) return false;
+      const bots = Array.from(c.querySelectorAll('.of-chat-msg--bot:not(.of-chat-loading)'));
+      return c.getAttribute('data-chat-busy') === 'false' && bots.length >= 1 && /第 1\/3 步/.test(bots[bots.length - 1].textContent) && !c.querySelector('.of-chat-loading');
+    }, null, { timeout: 8000 });
+    await pg.waitForTimeout(500);
+    chatInfo = await pg.evaluate(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      const c = b.querySelector('.of-chat[data-chat-scope="bubble"]');
+      return {
+        open: b.getAttribute('data-open'), state: b.getAttribute('data-state'), bubbleOpen: window.__actnowOfficeTest.state().bubbleOpen,
+        evidence: b.querySelector('.of-bubble-evidence').value,
+        userText: (c.querySelector('.of-chat-msg--user') || {}).textContent || '',
+        botText: Array.from(c.querySelectorAll('.of-chat-msg--bot:not(.of-chat-loading)')).map((x) => x.textContent).join('\n'),
+        actions: Array.from(b.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()),
+        inputVal: c.querySelector('.of-chat-input').value,
+        placeholder: c.querySelector('.of-chat-input').getAttribute('placeholder'),
+        draft: window.__actnowOfficeTest.state().chat.draft.bubble,
+        sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
+      };
+    });
+    assert(chatInfo.open === 'true' && chatInfo.bubbleOpen === 'doubao' && chatInfo.state === 'guiding', '回复后气泡应保持展开且仍为引导态: ' + JSON.stringify(chatInfo));
+    assert(/这一步我该怎么做/.test(chatInfo.userText) && /第 1\/3 步/.test(chatInfo.botText) && /打开官网并连接钱包/.test(chatInfo.botText) && /证据/.test(chatInfo.botText), '对话区应展示用户消息与豆包回复: ' + JSON.stringify({ u: chatInfo.userText, b: chatInfo.botText.slice(0, 160) }));
+    assert(chatInfo.evidence === 'https://example.com/keep-evidence.png', '对话不应冲掉证据输入内容: ' + chatInfo.evidence);
+    assert(['我做完了', '卡住了', '打开完整面板'].every((t) => chatInfo.actions.includes(t)), '主按钮应保留: ' + chatInfo.actions.join('/'));
+    assert(chatInfo.inputVal === '' && chatInfo.draft === '', '发送成功后输入框应清空');
+    assert(chatInfo.sw <= 1440, '出现横向滚动: ' + chatInfo.sw);
+    let saved = storedOf(CHAT_EMAIL, CHAT_PROJECT.id);
+    assert(saved.coachChat.length === 2 && saved.coachChat[0].role === 'user' && saved.coachChat[0].text === '这一步我该怎么做？' && saved.coachChat[1].role === 'assistant' && /第 1\/3 步/.test(saved.coachChat[1].text), 'coachChat 应保存到主记录: ' + JSON.stringify(saved.coachChat).slice(0, 200));
+    assert(stepsUntouched(saved), '自由对话不得改步骤/写进度日志: ' + JSON.stringify({ st: (saved.stepsTrack || []).map((x) => x.status), logs: (saved.progressLogs || []).length }));
+    await rtShot(pg, '05-bubble-chat.png');
+
+    // 2) 刷新后：默认折叠；再点开豆包胶囊仍能看到历史对话（来自项目记录 coachChat）
+    await pg.reload({ waitUntil: 'load', timeout: 45000 });
+    await waitReady(pg);
+    await pg.waitForTimeout(400);
+    let bub = await inspectBubbles(pg);
+    assertAllCollapsed(bub, '刷新后');
+    await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-chat', { timeout: 6000 });
+    await pg.waitForFunction(() => {
+      const c = document.querySelector('.of-bubble[data-agent="doubao"] .of-chat[data-chat-scope="bubble"]');
+      return c && /这一步我该怎么做/.test(c.textContent) && /第 1\/3 步/.test(c.textContent);
+    }, null, { timeout: 6000 });
+    await rtShot(pg, '06-chat-after-reload.png');
+    await pg.keyboard.press('Escape');
+    await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+
+    // 3) 教练抽屉对话区：历史可见；发送后 loading/回复；不冲掉证据/补充说明；不改步骤
+    await pg.click('#ofQueueList .of-pj:has-text("对话教练测试项目")');
+    await pg.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 10000 });
+    await pg.click('#ofDrawer .of-dtab:has-text("教练")');
+    await pg.waitForSelector('#ofDrawer .of-coach-card', { timeout: 8000 });
+    await pg.waitForSelector('#ofDrawer .of-chat[data-chat-scope="coach"]', { timeout: 6000 });
+    let dchat = await pg.evaluate(() => {
+      const c = document.querySelector('#ofDrawer .of-chat[data-chat-scope="coach"]');
+      return { text: c.innerText, placeholder: c.querySelector('.of-chat-input').getAttribute('placeholder'), btn: c.querySelector('.of-chat-send').textContent.trim() };
+    });
+    assert(/这一步我该怎么做/.test(dchat.text) && /第 1\/3 步/.test(dchat.text) && dchat.placeholder === '告诉豆包：我做到哪了 / 卡在哪…' && dchat.btn === '发送', '教练抽屉对话区应展示历史与约定输入区: ' + JSON.stringify(dchat).slice(0, 240));
+    await pg.fill('#ofCoachText', '我的补充说明（对话不应冲掉）');
+    await pg.fill('#ofCoachEvidence', 'https://example.com/coach-keep.png');
+    await pg.fill('#ofDrawer .of-chat-input[data-scope="coach"]', '我做完了，然后呢？');
+    await pg.click('#ofDrawer .of-chat-send[data-scope="coach"]');
+    await pg.waitForFunction(() => {
+      const c = document.querySelector('#ofDrawer .of-chat[data-chat-scope="coach"]');
+      return c && c.getAttribute('data-chat-busy') === 'false' && Array.from(c.querySelectorAll('.of-chat-msg--bot:not(.of-chat-loading)')).some((x) => /「我做完了」/.test(x.textContent));
+    }, null, { timeout: 8000 });
+    await pg.waitForTimeout(500);
+    const dstate = await pg.evaluate(() => {
+      const dr = document.getElementById('ofDrawer');
+      const c = dr.querySelector('.of-chat[data-chat-scope="coach"]');
+      return {
+        open: !dr.hidden, tabCoach: !!dr.querySelector('.of-coach-card'), drawerTab: (window.__actnowOfficeTest.state().drawer || {}).tab,
+        coachText: document.getElementById('ofCoachText') ? document.getElementById('ofCoachText').value : '',
+        coachEvidence: document.getElementById('ofCoachEvidence') ? document.getElementById('ofCoachEvidence').value : '',
+        chatText: c.innerText, inputVal: c.querySelector('.of-chat-input').value,
+        scrollW: dr.scrollWidth - dr.clientWidth,
+      };
+    });
+    assert(dstate.open && dstate.tabCoach && dstate.drawerTab === 'coach', '抽屉应保持打开且在教练页: ' + JSON.stringify(dstate));
+    assert(dstate.coachText === '我的补充说明（对话不应冲掉）' && dstate.coachEvidence === 'https://example.com/coach-keep.png', '对话不应冲掉补充说明/证据输入: ' + JSON.stringify({ t: dstate.coachText, e: dstate.coachEvidence }));
+    assert(/我做完了，然后呢/.test(dstate.chatText) && /「我做完了」/.test(dstate.chatText) && /证据/.test(dstate.chatText) && dstate.inputVal === '', '教练抽屉对话回复不符: ' + dstate.chatText.slice(0, 220));
+    assert(dstate.scrollW <= 2, '桌面抽屉出现横向溢出: ' + dstate.scrollW);
+    saved = storedOf(CHAT_EMAIL, CHAT_PROJECT.id);
+    assert(saved.coachChat.length === 4 && stepsUntouched(saved), '抽屉对话应保存 coachChat 且不改步骤/不生成进度日志: ' + JSON.stringify({ n: saved.coachChat.length, st: (saved.stepsTrack || []).map((x) => x.status), logs: (saved.progressLogs || []).length }));
+    await rtShot(pg, '07-drawer-chat.png');
+
+    // 4) 主按钮仍真实写回：填证据点「我做完了」→ verify_pending + 日志（coachChat 不被覆盖）
+    await pg.fill('#ofCoachEvidence', 'https://example.com/chat-done.png');
+    await pg.fill('#ofCoachText', '水龙头签到完成截图');
+    await pg.click('#ofDrawer [data-of="coach"][data-op="done"]');
+    await pg.waitForFunction(() => /已记录：完成并附证据/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 10000 });
+    saved = storedOf(CHAT_EMAIL, CHAT_PROJECT.id);
+    assert(saved.stepsTrack[0].status === 'verify_pending' && saved.stepsTrack[0].evidenceUrl === 'https://example.com/chat-done.png', '主按钮应真实写回 verify_pending + 证据: ' + JSON.stringify(saved.stepsTrack[0]));
+    assert(saved.progressLogs.length === 1 && saved.progressLogs[0].kind === 'done' && saved.progressLogs[0].actor === 'owner' && saved.progressLogs[0].evidence === 'https://example.com/chat-done.png', '主按钮应写进度日志: ' + JSON.stringify(saved.progressLogs[0]));
+    assert(saved.coachChat.length === 4 && saved.coachChat[3].text.includes('我做完了'), '主按钮写回不应覆盖 coachChat');
+    await pg.waitForSelector('#ofDrawer [data-of="coach"][data-op="verify"]', { timeout: 6000 });
+
+    // 5) 模型未配置：前端清晰降级、不伪造回复、保留草稿
+    const notCfg = await withModelCleared(async () => {
+      await pg.fill('#ofDrawer .of-chat-input[data-scope="coach"]', '模型没配置会怎样？');
+      await pg.click('#ofDrawer .of-chat-send[data-scope="coach"]');
+      await pg.waitForFunction(() => {
+        const c = document.querySelector('#ofDrawer .of-chat[data-chat-scope="coach"]');
+        const err = c && c.querySelector('.of-chat-err');
+        return err && /模型未配置/.test(err.textContent) && c.getAttribute('data-chat-busy') === 'false' && !c.querySelector('.of-chat-loading');
+      }, null, { timeout: 8000 });
+      await pg.waitForTimeout(200);
+      return pg.evaluate(() => {
+        const c = document.querySelector('#ofDrawer .of-chat[data-chat-scope="coach"]');
+        return {
+          err: (c.querySelector('.of-chat-err') || {}).textContent || '',
+          bots: Array.from(c.querySelectorAll('.of-chat-msg--bot:not(.of-chat-loading)')).length,
+          inputVal: c.querySelector('.of-chat-input').value,
+          tally: (window.__actnowOfficeTest.state().chat.pending.coach === null),
+        };
+      });
+    });
+    assert(/模型未配置/.test(notCfg.err) && /按钮/.test(notCfg.err), '模型未配置应显示清晰中文降级提示: ' + JSON.stringify(notCfg));
+    assert(notCfg.bots === 2 && notCfg.inputVal === '模型没配置会怎样？' && notCfg.tally, '降级时不得伪造回复且应保留草稿待重试: ' + JSON.stringify(notCfg));
+    saved = storedOf(CHAT_EMAIL, CHAT_PROJECT.id);
+    assert(saved.coachChat.length === 4 && saved.stepsTrack[0].status === 'verify_pending', '模型未配置时不应写 coachChat 或改步骤');
+    // 恢复模型后再发一次应成功
+    await pg.click('#ofDrawer .of-chat-send[data-scope="coach"]');
+    await pg.waitForFunction(() => {
+      const c = document.querySelector('#ofDrawer .of-chat[data-chat-scope="coach"]');
+      return c && c.getAttribute('data-chat-busy') === 'false' && Array.from(c.querySelectorAll('.of-chat-msg--bot:not(.of-chat-loading)')).length === 3 && !c.querySelector('.of-chat-err');
+    }, null, { timeout: 8000 });
+    saved = storedOf(CHAT_EMAIL, CHAT_PROJECT.id);
+    assert(saved.coachChat.length === 6, '恢复模型后重试应保存第 6 条对话: ' + saved.coachChat.length);
+    await ctx.close();
+    return '气泡对话：loading→豆包回复引用第 1/3 步/证据，不收起、不改步骤、保留证据输入；刷新后历史仍在；抽屉对话+主按钮写回 verify_pending（coachChat 保留）；503 降级清晰且不伪造回复/保留草稿，恢复后重试成功';
+  });
+
+  await step('豆包对话教练（393px 手机 + ?nogl=1 降级）：输入框/发送按钮可点、无横向溢出、主按钮可达可点；降级卡片内对话可用', async () => {
+    const CHAT_EMAIL = 'office-chat@test.local';
+    const chatToken = rt.supabase.signIn(CHAT_EMAIL, OWNER_PASSWORD).access_token;
+    const ctx = await newCtx({ width: 393, height: 852 }, chatToken, CHAT_EMAIL);
+    const pg = await ctx.newPage();
+    watch(pg, 'office-chat-mobile');
+    pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    await pg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pg);
+    await pg.waitForTimeout(400);
+    await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-chat', { timeout: 6000 });
+    await pg.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
+    await pg.waitForFunction(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      return b && b.getAttribute('data-state') === 'guiding' && b.querySelector('.of-chat-input');
+    }, null, { timeout: 8000 });
+    await settleBubble(pg, 'doubao');
+    await pg.fill('.of-bubble-evidence', 'https://example.com/mobile-keep.png');
+    let m = await pg.evaluate(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      const sc0 = b.querySelector('.of-bubble-scroll');
+      if (sc0) sc0.scrollTop = sc0.scrollHeight;
+      const r = b.getBoundingClientRect();
+      const st = document.querySelector('.of-stage').getBoundingClientRect();
+      const c = b.querySelector('.of-chat[data-chat-scope="bubble"]');
+      const inp = c.querySelector('.of-chat-input');
+      const btn = c.querySelector('.of-chat-send');
+      const ir = inp.getBoundingClientRect(), br = btn.getBoundingClientRect();
+      return {
+        bubbleInside: r.left >= st.left - 1 && r.right <= st.right + 1 && r.top >= st.top - 1 && r.bottom <= st.bottom + 1,
+        rectW: r.width, inputW: ir.width, inputH: ir.height, btnW: br.width, btnH: br.height,
+        inputInside: ir.left >= r.left - 1 && ir.right <= r.right + 1 && ir.bottom <= r.bottom + 1,
+        btnInside: br.left >= r.left - 1 && br.right <= r.right + 1 && br.bottom <= r.bottom + 1,
+        chatOverflowX: c.scrollWidth - c.clientWidth, bubbleOverflowX: b.scrollWidth - b.clientWidth,
+        sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), iw: window.innerWidth,
+        placeholder: inp.getAttribute('placeholder'),
+        buttons: Array.from(b.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()),
+      };
+    });
+    assert(m.bubbleInside && m.inputInside && m.btnInside, '手机端对话区应完整在气泡内: ' + JSON.stringify(m));
+    assert(m.inputW >= 60 && m.inputH >= 30 && m.btnW >= 44 && m.btnH >= 30, '手机端输入框/发送按钮应可点（尺寸足够）: ' + JSON.stringify(m));
+    assert(m.chatOverflowX <= 1 && m.bubbleOverflowX <= 1 && m.sw <= 393, '手机端对话区出现横向溢出: ' + JSON.stringify(m));
+    assert(m.placeholder === '告诉豆包：我做到哪了 / 卡在哪…' && ['我做完了', '卡住了', '打开完整面板'].every((t) => m.buttons.includes(t)), '手机端 placeholder/主按钮不符: ' + JSON.stringify(m));
+    // 发送 → 回复 → 输入/证据保留、无溢出
+    await pg.fill('.of-chat-input[data-scope="bubble"]', '手机上还能问吗');
+    await pg.click('.of-chat-send[data-scope="bubble"]');
+    await pg.waitForFunction(() => {
+      const c = document.querySelector('.of-bubble[data-agent="doubao"] .of-chat[data-chat-scope="bubble"]');
+      return c && c.getAttribute('data-chat-busy') === 'false' && Array.from(c.querySelectorAll('.of-chat-msg--bot:not(.of-chat-loading)')).some((x) => /第 1\/3 步|待你核验|已有证据/.test(x.textContent));
+    }, null, { timeout: 8000 });
+    await pg.waitForTimeout(300);
+    const m2 = await pg.evaluate(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      const c = b.querySelector('.of-chat[data-chat-scope="bubble"]');
+      const sc = b.querySelector('.of-bubble-scroll');
+      sc.scrollTop = sc.scrollHeight;
+      return {
+        open: b.getAttribute('data-open'), bubbleOpen: window.__actnowOfficeTest.state().bubbleOpen,
+        evidence: b.querySelector('.of-bubble-evidence').value, chatText: c.innerText,
+        sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
+      };
+    });
+    assert(m2.open === 'true' && m2.bubbleOpen === 'doubao', '手机端发送对话后气泡不应收起: ' + JSON.stringify(m2));
+    assert(m2.evidence === 'https://example.com/mobile-keep.png', '手机端对话不应冲掉证据输入');
+    assert(/手机上还能问吗/.test(m2.chatText) && /第 1\/3 步|待你核验|已有证据/.test(m2.chatText), '手机端应显示对话与回复: ' + m2.chatText.slice(0, 180));
+    assert(m2.sw <= 393, '手机端对话后出现横向滚动: ' + m2.sw);
+    await rtShot(pg, '08-mobile-chat.png');
+    // 主按钮可达可点：滚动到底后「我做完了」在可视区且 elementFromPoint 命中
+    const reach = await pg.evaluate(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      const sc = b.querySelector('.of-bubble-scroll');
+      const btn = b.querySelector('[data-act="done"]');
+      if (!btn) return { missing: true };
+      btn.scrollIntoView({ block: 'center', inline: 'nearest' });
+      const r = btn.getBoundingClientRect();
+      const st = document.querySelector('.of-stage').getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { w: r.width, h: r.height, scrollable: sc.scrollHeight > sc.clientHeight, inStage: r.top >= st.top - 1 && r.bottom <= st.bottom + 1 && r.left >= st.left - 1 && r.right <= st.right + 1, hit: !!(hit && (hit === btn || btn.contains(hit))) };
+    });
+    assert(!reach.missing && reach.scrollable && reach.inStage && reach.hit && reach.w >= 40 && reach.h >= 28, '手机端滚动后主按钮应可达可点: ' + JSON.stringify(reach));
+    await pg.fill('.of-bubble-evidence', '');
+    await pg.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
+    await pg.waitForFunction(() => /待补证据/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 10000 });
+    const savedM = storedOf(CHAT_EMAIL, CHAT_PROJECT.id);
+    assert(savedM.stepsTrack[0].status === 'self_reported', '手机端对话后点主按钮应真实写回 self_reported: ' + savedM.stepsTrack[0].status);
+    const swM = await pg.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth));
+    assert(swM <= 393, '手机端点主按钮后横向滚动: ' + swM);
+    await ctx.close();
+
+    // ?nogl=1 降级卡片：对话区同样可用
+    const ctxF = await newCtx({ width: 393, height: 852 }, chatToken, CHAT_EMAIL);
+    const pgF = await ctxF.newPage();
+    watch(pgF, 'office-chat-fallback');
+    pgF.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    await pgF.goto(BASE + '/office.html?nogl=1&poll=600000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pgF);
+    await pgF.waitForSelector('#ofBubbles.of-bubbles--fallback .of-bubble', { timeout: 10000 });
+    await pgF.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await pgF.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-chat[data-chat-scope="bubble"]', { timeout: 6000 });
+    await pgF.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
+    await pgF.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding'; }, null, { timeout: 6000 });
+    const fb0 = await pgF.evaluate(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      const c = b.querySelector('.of-chat[data-chat-scope="bubble"]');
+      const inp = c.querySelector('.of-chat-input'), btn = c.querySelector('.of-chat-send');
+      return { isFallback: document.getElementById('ofBubbles').classList.contains('of-bubbles--fallback'), placeholder: inp.getAttribute('placeholder'), btn: btn.textContent.trim(), sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), buttons: Array.from(b.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()) };
+    });
+    assert(fb0.isFallback && fb0.placeholder === '告诉豆包：我做到哪了 / 卡在哪…' && fb0.btn === '发送', '降级卡片应包含对话区: ' + JSON.stringify(fb0));
+    assert(['我做完了', '卡住了', '打开完整面板'].every((t) => fb0.buttons.includes(t)), '降级卡片主按钮缺失: ' + fb0.buttons.join('/'));
+    await pgF.fill('.of-chat-input[data-scope="bubble"]', '卡住了怎么办');
+    await pgF.click('.of-chat-send[data-scope="bubble"]');
+    await pgF.waitForFunction(() => {
+      const c = document.querySelector('.of-bubble[data-agent="doubao"] .of-chat[data-chat-scope="bubble"]');
+      return c && c.getAttribute('data-chat-busy') === 'false' && Array.from(c.querySelectorAll('.of-chat-msg--bot:not(.of-chat-loading)')).some((x) => /「卡住了」/.test(x.textContent));
+    }, null, { timeout: 8000 });
+    await pgF.waitForTimeout(300);
+    const fb1 = await pgF.evaluate(() => {
+      const c = document.querySelector('.of-bubble[data-agent="doubao"] .of-chat[data-chat-scope="bubble"]');
+      return { text: c.innerText, sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), iw: window.innerWidth, open: document.querySelector('.of-bubble[data-agent="doubao"]').getAttribute('data-open') };
+    });
+    assert(fb1.open === 'true' && /卡住了怎么办/.test(fb1.text) && /「卡住了」/.test(fb1.text), '降级卡片对话回复不符: ' + fb1.text.slice(0, 200));
+    assert(fb1.sw <= fb1.iw, '降级卡片对话后横向滚动: ' + fb1.sw);
+    await rtShot(pgF, '09-fallback-chat.png');
+    await ctxF.close();
+    return '393px：对话区在气泡内、输入/发送可点(高≥30/宽≥44)、无横向溢出；发送→回复后仍展开、证据保留；滚动后主按钮命中可点并真实写回 self_reported；?nogl=1 降级卡片对话可用且无溢出';
+  });
+
+  await step('第 2 块文档与接入桥：Agent 执行 API 文档 / 教练对话 API 文档 / 数据契约 / 实时报告；agent-client.mjs --help 列全子命令且无常驻轮询/无写死 token', async () => {
+    const execDoc = fs.readFileSync(path.join(REPO, 'docs/office-agent-execution-api.md'), 'utf8');
+    for (const k of ['agent-inbox', 'agent_claim', 'agent_progress', 'agent_result', 'AGENT_TASK_TOKEN', 'ACTNOW_BASE', 'agent-client.mjs', 'curl', 'pending', 'claimed', 'in_progress', 'submitted', 'verified', 'cancelled', 'muse-1', 'workbuddy', 'doubao', 'muse-2', '20270108000000_office_agent_tasks.sql', 'task_not_owned', 'task_state_conflict', 'store_not_configured', 'bad_evidence_url', 'POST /api/office/action', 'GET /api/office/agent-inbox']) {
+      assert(execDoc.includes(k), 'Agent 执行 API 文档缺少: ' + k);
+    }
+    const chatDoc = fs.readFileSync(path.join(REPO, 'docs/office-coach-chat-api.md'), 'utf8');
+    for (const k of ['/api/office/coach-chat', 'model_not_configured', '豆包教练', 'remainingStep', 'coachChat', 'history', '401', '404', '429', '503', '告诉豆包：我做到哪了 / 卡在哪…', 'curl', '不超过 400 字']) {
+      assert(chatDoc.includes(k), '教练对话 API 文档缺少: ' + k);
+    }
+    const contract = fs.readFileSync(path.join(REPO, 'docs/office-data-contract.md'), 'utf8');
+    for (const k of ['office_agent_tasks', 'agent-inbox', 'coach-chat', 'coachChat', 'agent_claim', 'agent_progress', 'agent_result', 'agent_token_not_configured']) {
+      assert(contract.includes(k), '数据契约缺少第 2 块内容: ' + k);
+    }
+    const report = fs.readFileSync(path.join(REPO, 'docs/office-realtime-report.md'), 'utf8');
+    for (const k of ['20270108000000_office_agent_tasks.sql', 'AGENT_TASK_TOKEN', 'office-realtime.css', '/api/office/coach-chat', '/api/office/agent-inbox', '15']) {
+      assert(report.includes(k), '实时报告缺少: ' + k);
+    }
+    for (const p of ['/docs/office-agent-execution-api.md', '/docs/office-coach-chat-api.md', '/docs/office-realtime-report.md']) {
+      const r = await fetch(BASE + p);
+      assert(r.status === 200, '文档未随站点提供: ' + p);
+    }
+    const src = fs.readFileSync(path.join(REPO, 'scripts/office/agent-client.mjs'), 'utf8');
+    assert(!src.includes('local-agent-task-token'), 'agent-client.mjs 不应写死任何测试 token');
+    assert(!/setInterval|while\s*\(\s*true\s*\)|for\s*\(\s*;\s*;\s*\)/.test(src), 'agent-client.mjs 不应包含常驻轮询/死循环');
+    assert(src.includes('ACTNOW_BASE') && src.includes('AGENT_TASK_TOKEN') && src.includes('AGENT_ID'), 'agent-client.mjs 应读取环境变量');
+    const help = execFileSync(process.execPath, [path.join(REPO, 'scripts/office/agent-client.mjs'), '--help'], { env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 15000 });
+    for (const k of ['heartbeat', 'message', 'inbox', 'claim', 'progress', 'result', 'ACTNOW_BASE', 'AGENT_TASK_TOKEN', 'AGENT_ID', '不常驻', '不轮询']) assert(help.includes(k), 'agent-client --help 缺少: ' + k);
+    const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
+      const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
+      assert(mm && mm[1] === '20270107b', f + ' 版本号应为 20270107b: ' + (mm && mm[1]));
+    }
+    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 5 个资源 20270107b';
+  });
+
   /* ================================================================ 5. 收尾检查 */
   await step('数据契约与文档存在且包含关键字段', async () => {
     const doc = fs.readFileSync(path.join(REPO, 'docs/office-data-contract.md'), 'utf8');
-    for (const k of ['office_agents', 'office_events', 'stepsTrack', 'progressLogs', 'earnings', 'unvaluable', 'dedupe_key', 'heartbeat', '/api/office/state']) {
+    for (const k of ['office_agents', 'office_events', 'office_agent_tasks', 'stepsTrack', 'progressLogs', 'earnings', 'unvaluable', 'dedupe_key', 'heartbeat', '/api/office/state', '/api/office/agent-inbox', '/api/office/coach-chat', 'coachChat', 'agent_result']) {
       assert(doc.includes(k), '数据契约缺少: ' + k);
     }
     const r = await fetch(BASE + '/docs/office-data-contract.md');

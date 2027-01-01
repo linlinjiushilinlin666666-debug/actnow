@@ -1,12 +1,17 @@
 // POST /api/office/action —— AI 协作办公室写操作
-// 登录用户（Bearer 用户 access token）：coach / update_roles / ack_event
-// 内部 Agent（Bearer AGENT_TASK_TOKEN）：heartbeat / agent_message
+// 登录用户（Bearer 用户 access token）：coach / update_roles / ack_event / agents
+// 内部 Agent（Bearer AGENT_TASK_TOKEN）：heartbeat / agent_message / agent_claim / agent_progress / agent_result
 // 所有写入都带 agent_id（actor）；项目主记录仍是 user_metadata.actnow_projects，不另建第二事实源。
+// office_agent_tasks 只是任务队列投影（见 _office-task-lib.js）；最终核验仍归登录用户本人。
 import { json, nowIso, isSupaConfigured, currentUser, safeHttpUrl, enc, supa } from '../_handoff-lib.js';
 import {
   OFFICE, ROLE_KEYS, ensureAgents, agentView, heartbeat, setAgentBubble, mutateProjects, enrichProject, applyDerivedToRecord,
-  currentStepOf, isKnownAgent, agentDisplayName, str, officeError, fail, readBody, bearerToken, agentTokenOk,
+  currentStepOf, isKnownAgent, agentDisplayName, str, officeError, fail, readBody, bearerToken, agentTokenOk, newLogId, eventView,
 } from '../_office-lib.js';
+import {
+  AGENT_TASK_TEXT_MAX, assertTaskTable, requireInternalAgent, requireTaskText, getTask, ensureTaskOwned, taskView,
+  upsertTaskForStep, closeTasksForStep, createAgentResultEvent,
+} from '../_office-task-lib.js';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -14,6 +19,8 @@ const CORS = {
   'access-control-allow-headers': 'content-type, authorization',
   'access-control-max-age': '86400',
 };
+
+const AGENT_ONLY_ACTIONS = ['heartbeat', 'agent_message', 'agent_claim', 'agent_progress', 'agent_result'];
 
 export async function onRequestOptions() {
   return new Response(null, { status: 204, headers: CORS });
@@ -28,7 +35,7 @@ export async function onRequestPost(context) {
     const token = bearerToken(request);
     const agentTokenConfigured = typeof env.AGENT_TASK_TOKEN === 'string' && env.AGENT_TASK_TOKEN.trim().length > 0;
     const isAgent = agentTokenOk(env, token);
-    const agentOnly = action === 'heartbeat' || action === 'agent_message';
+    const agentOnly = AGENT_ONLY_ACTIONS.indexOf(action) >= 0;
     // 未配置 AGENT_TASK_TOKEN：Agent 相关接口给出清晰 403，不假装成功（用户侧接口不受影响）
     if (agentOnly && !agentTokenConfigured) {
       fail(403, 'agent_token_not_configured', '服务端未配置 AGENT_TASK_TOKEN，内部 Agent 心跳与实时消息接口未启用');
@@ -50,6 +57,18 @@ export async function onRequestPost(context) {
       if (!isAgent) fail(403, 'agent_token_required', '实时消息只接受内部 Agent token（用户登录态不可代发）');
       const view = await setAgentBubble(env, body);
       return json({ ok: true, agent: view });
+    }
+    if (action === 'agent_claim') {
+      if (!isAgent) fail(403, 'agent_token_required', '任务认领只接受内部 Agent token（用户登录态不可代调）');
+      return json(await handleAgentClaim(env, body));
+    }
+    if (action === 'agent_progress') {
+      if (!isAgent) fail(403, 'agent_token_required', '任务进度只接受内部 Agent token（用户登录态不可代调）');
+      return json(await handleAgentProgress(env, body));
+    }
+    if (action === 'agent_result') {
+      if (!isAgent) fail(403, 'agent_token_required', '任务回传只接受内部 Agent token（用户登录态不可代调）');
+      return json(await handleAgentResult(env, body));
     }
     if (isAgent) fail(403, 'owner_only', '该操作只允许登录用户本人执行');
     switch (action) {
@@ -74,6 +93,24 @@ function findRecord(list, projectId) {
   return idx;
 }
 
+function failProjectStepMissing(list, task) {
+  const idx = list.findIndex((p) => p && p.id === task.project_id);
+  if (idx < 0) fail(404, 'project_not_found', '任务对应的项目不存在');
+  return idx;
+}
+
+function liveOfTask(project, step, log) {
+  const steps = project.stepsTrack || [];
+  const idx = step ? steps.indexOf(step) : -1;
+  return {
+    projectName: project.name,
+    stepTitle: step ? step.title : (log ? log.stepTitle : ''),
+    stepIndex: idx >= 0 ? idx + 1 : null,
+    totalSteps: steps.length,
+    stepStatus: step ? step.status : '',
+  };
+}
+
 /* ---------------------------- 教练：一步一教动作 ---------------------------- */
 async function handleCoach(env, user, body) {
   const projectId = str(body.projectId, 80);
@@ -88,6 +125,10 @@ async function handleCoach(env, user, body) {
     evidenceUrl = safeHttpUrl(body.evidenceUrl);
     if (!evidenceUrl) fail(400, 'bad_evidence_url', '证据链接只支持 http(s) 地址');
   }
+  const needsTask = op === 'stuck' || op === 'assign_muse';
+  // 表缺失时必须在写项目记录之前诚实报错，避免「项目已改但任务没建」的假成功
+  if (needsTask) await assertTaskTable(env);
+
   const out = await mutateProjects(env, user.id, (list) => {
     const idx = findRecord(list, projectId);
     const record = applyDerivedToRecord(list[idx], enrichProject(list[idx]));
@@ -98,6 +139,8 @@ async function handleCoach(env, user, body) {
     if (!step) fail(404, 'step_not_found', '步骤不存在');
     if (op === 'evidence' && !evidenceUrl) fail(400, 'evidence_required', '请填写证据链接（http/https）');
 
+    // 执行角色可配置：stuck / assign_muse 默认给 executor（默认 muse-1）
+    const execRole = view.roles && view.roles.executor && isKnownAgent(view.roles.executor) ? view.roles.executor : 'muse-1';
     const now = nowIso();
     const actor = 'owner';
     const actorName = agentDisplayName('owner');
@@ -111,6 +154,7 @@ async function handleCoach(env, user, body) {
     let next = '';
     let assignee = '';
     let logStatus = 'done';
+    let assignedAgent = '';
 
     if (op === 'done') {
       if (evidenceUrl) {
@@ -126,12 +170,13 @@ async function handleCoach(env, user, body) {
       next = nextOf();
     } else if (op === 'stuck') {
       step.status = 'blocked';
-      step.assignee = 'muse-1';
+      step.assignee = execRole;
       step.updatedAt = now;
-      assignee = 'muse-1';
+      assignee = execRole;
+      assignedAgent = execRole;
       logStatus = 'open';
       logText = logText || '卡在这一步，需要协助';
-      next = '已生成阻塞任务并指派 Muse-1 排查：' + logText;
+      next = '已生成阻塞任务并指派 ' + agentDisplayName(execRole) + ' 排查：' + logText;
     } else if (op === 'skip') {
       step.status = 'skipped';
       step.updatedAt = now;
@@ -153,16 +198,17 @@ async function handleCoach(env, user, body) {
       next = nextOf();
     } else if (op === 'assign_muse') {
       step.status = 'blocked';
-      step.assignee = 'muse-1';
+      step.assignee = execRole;
       step.updatedAt = now;
-      assignee = 'muse-1';
+      assignee = execRole;
+      assignedAgent = execRole;
       logStatus = 'open';
-      logText = logText || '指派 Muse-1 代为执行';
-      next = 'Muse-1 接手执行，完成后把证据回传主记录';
+      logText = logText || '指派执行 Agent 代为执行';
+      next = agentDisplayName(execRole) + ' 接手执行，完成后把证据回传主记录';
     }
 
     const log = {
-      id: 'pl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      id: newLogId(),
       at: now, stepId: step.id, stepTitle: step.title,
       actor, actorName, kind: logKind, text: logText,
       evidence: evidenceUrl || step.evidenceUrl || '', next, assignee, status: logStatus,
@@ -172,9 +218,223 @@ async function handleCoach(env, user, body) {
     record.currentStepId = (currentStepOf(steps) || {}).id || '';
     record.updatedAt = Date.now();
     list[idx] = record;
-    return { project: enrichProject(record), log };
+    const enriched = enrichProject(record);
+    const savedStep = enriched.stepsTrack.find((s) => s.id === step.id) || step;
+    const stepIndex = enriched.stepsTrack.indexOf(savedStep) + 1;
+    return {
+      project: enriched, log, stepIndex, totalSteps: enriched.stepsTrack.length,
+      assignedAgent, stepTitle: savedStep.title, stepInstruction: savedStep.instruction || savedStep.title,
+      evidenceRequired: savedStep.evidenceRequired === true,
+    };
   });
-  return { ok: true, project: out.project, log: out.log, actor: 'owner' };
+
+  const result = { ok: true, project: out.project, log: out.log, actor: 'owner' };
+
+  if (needsTask && out.assignedAgent) {
+    // 同步 upsert 一条 pending 任务给被指派 Agent（默认 muse-1；executor 角色改动后跟随）
+    const up = await upsertTaskForStep(env, user.id, out.project.id, {
+      stepId: out.log.stepId, agentId: out.assignedAgent,
+      title: out.stepTitle, instruction: out.stepInstruction, evidenceRequired: out.evidenceRequired,
+      context: {
+        projectName: out.project.name, stepTitle: out.stepTitle, stepIndex: out.stepIndex, totalSteps: out.totalSteps,
+        chain: out.project.chain || '', sector: out.project.sector || '', note: out.log.text,
+        instruction: out.stepInstruction,
+      },
+    });
+    result.agentTask = taskView(up.task, {
+      projectName: out.project.name, stepTitle: out.stepTitle, stepIndex: out.stepIndex, totalSteps: out.totalSteps,
+      stepStatus: 'blocked',
+    });
+    result.taskCreated = up.created === true;
+  } else if (op === 'verify' || op === 'skip' || op === 'done') {
+    // verify → 已回传任务 verified / 其余 cancelled；skip → cancelled；done → 取消未完成的任务（已回传的保留待核验）
+    result.closedTasks = await closeTasksForStep(env, user.id, out.project.id, out.log.stepId, op, { optional: true });
+  }
+  return result;
+}
+
+/* ---------------------------- Agent 任务动作（仅内部 Agent token） ---------------------------- */
+async function handleAgentClaim(env, body) {
+  const agentId = requireInternalAgent(body);
+  const task = await getTask(env, body.taskId);
+  ensureTaskOwned(task, agentId);
+  if (task.status !== 'pending') fail(409, 'task_state_conflict', '任务当前状态为 ' + task.status + '，只有 pending 才能领取');
+  const note = body.text != null && String(body.text).trim() !== '' ? requireTaskText(body.text, AGENT_TASK_TEXT_MAX) : '';
+  const now = nowIso();
+  // 先按 pending 条件原子领取，避免两个调用同时领取同一任务
+  const claimedRows = await supa.patch(env, 'office_agent_tasks?id=eq.' + enc(task.id) + '&status=eq.pending', {
+    status: 'claimed', claimed_at: now, updated_at: now,
+  });
+  if (!Array.isArray(claimedRows) || !claimedRows.length) fail(409, 'task_state_conflict', '任务已被领取或状态已变化');
+  let out;
+  try {
+    out = await mutateProjects(env, task.owner_user_id, (list) => {
+      const idx = failProjectStepMissing(list, task);
+      const record = applyDerivedToRecord(list[idx], enrichProject(list[idx]));
+      const view = enrichProject(record);
+      const steps = view.stepsTrack;
+      const step = steps.find((s) => s.id === task.step_id);
+      if (!step) fail(404, 'step_not_found', '任务对应的步骤不存在');
+      if (step.status === 'done' || step.status === 'skipped') fail(409, 'task_state_conflict', '步骤已完成或已跳过，任务不可领取');
+      const name = agentDisplayName(agentId);
+      step.status = 'in_progress';
+      step.assignee = agentId;
+      step.updatedAt = now;
+      const log = {
+        id: newLogId(), at: now, stepId: step.id, stepTitle: step.title,
+        actor: agentId, actorName: name, kind: 'agent_claim',
+        text: note || ('已接单：' + step.title),
+        evidence: '',
+        next: 'Agent 处理中：' + name + ' 正在处理这一步，完成后会回传结果与证据。',
+        assignee: agentId, status: 'open',
+      };
+      record.stepsTrack = steps;
+      record.progressLogs = (record.progressLogs || []).concat([log]).slice(-OFFICE.MAX_PROGRESS_LOGS);
+      record.currentStepId = (currentStepOf(steps) || {}).id || '';
+      record.updatedAt = Date.now();
+      list[idx] = record;
+      const enriched = enrichProject(record);
+      const savedStep = enriched.stepsTrack.find((s) => s.id === step.id) || step;
+      return { project: enriched, log, stepIndex: enriched.stepsTrack.indexOf(savedStep) + 1, total: enriched.stepsTrack.length, stepTitle: savedStep.title };
+    });
+  } catch (e) {
+    // 回滚领取状态，任务回到 pending 可再次领取
+    try { await supa.patch(env, 'office_agent_tasks?id=eq.' + enc(task.id) + '&status=eq.claimed', { status: 'pending', claimed_at: null, updated_at: nowIso() }); } catch (e2) { /* ignore */ }
+    throw e;
+  }
+  const updatedTask = Object.assign({}, task, { status: 'claimed', claimed_at: now, updated_at: now });
+  const view = taskView(updatedTask, { projectName: out.project.name, stepTitle: out.stepTitle, stepIndex: out.stepIndex, totalSteps: out.total, stepStatus: 'in_progress' });
+  let agent = null;
+  try {
+    agent = await setAgentBubble(env, {
+      agentId, kind: 'status', projectId: out.project.id,
+      text: ('已接单：第 ' + out.stepIndex + '/' + out.total + ' 步「' + out.stepTitle + '」，正在处理，完成后回传结果与证据。').slice(0, OFFICE.BUBBLE_TEXT_MAX),
+      cta: { label: '查看作战桌', action: 'desk' },
+    });
+  } catch (e) { agent = null; }
+  return { ok: true, task: view, project: out.project, log: out.log, agent };
+}
+
+async function handleAgentProgress(env, body) {
+  const agentId = requireInternalAgent(body);
+  const task = await getTask(env, body.taskId);
+  ensureTaskOwned(task, agentId);
+  if (task.status !== 'claimed' && task.status !== 'in_progress') {
+    fail(409, 'task_state_conflict', '任务当前状态为 ' + task.status + '，只有 claimed / in_progress 才能更新进度');
+  }
+  const text = requireTaskText(body.text, AGENT_TASK_TEXT_MAX);
+  const now = nowIso();
+  const out = await mutateProjects(env, task.owner_user_id, (list) => {
+    const idx = failProjectStepMissing(list, task);
+    const record = applyDerivedToRecord(list[idx], enrichProject(list[idx]));
+    const view = enrichProject(record);
+    const steps = view.stepsTrack;
+    const step = steps.find((s) => s.id === task.step_id);
+    if (!step) fail(404, 'step_not_found', '任务对应的步骤不存在');
+    if (step.status === 'done' || step.status === 'skipped') fail(409, 'task_state_conflict', '步骤已完成或已跳过，不能再更新进度');
+    const name = agentDisplayName(agentId);
+    step.status = 'in_progress';
+    step.assignee = agentId;
+    step.updatedAt = now;
+    const log = {
+      id: newLogId(), at: now, stepId: step.id, stepTitle: step.title,
+      actor: agentId, actorName: name, kind: 'agent_progress', text,
+      evidence: '',
+      next: '等待 ' + name + ' 继续处理并回传结果与证据。',
+      assignee: agentId, status: 'open',
+    };
+    record.stepsTrack = steps;
+    record.progressLogs = (record.progressLogs || []).concat([log]).slice(-OFFICE.MAX_PROGRESS_LOGS);
+    record.currentStepId = (currentStepOf(steps) || {}).id || '';
+    record.updatedAt = Date.now();
+    list[idx] = record;
+    const enriched = enrichProject(record);
+    const savedStep = enriched.stepsTrack.find((s) => s.id === step.id) || step;
+    return { project: enriched, log, stepIndex: enriched.stepsTrack.indexOf(savedStep) + 1, total: enriched.stepsTrack.length, stepTitle: savedStep.title };
+  });
+  const patched = await supa.patch(env, 'office_agent_tasks?id=eq.' + enc(task.id) + '&status=in.' + enc('(claimed,in_progress)'), {
+    status: 'in_progress', progress_text: text, updated_at: now,
+  });
+  if (!Array.isArray(patched) || !patched.length) fail(409, 'task_state_conflict', '任务状态已变化，请重新读取任务');
+  const view = taskView(patched[0], { projectName: out.project.name, stepTitle: out.stepTitle, stepIndex: out.stepIndex, totalSteps: out.total, stepStatus: 'in_progress' });
+  let agent = null;
+  try {
+    agent = await setAgentBubble(env, {
+      agentId, kind: 'status', projectId: out.project.id,
+      text: ('进度更新：' + text).slice(0, OFFICE.BUBBLE_TEXT_MAX),
+      cta: { label: '查看作战桌', action: 'desk' },
+    });
+  } catch (e) { agent = null; }
+  return { ok: true, task: view, project: out.project, log: out.log, agent };
+}
+
+async function handleAgentResult(env, body) {
+  const agentId = requireInternalAgent(body);
+  const task = await getTask(env, body.taskId);
+  ensureTaskOwned(task, agentId);
+  if (task.status !== 'pending' && task.status !== 'claimed' && task.status !== 'in_progress') {
+    fail(409, 'task_state_conflict', '任务当前状态为 ' + task.status + '，不能重复回传或已经关闭');
+  }
+  const text = requireTaskText(body.text, AGENT_TASK_TEXT_MAX);
+  let evidenceUrl = '';
+  if (body.evidenceUrl != null && String(body.evidenceUrl).trim() !== '') {
+    evidenceUrl = safeHttpUrl(body.evidenceUrl);
+    if (!evidenceUrl) fail(400, 'bad_evidence_url', '证据链接只支持 http(s) 地址（不能是 localhost / 内网 / javascript:）');
+  }
+  const now = nowIso();
+  // 先写回项目主记录（步骤状态 + 进度日志）；Agent 不得把步骤标 done/verified
+  const out = await mutateProjects(env, task.owner_user_id, (list) => {
+    const idx = failProjectStepMissing(list, task);
+    const record = applyDerivedToRecord(list[idx], enrichProject(list[idx]));
+    const view = enrichProject(record);
+    const steps = view.stepsTrack;
+    const step = steps.find((s) => s.id === task.step_id);
+    if (!step) fail(404, 'step_not_found', '任务对应的步骤不存在');
+    if (step.status === 'done' || step.status === 'skipped') fail(409, 'task_state_conflict', '步骤已完成或已跳过，不能再回传');
+    const name = agentDisplayName(agentId);
+    if (evidenceUrl) {
+      step.status = 'verify_pending';
+      step.evidenceUrl = evidenceUrl;
+    } else {
+      step.status = 'self_reported';
+    }
+    step.assignee = agentId;
+    step.updatedAt = now;
+    const next = evidenceUrl
+      ? 'Agent 已回传结果与证据，等待你核验；核验通过后才算完成。'
+      : 'Agent 已回传结果但未附证据（自报完成 · 待补证据），等待你核验或补充证据。';
+    const log = {
+      id: newLogId(), at: now, stepId: step.id, stepTitle: step.title,
+      actor: agentId, actorName: name, kind: 'agent_result', text,
+      evidence: evidenceUrl, next, assignee: agentId, status: 'open',
+    };
+    record.stepsTrack = steps;
+    record.progressLogs = (record.progressLogs || []).concat([log]).slice(-OFFICE.MAX_PROGRESS_LOGS);
+    record.currentStepId = (currentStepOf(steps) || {}).id || '';
+    record.updatedAt = Date.now();
+    list[idx] = record;
+    const enriched = enrichProject(record);
+    const savedStep = enriched.stepsTrack.find((s) => s.id === step.id) || step;
+    return { project: enriched, log, stepIndex: enriched.stepsTrack.indexOf(savedStep) + 1, total: enriched.stepsTrack.length, stepTitle: savedStep.title };
+  });
+  const patched = await supa.patch(env, 'office_agent_tasks?id=eq.' + enc(task.id) + '&status=in.' + enc('(pending,claimed,in_progress)'), {
+    status: 'submitted', result_text: text, evidence_url: evidenceUrl || null,
+    claimed_at: task.claimed_at || now, updated_at: now,
+  });
+  if (!Array.isArray(patched) || !patched.length) fail(409, 'task_state_conflict', '任务状态已变化，请重新读取任务');
+  const updatedTask = patched[0];
+  const eventRow = await createAgentResultEvent(env, task.owner_user_id, updatedTask, out.project, task.step_id, out.stepTitle, out.stepIndex, out.total);
+  const event = eventRow ? eventView(eventRow) : null;
+  const view = taskView(updatedTask, { projectName: out.project.name, stepTitle: out.stepTitle, stepIndex: out.stepIndex, totalSteps: out.total, stepStatus: evidenceUrl ? 'verify_pending' : 'self_reported' });
+  let agent = null;
+  try {
+    agent = await setAgentBubble(env, {
+      agentId, kind: 'status', projectId: out.project.id,
+      text: ('已完成第 ' + out.stepIndex + '/' + out.total + ' 步「' + out.stepTitle + '」，' + (evidenceUrl ? '已附证据，请核验：' : '未附证据，请核验：') + text).slice(0, OFFICE.BUBBLE_TEXT_MAX),
+      cta: { label: '打开作战桌核验', action: 'desk' },
+    });
+  } catch (e) { agent = null; }
+  return { ok: true, task: view, project: out.project, log: out.log, event, agent };
 }
 
 /* ---------------------------- 角色分派（可配置） ---------------------------- */

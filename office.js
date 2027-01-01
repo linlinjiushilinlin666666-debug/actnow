@@ -11,7 +11,7 @@
   var ROLE_AGENTS = ["doubao", "workbuddy", "muse-1", "muse-2"];
   var STATUS = { watch: "观望", interact: "已交互", farm: "持续交互", snapshot: "已快照", tge: "已发币", claimed: "已领取", ended: "已了结", dropped: "已放弃" };
   var STEP_LABELS = { pending: "待办", in_progress: "进行中", self_reported: "自报完成 · 待补证据", verify_pending: "待核验", done: "已完成", blocked: "卡住", skipped: "已跳过" };
-  var LOG_LABELS = { done: "上报完成", stuck: "上报卡住", skip: "跳过", evidence: "补充证据", verify: "核验通过", assign: "指派", note: "备注" };
+  var LOG_LABELS = { done: "上报完成", stuck: "上报卡住", skip: "跳过", evidence: "补充证据", verify: "核验通过", assign: "指派", note: "备注", agent_claim: "Agent 接单", agent_progress: "Agent 进度", agent_result: "Agent 回传" };
   var ITEM_LABELS = { claimed: "已领取", pending: "待发放", recurring: "周期产出", info: "其他权益" };
   var AGENT_STATUS = { working: "工作中", idle: "在线", offline: "离线" };
 
@@ -40,7 +40,13 @@
     bubbleSeen: {},      // 已看过/已展开的实时消息签名
     bubbleOpenedAt: 0,
     bubbleScroll: {},    // 展开气泡的滚动位置（重渲染时保留）
+    /* 智能轮询（默认 15s；?poll= / window.__actnowOfficePollMs 仅供测试注入，最小 1000ms） */
+    poll: { timer: 0, enabled: false, stopped: false, failures: 0, lastOkAt: 0, lastSig: "", state: "idle", deferred: null },
+    /* 豆包自由对话（bubble=气泡内，coach=教练抽屉）：草稿/等待/错误分 scope 保存，轮询重绘不丢输入 */
+    chat: { draft: { bubble: "", coach: "" }, pending: { bubble: null, coach: null }, busy: { bubble: false, coach: false }, error: { bubble: "", coach: "" } },
   };
+  var CHAT_PLACEHOLDER = "告诉豆包：我做到哪了 / 卡在哪…";
+  var chatSeq = 0;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -98,6 +104,219 @@
     }).then(function (r) {
       return r.json().catch(function () { return { ok: false, error: "服务返回异常（HTTP " + r.status + "）" }; }).then(function (d) { d._status = r.status; return d; });
     }, function () { return { ok: false, error: "网络异常，请检查网络后重试", _status: 0 }; });
+  }
+
+  function postCoachChat(body) {
+    var tk = authToken();
+    return fetch("/api/office/coach-chat", {
+      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + tk }, cache: "no-store",
+      body: JSON.stringify(body),
+    }).then(function (r) {
+      return r.json().catch(function () { return { ok: false, error: "服务返回异常（HTTP " + r.status + "）" }; }).then(function (d) { d._status = r.status; return d; });
+    }, function () { return { ok: false, code: "network_error", error: "网络异常，请检查网络后重试", _status: 0 }; });
+  }
+
+  /* ---------------- 智能轮询（自动同步 state） ---------------- */
+  function nowClock(d) { var x = d || new Date(); return pad2(x.getHours()) + ":" + pad2(x.getMinutes()) + ":" + pad2(x.getSeconds()); }
+  function pollBaseMs() {
+    var ms = 15000;
+    try {
+      var q = new URLSearchParams(location.search).get("poll");
+      if (q !== null && q !== "" && isFinite(Number(q)) && Number(q) > 0) ms = Number(q);
+    } catch (e) { /* 忽略非法 query */ }
+    try {
+      var w = Number(window.__actnowOfficePollMs);
+      if (w > 0 && isFinite(w)) ms = w;
+    } catch (e2) { /* 忽略 */ }
+    return Math.max(1000, Math.round(ms)); // 禁止高频轮询
+  }
+  function pollDelayMs() {
+    return pollBaseMs() * Math.min(4, Math.pow(2, S.poll.failures || 0)); // 连续失败：1x → 2x → 4x（15→30→60s）
+  }
+  function renderSync() {
+    var el = $("ofSync");
+    if (!el) return;
+    var st = S.poll.state || "idle";
+    el.setAttribute("data-state", st);
+    var stamp = S.poll.lastOkAt ? nowClock(new Date(S.poll.lastOkAt)) : "--:--:--";
+    if (st === "unauthorized") { el.textContent = "登录已过期 · 自动同步已停止"; return; }
+    if (st === "paused") { el.textContent = "自动同步 · 已暂停（页面在后台）"; return; }
+    if (st === "error") { el.textContent = "自动同步 · 连接失败，" + Math.round(pollDelayMs() / 1000) + " 秒后重试"; return; }
+    if (st === "deferred") {
+      el.innerHTML = '自动同步 · <span class="of-sync-upd">上次更新 </span>' + esc(stamp) + " · 正在输入，稍后应用";
+      return;
+    }
+    if (st === "ok") {
+      el.innerHTML = '自动同步 · <span class="of-sync-upd">上次更新 </span>' + esc(stamp);
+      return;
+    }
+    el.textContent = "自动同步 · 正在连接…";
+  }
+  function isEditingNow() {
+    if (S.busy || S.bubbleBusy || S.chat.busy.bubble || S.chat.busy.coach) return true;
+    var a = document.activeElement;
+    if (!a) return false;
+    var tag = String(a.tagName || "").toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || a.isContentEditable === true;
+  }
+  function projectForSig(p) {
+    if (!p) return p;
+    var e = p.earnings;
+    if (!e || typeof e !== "object" || e.updatedAt == null || !("expected" in e || "items" in e)) return p;
+    // 派生字段 earnings.updatedAt 在项目没有手填收益时会用当前时间兜底，不能算作「状态变化」
+    var out = {}, e2 = {};
+    for (var k in p) { if (!Object.prototype.hasOwnProperty.call(p, k)) continue; if (k === "earnings") { for (var ek in e) { if (Object.prototype.hasOwnProperty.call(e, ek) && ek !== "updatedAt") e2[ek] = e[ek]; } out.earnings = e2; } else out[k] = p[k]; }
+    return out;
+  }
+  function stateSignature(d) {
+    if (!d) return "";
+    try {
+      return JSON.stringify({ a: d.agents || [], p: (d.projects || []).map(projectForSig), h: d.handoff || {}, e: d.events || [], k: d.kpis || {}, u: d.due || [], t: d.today || "" });
+    } catch (e) { return String(Date.now()); }
+  }
+  function captureScroll() {
+    var out = {};
+    var db = $("ofDrawerBody"); if (db) out.drawer = db.scrollTop;
+    var ql = $("ofQueueList"); if (ql) out.queue = ql.scrollTop;
+    var tl = $("ofTeamList"); if (tl) out.team = tl.scrollTop;
+    var st = document.querySelector(".of-stage"); if (st) out.stage = st.scrollTop;
+    return out;
+  }
+  function restoreScroll(s) {
+    if (!s) return;
+    var db = $("ofDrawerBody"); if (db && typeof s.drawer === "number") db.scrollTop = s.drawer;
+    var ql = $("ofQueueList"); if (ql && typeof s.queue === "number") ql.scrollTop = s.queue;
+    var tl = $("ofTeamList"); if (tl && typeof s.team === "number") tl.scrollTop = s.team;
+    var st = document.querySelector(".of-stage"); if (st && typeof s.stage === "number") st.scrollTop = s.stage;
+  }
+  function applyStateData(d, opts) {
+    opts = opts || {};
+    var force = opts.force === true;
+    S.error = "";
+    S.data = d;
+    syncServerBubbles();
+    if (S.initialProject) {
+      var p0 = getProject(S.initialProject);
+      S.initialProject = "";
+      if (p0) S.drawer = { type: "project", projectId: p0.id, tab: "desk", stepId: "" };
+      force = true;
+    }
+    if (S.drawer && S.drawer.type === "project" && !getProject(S.drawer.projectId)) S.drawer = null;
+    if (S.drawer && S.drawer.type === "project") {
+      var p1 = getProject(S.drawer.projectId);
+      var st = stepsOf(p1);
+      if (S.drawer.stepId && !st.some(function (s) { return s.id === S.drawer.stepId; })) S.drawer.stepId = "";
+    }
+    var sig = stateSignature(d);
+    var changed = sig !== S.poll.lastSig;
+    S.poll.lastSig = sig;
+    if (force || changed) {
+      var sc = captureScroll();
+      renderAll();
+      restoreScroll(sc);
+    }
+  }
+  function handleStateFailure(d, opts) {
+    opts = opts || {};
+    var msg = (d && d.error) || "加载失败";
+    var unauthorized = !!(d && (d.code === "unauthorized" || d._status === 401));
+    if (unauthorized) {
+      S.error = "登录已失效，请回到 ActNow 首页重新登录后再打开办公室。";
+      S.poll.stopped = true;
+      S.poll.failures = 0;
+      S.poll.deferred = null;
+      S.poll.state = "unauthorized";
+      stopPollTimer();
+      renderSync();
+      if (S.data) { renderKpis(); renderEvents(); renderQueue(); renderTeam(); renderVisitorStrip(); renderDrawer(); renderBubbles(); }
+      else { S.data = null; renderKpis(); renderQueue(); renderTeam(); }
+      toast(S.error, true);
+      return;
+    }
+    S.poll.failures = Math.min(4, (S.poll.failures || 0) + 1);
+    S.poll.state = "error";
+    if (S.data) {
+      // 已有数据时保留旧视图，只更新同步指示器；不刷控制台错误
+      renderSync();
+      if (!opts.silent) toast(msg, true);
+      return;
+    }
+    S.error = msg;
+    renderSync();
+    renderKpis(); renderEvents(); renderQueue(); renderTeam(); renderVisitorStrip(); renderDrawer(); renderBubbles();
+    if (!opts.silent) toast(S.error, true);
+  }
+  function stopPollTimer() { if (S.poll.timer) { clearTimeout(S.poll.timer); S.poll.timer = 0; } }
+  function pollEnabled() { return !!(S.poll.enabled && !S.poll.stopped && authToken()); }
+  function schedulePoll() {
+    stopPollTimer();
+    if (!pollEnabled()) return;
+    if (document.hidden) { S.poll.state = "paused"; renderSync(); return; }
+    S.poll.timer = setTimeout(function () { S.poll.timer = 0; pollTick(); }, pollDelayMs());
+  }
+  function pollTick() {
+    if (!pollEnabled()) return;
+    if (document.hidden) { S.poll.state = "paused"; renderSync(); return; }
+    if (isEditingNow()) {
+      // 正在输入 / 正在发请求：本轮跳过请求与 apply，稍后（失焦/空闲/可见）立即补
+      S.poll.state = "deferred";
+      renderSync();
+      schedulePoll();
+      return;
+    }
+    var seq = ++refreshSeq;
+    apiGetState().then(function (d) {
+      if (seq !== refreshSeq) return; // 被手动刷新/动作接管，由接管者调度下一次
+      if (!d.ok) { handleStateFailure(d, { silent: true }); schedulePoll(); return; }
+      if (isEditingNow()) {
+        // 请求返回时用户刚好开始输入：延后 apply，绝不覆盖输入
+        S.poll.deferred = d;
+        S.poll.state = "deferred";
+        renderSync();
+        schedulePoll();
+        return;
+      }
+      applyStateData(d, { force: false });
+      S.poll.failures = 0;
+      S.poll.lastOkAt = Date.now();
+      S.poll.state = "ok";
+      S.poll.deferred = null;
+      renderSync();
+      schedulePoll();
+    });
+  }
+  function onEditingDone() {
+    if (!pollEnabled() || document.hidden) return;
+    if (isEditingNow()) return;
+    if (S.poll.deferred) {
+      applyStateData(S.poll.deferred, { force: false });
+      S.poll.deferred = null;
+      S.poll.failures = 0;
+      S.poll.lastOkAt = Date.now();
+      S.poll.state = "ok";
+      renderSync();
+      schedulePoll();
+      return;
+    }
+    if (S.poll.state === "deferred") {
+      S.poll.state = "ok";
+      renderSync();
+      stopPollTimer();
+      pollTick();
+    }
+  }
+  function onVisibilityChange() {
+    if (!pollEnabled()) return;
+    if (document.hidden) { stopPollTimer(); S.poll.state = "paused"; renderSync(); return; }
+    if (S.poll.deferred && !isEditingNow()) {
+      applyStateData(S.poll.deferred, { force: false });
+      S.poll.deferred = null;
+      S.poll.lastOkAt = Date.now();
+      S.poll.state = "ok";
+      renderSync();
+    }
+    stopPollTimer();
+    pollTick(); // 切回可见立即补一次
   }
 
   /* ---------------- 找数据 ---------------- */
@@ -280,8 +499,10 @@
       "</div>";
   }
 
-  function stepPill(st) {
-    return '<span class="of-step-st of-st-' + esc(st.status) + '">' + esc(STEP_LABELS[st.status] || st.status) + (st.assignee ? " · " + esc(agentName(st.assignee)) : "") + "</span>";
+  function stepPill(st, p) {
+    var label = stepStatusText(p, st);
+    var extra = st.assignee && label.indexOf(agentName(st.assignee)) < 0 ? " · " + agentName(st.assignee) : "";
+    return '<span class="of-step-st of-st-' + esc(st.status) + '">' + esc(label + extra) + "</span>";
   }
 
   function stepsListHTML(p, withNumbers) {
@@ -289,7 +510,7 @@
     return '<ol class="of-steps">' + stepsOf(p).map(function (st, i) {
       return '<li class="of-step' + (cur && cur.id === st.id ? " current" : "") + '">' +
         '<span class="of-step-n">' + (i + 1) + "</span>" +
-        '<span class="of-step-t">' + esc(st.title) + "</span>" + stepPill(st) +
+        '<span class="of-step-t">' + esc(st.title) + "</span>" + stepPill(st, p) +
         (st.evidenceUrl ? '<a class="of-step-ev" href="' + esc(st.evidenceUrl) + '" target="_blank" rel="noopener noreferrer">证据 ↗</a>' : "") +
         "</li>";
     }).join("") + "</ol>";
@@ -354,6 +575,138 @@
       }).join("") + "</ul></div>";
   }
 
+  /* ---------------- Agent 任务状态识别（in_progress / 待你核验） ---------------- */
+  function agentResultLogged(p, stepId) {
+    var logs = (p && p.progressLogs) || [];
+    for (var i = logs.length - 1; i >= 0; i--) {
+      var l = logs[i];
+      if (!l || l.stepId !== stepId) continue;
+      if (l.kind === "agent_result") return true;
+      if (l.kind === "verify" || l.kind === "done" || l.kind === "skip" || l.kind === "stuck" || l.kind === "assign") return false;
+    }
+    return false;
+  }
+  function stepStatusText(p, st) {
+    if (!st) return "";
+    if (st.status === "in_progress" && st.assignee) return "Agent 处理中 · " + agentName(st.assignee);
+    if (st.status === "verify_pending" && agentResultLogged(p, st.id)) return "待你核验";
+    if (st.status === "self_reported" && agentResultLogged(p, st.id)) return "Agent 已回传 · 待补证据";
+    return STEP_LABELS[st.status] || st.status;
+  }
+
+  /* ---------------- 豆包自由对话（气泡 + 教练抽屉共用） ---------------- */
+  function chatHistoryOf(p) { return (p && Array.isArray(p.coachChat)) ? p.coachChat : []; }
+  function chatHTML(scope, p) {
+    if (!p) return "";
+    var list = chatHistoryOf(p);
+    var pendAll = S.chat.pending[scope];
+    var pend = pendAll && pendAll.projectId === p.id ? pendAll : null;
+    var busy = !!S.chat.busy[scope] && (!pendAll || pendAll.projectId === p.id);
+    var draft = S.chat.draft[scope] || "";
+    var err = S.chat.error[scope] || "";
+    var shown = list.slice(-8);
+    var msgs = shown.map(function (m) {
+      var who = m.role === "user" ? "user" : "bot";
+      return '<div class="of-chat-msg of-chat-msg--' + who + '"><b>' + (who === "user" ? "你" : "豆包") + "</b><span>" + esc(m.text) + "</span></div>";
+    }).join("");
+    if (pend) msgs += '<div class="of-chat-msg of-chat-msg--user of-chat-msg--pending"><b>你</b><span>' + esc(pend.text) + "</span></div>";
+    if (busy) msgs += '<div class="of-chat-msg of-chat-msg--bot of-chat-loading" role="status"><b>豆包</b><span>豆包正在想…</span></div>';
+    if (!msgs && !busy) msgs = '<p class="of-chat-empty">可以问豆包：这一步怎么做、要交什么证据、容易漏什么。</p>';
+    return '<div class="of-chat" data-chat-scope="' + esc(scope) + '" data-project="' + esc(p.id) + '" data-chat-busy="' + (busy ? "true" : "false") + '">' +
+      '<div class="of-chat-head"><b>豆包教练 · 自由对话</b><span>只做教学，不改步骤</span></div>' +
+      '<div class="of-chat-log" aria-live="polite">' + msgs + "</div>" +
+      (err ? '<p class="of-chat-err" role="alert">' + esc(err) + "</p>" : "") +
+      '<div class="of-chat-row">' +
+        '<input type="text" class="of-chat-input" data-of="chat-input" data-scope="' + esc(scope) + '" placeholder="' + esc(CHAT_PLACEHOLDER) + '" maxlength="500" value="' + esc(draft) + '" aria-label="告诉豆包" autocomplete="off">' +
+        '<button type="button" class="of-chat-send" data-of="chat-send" data-scope="' + esc(scope) + '"' + (busy ? " disabled" : "") + ">" + (busy ? "发送中…" : "发送") + "</button>" +
+      "</div></div>";
+  }
+  function bubbleChatProject(agentId) {
+    if (agentId !== "doubao") return null;
+    var local = S.bubbleLocal.doubao;
+    if (local && local.projectId) { var p = getProject(local.projectId); if (p) return p; }
+    var a = getAgent("doubao");
+    if (a && a.bubble && a.bubble.text && a.bubble.projectId) { var p2 = getProject(a.bubble.projectId); if (p2) return p2; }
+    return coachTargetProject();
+  }
+  function rerenderChat(scope, toBottom) {
+    if (scope === "bubble") {
+      renderBubbles();
+      var wrap = $("ofBubbles");
+      var sc2 = wrap && wrap.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-scroll');
+      var log = wrap && wrap.querySelector('.of-chat[data-chat-scope="bubble"] .of-chat-log');
+      if (log && toBottom) log.scrollTop = log.scrollHeight;
+      if (sc2 && (toBottom || S.chat.busy.bubble)) sc2.scrollTop = sc2.scrollHeight;
+      var inp = wrap && wrap.querySelector('.of-chat-input[data-scope="bubble"]');
+      if (inp && !S.chat.busy.bubble && S.bubbleOpen === "doubao" && document.activeElement !== inp) {
+        try { inp.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
+      }
+    } else {
+      var db = $("ofDrawerBody");
+      var st = db ? db.scrollTop : 0;
+      renderDrawer();
+      var db2 = $("ofDrawerBody");
+      if (db2) db2.scrollTop = st;
+      var log2 = db2 && db2.querySelector('.of-chat[data-chat-scope="coach"] .of-chat-log');
+      if (log2 && toBottom) log2.scrollTop = log2.scrollHeight;
+    }
+  }
+  function chatSend(scope) {
+    if (scope !== "bubble" && scope !== "coach") return;
+    if (S.chat.busy[scope]) return;
+    var draft = String(S.chat.draft[scope] || "").replace(/^\s+|\s+$/g, "");
+    if (!draft) { toast("先输入想问豆包的话", true); return; }
+    if (draft.length > 500) { S.chat.error[scope] = "单条消息最多 500 字"; rerenderChat(scope, false); return; }
+    var p = null, step = null;
+    if (scope === "coach") {
+      p = S.drawer && S.drawer.type === "project" ? getProject(S.drawer.projectId) : null;
+      step = p ? coachStep(p) : null;
+    } else {
+      p = bubbleChatProject("doubao");
+      step = p ? currentStep(p) : null;
+    }
+    if (!p) { S.chat.error[scope] = "还没有项目记录，先去项目记录新增一条"; rerenderChat(scope, false); return; }
+    if (!stepsOf(p).length) { S.chat.error[scope] = "这个项目还没有标准步骤，请先在项目记录里补全"; rerenderChat(scope, false); return; }
+    var history = chatHistoryOf(p).slice(-6).map(function (m) { return { role: m.role === "user" ? "user" : "assistant", text: m.text }; });
+    S.chat.pending[scope] = { projectId: p.id, text: draft, stepId: step ? step.id : "" };
+    S.chat.error[scope] = "";
+    S.chat.busy[scope] = true;
+    S.chat.draft[scope] = "";
+    rerenderChat(scope, false);
+    var body = { projectId: p.id, message: draft };
+    if (step && step.id) body.stepId = step.id;
+    if (history.length) body.history = history;
+    postCoachChat(body).then(function (d) {
+      S.chat.busy[scope] = false;
+      var pend = S.chat.pending[scope];
+      if (d.ok) {
+        S.chat.pending[scope] = null;
+        var pp = getProject(p.id);
+        if (pp) {
+          if (Array.isArray(d.chat)) pp.coachChat = d.chat;
+          else if (pend) {
+            var at = new Date().toISOString();
+            pp.coachChat = chatHistoryOf(pp).concat([
+              { role: "user", text: pend.text, at: at, stepId: d.stepId || (step && step.id) || "" },
+              { role: "assistant", text: d.reply, at: at, stepId: d.stepId || (step && step.id) || "" },
+            ]).slice(-20);
+          }
+          syncChatLocal(pp); // 只把 coachChat/updatedAt 合并进本地副本（不上传整包），避免重载时旧 localStorage 覆盖服务端 coachChat
+        }
+        S.chat.error[scope] = "";
+        rerenderChat(scope, true);
+        refresh({ silent: true });
+      } else {
+        if (pend && !S.chat.draft[scope]) S.chat.draft[scope] = pend.text;
+        S.chat.pending[scope] = null;
+        var msg = d.error || "对话失败，请稍后重试";
+        if (d.code === "model_not_configured") msg = "教练模型未配置，暂时无法自由对话；你仍可以点下方按钮完成步骤并真实写回记录。";
+        S.chat.error[scope] = msg;
+        rerenderChat(scope, false);
+      }
+    });
+  }
+
   function deskBody(p) {
     var roles = p.roles || {};
     var meta = p.roleMeta || {};
@@ -403,7 +756,7 @@
     var canVerify = step.status === "verify_pending" || step.status === "self_reported";
     return '<div class="of-sec"><div class="of-coach-head">' + agentAvatarHTML(coachId, coach, "of-coach-ava") + '<div><b>' + esc(coach) + ' · 任务教练</b><small>一步一教：做什么 · 为什么 · 交什么证据 · 易漏点</small></div></div>' +
       '<p class="of-coach-line" style="margin-top:8px"><b>' + esc(lead) + "</b></p>" + chips + "</div>" +
-      '<div class="of-sec of-coach-card"><h3>第 ' + (idx + 1) + " 步 · " + stepPill(step) + "</h3>" +
+      '<div class="of-sec of-coach-card"><h3>第 ' + (idx + 1) + " 步 · " + stepPill(step, p) + "</h3>" +
       "<h4>" + esc(step.title) + "</h4>" +
       '<p class="of-coach-line"><b>做什么：</b>' + esc(step.instruction || step.title) + "</p>" +
       '<p class="of-coach-line"><b>为什么做：</b>完成这一步才能通过验收并推进到下一步' + (cur && cur.id === step.id ? "；现在正卡在这一步。" : "。") + "</p>" +
@@ -420,7 +773,8 @@
       '<button type="button" class="of-btn of-btn-sm" data-of="coach" data-op="skip"' + (busy ? " disabled" : "") + ">先跳过</button>" +
       (canVerify ? '<button type="button" class="of-btn of-btn-sm of-btn-primary" data-of="coach" data-op="verify"' + (busy ? " disabled" : "") + ">核验通过</button>" : "") +
       "</div>" +
-      '<p class="of-note">没交证据 = 记为「用户自报完成，待补证据」，不算已核实；卡住 / 让 Muse 代做 = 生成阻塞任务并指派 Muse-1，办公室顶部会出现紧急提醒；核验通过才算完成并推进下一步。</p></div>' +
+      '<p class="of-note">没交证据 = 记为「用户自报完成，待补证据」，不算已核实；卡住 / 让 Muse 代做 = 生成阻塞任务并指派 ' + esc(agentName((p.roles || {}).executor || "muse-1")) + '，办公室顶部会出现紧急提醒；核验通过才算完成并推进下一步。</p></div>' +
+      chatHTML("coach", p) +
       logsHTML(p, 12);
   }
 
@@ -582,8 +936,9 @@
       lines.push(step.evidenceRequired
         ? "需要交什么证据：需要（填 http/https 链接：截图 / 交易哈希 / 状态页）"
         : "需要交什么证据：可选（填 http/https 链接；不交会记为「自报完成 · 待补证据」）");
-      if (step.status !== "pending" && step.status !== "in_progress") {
-        lines.push("当前步骤状态：" + (STEP_LABELS[step.status] || step.status) + (step.assignee ? " · 已指派 " + agentName(step.assignee) : ""));
+      if (step.status !== "pending") {
+        if (step.status === "blocked") lines.push("当前步骤状态：" + (STEP_LABELS.blocked || "卡住") + (step.assignee ? " · 已指派 " + agentName(step.assignee) : ""));
+        else lines.push("当前步骤状态：" + stepStatusText(p, step));
       }
       if (step.evidenceUrl) lines.push("已提交证据：" + step.evidenceUrl);
       v.detail = lines.join("\n");
@@ -744,6 +1099,11 @@
       stepHTML = '<div class="of-bubble-step"><span class="of-bubble-badge">' + esc(v.badge) + "</span><strong>" + esc(v.stepTitle) + '</strong><div class="of-bubble-progress"><i style="width:' + v.progress + '%"></i></div></div>';
     }
     // .of-bubble-scroll 只负责内部滚动（内容多时不撑破舞台）；尾巴在外层，不被滚动容器裁剪
+    var chatBlock = "";
+    if (agentId === "doubao") {
+      var cp = bubbleChatProject("doubao");
+      if (cp && stepsOf(cp).length) chatBlock = chatHTML("bubble", cp);
+    }
     return '<section class="of-bubble of-bubble--' + esc(agentId) + ' of-bubble--open" data-agent="' + esc(agentId) + '" data-open="true" data-state="' + esc(v.state) + '" aria-label="' + esc(v.name + " · " + v.role + " 对话") + '">' +
       '<div class="of-bubble-scroll">' +
         img +
@@ -760,6 +1120,7 @@
         (v.feedback ? '<p class="of-bubble-feedback" role="status">' + esc(v.feedback) + "</p>" : "") +
         (v.input ? '<input type="url" class="of-bubble-evidence" data-of="bubble-evidence" data-agent="' + esc(agentId) + '" placeholder="证据链接 https://…（可选）" value="' + esc(S.bubbleEvidence) + '" maxlength="400" aria-label="证据链接">' : "") +
         '<div class="of-bubble-actions">' + bubbleActionsHTML(v) + "</div>" +
+        chatBlock +
       "</div>" +
       '<span class="of-bubble-tail" aria-hidden="true"></span>' +
       "</section>";
@@ -1021,9 +1382,10 @@
         }
         syncLocalProject(d.project);
         S.bubbleEvidence = "";
+        var exAgent = (p.roles && p.roles.executor) || "muse-1";
         local.state = "blocked";
-        local.feedback = "已记录卡点，已指派 Muse-1 接手排查";
-        S.bubbleLocal["muse-1"] = { kind: "assigned", projectId: p.id };
+        local.feedback = "已记录卡点，已指派 " + agentName(exAgent) + " 接手排查";
+        S.bubbleLocal[exAgent] = { kind: "assigned", projectId: p.id };
         refresh({ silent: true });
       });
       return;
@@ -1046,37 +1408,29 @@
   /* ---------------- 刷新 / 交互 ---------------- */
   var refreshSeq = 0;
   function refresh(opts) {
+    opts = opts || {};
     var seq = ++refreshSeq;
+    stopPollTimer();
     return apiGetState().then(function (d) {
       if (seq !== refreshSeq) return;
       if (!d.ok) {
-        S.error = d.error || "加载失败";
-        if (d.code === "unauthorized" || d._status === 401) S.error = "登录已失效，请回到 ActNow 首页重新登录后再打开办公室。";
-        if (!S.data) { S.data = null; }
-        renderKpis(); renderEvents(); renderQueue(); renderTeam(); renderVisitorStrip(); renderDrawer(); renderBubbles();
-        if (!opts || !opts.silent) toast(S.error, true);
+        handleStateFailure(d, { silent: !!opts.silent });
+        schedulePoll();
         return;
       }
-      S.error = "";
-      S.data = d;
-      syncServerBubbles();
-      if (S.initialProject) {
-        var p0 = getProject(S.initialProject);
-        S.initialProject = "";
-        if (p0) S.drawer = { type: "project", projectId: p0.id, tab: "desk", stepId: "" };
-      }
-      if (S.drawer && S.drawer.type === "project" && !getProject(S.drawer.projectId)) S.drawer = null;
-      if (S.drawer && S.drawer.type === "project") {
-        var p1 = getProject(S.drawer.projectId);
-        var st = stepsOf(p1);
-        if (S.drawer.stepId && !st.some(function (s) { return s.id === S.drawer.stepId; })) S.drawer.stepId = "";
-      }
-      renderAll();
-      if (opts && opts.scrollTo) {
+      applyStateData(d, { force: true });
+      S.poll.failures = 0;
+      S.poll.lastOkAt = Date.now();
+      S.poll.state = "ok";
+      S.poll.deferred = null;
+      S.poll.stopped = false;
+      renderSync();
+      if (opts.scrollTo) {
         var target = $(opts.scrollTo);
         if (target && target.scrollIntoView) target.scrollIntoView({ behavior: "smooth", block: "start" });
       }
-      if (opts && opts.openVisitors) { openVisitors(opts.openVisitors); }
+      if (opts.openVisitors) { openVisitors(opts.openVisitors); }
+      schedulePoll();
     });
   }
 
@@ -1084,6 +1438,7 @@
     S.drawer = { type: "project", projectId: id, tab: tab === "coach" ? "coach" : "desk", stepId: stepId || "" };
     S.roleDraft = null;
     S.coachText = ""; S.coachEvidence = "";
+    S.chat.draft.coach = ""; S.chat.error.coach = "";
     S.detail = null;
     renderQueue(); renderDrawer();
     if (tab === "coach" && window.Office3D && window.Office3D.focus) window.Office3D.focus("work");
@@ -1120,6 +1475,24 @@
     else if (pick.kind === "review") openVisitors(pick.tab === "feedback" ? "feedback" : "questions");
   }
 
+  // 对话保存后只修补本地副本，不触发整包 projects-save（服务端 coach-chat 已保存；整包上传会覆盖并发的步骤更新）
+  function syncChatLocal(project) {
+    if (!project || !project.id) return;
+    try {
+      var raw = JSON.parse(localStorage.getItem("actnow-projects-v1") || "[]");
+      if (!Array.isArray(raw)) return;
+      var hit = false;
+      for (var i = 0; i < raw.length; i++) {
+        if (raw[i] && raw[i].id === project.id) {
+          raw[i].coachChat = project.coachChat || [];
+          if (project.updatedAt) raw[i].updatedAt = project.updatedAt;
+          hit = true;
+        }
+      }
+      if (hit) localStorage.setItem("actnow-projects-v1", JSON.stringify(raw));
+    } catch (e) { /* 本地副本失败不影响服务端已保存的数据 */ }
+  }
+
   function syncLocalProject(project) {
     if (!project || !project.id) return;
     try {
@@ -1129,7 +1502,8 @@
       for (var i = 0; i < raw.length; i++) if (raw[i] && raw[i].id === project.id) { raw[i] = project; hit = true; }
       if (!hit) raw.push(project);
       localStorage.setItem("actnow-projects-v1", JSON.stringify(raw));
-      if (window.ActNowAuth && window.ActNowAuth.queueSave) window.ActNowAuth.queueSave(raw);
+      // 服务端动作（coach / agent_* / 交接）已经直接写回账号记录；这里只更新本地副本，不再排队整包 projects-save：
+      // queueSave 有 1.5s 防抖，延迟上传的旧快照会覆盖期间 Agent 通过 agent-inbox 回写的 claim / progress 日志。
     } catch (e) { /* 本地缓存失败不影响服务端已保存的数据 */ }
   }
 
@@ -1154,10 +1528,11 @@
       S.coachText = ""; S.coachEvidence = "";
       syncLocalProject(d.project);
       var log = d.log || {};
+      var exName = agentName((p.roles || {}).executor || "muse-1");
       var msg = op === "done" && !evidenceUrl ? "已记录：用户自报完成，待补证据"
         : op === "done" ? "已记录：完成并附证据，待核验"
-        : op === "stuck" ? "已记录卡住，并指派 Muse-1 排查"
-        : op === "assign_muse" ? "已指派 Muse-1 代做"
+        : op === "stuck" ? "已记录卡住，并指派 " + exName + " 排查"
+        : op === "assign_muse" ? "已指派 " + exName + " 代做"
         : op === "skip" ? "已跳过这一步"
         : op === "verify" ? "核验通过，已推进"
         : "已记录：" + (log.text || "补充证据");
@@ -1269,6 +1644,7 @@
       if (!el) return;
       var act = el.getAttribute("data-of");
       if (act === "refresh") { refresh(); return; }
+      if (act === "chat-send") { chatSend(el.getAttribute("data-scope")); return; }
       if (act === "bubble-toggle") { bubbleToggle(el.getAttribute("data-agent")); return; }
       if (act === "bubble-collapse") { bubbleClose(); return; }
       if (act === "bubble-assist") { bubbleAssist(el.getAttribute("data-agent")); return; }
@@ -1356,6 +1732,7 @@
       if (act === "draft") { S.drafts[el.getAttribute("data-key")] = el.value; return; }
       if (el.id === "ofCoachText") { S.coachText = el.value; return; }
       if (el.id === "ofCoachEvidence") { S.coachEvidence = el.value; return; }
+      if (act === "chat-input") { S.chat.draft[el.getAttribute("data-scope")] = el.value; return; }
       if (el.getAttribute("data-of") === "bubble-evidence") { S.bubbleEvidence = el.value; return; }
     });
 
@@ -1372,9 +1749,19 @@
     });
 
     document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" && ev.target && ev.target.getAttribute && ev.target.getAttribute("data-of") === "chat-input") {
+        ev.preventDefault();
+        chatSend(ev.target.getAttribute("data-scope"));
+        return;
+      }
       if (ev.key !== "Escape") return;
       if (S.bubbleOpen) { bubbleClose(); return; } // Esc 先收起展开的气泡
       if (S.drawer) { S.drawer = null; S.roleDraft = null; S.detail = null; renderQueue(); renderDrawer(); }
+    });
+
+    // 输入结束（失焦）后把轮询期间延后的更新补应用 / 立刻补一次拉取
+    document.addEventListener("focusout", function () {
+      setTimeout(onEditingDone, 220);
     });
 
     var mask = $("ofMask");
@@ -1404,12 +1791,24 @@
       if (ev.target && ev.target.closest && ev.target.closest(".of-bubble")) return;
       if (S.bubbleOpen) bubbleClose();
     });
+    // 智能轮询：默认 15s，隐藏暂停、切回立即补一次；输入/请求中延后 apply
+    S.poll.enabled = true;
+    renderSync();
+    document.addEventListener("visibilitychange", onVisibilityChange);
     refresh({ silent: true });
     window.__actnowOfficeTest = {
       state: function () { return S; },
       refresh: refresh, openProject: openProject, openVisitors: openVisitors, on3dSelect: on3dSelect,
       layoutBubbles: layoutBubbles, bubbleView: bubbleView, bubbleAssist: bubbleAssist, bubbleAct: bubbleAct,
       bubbleToggle: bubbleToggle, bubbleOpenAgent: bubbleOpenAgent, bubbleClose: bubbleClose,
+      chatSend: chatSend,
+      pollInfo: function () {
+        return {
+          intervalMs: pollBaseMs(), nextDelayMs: pollDelayMs(), failures: S.poll.failures || 0,
+          state: S.poll.state, stopped: S.poll.stopped === true, enabled: S.poll.enabled === true,
+          lastOkAt: S.poll.lastOkAt || 0, deferred: !!S.poll.deferred, timer: !!S.poll.timer,
+        };
+      },
     };
   }
 

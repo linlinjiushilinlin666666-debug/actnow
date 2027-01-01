@@ -6,8 +6,9 @@
 <title>AI 协作办公室 · ActNow</title>
 <meta name="description" content="ActNow AI 协作办公室：真实项目记录、真实 Agent 在岗状态、待你确认的问题与待审核反馈的 3D 可视化投影。" />
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-<link rel="stylesheet" href="/office.css?v=20270106b" />
-<link rel="stylesheet" href="/office-agent-theme.css?v=20270106b" />
+<link rel="stylesheet" href="/office.css?v=20270107b" />
+<link rel="stylesheet" href="/office-agent-theme.css?v=20270107b" />
+<link rel="stylesheet" href="/office-realtime.css?v=20270107b" />
 <link rel="stylesheet" href="/auth-gate.css?v=20270101d" />
 <script>try{if(!JSON.parse(localStorage.getItem("actnow-auth-v1")||"null"))document.documentElement.classList.add("actnow-gated")}catch(e){document.documentElement.classList.add("actnow-gated")}</script>
 </head>
@@ -24,6 +25,7 @@
     <div class="of-kpis" id="ofKpis" aria-label="关键指标"></div>
     <div class="of-top-actions">
       <span class="of-mode" id="ofMode" title="所有数字均来自真实项目记录 / Agent 心跳 / 对外交接数据">真实数据</span>
+      <span class="of-sync" id="ofSync" data-state="idle" role="status" aria-live="polite" title="办公室每 15 秒自动同步一次；正在输入时会自动延后，不打断你">自动同步 · 正在连接…</span>
       <button type="button" class="of-btn" id="ofRefresh" data-of="refresh">刷新</button>
     </div>
   </header>
@@ -73,8 +75,8 @@
   <div class="of-toast" id="ofToast" role="status" aria-live="polite"></div>
 </div>
 
-<script src="/office3d.js?v=20270106b" defer></script>
+<script src="/office3d.js?v=20270107b" defer></script>
 <script src="/auth-gate.js?v=20270103a" defer></script>
-<script src="/office.js?v=20270106b" defer></script>
+<script src="/office.js?v=20270107b" defer></script>
 </body>
 </html>

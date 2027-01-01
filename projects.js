@@ -19,7 +19,7 @@
   var DEFAULT_ROLES = { recorder: "doubao", director: "doubao", notifier: "muse-2", estimator: "workbuddy", executor: "muse-1", coach: "doubao", reviewer: "muse-2" };
   var AGENT_NAMES = { owner: "你", doubao: "豆包", workbuddy: "WorkBuddy", "muse-1": "Muse-1", "muse-2": "Muse-2" };
   var STEP_LABELS = { pending: "待办", in_progress: "进行中", self_reported: "自报完成 · 待补证据", verify_pending: "待核验", done: "已完成", blocked: "卡住", skipped: "已跳过" };
-  var LOG_KIND_LABELS = { done: "上报完成", stuck: "上报卡住", skip: "跳过", evidence: "补充证据", verify: "核验通过", assign: "指派", note: "备注" };
+  var LOG_KIND_LABELS = { done: "上报完成", stuck: "上报卡住", skip: "跳过", evidence: "补充证据", verify: "核验通过", assign: "指派", note: "备注", agent_claim: "Agent 接单", agent_progress: "Agent 进度", agent_result: "Agent 回传" };
   var ITEM_KIND_LABELS = { claimed: "已领取", pending: "待发放", recurring: "周期产出", info: "其他权益" };
 
   var projects = [];
@@ -941,10 +941,29 @@
       '<div class="pj-fold-body">' + list + srcHTML + "</div></details>";
   }
 
-  function stepBadge(st) {
+  function agentResultLogged(p, stepId) {
+    var logs = (p && p.progressLogs) || [];
+    for (var i = logs.length - 1; i >= 0; i--) {
+      var l = logs[i];
+      if (!l || l.stepId !== stepId) continue;
+      if (l.kind === "agent_result") return true;
+      if (l.kind === "verify" || l.kind === "done" || l.kind === "skip" || l.kind === "stuck" || l.kind === "assign") return false;
+    }
+    return false;
+  }
+
+  function stepBadge(st, p) {
     var label = STEP_LABELS[st.status] || STEP_LABELS.pending;
     var extra = "";
     if (st.assignee && AGENT_NAMES[st.assignee] && st.status === "blocked") extra = " · " + AGENT_NAMES[st.assignee];
+    if (st.status === "in_progress" && st.assignee && AGENT_NAMES[st.assignee]) {
+      label = "Agent 处理中";
+      extra = " · " + AGENT_NAMES[st.assignee];
+    }
+    if (p && (st.status === "verify_pending" || st.status === "self_reported") && agentResultLogged(p, st.id)) {
+      label = st.status === "verify_pending" ? "待你核验" : "Agent 已回传";
+      extra = " · 待补证据";
+    }
     return '<span class="pj-step-st pj-step-' + esc(st.status) + '">' + esc(label + extra) + "</span>";
   }
 
@@ -962,7 +981,7 @@
     if (track.length) {
       h += '<ol class="pj-steps-list pj-steps-track">' + track.map(function (st) {
         var ev = st.evidenceUrl ? ' <a class="pj-step-ev" href="' + esc(st.evidenceUrl) + '" target="_blank" rel="noopener noreferrer">证据 ↗</a>' : "";
-        return '<li class="pj-step pj-step-' + esc(st.status) + '"><span class="pj-step-text">' + esc(st.title) + "</span>" + stepBadge(st) + ev + "</li>";
+        return '<li class="pj-step pj-step-' + esc(st.status) + '"><span class="pj-step-text">' + esc(st.title) + "</span>" + stepBadge(st, p) + ev + "</li>";
       }).join("") + "</ol>";
     }
     if (missing.length) {

@@ -1,0 +1,123 @@
+/* ActNow · AI 协作办公室 · 实时同步指示 + 豆包自由对话 + Agent 任务状态（2027-01-07）
+ * 引入顺序：office.css → office-agent-theme.css → office-realtime.css
+ * 不改 Muse 的视觉/移动端取景与气泡定位；本文件只追加新组件样式。 */
+
+/* ---------- 顶栏：自动同步状态（低调指示，保留「刷新」按钮） ---------- */
+.of-sync{
+  display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:270px;
+  font-size:11.5px;line-height:1.4;color:var(--of-muted);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;
+}
+.of-sync::before{
+  content:"";width:6px;height:6px;border-radius:50%;flex:0 0 auto;
+  background:#8fa3c8;box-shadow:none;animation:none;
+}
+.of-sync[data-state="ok"]::before{background:#3ee08f;box-shadow:0 0 8px rgba(62,224,143,.75);animation:of-sync-pulse 2.4s ease-in-out infinite}
+.of-sync[data-state="ok"]{color:#9fe8c4}
+.of-sync[data-state="deferred"]::before{background:#ffb648;box-shadow:0 0 8px rgba(255,182,72,.75);animation:of-sync-pulse 1.6s ease-in-out infinite}
+.of-sync[data-state="deferred"]{color:#ffd98a}
+.of-sync[data-state="error"]::before{background:#fb7185;box-shadow:0 0 8px rgba(251,113,133,.75)}
+.of-sync[data-state="error"]{color:#ffb3c0}
+.of-sync[data-state="unauthorized"]::before{background:#fb7185}
+.of-sync[data-state="unauthorized"]{color:#ffb3c0}
+.of-sync[data-state="paused"]::before{background:#8fa3c8}
+@keyframes of-sync-pulse{0%,100%{opacity:.55}50%{opacity:1}}
+
+/* ---------- 豆包自由对话（教练抽屉 + 豆包展开气泡共用） ---------- */
+.of-chat{
+  grid-column:1/-1;min-width:0;margin-top:2px;padding:8px 9px 9px;border-radius:11px;
+  display:flex;flex-direction:column;gap:6px;box-sizing:border-box;
+  background:rgba(8,13,26,.55);border:1px solid var(--of-line2);
+}
+.of-chat-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}
+.of-chat-head b{font-size:11px;font-weight:800;line-height:1.4;color:#ffd98a;white-space:nowrap}
+.of-chat-head span{font-size:9.5px;line-height:1.4;color:var(--of-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.of-chat-log{
+  display:flex;flex-direction:column;gap:4px;min-width:0;
+  max-height:170px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-right:1px;
+}
+.of-chat-log::-webkit-scrollbar{width:5px}
+.of-chat-log::-webkit-scrollbar-thumb{background:rgba(140,170,255,.30);border-radius:99px}
+.of-chat-empty{margin:0;font-size:10.5px;line-height:1.55;color:var(--of-dim)}
+.of-chat-msg{display:flex;gap:5px;align-items:flex-start;min-width:0;font-size:11px;line-height:1.5}
+.of-chat-msg b{flex:0 0 auto;font-size:9.5px;font-weight:800;line-height:1.55;padding:0 5px;border-radius:999px;white-space:nowrap}
+.of-chat-msg span{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;padding:3px 7px;border-radius:8px}
+.of-chat-msg--user{flex-direction:row-reverse}
+.of-chat-msg--user b{color:#1b1204;background:linear-gradient(135deg,#ffb648,#ff8a3d)}
+.of-chat-msg--user span{background:rgba(255,182,72,.12);border:1px solid rgba(255,182,72,.30);color:#ffe9c4}
+.of-chat-msg--bot b{color:#f1edff;background:rgba(154,123,255,.28);border:1px solid rgba(154,123,255,.48)}
+.of-chat-msg--bot span{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);color:#e9eefb}
+.of-chat-loading span{color:var(--of-muted);font-style:italic}
+.of-chat-err{
+  margin:0;padding:4px 7px;border-radius:8px;font-size:10.5px;line-height:1.5;overflow-wrap:anywhere;
+  color:#ffd0d6;background:rgba(251,113,133,.12);border:1px solid rgba(251,113,133,.35);
+}
+.of-chat-row{display:flex;align-items:center;gap:5px;min-width:0}
+.of-chat-input{
+  flex:1 1 auto;min-width:0;width:100%;height:32px;padding:4px 8px;border-radius:8px;box-sizing:border-box;
+  border:1px solid rgba(255,255,255,.16);background:rgba(4,8,18,.72);color:#e9eefb;
+  font:inherit;font-size:11.5px;line-height:1.3;outline:none;
+}
+.of-chat-input::placeholder{color:rgba(233,238,251,.42);text-overflow:ellipsis}
+.of-chat-input:focus{border-color:rgba(255,182,72,.75);box-shadow:0 0 0 3px rgba(255,182,72,.18)}
+.of-chat-send{
+  appearance:none;-webkit-appearance:none;flex:0 0 auto;min-width:46px;height:32px;padding:0 9px;
+  border-radius:8px;border:1px solid transparent;background:linear-gradient(160deg,#ffb648,#ff8a3d);
+  color:#1b1204;font:inherit;font-size:11.5px;font-weight:800;line-height:1.2;cursor:pointer;white-space:nowrap;
+}
+.of-chat-send:hover{filter:brightness(1.06)}
+.of-chat-send:disabled{opacity:.55;cursor:default;filter:none}
+.of-chat-send:focus-visible{outline:2px solid #ffd98a;outline-offset:2px}
+
+/* 豆包展开气泡内：跟随 Agent 强调色（--of-agent-rgb 由皮肤按 Agent 写入） */
+#ofBubbles .of-chat{
+  padding:7px 8px 8px;border-radius:10px;gap:5px;
+  background:rgba(6,10,22,.46);border:1px solid rgba(var(--of-agent-rgb,154,123,255),.34);
+}
+#ofBubbles .of-chat-head b{color:#e6ddff}
+#ofBubbles .of-chat-log{max-height:150px}
+#ofBubbles .of-chat-input{
+  height:32px;font-size:11.5px;background:rgba(4,8,18,.72);
+  border-color:rgba(255,255,255,.16);
+}
+#ofBubbles .of-chat-input:focus{
+  border-color:rgba(var(--of-agent-rgb,154,123,255),.8);
+  box-shadow:0 0 0 3px rgba(var(--of-agent-rgb,154,123,255),.2);
+}
+#ofBubbles .of-chat-send{
+  height:32px;min-height:32px;min-width:46px;font-size:11.5px;padding:0 9px;
+  background:linear-gradient(160deg,var(--of-agent,var(--of-orange)),rgba(var(--of-agent-rgb,255,182,72),.82));
+}
+#ofBubbles .of-bubble--open .of-chat-msg span{font-size:11px}
+#ofBubbles .of-chat-msg--bot b{background:rgba(var(--of-agent-rgb,154,123,255),.28);border-color:rgba(var(--of-agent-rgb,154,123,255),.48)}
+
+/* WebGL 降级卡片：对话区同样完整可用 */
+#ofBubbles.of-bubbles.of-bubbles--fallback .of-chat-log{max-height:190px}
+
+/* 进度日志：Agent 接单 / 进度 / 回传的标签色 */
+.of-log-agent_claim .of-log-kind,.of-log-agent_progress .of-log-kind,.of-log-agent_result .of-log-kind{
+  background:rgba(90,167,255,.16);color:#bfe0ff;border-color:rgba(90,167,255,.42);
+}
+.of-log-agent_result{border-left:2px solid rgba(255,182,72,.65);padding-left:8px}
+
+/* ---------- 手机（<=520px）：同步指示精简、对话输入/发送可点、不横向溢出 ---------- */
+@media (max-width:520px){
+  .of-sync{max-width:160px;font-size:10px}
+  .of-sync .of-sync-upd{display:none}
+  .of-chat{padding:7px 7px 8px;gap:5px}
+  .of-chat-log{max-height:136px}
+  .of-chat-msg{font-size:10.5px}
+  .of-chat-input{height:36px;font-size:12px;padding:4px 7px}
+  .of-chat-send{height:36px;min-width:48px;font-size:12px;padding:0 8px}
+  #ofBubbles .of-chat{padding:6px 6px 7px;gap:5px}
+  #ofBubbles .of-chat-head b{font-size:10.5px}
+  #ofBubbles .of-chat-head span{font-size:9px}
+  #ofBubbles .of-chat-log{max-height:120px}
+  #ofBubbles .of-bubble--open .of-chat-msg span{font-size:10.5px}
+  #ofBubbles .of-chat-input{height:34px;font-size:12px;padding:4px 7px}
+  #ofBubbles .of-chat-send{height:34px;min-height:34px;min-width:48px;font-size:12px;padding:0 8px}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .of-sync::before{animation:none}
+}

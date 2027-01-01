@@ -238,7 +238,9 @@ export async function startLocalSupabase(port) {
       }
       return send(res, 405, { message: 'method' });
     } catch (e) {
-      return send(res, 400, { message: String(e && e.message || e), code: 'PGRST_EMU' });
+      const emsg = String(e && e.message || e);
+      const missing = (e && e.code === '42P01') || /does not exist/i.test(emsg);
+      return send(res, missing ? 404 : 400, { message: emsg, code: missing ? 'PGRST205' : 'PGRST_EMU' });
     }
   }
 

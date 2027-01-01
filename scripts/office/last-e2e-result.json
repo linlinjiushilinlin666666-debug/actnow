@@ -1,6 +1,6 @@
 {
-  "at": "2027-01-01T21:17:18.119Z",
-  "passed": 30,
+  "at": "2027-01-01T23:27:49.137Z",
+  "passed": 37,
   "failed": 0,
   "results": [
     {
@@ -26,7 +26,7 @@
     {
       "name": "教练面板：显示 7 步流程与当前步骤；「卡住了」→ 状态 blocked → 指派 Muse-1 → 进度日志真实入库 → 顶部紧急提醒 + KPI 阻塞",
       "pass": true,
-      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmydhs29gmnv0 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
+      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmydmdfor87v7 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
     },
     {
       "name": "教练「我做完了」：无证据=自报完成待补证据；有证据=待核验；核验通过=已完成并推进；让 Muse 代做=指派 Muse-1",
@@ -36,12 +36,12 @@
     {
       "name": "发布黑马公开交接包（复用既有接口）：DB 只存哈希 + 公开接口不泄露收益/账号/备份码",
       "pass": true,
-      "detail": "space=1df7ed03… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
+      "detail": "space=e9c57d81… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
     },
     {
       "name": "羊毛同事 Agent：资料内问题正常回答（带 packageVersion）；隐私/越界问题只返回 needOwner 并进入作者「待你确认」",
       "pass": true,
-      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 ca7ed694…"
+      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 f583162f…"
     },
     {
       "name": "办公室实时反映：KPI 待你确认=1、顶部紧急提醒、会客区看到问题与外部会话",
@@ -116,7 +116,7 @@
     {
       "name": "三视口定位（1440×900 / 1024×768 / 393×852）：各自头顶锚点、底边上方 9px、尾巴对准头部、最大高度不超舞台（内部滚动）、无底部裁切、无横向溢出",
       "pass": true,
-      "detail": "1440×900 豆包 264×142 尾巴x=291/290 内部滚动 140/140；1024×768 豆包 264×142 尾巴x=147/146 内部滚动 140/140；393×852 豆包 280×91 尾巴x=138/137 内部滚动 89/89"
+      "detail": "1440×900 豆包 264×231 尾巴x=291/290 内部滚动 257/229；1024×768 豆包 264×195 尾巴x=147/146 内部滚动 257/193；393×852 豆包 280×97 尾巴x=138/137 内部滚动 201/95"
     },
     {
       "name": "磨砂玻璃视觉：折叠胶囊与展开卡片均为半透明（alpha 0.45–0.65）+ backdrop-filter blur（含 -webkit-），四家强调色保留，动效只用 opacity/translate，reduced-motion 关闭",
@@ -141,7 +141,42 @@
     {
       "name": "气泡文档与静态资源：数据契约/接入文档存在；office.html 版本号统一；PNG 为 1024×1024 RGBA 且与最新 base64 解码一致",
       "pass": true,
-      "detail": "docs 文档可访问；office.html 4 个资源版本 20270106b；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA"
+      "detail": "docs 文档可访问；office.html 5 个资源版本 20270107b；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA"
+    },
+    {
+      "name": "自动轮询：默认 15s（测试注入可调且最小 1000ms）；无变化不重绘 DOM；心跳/agent_message/卡住后不点刷新，一个周期内自动更新在线/提示点/KPI（不自动展开、不泄露正文）",
+      "pass": true,
+      "detail": "默认 15000ms / ?poll=50 夹到 1000ms；无变化两轮不重绘 DOM；心跳→1/5 在线；agent_message→仅 workbuddy 提示点且 DOM 无正文/不展开；卡住→KPI 阻塞 0→1；共 6 次 state 请求均非点击触发"
+    },
+    {
+      "name": "自动轮询：抽屉输入/气泡证据输入聚焦时不打断、不冲掉内容与滚动位置，失焦后补应用并保留打开状态",
+      "pass": true,
+      "detail": "抽屉输入：deferred 期间输入/焦点/抽屉滚动(90)不变，失焦后补应用且内容与滚动保留；气泡证据输入：deferred 期间不收起/不丢输入/不改滚动，失焦后保留 guiding+证据并应用心跳"
+    },
+    {
+      "name": "自动轮询：document.hidden 暂停、切回可见立即补一次；连续失败退避 2x/4x 并恢复；401 停止轮询并提示登录过期（控制台 0 错）",
+      "pass": true,
+      "detail": "隐藏 1900ms 0 请求→可见立即补 1 次；失败退避 1000→2000→4000→成功恢复 1000；401 停止轮询并显示登录已过期"
+    },
+    {
+      "name": "Agent 任务闭环（页面自动同步 + agent-client.mjs）：卡住生成 pending → 脚本 inbox/claim → 「Agent 处理中 · Muse-1」+ 日志 + 气泡已接单 → progress → result 带证据「待你核验」→ 用户核验通过 → verified；done/skip 取消任务",
+      "pass": true,
+      "detail": "卡住→pending；脚本 inbox/claim→Agent 处理中·Muse-1+日志+气泡提示点；progress→日志/气泡；坏证据 400；result 带证据→待你核验（非 done）+事件+CTA；用户核验→verified+事件归档；done/skip 取消任务"
+    },
+    {
+      "name": "豆包对话教练（桌面端）：气泡内对话区发送→loading→豆包回复（引用当前步骤/证据）、不收起气泡、不冲掉证据输入、不改步骤；刷新后历史仍在；教练抽屉对话+主按钮真实写回；模型未配置 503 清晰降级",
+      "pass": true,
+      "detail": "气泡对话：loading→豆包回复引用第 1/3 步/证据，不收起、不改步骤、保留证据输入；刷新后历史仍在；抽屉对话+主按钮写回 verify_pending（coachChat 保留）；503 降级清晰且不伪造回复/保留草稿，恢复后重试成功"
+    },
+    {
+      "name": "豆包对话教练（393px 手机 + ?nogl=1 降级）：输入框/发送按钮可点、无横向溢出、主按钮可达可点；降级卡片内对话可用",
+      "pass": true,
+      "detail": "393px：对话区在气泡内、输入/发送可点(高≥30/宽≥44)、无横向溢出；发送→回复后仍展开、证据保留；滚动后主按钮命中可点并真实写回 self_reported；?nogl=1 降级卡片对话可用且无溢出"
+    },
+    {
+      "name": "第 2 块文档与接入桥：Agent 执行 API 文档 / 教练对话 API 文档 / 数据契约 / 实时报告；agent-client.mjs --help 列全子命令且无常驻轮询/无写死 token",
+      "pass": true,
+      "detail": "4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 5 个资源 20270107b"
     },
     {
       "name": "数据契约与文档存在且包含关键字段",

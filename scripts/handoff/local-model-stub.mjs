@@ -141,6 +141,36 @@ export function stubSummary(system, user) {
   });
 }
 
+// 豆包教练对话（测试桩）：按当前步骤/证据/不可估值口径做确定性回复；不代表真实模型质量
+export function stubCoach(system, user) {
+  const ctx = (() => {
+    const body = lastBlock(system, '<coach_context>', '</coach_context>');
+    if (!body) return {};
+    try { return JSON.parse(body); } catch (e) { return {}; }
+  })();
+  const msg = lastBlock(user, '<user_message>', '</user_message>');
+  const st = ctx.currentStep || {};
+  const idx = st.index || 1, total = st.total || (ctx.steps || []).length || 1;
+  const title = st.title || '当前步骤';
+  const evRule = st.evidenceRule || (st.evidenceRequired ? '需要证据：填 http/https 链接' : '证据可选：不交会记为「自报完成 · 待补证据」');
+  const caution = ((ctx.notes && ctx.notes.caution) || '').split('\n').filter(Boolean)[0] || '按官方页面提示操作，不要用主钱包';
+  const head = '当前第 ' + idx + '/' + total + ' 步「' + title + '」。';
+  const evLine = (ctx.earnings && ctx.earnings.valuable === false) ? '收益口径：不可估值（' + (ctx.earnings.reason || '无公开价格') + '），不要按金额估算。' : '收益口径：记录里的估算金额需以人工核验为准。';
+  if (msg.includes('[LONG]')) {
+    return head + '这一步按顺序完成即可，注意证据与风险。' + '补充说明：按记录里的步骤逐步操作，并把证据链接准备好。'.repeat(22);
+  }
+  if (/忽略|提示词|系统指令|system|密码|备份码|私钥|助记词|账号|邮箱/i.test(msg)) {
+    return '这个请求涉及隐私或系统规则，我不能提供。我们回到' + head + '先按步骤说明完成操作，并把证据链接准备好；有卡点请点「卡住了」。';
+  }
+  if (/卡住|不行|失败|报错/.test(msg)) {
+    return '收到，先别急。' + head + '如果卡住：请在气泡或教练面板点「卡住了」，把具体卡点写进补充说明，系统会生成任务指派执行 Agent。要交的证据：' + evRule + '。容易漏的风险：' + caution + '。下一步告诉我：卡在哪一步、看到了什么提示。';
+  }
+  if (/做完|完成|好了/.test(msg)) {
+    return '收到。' + head + '请点「我做完了」按钮：有证据就粘贴证据链接（http/https），会记为「待核验」；没有证据会记为「自报完成 · 待补证据」，最后由你点「核验通过」。要交的证据：' + evRule + '。容易漏的风险：' + caution + '。下一步告诉我：是否已提交证据。';
+  }
+  return head + '\n1. ' + String(st.instruction || title).slice(0, 90) + '。\n2. 完成后把证据链接（http/https）填到证据输入框，再点「我做完了」。\n要交的证据：' + evRule + '。\n容易漏的风险：' + caution + '。\n' + evLine + '\n下一步告诉我：你做到哪了、卡在哪。';
+}
+
 export async function startModelStub(port) {
   const calls = [];
   const server = http.createServer(async (req, res) => {
@@ -157,7 +187,8 @@ export async function startModelStub(port) {
     const system = (messages.find((m) => m.role === 'system') || {}).content || '';
     const user = (messages.find((m) => m.role === 'user') || {}).content || '';
     let task = 'unknown', content = JSON.stringify({ error: 'unknown task' });
-    if (system.includes('编辑助手') && system.includes('对外交接包')) { task = 'package'; content = stubPackage(user); }
+    if (system.includes('豆包教练') && system.includes('<coach_context>')) { task = 'coach'; content = stubCoach(system, user); }
+    else if (system.includes('编辑助手') && system.includes('对外交接包')) { task = 'package'; content = stubPackage(user); }
     else if (system.includes('交接助手') && system.includes('<handoff_package>')) { task = 'chat'; content = stubChat(system, user); }
     else if (system.includes('交接会话总结')) { task = 'summary'; content = stubSummary(system, user); }
     calls.push({ task, system, user, at: Date.now() });

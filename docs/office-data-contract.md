@@ -1,8 +1,8 @@
 # ActNow · AI 协作办公室 · 数据契约（P0）
 
-> 版本：2027-01-03 · 对应迁移 `supabase/migrations/20270103000000_office.sql`
+> 版本：2027-01-07（第 2 块补全）· 对应迁移 `20270103000000_office.sql`、`20270104000000_office_bubble.sql`、`20270108000000_office_agent_tasks.sql`
 > 单一事实源：项目主记录仍在账号 `user_metadata.actnow_projects`（客户端 `localStorage` 键 `actnow-projects-v1` 自动同步）。
-> 本契约新增的都是**派生视图**或**协作表**：`office_agents`（注册表/心跳）、`office_events`（事件收件箱）。
+> 本契约新增的都是**派生视图**或**协作表**：`office_agents`（注册表/心跳/气泡）、`office_events`（事件收件箱）、`office_agent_tasks`（Agent 任务队列投影，见 §5.2）。
 
 ## 1. 名字统一
 
@@ -125,13 +125,14 @@
 | `stepsTrack[].status` | `pending` 待办 · `in_progress` 进行中 · `self_reported` 自报完成·待补证据 · `verify_pending` 待核验 · `done` 已完成 · `blocked` 卡住 · `skipped` 已跳过 |
 | `evidenceRequired / evidenceUrl` | 需要交什么证据 / 已提交的证据链接（只接受 http/https） |
 | `verifiedBy` | 核验人 `agent_id`（如 `doubao`、`owner`）；未核验为空 |
-| `progressLogs[]` | 进度日志（时间、步骤、上报人 actor/actorName、类型 kind、文字、证据、下一步 next、指派 assignee、状态 open/done）。`kind`: `done / stuck / skip / evidence / verify / assign / note` |
+| `progressLogs[]` | 进度日志（时间、步骤、上报人 actor/actorName、类型 kind、文字、证据、下一步 next、指派 assignee、状态 open/done）。`kind`: `done / stuck / skip / evidence / verify / assign / note / agent_claim / agent_progress / agent_result`（后三者由 Agent 任务动作写入，actor=agent_id） |
 | `earnings.invested / realized` | 已投入 / 已实现现金（`null` 显示「—」，不编造） |
 | `earnings.items[].kind` | `claimed` 已领取未变现 · `pending` 待发放 · `recurring` 周期产出 · `info` 其他 |
 | `earnings.expected.kind` | `estimated`（有公开价格/来源才允许，带 amount/confidence/formula/sources）或 `unvaluable`（**不可估值**，amount 恒为 `null`，必须写 reason） |
 | `reminders[]` | `pending_grant` 待发放 · `recurring_claim` 周期领取（防漏领销毁） · `deadline` 关键日期 |
 | `handoffPackageId` | 关联的对外交接空间 / 版本（由交接室写入，办公室只读展示） |
 | `handoff`（仅接口返回） | `{ spaceId, status, currentVersion, pendingQuestionCount, pendingFeedbackCount, ... }` |
+| `coachChat[]` | 豆包自由对话最近 20 条：`{ id, role: user|assistant, text, at, stepId }`；随项目主记录保存（`POST /api/office/coach-chat` 写入），不新建第二事实源；自由对话不改 `stepsTrack` |
 
 ### 3.2 收益测算硬规则（服务端 `normalizeEarnings`）
 
@@ -146,11 +147,11 @@
 | --- | --- | --- | --- |
 | `done`（无证据） | → `self_reported` | kind=`done`，text 含「待补证据」，next=下一步 | — |
 | `done` + `evidenceUrl` | → `verify_pending`，记录证据 | kind=`done`，evidence=链接 | — |
-| `stuck` | → `blocked`，`assignee=muse-1` | kind=`stuck`，status=`open`，assignee=`muse-1`，next=已指派 Muse-1 | `blocked`（紧急，含项目/步骤/上报人/负责人/下一步） |
-| `assign_muse` | → `blocked`，`assignee=muse-1` | kind=`assign`，status=`open` | `blocked` |
+| `stuck` | → `blocked`，`assignee=executor`（默认 `muse-1`，角色改派后跟随）；同步 upsert 一条 `pending` 任务 | kind=`stuck`，status=`open`，assignee=executor，next=已指派 …；响应带 `agentTask` | `blocked`（紧急，含项目/步骤/上报人/负责人/下一步） |
+| `assign_muse` | → `blocked`，`assignee=executor`；同步 upsert 一条 `pending` 任务 | kind=`assign`，status=`open`；响应带 `agentTask` | `blocked` |
 | `evidence` | `evidenceUrl` 写入；非 done 一律 → `verify_pending` | kind=`evidence` | — |
-| `verify` | → `done`，`verifiedBy=owner`，`completedAt=now` | kind=`verify` | 若原为 blocked 则自动归档事件 |
-| `skip` | → `skipped` | kind=`skip` | 若原为 blocked 则自动归档事件 |
+| `verify` | → `done`，`verifiedBy=owner`，`completedAt=now`；任务 `submitted→verified`（其余未关闭任务 `cancelled`） | kind=`verify` | 若原为 blocked 则自动归档事件；`agent_result` 事件同步归档 |
+| `skip` | → `skipped`；未关闭任务 `cancelled` | kind=`skip` | 若原为 blocked 则自动归档事件；`agent_result` 事件同步归档 |
 
 所有写入：`actor`（agent_id）= 操作者，`updatedAt=Date.now()`，写回账号 `user_metadata.actnow_projects`（同时更新 `actnow_projects_updated_at`）。旧步骤/角色/收益/日志字段在写入前先派生补齐，不会丢失原有记录字段。
 
@@ -163,8 +164,29 @@
 | `recurring` | 项目有 `recurring_claim` 提醒 | normal | `recurring:{projectId}:{北京时间 YYYY-MM-DD}`（每天一条） | 需手动 ack |
 | `pending_question` | 对外交接有未回复的 `need_owner` 访客消息 | urgent | `question:{messageId}` | 作者回复后自动标已读 |
 | `pending_feedback` | 对外交接有待审核反馈 | normal | `feedback:{feedbackId}` | 审核后自动标已读 |
+| `agent_result` | Agent 通过 `agent_result` 回传结果（任务 `submitted`） | urgent | `agent_result:{taskId}` | 用户 `verify` 或 `skip`/`done` 关闭任务后自动标已读 |
 
 通知正文固定包含：项目名、发生了什么、谁上报、下一步、需要你做什么。同 owner 下 `dedupe_key` 唯一，重复读 state 不会新增；`ack_event` 标记已读（可单条或 `{all:true}`）。
+
+### 5.2 Agent 任务队列（`office_agent_tasks`，迁移 `20270108000000_office_agent_tasks.sql`）
+
+`stuck / assign_muse` 生成的可领取任务投影（不是第二事实源；步骤与日志仍写回 `stepsTrack / progressLogs`，最终核验仍归用户）。
+
+| 列 | 说明 |
+| --- | --- |
+| `id` | bigserial 主键（API 里以字符串传递 `taskId`） |
+| `owner_user_id` | 任务所属项目的用户（仅服务端内部使用，inbox 不返回） |
+| `project_id / step_id / agent_id` | 项目、步骤、被指派的内部 Agent（默认 `muse-1`，`executor` 改派后跟随） |
+| `title / instruction / evidence_required` | 步骤标题、说明、证据要求快照 |
+| `context` | jsonb：`{ projectName, stepTitle, stepIndex, totalSteps, chain, sector, note, instruction }`（`note` 为用户卡点文本） |
+| `status` | `pending / claimed / in_progress / submitted / verified / cancelled` |
+| `claimed_at / progress_text / evidence_url / result_text` | 领取时间、最近进度、合法 http(s) 证据链接、回传结果 |
+| `created_at / updated_at` | 时间戳 |
+
+- 唯一约束：`(owner_user_id, project_id, step_id)` 上只对未关闭状态（`pending/claimed/in_progress/submitted`）建部分唯一索引；重复 `stuck` 走幂等 upsert（同一任务 id，不重复建）。
+- 表缺失时（未执行迁移）：`stuck/assign_muse`、`GET /api/office/agent-inbox`、`agent_claim/agent_progress/agent_result` 均返回 503 `store_not_configured`，且 `stuck` 不会改动项目记录。
+- `agent_claim` → 步骤 `in_progress` + `assignee=agent_id` + 日志 `agent_claim` + 气泡「已接单」；`agent_progress` → 日志 `agent_progress` + 任务 `in_progress/progress_text` + 气泡进度；`agent_result` → 有证据 `verify_pending` / 无证据 `self_reported`（**不得 done/verified**）+ 日志 `agent_result` + 事件 `agent_result` + 气泡「请核验」CTA `desk`；任务置 `submitted`。
+- 接口与 curl 示例见 `docs/office-agent-execution-api.md`；教练对话见 `docs/office-coach-chat-api.md`。
 
 ## 6. 接口清单
 
@@ -172,5 +194,7 @@
 | --- | --- | --- | --- |
 | GET | `/api/office/state` | 用户 Bearer | 办公室全量状态：`agents / projects / handoff / events / kpis / due / today / serverNow` |
 | POST | `/api/office/action` | 用户 Bearer | `coach` / `update_roles` / `ack_event` / `agents` |
-| POST | `/api/office/action` | `AGENT_TASK_TOKEN` | `heartbeat` / `agent_message`（真实 Agent 气泡消息，写入 `bubble_*`） |
+| POST | `/api/office/action` | `AGENT_TASK_TOKEN` | `heartbeat` / `agent_message`（真实 Agent 气泡消息，写入 `bubble_*`） / `agent_claim` / `agent_progress` / `agent_result` |
+| GET | `/api/office/agent-inbox?agentId=muse-1` | `AGENT_TASK_TOKEN` | 该 Agent 的 `pending/claimed/in_progress/submitted` 任务（不含 owner 账号/收益明细等隐私字段）；未配置 token 403 `agent_token_not_configured`；用户登录 token 403 `agent_token_required` |
+| POST | `/api/office/coach-chat` | 用户 Bearer | 豆包 AI 对话教练（只基于当前用户自己的项目 + 当前步骤；模型未配置 503 `model_not_configured`；最近 20 条保存到项目记录 `coachChat`） |
 | POST | `/api/project-handoff` 等 | 用户 / 访客 | 交接包发布、会客区回复、反馈审核（沿用既有接口，见 `docs/project-handoff-agent-api.md`） |
