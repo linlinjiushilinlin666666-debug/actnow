@@ -7,7 +7,7 @@
   var AUTH_KEY = "actnow-auth-v1";
   var PROJECTS_KEY = "actnow-projects-v1";
   var API = "/api/auth";
-  var VIDEO_B64 = "/assets/gate-video.b64.txt?v=20270101c";
+  var VIDEO_B64 = "/assets/gate-video.b64.txt?v=20270101d";
   var mode = "login";
   var saveTimer = null;
   var pendingList = null;
@@ -127,6 +127,8 @@
       '<input id="gatePassword" type="password" autocomplete="current-password" placeholder="密码（至少 6 位）">' +
       '<button type="button" class="gate-submit" id="gateSubmit">登录进入</button>' +
       '<p class="gate-err" id="gateErr"></p>' +
+      '<p class="gate-msg" id="gateMsg" hidden></p>' +
+      '<button type="button" class="gate-resend" id="gateResend" hidden>重发验证邮件</button>' +
       '<p class="gate-note">第一次登录会自动把这台设备已有的项目记录导入你的账号，换手机登录同一账号即可看到。</p>' +
       "</div>";
     document.body.appendChild(gate);
@@ -141,13 +143,16 @@
       mode = m;
       document.getElementById("gateTabLogin").classList.toggle("on", m === "login");
       document.getElementById("gateTabRegister").classList.toggle("on", m === "register");
-      document.getElementById("gateSubmit").textContent = m === "login" ? "登录进入" : "注册并进入";
+      document.getElementById("gateSubmit").textContent = m === "login" ? "登录进入" : "注册并发送验证邮件";
       document.getElementById("gatePassword").autocomplete = m === "login" ? "current-password" : "new-password";
       document.getElementById("gateErr").textContent = "";
+      var msg = document.getElementById("gateMsg"); if (msg) { msg.hidden = true; msg.textContent = ""; }
+      var rs = document.getElementById("gateResend"); if (rs) rs.hidden = true;
     }
     document.getElementById("gateTabLogin").addEventListener("click", function () { setMode("login"); });
     document.getElementById("gateTabRegister").addEventListener("click", function () { setMode("register"); });
     document.getElementById("gateSubmit").addEventListener("click", submit);
+    document.getElementById("gateResend").addEventListener("click", resendVerification);
     document.getElementById("gatePassword").addEventListener("keydown", function (e) {
       if (e.key === "Enter") submit();
     });
@@ -168,6 +173,31 @@
     });
     document.getElementById("actnowGateVideo").addEventListener("click", toggleSound);
 
+    function showVerifyState(text, isError) {
+      var msg = document.getElementById("gateMsg");
+      var err = document.getElementById("gateErr");
+      var rs = document.getElementById("gateResend");
+      if (isError) { err.textContent = text; msg.hidden = true; }
+      else { err.textContent = ""; msg.textContent = text; msg.hidden = false; }
+      rs.hidden = false;
+    }
+    function resendVerification() {
+      var email = document.getElementById("gateEmail").value.trim();
+      var rs = document.getElementById("gateResend");
+      if (!email) { document.getElementById("gateErr").textContent = "先填邮箱，再重发验证邮件"; return; }
+      rs.disabled = true;
+      var left = 60;
+      rs.textContent = "重发验证邮件（" + left + " 秒后可再发）";
+      var timer = setInterval(function () {
+        left--;
+        if (left <= 0) { clearInterval(timer); rs.disabled = false; rs.textContent = "重发验证邮件"; }
+        else rs.textContent = "重发验证邮件（" + left + " 秒后可再发）";
+      }, 1000);
+      api("resend-verification", { email: email }).then(function (d) {
+        if (d.alreadyVerified) { showVerifyState(d.message, false); document.getElementById("gateResend").hidden = true; return; }
+        showVerifyState(d.message || d.error || "已尝试重发，请查收邮箱（含垃圾邮件箱）", !d.ok);
+      }).catch(function () { showVerifyState("网络异常，验证邮件没发出去，请稍后再试", true); });
+    }
     function submit() {
       var email = document.getElementById("gateEmail").value.trim();
       var password = document.getElementById("gatePassword").value;
@@ -178,7 +208,11 @@
       btn.textContent = mode === "login" ? "登录中…" : "注册中…";
       api(mode, { email: email, password: password }).then(function (d) {
         btn.disabled = false;
-        btn.textContent = mode === "login" ? "登录进入" : "注册并进入";
+        btn.textContent = mode === "login" ? "登录进入" : "注册并发送验证邮件";
+        if (d.needVerification) {
+          showVerifyState(d.message || d.error || "验证邮件已发到邮箱，点链接后回来登录", !d.ok);
+          return;
+        }
         if (!d.ok || !d.accessToken) {
           err.textContent = d.error || "失败，请重试";
           return;
@@ -188,7 +222,7 @@
         syncProjects();
       }).catch(function () {
         btn.disabled = false;
-        btn.textContent = mode === "login" ? "登录进入" : "注册并进入";
+        btn.textContent = mode === "login" ? "登录进入" : "注册并发送验证邮件";
         err.textContent = "网络异常，请重试";
       });
     }
@@ -284,7 +318,7 @@
           '<button type="button" data-act="admin-reset-password" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">重置密码</button>' +
           '<button type="button" class="danger" data-act="admin-delete" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">删除</button>';
         return "<tr><td>" + esc(u.email) + "</td><td>" + fmtTime(u.createdAt) + "</td><td>" + fmtTime(u.lastSignInAt) +
-          "</td><td>" + u.projectCount + "</td><td>" + (banned ? "已禁用" : "正常") + "</td><td class=\"admin-ops\">" + ops + "</td></tr>";
+          "</td><td>" + u.projectCount + "</td><td>" + (banned ? "已禁用" : (u.emailConfirmed === false ? "待验证" : "正常")) + "</td><td class=\"admin-ops\">" + ops + "</td></tr>";
       }).join("");
       Array.prototype.forEach.call(rows.querySelectorAll("button[data-act]"), function (btn) {
         btn.addEventListener("click", function () {
@@ -350,8 +384,34 @@
     if (!silent) window.scrollTo(0, 0);
   }
 
+  function handleVerifyCallback() {
+    var hash = window.location.hash || "";
+    if (hash.indexOf("access_token=") < 0 && hash.indexOf("error") < 0) return false;
+    var params = {};
+    hash.replace(/^#/, "").split("&").forEach(function (kv) {
+      var i = kv.indexOf("=");
+      if (i > 0) params[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, " "));
+    });
+    if (params.access_token) {
+      storeAuth({ accessToken: params.access_token, refreshToken: params.refresh_token || "", email: "" });
+      try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch (e) {}
+      return true;
+    }
+    if (params.error || params.error_code) {
+      try { history.replaceState(null, "", window.location.pathname + window.location.search); } catch (e) {}
+      setTimeout(function () {
+        var err = document.getElementById("gateErr");
+        if (err) err.textContent = "验证链接已失效或过期，请登录时点「重发验证邮件」重新获取。";
+        var rs = document.getElementById("gateResend");
+        if (rs) rs.hidden = false;
+      }, 0);
+    }
+    return false;
+  }
+
   function init() {
     buildGate();
+    handleVerifyCallback();
     if (isLoggedIn()) {
       enterSite();
       api("me", {}, true).then(function (d) {
@@ -361,7 +421,15 @@
             logout(true);
           });
         }
-        if (d.ok) return syncProjects();
+        if (d.ok) {
+          var a = loadAuth();
+          if (a && !a.email && d.email) {
+            storeAuth({ accessToken: a.accessToken, refreshToken: a.refreshToken, email: d.email });
+            var em = document.getElementById("actnowAccountEmail");
+            if (em) em.textContent = d.email;
+          }
+          return syncProjects();
+        }
       }).catch(function () { /* 离线先放行本地使用 */ });
     } else {
       document.documentElement.classList.add("actnow-gated");

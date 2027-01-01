@@ -31,6 +31,9 @@ html.actnow-gated body { overflow: hidden; background: #05080a; }
   background: #2ebd85; color: #06281a; font-size: 16px; font-weight: 700; }
 #actnowGate .gate-submit:disabled { opacity: .55; }
 #actnowGate .gate-err { min-height: 18px; margin: 10px 0 0; font-size: 13px; color: #f6465d; }
+#actnowGate .gate-msg { margin: 10px 0 0; font-size: 13px; color: #2ebd85; line-height: 1.6; }
+#actnowGate .gate-resend { margin-top: 10px; width: 100%; padding: 11px 0; border-radius: 10px; cursor: pointer; border: 1px solid #2ebd85; background: transparent; color: #2ebd85; font-size: 15px; font-weight: 700; }
+#actnowGate .gate-resend:disabled { opacity: .55; }
 #actnowGate .gate-note { margin: 6px 0 0; font-size: 12px; color: #9aa7ad; line-height: 1.6; }
 #actnowAccountChip { position: fixed; left: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 9000;
   display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px;

@@ -1,4 +1,6 @@
 // 账号登录同步：邮箱+密码（Supabase Auth，密码只存哈希）+ 项目记录云端同步。
+// 新注册须邮箱验证（创建时 email_confirm:false + 发确认邮件，未点链接登录被拦）；
+// 存量账号创建时均为已确认状态，不受影响、不用重新注册。
 // 项目数据存账号 user_metadata.actnow_projects，无需新建表；私有数据只经本接口按登录态读写，不进公开页面。
 // env 未配置时 503，不敞开放行。service role key 只在服务端使用，永不下发前端。
 
@@ -72,6 +74,33 @@ async function signIn(s, email, password) {
   return supaFetch(s, "/auth/v1/token?grant_type=password", { method: "POST", body: { email, password } });
 }
 
+const SITE_URL = "https://actnow-cwi.pages.dev/";
+async function sendConfirmation(s, email) {
+  const r = await supaFetch(s, "/auth/v1/resend?redirect_to=" + encodeURIComponent(SITE_URL), {
+    method: "POST",
+    body: { type: "signup", email: email, options: { email_redirect_to: SITE_URL } }
+  });
+  const msg = (r.data && (r.data.msg || r.data.message || r.data.error_description || r.data.error)) || "";
+  return { ok: r.status < 400, status: r.status, msg: String(msg || "") };
+}
+async function findUserByEmail(s, email) {
+  const r = await supaFetch(s, "/auth/v1/admin/users?page=1&per_page=1000", { headers: adminHeaders(s) });
+  if (r.status >= 400 || !r.data) return null;
+  const list = Array.isArray(r.data.users) ? r.data.users : (Array.isArray(r.data) ? r.data : []);
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] && String(list[i].email || "").trim().toLowerCase() === email) return list[i];
+  }
+  return null;
+}
+function needVerificationOut(email, mail) {
+  return json({
+    ok: true, needVerification: true, email: email, mailSent: !!mail.ok,
+    message: mail.ok
+      ? "验证邮件已发到 " + email + "，点邮件里的链接完成验证后，回来登录即可。没收到先看垃圾邮件箱。"
+      : "账号已创建，但验证邮件发送失败（" + (mail.msg || mail.status) + "）。请稍后点「重发验证邮件」再试。"
+  });
+}
+
 export async function onRequestPost(context) {
   const { request, env } = context;
   const s = supa(env);
@@ -89,22 +118,52 @@ export async function onRequestPost(context) {
       if (password.length < 6) return json({ ok: false, error: "密码至少 6 位" }, 400);
 
       if (action === "register") {
+        const existing = await findUserByEmail(s, email);
+        if (existing && existing.email_confirmed_at) {
+          return json({ ok: false, error: "这个邮箱已注册，请直接登录" }, 409);
+        }
+        if (existing) {
+          // 已注册但还没验证：重发验证邮件，不重复建号
+          return needVerificationOut(email, await sendConfirmation(s, email));
+        }
         const created = await supaFetch(s, "/auth/v1/admin/users", {
           method: "POST",
           headers: { authorization: "Bearer " + s.key },
-          body: { email, password, email_confirm: true, user_metadata: { actnow_projects: [], actnow_projects_updated_at: 0 } }
+          body: { email, password, email_confirm: false, user_metadata: { actnow_projects: [], actnow_projects_updated_at: 0 } }
         });
         if (created.status >= 400) {
           const msg = (created.data && (created.data.msg || created.data.message || created.data.error_description)) || "";
           if (/already|exists|registered/i.test(msg)) return json({ ok: false, error: "这个邮箱已注册，请直接登录" }, 409);
           return json({ ok: false, error: "注册失败：" + (msg || created.status) }, 400);
         }
+        return needVerificationOut(email, await sendConfirmation(s, email));
       }
       const signed = await signIn(s, email, password);
       if (signed.status !== 200 || !signed.data || !signed.data.access_token) {
-        return json({ ok: false, error: action === "login" ? "邮箱或密码不对" : "注册成功但自动登录失败，请手动登录" }, 401);
+        const code = signed.data && (signed.data.error_code || signed.data.code);
+        const msg = (signed.data && (signed.data.msg || signed.data.message || signed.data.error_description)) || "";
+        if (code === "email_not_confirmed" || /email not confirmed/i.test(msg)) {
+          return json({ ok: false, code: "email_not_confirmed", needVerification: true, email: email,
+            error: "邮箱还没验证，先点验证邮件里的链接完成验证，再回来登录。没收到可以重发。" }, 403);
+        }
+        return json({ ok: false, error: "邮箱或密码不对" }, 401);
       }
       return json(sessionOut(signed.data));
+    }
+
+    if (action === "resend-verification") {
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ ok: false, error: "邮箱格式不正确" }, 400);
+      const existing = await findUserByEmail(s, email);
+      if (existing && existing.email_confirmed_at) {
+        return json({ ok: true, alreadyVerified: true, email: email, message: "这个邮箱已经验证过了，直接登录即可。" });
+      }
+      if (!existing) {
+        // 不暴露账号是否存在
+        return json({ ok: true, needVerification: true, email: email, mailSent: false,
+          message: "如果该邮箱已注册且未验证，验证邮件会发到该邮箱；没注册请先注册。" });
+      }
+      return needVerificationOut(email, await sendConfirmation(s, email));
     }
 
     if (action === "refresh") {
@@ -120,7 +179,7 @@ export async function onRequestPost(context) {
       if (!user) return json({ ok: false, error: "未登录或登录已过期" }, 401);
       const meta = user.user_metadata || {};
 
-      if (action === "me") return json({ ok: true, email: user.email || "", isAdmin: isAdmin(user) });
+      if (action === "me") return json({ ok: true, email: user.email || "", isAdmin: isAdmin(user), emailConfirmed: !!user.email_confirmed_at });
 
       if (action === "projects-get") {
         return json({
@@ -167,6 +226,7 @@ export async function onRequestPost(context) {
             createdAt: u.created_at || null,
             lastSignInAt: u.last_sign_in_at || null,
             bannedUntil: u.banned_until || null,
+            emailConfirmed: !!u.email_confirmed_at,
             projectCount: Array.isArray(meta.actnow_projects) ? meta.actnow_projects.length : 0,
             isAdmin: isAdmin(u)
           };
