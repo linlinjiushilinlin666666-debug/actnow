@@ -7,7 +7,7 @@
   var AUTH_KEY = "actnow-auth-v1";
   var PROJECTS_KEY = "actnow-projects-v1";
   var API = "/api/auth";
-  var VIDEO_B64 = "/assets/gate-video.b64.txt";
+  var VIDEO_B64 = "/assets/gate-video.b64.txt?v=20270101b";
   var mode = "login";
   var saveTimer = null;
   var pendingList = null;
@@ -116,6 +116,7 @@
     gate.innerHTML =
       '<video id="actnowGateVideo" autoplay muted loop playsinline></video>' +
       '<div class="gate-shade"></div>' +
+      '<button type="button" id="gateSoundBtn" class="gate-sound">🔊 点我开声音</button>' +
       '<div class="gate-panel">' +
       '<div class="gate-brand">Act<em>Now</em></div>' +
       '<p class="gate-sub">登录后进入，项目记录自动同步到你的账号</p>' +
@@ -151,6 +152,20 @@
       if (e.key === "Enter") submit();
     });
     document.getElementById("actnowLogout").addEventListener("click", function () { logout(false); });
+    /* 带声自动播放会被浏览器拦截：先静音自动循环，用户点按钮/视频再开声 */
+    function toggleSound() {
+      var video = document.getElementById("actnowGateVideo");
+      var btn = document.getElementById("gateSoundBtn");
+      video.muted = !video.muted;
+      btn.textContent = video.muted ? "🔊 点我开声音" : "🔇 点我静音";
+      btn.classList.toggle("on", !video.muted);
+      if (video.paused) video.play().catch(function () {});
+    }
+    document.getElementById("gateSoundBtn").addEventListener("click", function (e) {
+      e.stopPropagation();
+      toggleSound();
+    });
+    document.getElementById("actnowGateVideo").addEventListener("click", toggleSound);
 
     function submit() {
       var email = document.getElementById("gateEmail").value.trim();

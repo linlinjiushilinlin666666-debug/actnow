@@ -5,8 +5,13 @@ html.actnow-gated body { overflow: hidden; background: #05080a; }
   font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
 #actnowGate[hidden] { display: none !important; }
 #actnowGate video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-#actnowGate .gate-shade { position: absolute; inset: 0;
+#actnowGate .gate-shade { position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(to top, rgba(5,8,10,.88) 0%, rgba(5,8,10,.25) 45%, rgba(5,8,10,0) 70%); }
+#actnowGate .gate-sound { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 16px;
+  z-index: 2; padding: 10px 16px; border-radius: 999px; cursor: pointer;
+  border: 1px solid #2ebd85; background: rgba(14,17,19,.85); color: #2ebd85;
+  font-size: 15px; font-weight: 700; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+#actnowGate .gate-sound.on { background: #2ebd85; color: #06281a; }
 #actnowGate .gate-panel { position: absolute; left: 50%; bottom: max(28px, env(safe-area-inset-bottom));
   transform: translateX(-50%); width: min(92vw, 380px); box-sizing: border-box;
   background: rgba(14,17,19,.82); border: 1px solid #262d31; border-radius: 16px;
