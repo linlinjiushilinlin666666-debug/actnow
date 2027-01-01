@@ -1,0 +1,92 @@
+{
+  "at": "2027-01-01T18:49:13.955Z",
+  "passed": 17,
+  "failed": 0,
+  "results": [
+    {
+      "name": "办公室真实数据加载：KPI 全部来自项目记录（进行中 1 / 即将到期 1），无演示假数字",
+      "pass": true,
+      "detail": "KPI 进行中=1 待你确认=0 反馈=0 阻塞=0 到期=1；项目 2 个；3D ready"
+    },
+    {
+      "name": "Agent 在岗：5 个注册 Agent，无心跳全部标离线；真实心跳后 Muse-1 变在线/工作中",
+      "pass": true,
+      "detail": "5 个 Agent 初始全离线 → 心跳后 Muse-1 在线（工作中）· 1/5 在线"
+    },
+    {
+      "name": "黑马作战桌：真实记录字段 + 4 类角色 + 7 步 + 收益「不可估值」+ 周期领取提醒",
+      "pass": true,
+      "detail": "7 步 / 7 角色 / 已实现 — / 预计现金收益 不可估值（未发币、无公开价格）/ 提醒 2 条"
+    },
+    {
+      "name": "角色分派可配置：总控改为 WorkBuddy → 保存 → 记录写回并带指派时间与操作人",
+      "pass": true,
+      "detail": "director→WorkBuddy；roleMeta.assignedBy=owner；其余角色不变"
+    },
+    {
+      "name": "教练面板：显示 7 步流程与当前步骤；「卡住了」→ 状态 blocked → 指派 Muse-1 → 进度日志真实入库 → 顶部紧急提醒 + KPI 阻塞",
+      "pass": true,
+      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmydcj4ms6r21 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
+    },
+    {
+      "name": "教练「我做完了」：无证据=自报完成待补证据；有证据=待核验；核验通过=已完成并推进；让 Muse 代做=指派 Muse-1",
+      "pass": true,
+      "detail": "self_reported → verify_pending（非法链接被拒）→ verify done（推进 s2）→ assign_muse blocked；4 条日志入库"
+    },
+    {
+      "name": "发布黑马公开交接包（复用既有接口）：DB 只存哈希 + 公开接口不泄露收益/账号/备份码",
+      "pass": true,
+      "detail": "space=b60c271d… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
+    },
+    {
+      "name": "羊毛同事 Agent：资料内问题正常回答（带 packageVersion）；隐私/越界问题只返回 needOwner 并进入作者「待你确认」",
+      "pass": true,
+      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 9665a912…"
+    },
+    {
+      "name": "办公室实时反映：KPI 待你确认=1、顶部紧急提醒、会客区看到问题与外部会话",
+      "pass": true,
+      "detail": "KPI 待你确认=1；顶部提醒 + 舞台提示；会客区列出问题与会话"
+    },
+    {
+      "name": "办公室会客区回复：作者亲自回复 → 落库为 role=owner → 游客 poll 立刻看到「作者本人」回复 → 待确认清零、事件自动归档",
+      "pass": true,
+      "detail": "owner 回复入库（replyTo=3）；poll 可见；待你确认 1→0；事件自动归档"
+    },
+    {
+      "name": "反馈审核：羊毛同事提交新坑 → 办公室待审核反馈=1 → 通过并生成新版本 v2（实操补充）→ 原始项目记录零改动；公开包不含隐私",
+      "pass": true,
+      "detail": "feedback pending→approved（v2，备注已存）；原始项目记录逐字节相同；公开包 v2 含「实操补充」"
+    },
+    {
+      "name": "撤销立即生效：撤销分享后公开接口/聊天接口 410 revoked，办公室显示已撤销，反馈审核不受影响",
+      "pass": true,
+      "detail": "公开/聊天接口均 410 revoked；会客区显示「已撤销」"
+    },
+    {
+      "name": "项目记录页升级：卡片显示角色、步骤状态、收益「不可估值」、提醒、协作进度日志；按钮改为「交给羊毛同事」且仍能打开交接室",
+      "pass": true,
+      "detail": "角色/收益不可估值/权益分类/周期提醒/步骤状态/协作日志齐全；「交给羊毛同事」按钮仍打开交接室"
+    },
+    {
+      "name": "回归：原有项目记录功能正常（统计、筛选、新增表单、导出按钮、云同步状态）",
+      "pass": true,
+      "detail": "统计 8 项；搜索过滤正常；新增表单可打开；云备份状态：「已开启：新增或修改项目后自动备份到云端」"
+    },
+    {
+      "name": "393px 手机端办公室：全景 / 作战桌 / 教练 / 会客区 均无横向滚动",
+      "pass": true,
+      "detail": "393×852：总览/作战桌/教练/会客区 scrollWidth=393，抽屉内部无横向溢出"
+    },
+    {
+      "name": "数据契约与文档存在且包含关键字段",
+      "pass": true,
+      "detail": "docs/office-data-contract.md 可访问，含注册表/字段/事件/接口"
+    },
+    {
+      "name": "浏览器控制台无报错（办公室桌面 + 手机、项目记录页）",
+      "pass": true,
+      "detail": "pageerror / console error = 0"
+    }
+  ]
+}

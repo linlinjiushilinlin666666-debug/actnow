@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI 协作办公室 · ActNow</title>
+<meta name="description" content="ActNow AI 协作办公室：真实项目记录、真实 Agent 在岗状态、待你确认的问题与待审核反馈的 3D 可视化投影。" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<link rel="stylesheet" href="/office.css?v=20270103a" />
+<link rel="stylesheet" href="/auth-gate.css?v=20270101d" />
+<script>try{if(!JSON.parse(localStorage.getItem("actnow-auth-v1")||"null"))document.documentElement.classList.add("actnow-gated")}catch(e){document.documentElement.classList.add("actnow-gated")}</script>
+</head>
+<body class="of-page">
+<div id="ofApp" class="of-app">
+  <header class="of-top">
+    <div class="of-brand">
+      <a class="of-back" href="/index.html#projects" title="返回项目记录" aria-label="返回项目记录">←</a>
+      <div class="of-brand-text">
+        <h1>AI 协作办公室</h1>
+        <p>OFFICE · 真实数据投影<span class="of-dot">·</span><span id="ofToday">—</span></p>
+      </div>
+    </div>
+    <div class="of-kpis" id="ofKpis" aria-label="关键指标"></div>
+    <div class="of-top-actions">
+      <span class="of-mode" id="ofMode" title="所有数字均来自真实项目记录 / Agent 心跳 / 对外交接数据">真实数据</span>
+      <button type="button" class="of-btn" id="ofRefresh" data-of="refresh">刷新</button>
+    </div>
+  </header>
+
+  <div class="of-events" id="ofEvents" hidden></div>
+
+  <main class="of-main">
+    <aside class="of-panel of-queue" aria-label="项目队列">
+      <div class="of-ph"><strong>项目队列</strong><span id="ofQueueCount" class="of-ph-sub"></span></div>
+      <div class="of-tabs" id="ofQueueTabs" role="tablist">
+        <button type="button" class="of-tab active" data-of="filter" data-filter="all">全部</button>
+        <button type="button" class="of-tab" data-of="filter" data-filter="active">进行中</button>
+        <button type="button" class="of-tab" data-of="filter" data-filter="pending">待你确认</button>
+        <button type="button" class="of-tab" data-of="filter" data-filter="blocked">阻塞</button>
+        <button type="button" class="of-tab" data-of="filter" data-filter="done">已完成</button>
+      </div>
+      <div class="of-queue-list" id="ofQueueList"><div class="of-empty">正在读取项目记录…</div></div>
+    </aside>
+
+    <section class="of-stage" aria-label="3D 办公室">
+      <canvas id="office3d"></canvas>
+      <div class="of-fallback" id="of3dFallback" hidden>
+        <strong>3D 场景未渲染</strong>
+        <p id="of3dFallbackText">当前环境不支持 WebGL，办公室的 3D 场景无法显示；左侧项目队列、右侧 Agent 在岗与作战桌 / 教练 / 会客区仍可正常使用。</p>
+      </div>
+      <div class="of-cam" id="ofCam" role="group" aria-label="镜头视角">
+        <button type="button" data-of="cam" data-view="overview" class="active">全景</button>
+        <button type="button" data-of="cam" data-view="work">工位区</button>
+        <button type="button" data-of="cam" data-view="review">审核台</button>
+        <button type="button" data-of="cam" data-view="lounge">会客区</button>
+      </div>
+      <div class="of-3d-hint" id="of3dHint">点击工位上的 Agent、审核台包裹或访客，打开作战桌 / 教练 / 会客区</div>
+      <div class="of-visitor-strip" id="ofVisitorStrip" hidden></div>
+    </section>
+
+    <aside class="of-panel of-team" aria-label="Agent 在岗">
+      <div class="of-ph"><strong>Agent 在岗</strong><span id="ofTeamOnline" class="of-ph-sub"></span></div>
+      <div class="of-team-list" id="ofTeamList"><div class="of-empty">正在读取 Agent 注册表…</div></div>
+      <div class="of-handoff-box" id="ofHandoffBox"></div>
+    </aside>
+  </main>
+
+  <div class="of-mask" id="ofMask" hidden data-of="close-drawer"></div>
+  <aside class="of-drawer" id="ofDrawer" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-label="详情面板"></aside>
+
+  <div class="of-toast" id="ofToast" role="status" aria-live="polite"></div>
+</div>
+
+<script src="/office3d.js?v=20270103a" defer></script>
+<script src="/auth-gate.js?v=20270103a" defer></script>
+<script src="/office.js?v=20270103a" defer></script>
+</body>
+</html>

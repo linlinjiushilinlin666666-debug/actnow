@@ -8,12 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MIGRATION = path.resolve(__dirname, '../../supabase/migrations/20270102000000_project_handoff.sql');
-const ALLOWED_TABLES = new Set([
-  'project_handoff_spaces', 'project_handoff_packages', 'project_handoff_sessions', 'project_handoff_messages',
-  'project_handoff_summaries', 'project_handoff_feedback', 'project_handoff_audit_log', 'project_handoff_rate_events',
-  'snapshot_runs',
-]);
+const MIGRATIONS_DIR = path.resolve(__dirname, '../../supabase/migrations');
+// 表白名单由实际迁移后的数据库结构决定（见 startLocalSupabase 中的 ALLOWED_TABLES 填充）
+const ALLOWED_TABLES = new Set();
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 
 function readBody(req) {
@@ -44,7 +41,11 @@ export async function startLocalSupabase(port) {
     grant all on all tables in schema alpha_radar to service_role;
     grant usage, select on all sequences in schema alpha_radar to service_role;
   `);
-  await db.exec(fs.readFileSync(MIGRATION, 'utf8'));
+  // 按文件名顺序执行全部迁移（项目交接室 + AI 协作办公室 + 以后新增的）
+  const migrationFiles = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+  for (const f of migrationFiles) await db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, f), 'utf8'));
+  const tblRes = await db.query("select table_name from information_schema.tables where table_schema in ('public','alpha_radar')");
+  tblRes.rows.forEach((r) => ALLOWED_TABLES.add(r.table_name));
 
   const users = new Map(); // id -> user
   const byEmail = new Map();

@@ -174,6 +174,8 @@ async function handleMessage(env, request, body, space, ip) {
     messageId: assistantRow ? assistantRow.id : null,
     reply,
     needOwner: pending,
+    // 回答必须带当前公开交接包版本（外部 Agent 据此判断是否需要刷新资料）
+    packageVersion: pkg ? pkg.version : 0,
   });
 }
 

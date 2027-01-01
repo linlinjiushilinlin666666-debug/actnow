@@ -13,6 +13,15 @@
   var TERMINAL = { ended: 1, dropped: 1 };
   var PRIORITIES = ["S", "A", "B", "C"];
 
+  /* AI 协作办公室（P1）：角色 / 步骤轨迹 / 收益模型 / 提醒 / 协作进度日志（服务端 /api/office 派生并写回） */
+  var ROLE_KEYS = ["recorder", "director", "notifier", "estimator", "executor", "coach", "reviewer"];
+  var ROLE_LABELS = { recorder: "记录人", director: "总控", notifier: "通知人", estimator: "收益测算", executor: "执行", coach: "教练", reviewer: "质检" };
+  var DEFAULT_ROLES = { recorder: "doubao", director: "doubao", notifier: "muse-2", estimator: "workbuddy", executor: "muse-1", coach: "doubao", reviewer: "muse-2" };
+  var AGENT_NAMES = { owner: "你", doubao: "豆包", workbuddy: "WorkBuddy", "muse-1": "Muse-1", "muse-2": "Muse-2" };
+  var STEP_LABELS = { pending: "待办", in_progress: "进行中", self_reported: "自报完成 · 待补证据", verify_pending: "待核验", done: "已完成", blocked: "卡住", skipped: "已跳过" };
+  var LOG_KIND_LABELS = { done: "上报完成", stuck: "上报卡住", skip: "跳过", evidence: "补充证据", verify: "核验通过", assign: "指派", note: "备注" };
+  var ITEM_KIND_LABELS = { claimed: "已领取", pending: "待发放", recurring: "周期产出", info: "其他权益" };
+
   var projects = [];
   var state = { status: "all", done: "all", search: "", sort: "updated" };
   var openLogs = {};
@@ -120,6 +129,143 @@
     return out;
   }
   function cautionLines(text) { return listLines(text, 8); }
+
+  /* ---------- 协作扩展字段的归一化与轻量派生（页面展示用；服务端 enrichProject 口径一致） ---------- */
+  function normRoles(raw) {
+    var src = raw && typeof raw === "object" ? raw : {};
+    var out = {};
+    ROLE_KEYS.forEach(function (k) {
+      var v = String(src[k] || "").trim();
+      out[k] = AGENT_NAMES[v] ? v : DEFAULT_ROLES[k];
+    });
+    return out;
+  }
+  function normRoleMeta(raw) {
+    var src = raw && typeof raw === "object" ? raw : {};
+    var out = {};
+    ROLE_KEYS.forEach(function (k) {
+      var m = src[k] && typeof src[k] === "object" ? src[k] : {};
+      out[k] = { assignedAt: typeof m.assignedAt === "string" ? m.assignedAt : "", assignedBy: String(m.assignedBy || "").slice(0, 40) };
+    });
+    return out;
+  }
+  function normStepsTrack(raw) {
+    var out = [];
+    if (!Array.isArray(raw)) return out;
+    for (var i = 0; i < raw.length && out.length < 40; i++) {
+      var s = raw[i];
+      if (!s || typeof s !== "object") continue;
+      var title = String(s.title || "").trim().slice(0, 200);
+      if (!title) continue;
+      out.push({
+        id: String(s.id || ("s" + (i + 1))).slice(0, 24),
+        title: title,
+        instruction: String(s.instruction || title).trim().slice(0, 600),
+        status: STEP_LABELS[s.status] ? s.status : "pending",
+        evidenceRequired: s.evidenceRequired === true,
+        evidenceUrl: typeof s.evidenceUrl === "string" && /^https?:\/\//i.test(s.evidenceUrl) ? s.evidenceUrl.slice(0, 400) : "",
+        evidenceNote: String(s.evidenceNote || "").slice(0, 300),
+        completedAt: typeof s.completedAt === "string" ? s.completedAt : null,
+        verifiedBy: String(s.verifiedBy || "").slice(0, 40),
+        assignee: String(s.assignee || "").slice(0, 40),
+        updatedAt: typeof s.updatedAt === "string" ? s.updatedAt : null
+      });
+    }
+    return out;
+  }
+  function normProgressLogs(raw) {
+    var out = [];
+    if (!Array.isArray(raw)) return out;
+    for (var i = 0; i < raw.length && out.length < 300; i++) {
+      var l = raw[i];
+      if (!l || typeof l !== "object") continue;
+      var text = String(l.text || "").trim().slice(0, 500);
+      out.push({
+        id: String(l.id || ("pl" + i)).slice(0, 40),
+        at: typeof l.at === "string" ? l.at : "",
+        stepId: String(l.stepId || "").slice(0, 24),
+        stepTitle: String(l.stepTitle || "").slice(0, 200),
+        actor: String(l.actor || "owner").slice(0, 40),
+        actorName: String(l.actorName || AGENT_NAMES[l.actor] || "你").slice(0, 40),
+        kind: LOG_KIND_LABELS[l.kind] ? l.kind : "note",
+        text: text,
+        evidence: typeof l.evidence === "string" && /^https?:\/\//i.test(l.evidence) ? l.evidence.slice(0, 400) : "",
+        next: String(l.next || "").slice(0, 240),
+        assignee: String(l.assignee || "").slice(0, 40),
+        status: l.status === "open" ? "open" : "done"
+      });
+    }
+    return out;
+  }
+  function normEarnings(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var exp = raw.expected && typeof raw.expected === "object" ? raw.expected : {};
+    var items = [];
+    if (Array.isArray(raw.items)) {
+      for (var i = 0; i < raw.items.length && items.length < 16; i++) {
+        var it = raw.items[i];
+        if (!it || typeof it !== "object" || !it.text) continue;
+        items.push({ text: String(it.text).slice(0, 160), kind: ITEM_KIND_LABELS[it.kind] ? it.kind : "info" });
+      }
+    }
+    return {
+      invested: typeof raw.invested === "number" && isFinite(raw.invested) ? raw.invested : 0,
+      realized: typeof raw.realized === "number" && isFinite(raw.realized) ? raw.realized : null,
+      items: items,
+      expected: {
+        kind: exp.kind === "estimated" ? "estimated" : "unvaluable",
+        amount: typeof exp.amount === "number" && isFinite(exp.amount) ? exp.amount : null,
+        reason: String(exp.reason || "").slice(0, 160),
+        confidence: ["high", "medium", "low"].indexOf(exp.confidence) >= 0 ? exp.confidence : "low",
+        formula: String(exp.formula || "").slice(0, 300),
+        sources: Array.isArray(exp.sources) ? exp.sources.slice(0, 6).map(function (x) { return { label: String((x && x.label) || "").slice(0, 120), url: (x && x.url) || "" }; }) : []
+      },
+      invalidConditions: Array.isArray(raw.invalidConditions) ? raw.invalidConditions.slice(0, 8).map(function (x) { return String(x).slice(0, 160); }) : [],
+      updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : ""
+    };
+  }
+  function normReminders(raw) {
+    var out = [];
+    if (!Array.isArray(raw)) return out;
+    for (var i = 0; i < raw.length && out.length < 12; i++) {
+      var r = raw[i];
+      if (!r || typeof r !== "object") continue;
+      out.push({ kind: String(r.kind || "").slice(0, 24), title: String(r.title || "").slice(0, 160), cadence: String(r.cadence || "").slice(0, 12), note: String(r.note || "").slice(0, 160), due: validDateStr(r.due) ? r.due : "" });
+    }
+    return out;
+  }
+  /* 页面层兜底：记录还没被办公室服务端派生过时，也能按同一口径显示角色 / 步骤 / 收益 */
+  function rolesOf(p) { return p.roles || normRoles(null); }
+  function trackOf(p) {
+    if (p.stepsTrack && p.stepsTrack.length) return p.stepsTrack;
+    var lines = listLines(p.steps, 14);
+    var done = p.completed === true;
+    return lines.map(function (t, i) { return { id: "s" + (i + 1), title: t, status: done ? "done" : "pending", evidenceRequired: false, evidenceUrl: "", assignee: "" }; });
+  }
+  function earningsOf(p) {
+    if (p.earnings) return p.earnings;
+    var items = [];
+    String(p.rewardText || "").split(/[；;\n]+/).forEach(function (raw) {
+      var t = raw.replace(/^[\s•·\-*]+/, "").trim();
+      if (!t || items.length >= 12) return;
+      var kind = "info";
+      if (/待.{0,6}(发放|到账|领取|解锁|结算)|未发放|尚未发放|待平台发放/.test(t)) kind = "pending";
+      else if (/已领取|已到账|已发放|已变现|已提现/.test(t)) kind = "claimed";
+      else if (/每日|每天|周期|定期|每周|产[出矿]|挖矿|需.{0,8}领取|持续领取/.test(t)) kind = "recurring";
+      items.push({ text: t.slice(0, 160), kind: kind });
+    });
+    var hasUsd = p.rewardUsd != null && p.rewardUsd !== "" && isFinite(Number(p.rewardUsd));
+    var text = [p.rewardText, p.note, p.caution, p.doneSummary].join(" ");
+    var reason = /未发币|未上市|无公开价格|无市场价格|没有公开价格|暂无价格|无价格|积分凭证|非现金/.test(text) ? "未发币、无公开价格" : "暂无公开价格或官方兑换规则";
+    return {
+      invested: p.cost == null ? 0 : p.cost,
+      realized: p.gain == null ? null : p.gain,
+      items: items,
+      expected: hasUsd ? { kind: "estimated", amount: Number(p.rewardUsd), reason: "", confidence: "medium", formula: "沿用项目记录里已有的预计金额；未附公开价格来源，请人工核验", sources: [] } : { kind: "unvaluable", amount: null, reason: reason, confidence: "low", formula: "", sources: [] },
+      invalidConditions: hasUsd ? [] : ["未发币/无公开价格，不计入现金收益；发币或公布兑换规则后需重新测算"],
+      updatedAt: ""
+    };
+  }
 
   /* 绑定账号抓取（前端兜底，与服务端同一口径）：
      AI 总结里邮箱/地址常带 ** 脱敏，必须原样记下，不然不知道绑的是哪个账号 */
@@ -293,6 +439,13 @@
       completedAt: typeof raw.completedAt === "number" && isFinite(raw.completedAt) ? raw.completedAt : null,
       editCount: typeof raw.editCount === "number" && isFinite(raw.editCount) && raw.editCount > 0 ? Math.min(9999, Math.floor(raw.editCount)) : 0,
       logs: logs,
+      roles: normRoles(raw.roles),
+      roleMeta: normRoleMeta(raw.roleMeta),
+      stepsTrack: normStepsTrack(raw.stepsTrack),
+      progressLogs: normProgressLogs(raw.progressLogs),
+      earnings: normEarnings(raw.earnings),
+      reminders: normReminders(raw.reminders),
+      handoffPackageId: String(raw.handoffPackageId || "").slice(0, 80),
       createdAt: typeof raw.createdAt === "number" && isFinite(raw.createdAt) ? raw.createdAt : now,
       updatedAt: typeof raw.updatedAt === "number" && isFinite(raw.updatedAt) ? raw.updatedAt : now
     };
@@ -788,18 +941,29 @@
       '<div class="pj-fold-body">' + list + srcHTML + "</div></details>";
   }
 
+  function stepBadge(st) {
+    var label = STEP_LABELS[st.status] || STEP_LABELS.pending;
+    var extra = "";
+    if (st.assignee && AGENT_NAMES[st.assignee] && st.status === "blocked") extra = " · " + AGENT_NAMES[st.assignee];
+    return '<span class="pj-step-st pj-step-' + esc(st.status) + '">' + esc(label + extra) + "</span>";
+  }
+
   function stepsHTML(p) {
-    var steps = listLines(p.steps, 12);
+    var track = trackOf(p);
     var missing = listLines(p.missingSteps, 8);
-    if (!steps.length && !missing.length) return "";
-    var h = '<details class="pj-fold pj-steps">' +
+    if (!track.length && !missing.length) return "";
+    var doneN = track.filter(function (x) { return x.status === "done"; }).length;
+    var h = '<details class="pj-fold pj-steps"' + (p.completed ? "" : " open") + ">" +
       '<summary class="pj-fold-head"><strong>标准步骤</strong>' +
-      (steps.length ? '<span class="pj-fold-count">' + steps.length + " 步</span>" : "") +
+      (track.length ? '<span class="pj-fold-count">' + doneN + "/" + track.length + " 已完成</span>" : "") +
       (missing.length ? '<span class="pj-fold-count warn">易漏 ' + missing.length + "</span>" : "") +
       '<span class="pj-steps-badge">AI 补全</span>' +
       '<span class="pj-fold-arrow" aria-hidden="true">▾</span></summary><div class="pj-fold-body">';
-    if (steps.length) {
-      h += '<ol class="pj-steps-list">' + steps.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ol>";
+    if (track.length) {
+      h += '<ol class="pj-steps-list pj-steps-track">' + track.map(function (st) {
+        var ev = st.evidenceUrl ? ' <a class="pj-step-ev" href="' + esc(st.evidenceUrl) + '" target="_blank" rel="noopener noreferrer">证据 ↗</a>' : "";
+        return '<li class="pj-step pj-step-' + esc(st.status) + '"><span class="pj-step-text">' + esc(st.title) + "</span>" + stepBadge(st) + ev + "</li>";
+      }).join("") + "</ol>";
     }
     if (missing.length) {
       h += '<div class="pj-missing"><strong>你漏掉的步骤</strong><ul>' +
@@ -808,6 +972,74 @@
     return h + "</div></details>";
   }
 
+  function rolesHTML(p) {
+    var roles = rolesOf(p);
+    var meta = p.roleMeta || {};
+    return '<div class="pj-roles" aria-label="项目角色分派">' + ROLE_KEYS.map(function (k) {
+      var id = roles[k];
+      var m = meta[k];
+      var tip = ROLE_LABELS[k] + "：" + (AGENT_NAMES[id] || id) + (m && m.assignedAt ? "\n指派时间 " + m.assignedAt.slice(0, 16).replace("T", " ").replace("Z", "") + " · 由 " + (m.assignedBy === "owner" ? "你" : (m.assignedBy || "系统默认")) : "\n默认值班表");
+      return '<span class="pj-role pj-role-' + k + '" title="' + esc(tip) + '"><small>' + esc(ROLE_LABELS[k]) + "</small><b>" + esc(AGENT_NAMES[id] || id) + "</b></span>";
+    }).join("") + "</div>";
+  }
+
+  function earningsHTML(p) {
+    var e = earningsOf(p);
+    var exp = e.expected || {};
+    var isEst = exp.kind === "estimated" && exp.amount != null;
+    var expMain = isEst ? (fmtUsd(exp.amount) + '<em class="pj-earn-conf">' + esc(exp.confidence === "high" ? "高置信" : exp.confidence === "medium" ? "中置信 · 待核验来源" : "低置信") + "</em>") : "不可估值";
+    var itemsHTML = (e.items || []).length
+      ? '<ul class="pj-earn-items">' + e.items.map(function (it) {
+          return '<li><span class="pj-earn-kind pj-earn-kind-' + esc(it.kind) + '">' + esc(ITEM_KIND_LABELS[it.kind] || "其他权益") + "</span>" + esc(it.text) + "</li>";
+        }).join("") + "</ul>"
+      : "";
+    var reasonHTML = isEst
+      ? (exp.formula ? '<p class="pj-earn-reason">口径：' + esc(exp.formula) + "</p>" : "")
+      : '<p class="pj-earn-reason"><strong>不可估值原因：</strong>' + esc(exp.reason || "暂无公开价格或官方兑换规则") + "（不用 AI 想象价格计入收益）</p>";
+    var invalid = (e.invalidConditions || []).length
+      ? '<p class="pj-earn-invalid"><strong>失效条件：</strong>' + e.invalidConditions.map(function (t) { return esc(t); }).join("；") + "</p>"
+      : "";
+    return '<div class="pj-earn" aria-label="收益测算">' +
+      '<div class="pj-earn-head"><strong>收益测算</strong><span class="pj-earn-rule">只按已核实数据</span></div>' +
+      '<div class="pj-earn-grid">' +
+      '<span>已投入<b>' + esc(fmtUsd(e.invested == null ? 0 : e.invested)) + "</b></span>" +
+      '<span>已实现现金<b' + (e.realized != null ? ' class="pos"' : "") + ">" + esc(e.realized == null ? "—" : fmtUsd(e.realized)) + "</b></span>" +
+      '<span>预计现金收益<b class="' + (isEst ? "est" : "unvaluable") + '">' + expMain + "</b></span>" +
+      "</div>" + itemsHTML + reasonHTML + invalid + "</div>";
+  }
+
+  function remindersHTML(p) {
+    var list = p.reminders && p.reminders.length ? p.reminders : null;
+    if (!list) {
+      // 兜底：由收益条目派生（页面未同步服务端时也能看到“每日领取”提醒）
+      var e = earningsOf(p);
+      list = [];
+      (e.items || []).forEach(function (it) {
+        if (it.kind === "recurring") list.push({ kind: "recurring_claim", title: it.title || it.text, cadence: "daily", note: "需定期领取，未领取部分会失效 / 销毁", due: "" });
+        if (it.kind === "pending") list.push({ kind: "pending_grant", title: it.text, cadence: "once", note: "等待平台发放 / 到账", due: "" });
+      });
+    }
+    if (!list.length) return "";
+    return '<div class="pj-reminders" aria-label="提醒">' + list.map(function (r) {
+      var tag = r.kind === "recurring_claim" ? "每日/周期领取" : r.kind === "pending_grant" ? "待发放" : r.kind === "deadline" ? "到期" : "提醒";
+      return '<span class="pj-reminder pj-rem-' + esc(r.kind) + '" title="' + esc(r.note || "") + '"><em>' + esc(tag) + "</em>" + esc(r.title) + "</span>";
+    }).join("") + "</div>";
+  }
+
+  function progressHTML(p) {
+    var list = p.progressLogs || [];
+    if (!list.length) return "";
+    var rows = list.slice().reverse().map(function (l) {
+      var when = l.at ? String(l.at).replace("T", " ").slice(0, 16) : "";
+      var ev = l.evidence ? '<a class="pj-prog-ev" href="' + esc(l.evidence) + '" target="_blank" rel="noopener noreferrer">证据 ↗</a>' : "";
+      var as = l.assignee ? '<span class="pj-prog-assign">指派 ' + esc(AGENT_NAMES[l.assignee] || l.assignee) + (l.status === "open" ? " · 处理中" : "") + "</span>" : "";
+      return '<li class="pj-prog-item pj-prog-' + esc(l.kind) + '"><div class="pj-prog-top"><time>' + esc(when) + '</time><span class="pj-prog-who">' + esc(l.actorName || "你") + '</span><span class="pj-prog-kind">' + esc(LOG_KIND_LABELS[l.kind] || "记录") + "</span>" + as + ev + "</div>" +
+        (l.stepTitle ? '<p class="pj-prog-step">步骤：' + esc(l.stepTitle) + "</p>" : "") +
+        (l.text ? '<p class="pj-prog-text">' + esc(l.text) + "</p>" : "") +
+        (l.next ? '<p class="pj-prog-next">下一步：' + esc(l.next) + "</p>" : "") + "</li>";
+    }).join("");
+    return '<details class="pj-fold pj-progress" open><summary class="pj-fold-head"><strong>协作进度</strong><span class="pj-fold-count">' + list.length + ' 条</span><span class="pj-steps-badge">带时间 · 上报人 · 证据 · 下一步</span><span class="pj-fold-arrow" aria-hidden="true">▾</span></summary><div class="pj-fold-body"><ul class="pj-prog-list">' + rows + "</ul></div></details>";
+  }
 
   var ELIG_STATUS = { reviewing: "审核中", announced: "已公布", unannounced: "未公布", unknown: "待核实" };
   function eligCountdown(dateStr, label) {
@@ -929,14 +1161,15 @@
     var logOpen = !!openLogs[p.id];
     var footHTML = '<div class="pj-foot">' +
       '<div class="pj-foot-info">' +
-      '<button type="button" class="pj-log-toggle" data-act="log-toggle" aria-expanded="' + (logOpen ? "true" : "false") + '" aria-label="展开或收起进度记录">进度 ' + p.logs.length + " 条 " + (logOpen ? "▴" : "▾") + "</button>" +
+      '<button type="button" class="pj-log-toggle" data-act="log-toggle" aria-expanded="' + (logOpen ? "true" : "false") + '" aria-label="展开或收起进度记录">进度 ' + ((p.logs || []).length + (p.progressLogs || []).length) + " 条 " + (logOpen ? "▴" : "▾") + "</button>" +
       "<span>更新 " + esc(shortDate(p.updatedAt)) + (p.editCount ? " · 已编辑 " + p.editCount + " 次" : "") + "</span>" +
       "</div>" +
       '<div class="pj-actions">' +
       '<button type="button" class="pj-btn pj-btn-main" data-act="log">+ 记进度</button>' +
       '<button type="button" class="pj-btn pj-btn-ai" data-act="ai">AI 核实</button>' +
       '<button type="button" class="pj-btn pj-btn-ai" data-act="eligibility">' + (p.eligibility ? "重新查询资格/时间" : "查询资格/时间") + "</button>" +
-      '<button type="button" class="pj-btn pj-btn-handoff" data-act="handoff" title="生成可对外公开的交接包，分享给朋友或对方的 Agent 提问">对外交接</button>' +
+      '<a class="pj-btn pj-btn-office" href="/office.html?project=' + encodeURIComponent(p.id) + '" title="打开 AI 协作办公室的项目作战桌：角色、步骤、收益测算与教练">作战桌</a>' +
+      '<button type="button" class="pj-btn pj-btn-handoff" data-act="handoff" title="生成可公开的交接包，交给羊毛同事（对方或对方的 Agent 凭邀请码查看）">交给羊毛同事</button>' +
       '<button type="button" class="pj-btn" data-act="edit">编辑</button>' +
       '<button type="button" class="pj-btn pj-btn-done' + (p.completed ? " is-done" : "") + '" data-act="toggle-done">' + (p.completed ? "改回未完成" : "标记已完成") + "</button>" +
       '<button type="button" class="pj-btn pj-btn-danger" data-act="del">删除</button>' +
@@ -956,7 +1189,7 @@
       "</div>" + metaHTML +
       "</div>" + netHTML +
       "</div>" +
-      eligibilityAlertHTML(p) + accountsHTML(p) + doneSummaryHTML(p) + metricsHTML + rewardHTML + rangeHTML(p) + dateHTML + eligibilityHTML(p) + stepsHTML(p) + cautionHTML(p) + noteHTML + tagsHTML + footHTML + logsHTML(p) +
+      eligibilityAlertHTML(p) + accountsHTML(p) + doneSummaryHTML(p) + metricsHTML + rewardHTML + rolesHTML(p) + earningsHTML(p) + remindersHTML(p) + rangeHTML(p) + dateHTML + eligibilityHTML(p) + stepsHTML(p) + cautionHTML(p) + progressHTML(p) + noteHTML + tagsHTML + footHTML + logsHTML(p) +
       "</article>";
   }
 

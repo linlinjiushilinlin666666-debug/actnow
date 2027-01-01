@@ -117,7 +117,8 @@ Content-Type: application/json
   "guestMessageId": 12,
   "messageId": 13,
   "reply": "根据交接资料，前置准备如下：\n1. 准备一个常用邮箱\n2. 准备好接收验证码的手机",
-  "needOwner": false
+  "needOwner": false,
+  "packageVersion": 1
 }
 ```
 
@@ -130,10 +131,12 @@ Content-Type: application/json
   "guestMessageId": 14,
   "messageId": 15,
   "reply": "这个问题涉及到交接资料之外的信息，我需要向项目作者本人确认后再回复你。",
-  "needOwner": true
+  "needOwner": true,
+  "packageVersion": 1
 }
 ```
 
+- 每次回答都带 `packageVersion`（当前公开交接包版本）。发现它比你上次读到的大，说明作者更新了交接包（例如通过了一条实操反馈），请重新调用第 1 节接口拉取。
 - `needOwner: true` **不是错误**：问题已记录为「待本人确认」，作者回复后会出现在会话里，用下面的 `poll` 获取。请不要自行编造答案替代它。
 - 可能出现的错误：`message_required`、`message_too_long`、`invalid_session`（404）、`session_limit`（429，本会话提问达到上限）、`rate_limited`（429）、`revoked` / `expired` / `invalid_invite`（同公开包接口）。
 

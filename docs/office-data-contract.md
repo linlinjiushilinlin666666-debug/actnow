@@ -1,0 +1,161 @@
+# ActNow · AI 协作办公室 · 数据契约（P0）
+
+> 版本：2027-01-03 · 对应迁移 `supabase/migrations/20270103000000_office.sql`
+> 单一事实源：项目主记录仍在账号 `user_metadata.actnow_projects`（客户端 `localStorage` 键 `actnow-projects-v1` 自动同步）。
+> 本契约新增的都是**派生视图**或**协作表**：`office_agents`（注册表/心跳）、`office_events`（事件收件箱）。
+
+## 1. 名字统一
+
+全站代码、文档、页面统一用「**羊毛同事**」指外部协作者 / 外部 Agent（仓库检索「友商」= 0 处，P0 改名无需再改）。
+
+## 2. Agent 注册表（`office_agents`）
+
+| agent_id | 名称 | 角色 | 默认工位 desk_index |
+| --- | --- | --- | --- |
+| `owner` | 你 | 人工负责人 / 最终审核官 | 6（审核台） |
+| `doubao` | 豆包 | 项目总控 / 任务教练 | 0 |
+| `workbuddy` | WorkBuddy | 系统与数据 / 收益测算 | 1 |
+| `muse-1` | Muse-1 | 执行员 / 取证 | 2 |
+| `muse-2` | Muse-2 | 监控 / 质检 / 播报 | 3 |
+| （访客） | 羊毛同事 Agent | 仅公开交接包 + 自己的会话 | 访客区（休息区旁，不占工位） |
+
+- 默认值写在迁移里；办公室状态接口会在缺行时补种（`ensureAgents`）。角色分派不写死在代码里：每个项目在 `roles` 字段里指定具体 Agent。
+- **心跳约定**：内部 Agent 每 ≤ 4 分钟调用一次
+  `POST /api/office/action`，`Authorization: Bearer <AGENT_TASK_TOKEN>`，
+  Body：`{ "action": "heartbeat", "agentId": "muse-1", "status": "working" | "idle", "currentTask": "≤160 字" }`
+  服务端写 `office_agents.last_seen_at`；`last_seen_at` 超过 300 秒即判定为**离线**（`online=false, status="offline"`）。没有心跳的 Agent 一律显示离线，不放假在线。
+- 心跳只能由 Agent token 发起；`AGENT_TASK_TOKEN` 由环境变量配置（复用仓库存量变量）。用户 token 不能代发心跳；Agent token 不能改项目记录。
+
+## 3. 项目记录扩展字段（`user_metadata.actnow_projects[]`，服务端 `enrichProject` 自动派生）
+
+```json
+{
+  "id": "p-darkhorse",
+  "name": "DarkHorse Genesis（黑马骑士）",
+  "platform": "DarkHorse",
+  "status": "claimed",
+  "completed": true,
+  "cost": 0,
+  "gain": null,
+  "rewardText": "黑马骑士身份（UDA 待平台发放）；1,000 马蹄铁（已领取）；算力 110（身份保底 100）；挖矿每日约 25 马蹄铁（需定期领取，未领取部分每轮销毁）；邀请奖励直推 +200、二级 +50",
+  "note": "马蹄铁仅为未来代币积分凭证，未发币无价格；每日产出记得领取。",
+  "steps": "1. 打开官网，连接钱包并签名登录\n2. 绑定 X 账号并完成关注验证\n...（共 7 条）",
+  "missingSteps": "准备一个常用邮箱\n准备好接收验证码的手机\n钱包留少量 Gas",
+  "caution": "同一邮箱/钱包只能参与一次\n不要用临时邮箱，容易收不到验证码\n马蹄铁未发币、无公开价格，不要按想象价格算收益\n每日产出必须当天领取，未领取部分每轮销毁",
+  "nextDate": "",
+  "tags": ["羊毛", "空投"],
+
+  "roles": { "recorder": "doubao", "director": "doubao", "notifier": "muse-2", "estimator": "workbuddy", "executor": "muse-1", "coach": "doubao", "reviewer": "muse-2" },
+  "roleMeta": { "director": { "assignedAt": "2027-01-03T02:00:00.000Z", "assignedBy": "owner" } },
+
+  "stepsTrack": [
+    {
+      "id": "s1", "title": "打开官网，连接钱包并签名登录", "instruction": "打开官网，连接钱包并签名登录",
+      "status": "done", "evidenceRequired": true, "evidenceUrl": "", "evidenceNote": "",
+      "completedAt": "2027-01-01T08:00:00.000Z", "verifiedBy": "doubao", "assignee": "", "updatedAt": null
+    }
+  ],
+
+  "progressLogs": [
+    {
+      "id": "plmydc6evubilb", "at": "2027-01-03T02:10:00.000Z", "stepId": "s7", "stepTitle": "设置每日领取提醒，避免未领取部分被销毁",
+      "actor": "owner", "actorName": "你", "kind": "stuck", "text": "每日领取总是忘记，想要自动提醒",
+      "evidence": "", "next": "已生成阻塞任务并指派 Muse-1 排查：每日领取总是忘记，想要自动提醒",
+      "assignee": "muse-1", "status": "open"
+    }
+  ],
+
+  "earnings": {
+    "invested": 0,
+    "realized": null,
+    "items": [
+      { "text": "黑马骑士身份（UDA 待平台发放）", "kind": "pending" },
+      { "text": "1,000 马蹄铁（已领取）", "kind": "claimed" },
+      { "text": "算力 110（身份保底 100）", "kind": "info" },
+      { "text": "挖矿每日约 25 马蹄铁（需定期领取，未领取部分每轮销毁）", "kind": "recurring" },
+      { "text": "邀请奖励直推 +200、二级 +50", "kind": "info" }
+    ],
+    "expected": {
+      "kind": "unvaluable",
+      "amount": null,
+      "reason": "未发币、无公开价格",
+      "confidence": "low",
+      "formula": "",
+      "sources": []
+    },
+    "invalidConditions": [
+      "未发币/无公开价格，不计入现金收益；发币或公布兑换规则后需重新测算",
+      "周期产出需按时领取：挖矿每日约 25 马蹄铁（需定期领取，未领取部分每轮销毁）"
+    ],
+    "updatedAt": "2027-01-03T02:00:00.000Z"
+  },
+
+  "reminders": [
+    { "key": "pending:黑马骑士身份（UDA 待平台发放）", "kind": "pending_grant", "title": "黑马骑士身份（UDA 待平台发放）", "cadence": "once", "note": "等待平台发放 / 到账，到账后更新状态", "due": "" },
+    { "key": "recurring:挖矿每日约 25 马蹄铁（需定期领取，未领取部分每轮销毁）", "kind": "recurring_claim", "title": "挖矿每日约 25 马蹄铁（需定期领取，未领取部分每轮销毁）", "cadence": "daily", "note": "需定期领取，未领取部分会失效 / 销毁", "due": "" }
+  ],
+
+  "currentStepId": "",
+  "stepsProgress": { "total": 7, "done": 7, "skipped": 0, "pending": 0, "inProgress": 0, "selfReported": 0, "verifyPending": 0, "blocked": 0, "percent": 100 },
+  "handoffPackageId": ""
+}
+```
+
+### 3.1 字段语义
+
+| 字段 | 说明 |
+| --- | --- |
+| `roles` | 7 个角色 → `agent_id`。缺省按默认值班表；只能指派 `office_agents` 里已注册的 Agent。`update_roles` 会写 `roleMeta[k] = { assignedAt, assignedBy }`。 |
+| `stepsTrack[]` | 步骤执行轨迹。旧记录没有该字段时由 `steps` 文本（`1. 2. 3.`）派生；项目 `completed=true` 时派生为全部 `done`。`instruction` 供教练面板「为什么做 / 点哪里 / 需要准备什么」。 |
+| `stepsTrack[].status` | `pending` 待办 · `in_progress` 进行中 · `self_reported` 自报完成·待补证据 · `verify_pending` 待核验 · `done` 已完成 · `blocked` 卡住 · `skipped` 已跳过 |
+| `evidenceRequired / evidenceUrl` | 需要交什么证据 / 已提交的证据链接（只接受 http/https） |
+| `verifiedBy` | 核验人 `agent_id`（如 `doubao`、`owner`）；未核验为空 |
+| `progressLogs[]` | 进度日志（时间、步骤、上报人 actor/actorName、类型 kind、文字、证据、下一步 next、指派 assignee、状态 open/done）。`kind`: `done / stuck / skip / evidence / verify / assign / note` |
+| `earnings.invested / realized` | 已投入 / 已实现现金（`null` 显示「—」，不编造） |
+| `earnings.items[].kind` | `claimed` 已领取未变现 · `pending` 待发放 · `recurring` 周期产出 · `info` 其他 |
+| `earnings.expected.kind` | `estimated`（有公开价格/来源才允许，带 amount/confidence/formula/sources）或 `unvaluable`（**不可估值**，amount 恒为 `null`，必须写 reason） |
+| `reminders[]` | `pending_grant` 待发放 · `recurring_claim` 周期领取（防漏领销毁） · `deadline` 关键日期 |
+| `handoffPackageId` | 关联的对外交接空间 / 版本（由交接室写入，办公室只读展示） |
+| `handoff`（仅接口返回） | `{ spaceId, status, currentVersion, pendingQuestionCount, pendingFeedbackCount, ... }` |
+
+### 3.2 收益测算硬规则（服务端 `normalizeEarnings`）
+
+1. 只有「已核实」的数值才进 `invested / realized`；缺失给 `null`，页面显示「—」。
+2. 没有公开价格 / 官方兑换规则时一律 `unvaluable`，`amount=null`，`reason` 只能写原因（如「未发币、无公开价格」），**禁止用 AI 想象的价格**。
+3. 旧记录若带 `rewardUsd`（AI 估算）会作为 `estimated` 展示但强制标注「未附公开价格来源，请人工核验」，`confidence=medium`。
+4. `invalidConditions` 必列：不可估值原因 + 每个周期/待发放权益的失效条件。
+
+## 4. 教练动作 → 数据变化（`POST /api/office/action`）
+
+| 动作 `op` | 步骤状态变化 | 进度日志 | 事件（下一次 state 派生） |
+| --- | --- | --- | --- |
+| `done`（无证据） | → `self_reported` | kind=`done`，text 含「待补证据」，next=下一步 | — |
+| `done` + `evidenceUrl` | → `verify_pending`，记录证据 | kind=`done`，evidence=链接 | — |
+| `stuck` | → `blocked`，`assignee=muse-1` | kind=`stuck`，status=`open`，assignee=`muse-1`，next=已指派 Muse-1 | `blocked`（紧急，含项目/步骤/上报人/负责人/下一步） |
+| `assign_muse` | → `blocked`，`assignee=muse-1` | kind=`assign`，status=`open` | `blocked` |
+| `evidence` | `evidenceUrl` 写入；非 done 一律 → `verify_pending` | kind=`evidence` | — |
+| `verify` | → `done`，`verifiedBy=owner`，`completedAt=now` | kind=`verify` | 若原为 blocked 则自动归档事件 |
+| `skip` | → `skipped` | kind=`skip` | 若原为 blocked 则自动归档事件 |
+
+所有写入：`actor`（agent_id）= 操作者，`updatedAt=Date.now()`，写回账号 `user_metadata.actnow_projects`（同时更新 `actnow_projects_updated_at`）。旧步骤/角色/收益/日志字段在写入前先派生补齐，不会丢失原有记录字段。
+
+## 5. 事件收件箱（`office_events`）
+
+| kind | 触发 | 级别 | dedupe_key | 自动归档 |
+| --- | --- | --- | --- | --- |
+| `deadline` | 项目 `nextDate` ≤ 3 天内或已逾期（未完成） | ≤1 天 urgent | `deadline:{projectId}:{nextDate}` | 需手动 ack |
+| `blocked` | 任一步骤 `status=blocked` | urgent | `blocked:{projectId}:{stepId}:{最近一条 stuck 日志 id}` | 步骤不再是 blocked → 自动标已读 |
+| `recurring` | 项目有 `recurring_claim` 提醒 | normal | `recurring:{projectId}:{北京时间 YYYY-MM-DD}`（每天一条） | 需手动 ack |
+| `pending_question` | 对外交接有未回复的 `need_owner` 访客消息 | urgent | `question:{messageId}` | 作者回复后自动标已读 |
+| `pending_feedback` | 对外交接有待审核反馈 | normal | `feedback:{feedbackId}` | 审核后自动标已读 |
+
+通知正文固定包含：项目名、发生了什么、谁上报、下一步、需要你做什么。同 owner 下 `dedupe_key` 唯一，重复读 state 不会新增；`ack_event` 标记已读（可单条或 `{all:true}`）。
+
+## 6. 接口清单
+
+| 方法 | 路径 | 鉴权 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/office/state` | 用户 Bearer | 办公室全量状态：`agents / projects / handoff / events / kpis / due / today / serverNow` |
+| POST | `/api/office/action` | 用户 Bearer | `coach` / `update_roles` / `ack_event` / `agents` |
+| POST | `/api/office/action` | `AGENT_TASK_TOKEN` | `heartbeat` |
+| POST | `/api/project-handoff` 等 | 用户 / 访客 | 交接包发布、会客区回复、反馈审核（沿用既有接口，见 `docs/project-handoff-agent-api.md`） |

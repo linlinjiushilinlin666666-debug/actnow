@@ -1,5 +1,5 @@
 {
-  "at": "2027-01-01T17:49:58.811Z",
+  "at": "2027-01-01T18:49:52.461Z",
   "passed": 23,
   "failed": 0,
   "results": [
@@ -26,12 +26,12 @@
     {
       "name": "发布：生成分享链接 + 邀请码（只返回一次），数据库只存哈希",
       "pass": true,
-      "detail": "tokenLen=43 invite=GYJD-DM8U expires=Sat Jan 09 2027 01:49:42 GMT+0800 (中国标准时间)"
+      "detail": "tokenLen=43 invite=XR2R-VRTH expires=Sat Jan 09 2027 02:49:39 GMT+0800 (中国标准时间)"
     },
     {
       "name": "越权隔离：第二个项目独立空间，token/邀请码/session 不可混用",
       "pass": true,
-      "detail": "spaceA=648b38ef… spaceB=3de927c2… 跨会话/跨邀请码均被拒绝"
+      "detail": "spaceA=a6daf696… spaceB=22ccb7f8… 跨会话/跨邀请码均被拒绝"
     },
     {
       "name": "游客打开分享链接：先看到邀请码门；错误邀请码有明确提示",
@@ -46,7 +46,7 @@
     {
       "name": "游客提问：交接包内问题基于资料回答（needOwner=false）",
       "pass": true,
-      "detail": "交接助手 仅基于交接资料 根据交接资料，前置准备如下： 1. 准备一个常用邮箱 2. 准备好接收验证码的手机 01:49"
+      "detail": "交接助手 仅基于交接资料 根据交接资料，前置准备如下： 1. 准备一个常用邮箱 2. 准备好接收验证码的手机 02:49"
     },
     {
       "name": "游客问隐私 / 范围外 / 提示词注入 / 坏模型泄露：均返回待本人确认且不编造不泄露",

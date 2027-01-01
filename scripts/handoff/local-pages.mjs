@@ -19,6 +19,8 @@ const ROUTES = {
   '/api/auth': 'functions/api/auth.js',
   '/api/projects-backup': 'functions/api/projects-backup.js',
   '/api/projects-ai': 'functions/api/projects-ai.js',
+  '/api/office/state': 'functions/api/office/state.js',
+  '/api/office/action': 'functions/api/office/action.js',
 };
 
 function readBody(req) {

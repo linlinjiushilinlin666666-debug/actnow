@@ -16,6 +16,7 @@ export async function startRuntime(opts) {
     HANDOFF_MODEL: 'actnow-local-stub',
     HANDOFF_SITE_URL: 'http://127.0.0.1:' + ports.pages,
     HANDOFF_IP_SALT: 'local-test-salt',
+    AGENT_TASK_TOKEN: 'local-agent-task-token',
   }, o.env || {});
   const pages = await startLocalPages(ports.pages, env);
   return {
