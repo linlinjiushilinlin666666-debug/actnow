@@ -66,3 +66,31 @@ export const ACTIVE_PROJECT = {
   createdAt: Date.now() - 2 * 86400000,
   updatedAt: Date.now() - 600000,
 };
+
+// Agent 气泡 / 逐步引导验收用项目：3 步未完成（第 1 步证据可选，第 2 步需证据），收益不可估值
+export const BUBBLE_PROJECT = {
+  id: 'p-bubble-guide',
+  name: '气泡引导测试项目',
+  platform: 'BubbleLab',
+  chain: 'BubbleLab',
+  sector: '测试',
+  status: 'watch',
+  completed: false,
+  priority: 'B',
+  cost: 0,
+  wear: null,
+  gain: null,
+  rewardUsd: null,
+  rewardText: '测试积分（未发币，无公开价格）',
+  nextDate: dateStrPlus(1),
+  event: '',
+  url: 'https://example.com/bubble',
+  tags: ['测试'],
+  note: '用于气泡引导与 Agent 消息验收。',
+  steps: ['打开官网并连接钱包', '完成一次签到并截图', '提交反馈表单'].map((t, i) => (i + 1) + '. ' + t).join('\n'),
+  missingSteps: '准备一个独立钱包',
+  caution: '不要用主钱包',
+  logs: [],
+  createdAt: Date.now() - 86400000,
+  updatedAt: Date.now() - 100000,
+};

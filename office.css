@@ -272,3 +272,114 @@ button{font-family:inherit}
   .of-coach-actions .of-btn{flex:1 1 44%}
   .of-drawer-head h2{font-size:16px}
 }
+
+/* ================================================================
+ * Agent 头顶气泡（基础布局 + 兜底样式；正式皮肤见 office-agent-theme.css，本文件先加载）
+ * DOM 由 office.js 固定生成：#ofBubbles.of-bubbles > section.of-bubble[data-agent][data-state]
+ * 布局约定与皮肤一致：grid 48px 头像列 + 1fr 内容列；skin 用 inline transform: translate3d 定位
+ * ================================================================ */
+.of-stage{overflow:hidden}
+.of-cam{z-index:6}
+.of-bubbles{position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden}
+.of-bubble{
+  position:absolute;left:0;top:0;width:240px;max-width:calc(100% - 12px);
+  pointer-events:auto;display:grid;grid-template-columns:48px minmax(0,1fr);column-gap:10px;row-gap:6px;align-items:start;
+  padding:10px 11px 11px;border-radius:14px;
+  background:rgba(10,16,32,.93);border:1px solid rgba(143,179,255,.36);
+  box-shadow:0 10px 30px rgba(0,0,0,.45);color:var(--of-text);
+  font-size:12.5px;line-height:1.55;will-change:transform;backdrop-filter:blur(8px);
+  transition:opacity .16s ease;
+}
+.of-bubble > *{min-width:0}
+.of-bubble-hidden{opacity:0;visibility:hidden;pointer-events:none}
+.of-bubble[data-state="guiding"]{border-color:rgba(255,182,72,.62)}
+.of-bubble[data-state="blocked"]{border-color:rgba(251,113,133,.65)}
+.of-bubble[data-state="success"]{border-color:rgba(62,224,143,.58)}
+.of-bubble[data-state="offline"]{border-style:dashed;border-color:rgba(143,163,200,.42);background:rgba(12,16,28,.92)}
+
+/* 头像：有图用 /assets/office/agents/{id}.png，无图 onerror 隐藏破图并显示首字圆形占位 */
+.of-bubble-avatar{grid-column:1;grid-row:1;width:48px;height:48px;border-radius:14px;object-fit:contain;background:rgba(255,255,255,.05);display:block}
+.of-bubble-fallback{display:none;grid-column:1;grid-row:1;width:48px;height:48px;border-radius:14px;align-items:center;justify-content:center;font-size:18px;font-weight:800;color:#1b1204;background:linear-gradient(135deg,#ffb648,#ff8a3d)}
+.of-bubble.of-bubble-noimg .of-bubble-fallback{display:flex}
+
+.of-bubble-head{grid-column:2;grid-row:1;align-self:center;display:flex;align-items:baseline;gap:2px 6px;flex-wrap:wrap;min-width:0}
+.of-bubble-name{font-size:13px;font-weight:800;white-space:nowrap}
+.of-bubble-role{font-size:10.5px;color:var(--of-muted);min-width:0;overflow-wrap:anywhere}
+.of-bubble-status{margin-left:auto;font-size:10px;font-weight:700;color:var(--of-muted);white-space:nowrap;flex:0 0 auto}
+.of-bubble[data-state="message"] .of-bubble-status{color:#8ff0c0}
+.of-bubble[data-state="offline"] .of-bubble-status{color:#9fb0cc}
+.of-bubble[data-state="guiding"] .of-bubble-status,.of-bubble[data-state="blocked"] .of-bubble-status{color:#ffd08a}
+
+/* 正文 / 引导细节 / 操作反馈（后两者是气泡的额外内部节点，跨满两列） */
+.of-bubble-text{grid-column:1/-1;margin:0;white-space:pre-line;overflow-wrap:anywhere;color:#eaf0ff;font-size:12.5px;line-height:1.58}
+.of-bubble-detail{grid-column:1/-1;margin:0;white-space:pre-line;overflow-wrap:anywhere;color:#c7d4f5;font-size:11.5px;line-height:1.58}
+.of-bubble-feedback{grid-column:1/-1;margin:0;padding:5px 8px;border-radius:9px;background:rgba(255,182,72,.1);border:1px solid rgba(255,182,72,.32);color:#ffe0a8;font-size:11.5px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
+.of-bubble[data-state="blocked"] .of-bubble-feedback{background:rgba(251,113,133,.1);border-color:rgba(251,113,133,.36);color:#ffd0d6}
+.of-bubble[data-state="success"] .of-bubble-feedback{background:rgba(62,224,143,.1);border-color:rgba(62,224,143,.34);color:#b9f5d6}
+
+/* 步骤块：徽标 + 标题同行，进度条在下一行（与皮肤布局一致） */
+.of-bubble-step{grid-column:1/-1;display:block;padding:6px 8px;border-radius:10px;background:rgba(255,182,72,.07);border:1px solid rgba(255,182,72,.22);min-width:0}
+.of-bubble-badge{display:inline-block;margin-right:6px;vertical-align:1px;font-size:10px;font-weight:800;color:#1b1204;background:var(--of-orange);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.of-bubble-step strong{font-size:12px;line-height:1.45;overflow-wrap:anywhere;color:#fff3dc;font-weight:700}
+.of-bubble-progress{display:block;height:5px;margin-top:5px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden}
+.of-bubble-progress i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#3ee08f,#5aa7ff)}
+
+.of-bubble-evidence{grid-column:1/-1;width:100%;min-width:0;background:rgba(6,10,22,.92);border:1px solid var(--of-line2);border-radius:8px;color:var(--of-text);font-size:11.5px;padding:6px 8px;font-family:inherit;min-height:32px;box-sizing:border-box}
+.of-bubble-evidence:focus{outline:2px solid rgba(255,182,72,.45);outline-offset:1px}
+.of-bubble-actions{grid-column:1/-1;display:flex;gap:5px;flex-wrap:wrap;margin-top:1px}
+.of-bubble-btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;min-height:30px;padding:4px 9px;border-radius:8px;border:1px solid var(--of-line2);background:rgba(255,255,255,.05);color:var(--of-text);font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;text-decoration:none;line-height:1.2;font-family:inherit}
+.of-bubble-btn:hover{background:rgba(255,255,255,.11)}
+.of-bubble-btn:disabled{opacity:.5;cursor:default}
+.of-bubble-btn--primary{background:linear-gradient(135deg,#ffb648,#ff8a3d);border-color:transparent;color:#1b1204}
+.of-bubble-btn--primary:hover{filter:brightness(1.06);background:linear-gradient(135deg,#ffb648,#ff8a3d)}
+.of-bubble-tail{position:absolute;left:50%;bottom:-7px;width:12px;height:12px;translate:-50% 0;rotate:45deg;background:rgba(10,16,32,.93);border-right:1px solid rgba(143,179,255,.36);border-bottom:1px solid rgba(143,179,255,.36);border-radius:0 0 3px 0;pointer-events:none}
+
+/* 与 office-agent-theme.css 协同的必要补充（皮肤对真实数据长回复会 4 行截断，导致 5 项统计/提醒看不到） */
+#ofBubbles .of-bubble[data-state="message"] .of-bubble-text,
+#ofBubbles .of-bubble[data-state="offline"] .of-bubble-text,
+#ofBubbles .of-bubble[data-state="blocked"] .of-bubble-text,
+#ofBubbles .of-bubble[data-state="success"] .of-bubble-text{display:block;-webkit-line-clamp:unset;overflow:visible}
+
+/* WebGL 不可用：同一批气泡降级为舞台内横向卡片（功能不丢，按钮仍可点） */
+.of-stage--fallback{display:flex;flex-direction:column;overflow-y:auto;padding-top:44px;align-items:stretch}
+.of-stage--fallback #office3d{display:none}
+.of-stage--fallback .of-fallback{position:static;inset:auto;padding:8px 12px;flex:0 0 auto;align-items:flex-start;text-align:left;gap:4px}
+.of-stage--fallback .of-fallback p{max-width:none;font-size:11.5px}
+.of-stage--fallback .of-cam{top:8px;left:8px}
+#ofBubbles.of-bubbles.of-bubbles--fallback{position:static;inset:auto;z-index:auto;overflow:visible;pointer-events:auto;display:flex;flex-wrap:wrap;gap:8px;padding:8px 10px 16px;align-items:flex-start}
+#ofBubbles.of-bubbles.of-bubbles--fallback .of-bubble{position:relative!important;left:auto!important;top:auto!important;transform:none!important;width:min(264px,100%);max-width:100%;flex:1 1 210px;min-width:0;max-height:none!important;overflow:visible!important}
+#ofBubbles.of-bubbles.of-bubbles--fallback .of-bubble[data-agent="doubao"]{flex:1 1 100%}
+#ofBubbles.of-bubbles.of-bubbles--fallback .of-bubble-tail{display:none}
+
+/* 2D 头像（在岗列表 / 教练面板）：有图用 /assets/office/agents/{id}.png，无图回退首字圆形 */
+.of-agent-ava{position:relative;width:34px;height:34px;border-radius:10px;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);border:1px solid var(--of-line);overflow:hidden}
+.of-agent-ava i,.of-coach-ava i{font-style:normal;font-weight:800}
+.of-agent-ava i{font-size:13px;color:#dfe8ff}
+.of-agent-ava img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.of-coach-ava{position:relative;overflow:hidden}
+.of-coach-ava img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:transparent}
+
+/* 手机窄屏（<=520px）：布局把气泡收窄为两列，这里同步收紧头像/字号/内边距（spec 宽度由 office.js 按列宽 inline 设置） */
+@media (max-width:520px){
+  #ofBubbles.of-bubbles .of-bubble{grid-template-columns:30px minmax(0,1fr);column-gap:6px;row-gap:5px;padding:8px 9px 9px;border-radius:12px;overflow-y:auto;overscroll-behavior:contain;max-height:calc(100% - 42px);scrollbar-width:thin}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-avatar,
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-fallback{width:30px;height:30px;border-radius:9px;font-size:13px}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-name{font-size:12px}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-role{font-size:10px;white-space:normal}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-status{font-size:10px}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-text{font-size:11.5px;line-height:1.5}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-detail{font-size:11px;line-height:1.5}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-feedback{font-size:11px;padding:4px 6px}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-step{padding:5px 6px}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-step strong{font-size:11.5px}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-badge{font-size:10px;margin-right:4px}
+  #ofBubbles.of-bubbles .of-bubble .of-bubble-evidence{height:34px;font-size:11.5px;padding:5px 7px}
+  .of-bubble-tail{display:none}
+}
+/* 手机多气泡：聚焦一个气泡时，其余收窄为「头部 + 按钮」小卡（跨皮肤保持隐藏正文/步骤/输入） */
+#ofBubbles .of-bubble.of-bubble--folded .of-bubble-text,
+#ofBubbles .of-bubble.of-bubble--folded .of-bubble-detail,
+#ofBubbles .of-bubble.of-bubble--folded .of-bubble-feedback,
+#ofBubbles .of-bubble.of-bubble--folded .of-bubble-step,
+#ofBubbles .of-bubble.of-bubble--folded .of-bubble-evidence{display:none!important}
+#ofBubbles .of-bubble.of-bubble--folded{row-gap:5px}

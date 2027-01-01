@@ -1,10 +1,10 @@
 // POST /api/office/action —— AI 协作办公室写操作
 // 登录用户（Bearer 用户 access token）：coach / update_roles / ack_event
-// 内部 Agent（Bearer AGENT_TASK_TOKEN）：heartbeat
+// 内部 Agent（Bearer AGENT_TASK_TOKEN）：heartbeat / agent_message
 // 所有写入都带 agent_id（actor）；项目主记录仍是 user_metadata.actnow_projects，不另建第二事实源。
 import { json, nowIso, isSupaConfigured, currentUser, safeHttpUrl, enc, supa } from '../_handoff-lib.js';
 import {
-  OFFICE, ROLE_KEYS, ensureAgents, agentView, heartbeat, mutateProjects, enrichProject, applyDerivedToRecord,
+  OFFICE, ROLE_KEYS, ensureAgents, agentView, heartbeat, setAgentBubble, mutateProjects, enrichProject, applyDerivedToRecord,
   currentStepOf, isKnownAgent, agentDisplayName, str, officeError, fail, readBody, bearerToken, agentTokenOk,
 } from '../_office-lib.js';
 
@@ -26,16 +26,30 @@ export async function onRequestPost(context) {
     const body = await readBody(request);
     const action = str(body.action, 40);
     const token = bearerToken(request);
+    const agentTokenConfigured = typeof env.AGENT_TASK_TOKEN === 'string' && env.AGENT_TASK_TOKEN.trim().length > 0;
     const isAgent = agentTokenOk(env, token);
+    const agentOnly = action === 'heartbeat' || action === 'agent_message';
+    // 未配置 AGENT_TASK_TOKEN：Agent 相关接口给出清晰 403，不假装成功（用户侧接口不受影响）
+    if (agentOnly && !agentTokenConfigured) {
+      fail(403, 'agent_token_not_configured', '服务端未配置 AGENT_TASK_TOKEN，内部 Agent 心跳与实时消息接口未启用');
+    }
     let user = null;
     if (!isAgent) {
       user = await currentUser(env, request);
-      if (!user || !user.id) fail(401, 'unauthorized', '登录已失效，请重新登录');
+      if (!user || !user.id) {
+        if (agentOnly) fail(401, 'unauthorized', '未授权的 Agent token（请确认 AGENT_TASK_TOKEN 配置一致）');
+        fail(401, 'unauthorized', '登录已失效，请重新登录');
+      }
     }
     if (action === 'heartbeat') {
       if (!isAgent) fail(403, 'agent_token_required', '心跳只接受内部 Agent token');
       const view = await heartbeat(env, body);
       return json({ ok: true, agent: view, serverNow: nowIso() });
+    }
+    if (action === 'agent_message') {
+      if (!isAgent) fail(403, 'agent_token_required', '实时消息只接受内部 Agent token（用户登录态不可代发）');
+      const view = await setAgentBubble(env, body);
+      return json({ ok: true, agent: view });
     }
     if (isAgent) fail(403, 'owner_only', '该操作只允许登录用户本人执行');
     switch (action) {

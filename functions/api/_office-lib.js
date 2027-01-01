@@ -18,7 +18,13 @@ export const OFFICE = {
   VISITOR_ACTIVE_MIN: 30,
   COACH_TEXT_MAX: 500,
   EVIDENCE_URL_MAX: 400,
+  BUBBLE_TEXT_MAX: 500,
+  BUBBLE_CTA_LABEL_MAX: 40,
 };
+
+// Agent 气泡消息（真实 Agent 通过 agent_message 推送；不是演示文案）
+export const BUBBLE_KINDS = ['welcome', 'guide', 'status', 'alert', 'reply'];
+export const BUBBLE_CTA_ACTIONS = ['coach', 'desk', 'visitors', 'reminders'];
 
 export const ROLE_KEYS = ['recorder', 'director', 'notifier', 'estimator', 'executor', 'coach', 'reviewer'];
 export const ROLE_LABELS = {
@@ -145,8 +151,20 @@ export async function ensureAgents(env) {
       kind: r.kind || d.kind, desk_index: r.desk_index == null ? d.desk_index : r.desk_index,
       color: r.color || d.color, status: r.status || 'offline', current_task: r.current_task || '',
       last_seen_at: r.last_seen_at || null, updated_at: r.updated_at || null, meta: r.meta || {},
+      bubble_text: r.bubble_text || '', bubble_kind: r.bubble_kind || 'welcome',
+      bubble_cta: r.bubble_cta || {}, bubble_project_id: r.bubble_project_id || null,
+      bubble_updated_at: r.bubble_updated_at || null,
     };
   });
+}
+
+// CTA 白名单：只保留 { label, action } 且 action 必须在 BUBBLE_CTA_ACTIONS 内，其余字段全部丢弃
+export function normalizeBubbleCta(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const label = str(src.label, OFFICE.BUBBLE_CTA_LABEL_MAX);
+  const action = str(src.action, 20);
+  if (!label || BUBBLE_CTA_ACTIONS.indexOf(action) < 0) return {};
+  return { label, action };
 }
 
 export function agentView(row, now) {
@@ -155,10 +173,47 @@ export function agentView(row, now) {
   const online = !!seen && isFinite(seen) && (t - seen) <= OFFICE.HEARTBEAT_OFFLINE_SEC * 1000;
   let status = 'offline';
   if (online) status = row.status === 'working' ? 'working' : 'idle';
+  const bubbleText = str(row.bubble_text, OFFICE.BUBBLE_TEXT_MAX) || '';
   return {
     id: row.agent_id, name: row.name, role: row.role, kind: row.kind, deskIndex: row.desk_index, color: row.color,
     status, online, currentTask: row.current_task || '', lastSeenAt: row.last_seen_at || null,
+    bubble: {
+      text: bubbleText,
+      kind: BUBBLE_KINDS.indexOf(row.bubble_kind) >= 0 ? row.bubble_kind : 'welcome',
+      cta: normalizeBubbleCta(row.bubble_cta),
+      projectId: row.bubble_project_id || '',
+      updatedAt: row.bubble_updated_at || null,
+    },
   };
+}
+
+// 真实 Agent 推送气泡消息（只允许已注册的内部 Agent；校验文本长度 / kind / CTA 白名单）
+export async function setAgentBubble(env, body) {
+  const agentId = str(body.agentId, 40);
+  const def = defaultAgent(agentId);
+  if (!isKnownAgent(agentId) || !def || def.kind !== 'internal') {
+    fail(400, 'unknown_agent', 'agentId 必须是已注册的内部 Agent（doubao / workbuddy / muse-1 / muse-2）');
+  }
+  const rawText = String(body.text == null ? '' : body.text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+  if (!rawText) fail(400, 'bubble_text_required', 'text 不能为空');
+  if (rawText.length > OFFICE.BUBBLE_TEXT_MAX) fail(400, 'bubble_text_too_long', 'text 最多 ' + OFFICE.BUBBLE_TEXT_MAX + ' 个字符');
+  const kind = str(body.kind || 'status', 20);
+  if (BUBBLE_KINDS.indexOf(kind) < 0) fail(400, 'bad_bubble_kind', 'kind 只支持：' + BUBBLE_KINDS.join(' / '));
+  const cta = normalizeBubbleCta(body.cta);
+  const projectId = str(body.projectId, 80) || null;
+  const now = nowIso();
+  const patch = {
+    bubble_text: rawText, bubble_kind: kind, bubble_cta: cta,
+    bubble_project_id: projectId, bubble_updated_at: now, updated_at: now,
+  };
+  let rows = [];
+  try { rows = await supa.patch(env, 'office_agents?agent_id=eq.' + enc(agentId), patch); } catch (e) { rows = []; }
+  if (!Array.isArray(rows) || !rows.length) {
+    await ensureAgents(env);
+    try { rows = await supa.patch(env, 'office_agents?agent_id=eq.' + enc(agentId), patch); } catch (e) { rows = []; }
+  }
+  if (!Array.isArray(rows) || !rows[0]) fail(500, 'bubble_write_failed', '气泡消息写入失败，请稍后重试');
+  return agentView(rows[0], now);
 }
 
 export async function heartbeat(env, body) {

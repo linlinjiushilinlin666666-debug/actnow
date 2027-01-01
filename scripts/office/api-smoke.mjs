@@ -195,6 +195,69 @@ try {
     return '项目 / 事件 / 写操作均按账号隔离';
   });
 
+  await step('agent_message：真实 Agent 推送气泡写入 bubble_* 并在 state 读出；用户 token 403；非法入参被拒', async () => {
+    // 用户登录态不能代发
+    const asUser = await act(ownerToken, { action: 'agent_message', agentId: 'doubao', kind: 'status', text: '用户想冒充 Agent' });
+    assert(asUser.status === 403 && asUser.j.code === 'agent_token_required', '用户 token 调 agent_message 应 403: ' + asUser.status + JSON.stringify(asUser.j));
+    // 未注册 / 非内部 Agent
+    const ghost = await act('local-agent-task-token', { action: 'agent_message', agentId: 'ghost', text: 'x' });
+    assert(ghost.status === 400 && ghost.j.code === 'unknown_agent', '未知 Agent 应 400: ' + ghost.status + JSON.stringify(ghost.j));
+    const ownerAgent = await act('local-agent-task-token', { action: 'agent_message', agentId: 'owner', text: 'x' });
+    assert(ownerAgent.status === 400 && ownerAgent.j.code === 'unknown_agent', 'owner 不是内部 Agent，应 400');
+    // 文本长度 / 空文本 / kind 枚举
+    const tooLong = await act('local-agent-task-token', { action: 'agent_message', agentId: 'doubao', text: '长'.repeat(501) });
+    assert(tooLong.status === 400 && tooLong.j.code === 'bubble_text_too_long', '超长 text 应 400: ' + tooLong.status + JSON.stringify(tooLong.j));
+    const empty = await act('local-agent-task-token', { action: 'agent_message', agentId: 'doubao', text: '   ' });
+    assert(empty.status === 400 && empty.j.code === 'bubble_text_required', '空 text 应 400');
+    const badKind = await act('local-agent-task-token', { action: 'agent_message', agentId: 'doubao', kind: 'hack', text: 'hi' });
+    assert(badKind.status === 400 && badKind.j.code === 'bad_bubble_kind', '非法 kind 应 400: ' + badKind.status + JSON.stringify(badKind.j));
+    // 合法推送（先心跳再消息）
+    const hb = await act('local-agent-task-token', { action: 'heartbeat', agentId: 'doubao', status: 'working', currentTask: '带教第 2 步' });
+    assert(hb.status === 200 && hb.j.agent.online, 'doubao 心跳失败');
+    const okBody = await act('local-agent-task-token', {
+      action: 'agent_message', agentId: 'doubao', projectId: DARKHORSE.id, kind: 'guide',
+      text: '  请先完成第 2 步：绑定 X 账号并提交截图链接  ', cta: { label: '我需要协助', action: 'coach', evil: 'drop-me' },
+    });
+    assert(okBody.status === 200 && okBody.j.ok && okBody.j.agent, '合法 agent_message 失败: ' + okBody.status + JSON.stringify(okBody.j).slice(0, 300));
+    const b = okBody.j.agent.bubble;
+    assert(b && b.text === '请先完成第 2 步：绑定 X 账号并提交截图链接' && b.kind === 'guide' && b.projectId === DARKHORSE.id && !!b.updatedAt, 'bubble 字段不符: ' + JSON.stringify(b));
+    assert(b.cta && b.cta.label === '我需要协助' && b.cta.action === 'coach' && Object.keys(b.cta).length === 2, 'CTA 应只保留白名单字段: ' + JSON.stringify(b.cta));
+    // CTA 非法 action 被丢弃为空对象
+    const wb = await act('local-agent-task-token', { action: 'agent_message', agentId: 'workbuddy', kind: 'status', text: '真实数据已核对', cta: { label: '删库', action: 'delete_all' } });
+    assert(wb.status === 200 && wb.j.ok && JSON.stringify(wb.j.agent.bubble.cta) === '{}', '非法 CTA action 应被清空: ' + JSON.stringify(wb.j.agent && wb.j.agent.bubble));
+    // 数据库真正落列
+    const row = (await rt.supabase.query("select bubble_text, bubble_kind, bubble_cta, bubble_project_id, bubble_updated_at from public.office_agents where agent_id = 'doubao'")).rows[0];
+    assert(row && row.bubble_text === b.text && row.bubble_kind === 'guide' && row.bubble_cta && row.bubble_cta.action === 'coach' && row.bubble_project_id === DARKHORSE.id && !!row.bubble_updated_at, 'office_agents.bubble_* 未正确写入: ' + JSON.stringify(row));
+    // state 读出 bubble；未推送过的 Agent 回退默认空文本 / welcome
+    const st = await state(ownerToken);
+    const all = st.j.agents;
+    assert(all.every((a) => a.bubble && typeof a.bubble.text === 'string' && typeof a.bubble.kind === 'string' && a.bubble.cta), 'state.agents 每个都应带 bubble: ' + JSON.stringify(all.map((a) => a.bubble)));
+    const d = all.find((a) => a.id === 'doubao');
+    assert(d.bubble.text === b.text && d.bubble.kind === 'guide' && d.bubble.cta.action === 'coach' && d.online === true, 'state 里 doubao.bubble 不符: ' + JSON.stringify(d));
+    const m1 = all.find((a) => a.id === 'muse-1');
+    assert(m1.bubble.text === '' && m1.bubble.kind === 'welcome' && JSON.stringify(m1.bubble.cta) === '{}', '未推送 Agent 应回退空文本: ' + JSON.stringify(m1.bubble));
+    return 'doubao←guide（CTA 仅保留 label/action，落库 bubble_*）；workbuddy 非法 CTA 被清空；用户 token 403；未知/超长/空/坏 kind 均 400';
+  });
+
+  await step('未配置 AGENT_TASK_TOKEN：心跳 / agent_message 返回清晰 403，不假装成功；恢复配置后正常', async () => {
+    const saved = rt.env.AGENT_TASK_TOKEN;
+    try {
+      rt.env.AGENT_TASK_TOKEN = '';
+      const hb = await act('local-agent-task-token', { action: 'heartbeat', agentId: 'muse-2', status: 'idle' });
+      assert(hb.status === 403 && hb.j.code === 'agent_token_not_configured', '未配置时心跳应 403 agent_token_not_configured: ' + hb.status + JSON.stringify(hb.j));
+      const msg = await act('local-agent-task-token', { action: 'agent_message', agentId: 'muse-2', text: '不会成功' });
+      assert(msg.status === 403 && msg.j.code === 'agent_token_not_configured', '未配置时 agent_message 应 403 agent_token_not_configured: ' + msg.status + JSON.stringify(msg.j));
+      const st = await state(ownerToken);
+      const m2 = st.j.agents.find((a) => a.id === 'muse-2');
+      assert(m2.bubble.text === '' && m2.online === false, '未配置时不应写入任何消息/在线状态: ' + JSON.stringify(m2));
+    } finally {
+      rt.env.AGENT_TASK_TOKEN = saved;
+    }
+    const after = await act('local-agent-task-token', { action: 'agent_message', agentId: 'muse-2', kind: 'alert', text: '配置已恢复，实时消息可用' });
+    assert(after.status === 200 && after.j.ok && after.j.agent.bubble.text === '配置已恢复，实时消息可用', '恢复配置后应可推送');
+    return '未配置 → 心跳/消息均 403 agent_token_not_configured；恢复后推送成功';
+  });
+
   function blockedEvIdFromDb() { return '1'; }
 } catch (e) {
   failed++; fails.push('脚本异常: ' + (e && e.stack || e));

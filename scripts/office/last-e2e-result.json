@@ -1,6 +1,6 @@
 {
-  "at": "2027-01-01T18:49:13.955Z",
-  "passed": 17,
+  "at": "2027-01-01T20:10:48.341Z",
+  "passed": 30,
   "failed": 0,
   "results": [
     {
@@ -26,7 +26,7 @@
     {
       "name": "教练面板：显示 7 步流程与当前步骤；「卡住了」→ 状态 blocked → 指派 Muse-1 → 进度日志真实入库 → 顶部紧急提醒 + KPI 阻塞",
       "pass": true,
-      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmydcj4ms6r21 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
+      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmydfdddstmkd 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
     },
     {
       "name": "教练「我做完了」：无证据=自报完成待补证据；有证据=待核验；核验通过=已完成并推进；让 Muse 代做=指派 Muse-1",
@@ -36,12 +36,12 @@
     {
       "name": "发布黑马公开交接包（复用既有接口）：DB 只存哈希 + 公开接口不泄露收益/账号/备份码",
       "pass": true,
-      "detail": "space=b60c271d… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
+      "detail": "space=9850ab34… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
     },
     {
       "name": "羊毛同事 Agent：资料内问题正常回答（带 packageVersion）；隐私/越界问题只返回 needOwner 并进入作者「待你确认」",
       "pass": true,
-      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 9665a912…"
+      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 3c091fe5…"
     },
     {
       "name": "办公室实时反映：KPI 待你确认=1、顶部紧急提醒、会客区看到问题与外部会话",
@@ -77,6 +77,71 @@
       "name": "393px 手机端办公室：全景 / 作战桌 / 教练 / 会客区 均无横向滚动",
       "pass": true,
       "detail": "393×852：总览/作战桌/教练/会客区 scrollWidth=393，抽屉内部无横向溢出"
+    },
+    {
+      "name": "气泡：4 个内部 Agent 气泡出现且欢迎语各不相同；豆包精确包含默认欢迎语；锚定在舞台内",
+      "pass": true,
+      "detail": "4 个气泡（doubao/workbuddy/muse-1/muse-2）welcome 各不相同；豆包欢迎语精确；DOM 结构固定；全部 translate3d 锚定在舞台内"
+    },
+    {
+      "name": "豆包「我需要协助」：进入 guiding，一次只教当前第 1 步（项目名 · 第 1/3 步 / 做什么 / 证据提示 / 按钮 / 证据输入框）",
+      "pass": true,
+      "detail": "guiding 第 1/3 步「打开官网并连接钱包」；progress 33%；按钮 我做完了/卡住了/打开完整面板"
+    },
+    {
+      "name": "气泡里点「我做完了」（无证据）→ 真实步骤 self_reported + progressLogs；气泡提示待补证据并出现「核验通过」",
+      "pass": true,
+      "detail": "s1=self_reported；progressLogs+1（待补证据）；气泡出现「核验通过」"
+    },
+    {
+      "name": "气泡里非法证据链接被拒；填 https 证据点「我做完了」→ verify_pending 并记录 evidenceUrl",
+      "pass": true,
+      "detail": "非法 javascript: 链接被拒；verify_pending + evidenceUrl 写回；日志 2 条"
+    },
+    {
+      "name": "气泡里点「核验通过」→ 步骤 done、自动推进第 2 步（标题/说明/证据要求更新、写 verify 日志）；刷新后状态仍在",
+      "pass": true,
+      "detail": "verify→done；自动推进第 2/3 步（需交证据，progress 67%）；刷新重进仍为第 2 步"
+    },
+    {
+      "name": "气泡里点「卡住了」→ 步骤 blocked + 指派 Muse-1 + 阻塞事件；Muse-1 气泡显示「收到指派」但未假称完成",
+      "pass": true,
+      "detail": "s2=blocked+Muse-1；阻塞事件/KPI/日志入库；Muse-1 气泡=收到指派（在线 · 工作中，未假称完成）"
+    },
+    {
+      "name": "WorkBuddy / Muse-1 / Muse-2「我需要协助」与真实项目/办公室数据一致，收益不可估值不编数字",
+      "pass": true,
+      "detail": "WorkBuddy=已投入$0/已实现—/预计不可估值(未发币、无公开价格)/提醒N条；Muse-1=第2步卡住+指派Muse-1；Muse-2=与KPI一致的5项统计"
+    },
+    {
+      "name": "agent_message 真实接入：在线 Agent 推送后刷新覆盖欢迎语并标「实时消息」；离线 Agent 历史消息标「离线 · 上次消息」",
+      "pass": true,
+      "detail": "用户 token 403；workbuddy 在线→实时消息(CTA 打开真实作战桌)；muse-2 离线→离线 · 上次消息"
+    },
+    {
+      "name": "3D 锚点：镜头切换与窗口 resize 后气泡仍在舞台内、随锚点变化且不重建 DOM",
+      "pass": true,
+      "detail": "work 镜头后 4/4 气泡位置随锚点变化、DOM 引用不变；1100×760 resize 后全部在舞台内且无横向滚动"
+    },
+    {
+      "name": "WebGL 不可用降级：舞台内横向卡片可点击，豆包引导功能不丢",
+      "pass": true,
+      "detail": "?nogl=1 → of-stage--fallback / of-bubbles--fallback；4 张流式卡片可点，无横向滚动；豆包引导（第 2/3 步）可用"
+    },
+    {
+      "name": "393px 手机端：气泡不超出屏幕/不横向滚动，豆包引导按钮可点且真实落库",
+      "pass": true,
+      "detail": "393×852：4 气泡全部在舞台内/屏内，无横向滚动；引导第 2/3 步按钮可点 → s2=self_reported（真实落库）"
+    },
+    {
+      "name": "Agent 形象替换：真实 PNG 到位 → 3D 站立 Sprite + 2D 头像加载；缺图环境回退程序小人与首字圆形",
+      "pass": true,
+      "detail": "真实 PNG：4 个 Sprite 加载成功、气泡头像 naturalWidth=1024、锚点正常；缺图（404）：3D 回退程序小人 + 气泡 of-bubble-noimg 首字占位 + 在岗头像隐藏破图"
+    },
+    {
+      "name": "气泡文档：数据契约更新 + Agent 气泡接入 API 文档存在且含四个 Agent 的 curl 示例",
+      "pass": true,
+      "detail": "docs/office-agent-bubble-api.md（四个 Agent curl 示例）；docs/office-data-contract.md 已补 bubble 字段"
     },
     {
       "name": "数据契约与文档存在且包含关键字段",

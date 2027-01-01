@@ -26,6 +26,21 @@
   服务端写 `office_agents.last_seen_at`；`last_seen_at` 超过 300 秒即判定为**离线**（`online=false, status="offline"`）。没有心跳的 Agent 一律显示离线，不放假在线。
 - 心跳只能由 Agent token 发起；`AGENT_TASK_TOKEN` 由环境变量配置（复用仓库存量变量）。用户 token 不能代发心跳；Agent token 不能改项目记录。
 
+### 2.1 Agent 气泡消息（`office_agents.bubble_*`，迁移 `supabase/migrations/20270104000000_office_bubble.sql`）
+
+| 列 | 类型 | 说明 |
+| --- | --- | --- |
+| `bubble_text` | text not null default `''` | 真实 Agent 推送的气泡正文（去空格后 ≤500 字）；为空时前端回退到默认欢迎语 |
+| `bubble_kind` | text not null default `'welcome'` | 枚举：`welcome / guide / status / alert / reply` |
+| `bubble_cta` | jsonb not null default `{}` | 白名单 `{ label, action }`，`action` 仅 `coach / desk / visitors / reminders`；其余字段与非法 action 一律丢弃 |
+| `bubble_project_id` | text | 可选：消息关联的项目 id（前端 CTA 据此打开对应作战桌） |
+| `bubble_updated_at` | timestamptz | 最近一次真实消息时间 |
+
+- `GET /api/office/state` 返回的每个 `agents[]` 都带 `bubble: { text, kind, cta, projectId, updatedAt }`（未推送时 `text=''`、`kind='welcome'`、`cta={}`）。
+- 前端规则：`bubble.text` 非空 → 覆盖默认欢迎语；在线显示状态标「实时消息」，离线（心跳超时）仍展示历史消息但标「离线 · 上次消息」，不伪装在线。
+- 写入接口：`POST /api/office/action`，`Authorization: Bearer <AGENT_TASK_TOKEN>`，`{ "action": "agent_message", "agentId": "doubao", "projectId": "…可选", "kind": "guide", "text": "…", "cta": { "label": "我需要协助", "action": "coach" } }`；返回 `{ ok: true, agent: agentView }`。用户登录 token 调用一律 403；未配置 `AGENT_TASK_TOKEN` 时心跳与 `agent_message` 均返回 403 `agent_token_not_configured`。
+- 完整示例、错误码与四个 Agent 的 curl 见 `docs/office-agent-bubble-api.md`。
+
 ## 3. 项目记录扩展字段（`user_metadata.actnow_projects[]`，服务端 `enrichProject` 自动派生）
 
 ```json
@@ -157,5 +172,5 @@
 | --- | --- | --- | --- |
 | GET | `/api/office/state` | 用户 Bearer | 办公室全量状态：`agents / projects / handoff / events / kpis / due / today / serverNow` |
 | POST | `/api/office/action` | 用户 Bearer | `coach` / `update_roles` / `ack_event` / `agents` |
-| POST | `/api/office/action` | `AGENT_TASK_TOKEN` | `heartbeat` |
+| POST | `/api/office/action` | `AGENT_TASK_TOKEN` | `heartbeat` / `agent_message`（真实 Agent 气泡消息，写入 `bubble_*`） |
 | POST | `/api/project-handoff` 等 | 用户 / 访客 | 交接包发布、会客区回复、反馈审核（沿用既有接口，见 `docs/project-handoff-agent-api.md`） |
