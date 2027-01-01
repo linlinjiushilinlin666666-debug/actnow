@@ -7,7 +7,7 @@
   var AUTH_KEY = "actnow-auth-v1";
   var PROJECTS_KEY = "actnow-projects-v1";
   var API = "/api/auth";
-  var VIDEO_B64 = "/assets/gate-video.b64.txt?v=20270101b";
+  var VIDEO_B64 = "/assets/gate-video.b64.txt?v=20270101c";
   var mode = "login";
   var saveTimer = null;
   var pendingList = null;
@@ -134,7 +134,7 @@
     var chip = document.createElement("div");
     chip.id = "actnowAccountChip";
     chip.hidden = true;
-    chip.innerHTML = '<span id="actnowAccountEmail"></span><button type="button" id="actnowLogout">退出登录</button>';
+    chip.innerHTML = '<span id="actnowAccountEmail"></span><button type="button" id="actnowAdminBtn" hidden>账号管理</button><button type="button" id="actnowLogout">退出登录</button>';
     document.body.appendChild(chip);
 
     function setMode(m) {
@@ -152,6 +152,7 @@
       if (e.key === "Enter") submit();
     });
     document.getElementById("actnowLogout").addEventListener("click", function () { logout(false); });
+    document.getElementById("actnowAdminBtn").addEventListener("click", loadAdminUsers);
     /* 带声自动播放会被浏览器拦截：先静音自动循环，用户点按钮/视频再开声 */
     function toggleSound() {
       var video = document.getElementById("actnowGateVideo");
@@ -210,6 +211,115 @@
     });
   }
 
+
+  /* ---------- 管理员：账号管理（入口仅管理员可见，服务端再校验） ---------- */
+  function fmtTime(t) {
+    if (!t) return "—";
+    var d = new Date(t);
+    if (isNaN(d.getTime())) return "—";
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function esc(t) {
+    return String(t == null ? "" : t).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function buildAdminPanel() {
+    if (document.getElementById("actnowAdminPanel")) return;
+    var panel = document.createElement("div");
+    panel.id = "actnowAdminPanel";
+    panel.hidden = true;
+    panel.innerHTML =
+      '<div class="admin-card">' +
+      '<div class="admin-head"><strong>账号管理</strong><span id="adminTotal"></span>' +
+      '<button type="button" id="adminRefresh">刷新</button>' +
+      '<button type="button" id="adminClose">关闭</button></div>' +
+      '<p class="admin-note">只显示注册账号与项目条数，不显示他人项目内容。删除账号不可恢复。</p>' +
+      '<p class="admin-err" id="adminErr"></p>' +
+      '<div class="admin-table-wrap"><table class="admin-table"><thead><tr>' +
+      '<th>邮箱</th><th>注册时间</th><th>最后登录</th><th>项目</th><th>状态</th><th>操作</th>' +
+      '</tr></thead><tbody id="adminRows"><tr><td colspan="6">加载中…</td></tr></tbody></table></div>' +
+      "</div>";
+    document.body.appendChild(panel);
+    document.getElementById("adminClose").addEventListener("click", function () { panel.hidden = true; });
+    document.getElementById("adminRefresh").addEventListener("click", loadAdminUsers);
+    panel.addEventListener("click", function (e) { if (e.target === panel) panel.hidden = true; });
+  }
+  function adminAction(action, userId, confirmText) {
+    if (confirmText && !window.confirm(confirmText)) return;
+    var err = document.getElementById("adminErr");
+    err.textContent = "";
+    api(action, { userId: userId }, true).then(function (d) {
+      if (!d.ok) { err.textContent = d.error || "操作失败"; return; }
+      if (action === "admin-reset-password" && d.tempPassword) {
+        window.prompt("临时密码（只显示这一次，复制后发给该用户，让他登录后自行保管）：", d.tempPassword);
+      }
+      loadAdminUsers();
+    }).catch(function () { err.textContent = "网络异常，请重试"; });
+  }
+  function loadAdminUsers() {
+    buildAdminPanel();
+    var panel = document.getElementById("actnowAdminPanel");
+    panel.hidden = false;
+    var rows = document.getElementById("adminRows");
+    var err = document.getElementById("adminErr");
+    err.textContent = "";
+    rows.innerHTML = '<tr><td colspan="6">加载中…</td></tr>';
+    api("admin-users", {}, true).then(function (d) {
+      if (!d.ok) {
+        rows.innerHTML = '<tr><td colspan="6">加载失败</td></tr>';
+        err.textContent = d.error || "加载失败";
+        return;
+      }
+      document.getElementById("adminTotal").textContent = "共 " + d.total + " 个账号";
+      if (!d.users.length) {
+        rows.innerHTML = '<tr><td colspan="6">暂无注册账号</td></tr>';
+        return;
+      }
+      rows.innerHTML = d.users.map(function (u) {
+        var banned = !!(u.bannedUntil && new Date(u.bannedUntil).getTime() > Date.now());
+        var ops = u.isAdmin ? '<span class="admin-tag">管理员</span>' :
+          '<button type="button" data-act="' + (banned ? "admin-unban" : "admin-ban") + '" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">' + (banned ? "解禁" : "禁用") + "</button>" +
+          '<button type="button" data-act="admin-reset-password" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">重置密码</button>' +
+          '<button type="button" class="danger" data-act="admin-delete" data-id="' + esc(u.id) + '" data-email="' + esc(u.email) + '">删除</button>';
+        return "<tr><td>" + esc(u.email) + "</td><td>" + fmtTime(u.createdAt) + "</td><td>" + fmtTime(u.lastSignInAt) +
+          "</td><td>" + u.projectCount + "</td><td>" + (banned ? "已禁用" : "正常") + "</td><td class=\"admin-ops\">" + ops + "</td></tr>";
+      }).join("");
+      Array.prototype.forEach.call(rows.querySelectorAll("button[data-act]"), function (btn) {
+        btn.addEventListener("click", function () {
+          var act = btn.getAttribute("data-act");
+          var email = btn.getAttribute("data-email");
+          if (act === "admin-delete") {
+            var typed = window.prompt("删除账号不可恢复，该用户项目记录一并删除。请输入该用户邮箱确认删除：\n" + email);
+            if (typed === null) return;
+            if (typed.trim().toLowerCase() !== email.trim().toLowerCase()) {
+              document.getElementById("adminErr").textContent = "输入的邮箱不一致，已取消删除";
+              return;
+            }
+            adminAction(act, btn.getAttribute("data-id"));
+          } else if (act === "admin-ban") {
+            adminAction(act, btn.getAttribute("data-id"), "确定禁用 " + email + "？禁用后该账号无法登录。");
+          } else if (act === "admin-reset-password") {
+            adminAction(act, btn.getAttribute("data-id"), "确定重置 " + email + " 的密码？旧密码立即失效，系统生成临时密码。");
+          } else {
+            adminAction(act, btn.getAttribute("data-id"));
+          }
+        });
+      });
+    }).catch(function () {
+      rows.innerHTML = '<tr><td colspan="6">加载失败</td></tr>';
+      err.textContent = "网络异常，请重试";
+    });
+  }
+  function checkAdmin() {
+    var btn = document.getElementById("actnowAdminBtn");
+    if (!btn || !isLoggedIn()) return;
+    api("me", {}, true).then(function (d) {
+      btn.hidden = !(d.ok && d.isAdmin);
+    }).catch(function () { btn.hidden = true; });
+  }
+
   function enterSite() {
     document.documentElement.classList.remove("actnow-gated");
     var gate = document.getElementById("actnowGate");
@@ -222,12 +332,17 @@
       document.getElementById("actnowAccountEmail").textContent = a.email || "已登录";
       chip.hidden = false;
     }
+    checkAdmin();
   }
 
   function logout(silent) {
     storeAuth(null);
     var chip = document.getElementById("actnowAccountChip");
     if (chip) chip.hidden = true;
+    var adminBtn = document.getElementById("actnowAdminBtn");
+    if (adminBtn) adminBtn.hidden = true;
+    var adminPanel = document.getElementById("actnowAdminPanel");
+    if (adminPanel) adminPanel.hidden = true;
     document.documentElement.classList.add("actnow-gated");
     var gate = document.getElementById("actnowGate");
     if (gate) gate.hidden = false;

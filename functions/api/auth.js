@@ -38,6 +38,26 @@ async function currentUser(s, request) {
   return r.data;
 }
 
+const ADMIN_EMAILS = ["2233872877@qq.com"];
+function isAdmin(user) {
+  return !!(user && user.email && ADMIN_EMAILS.indexOf(String(user.email).trim().toLowerCase()) >= 0);
+}
+async function requireAdmin(s, request) {
+  const user = await currentUser(s, request);
+  if (!user) return { error: json({ ok: false, error: "未登录或登录已过期" }, 401) };
+  if (!isAdmin(user)) return { error: json({ ok: false, error: "无管理员权限" }, 403) };
+  return { user };
+}
+function adminHeaders(s) { return { authorization: "Bearer " + s.key }; }
+function tempPassword() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  const buf = new Uint8Array(12);
+  crypto.getRandomValues(buf);
+  let out = "";
+  for (let i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
+  return out + "!";
+}
+
 function sessionOut(data) {
   return {
     ok: true,
@@ -100,7 +120,7 @@ export async function onRequestPost(context) {
       if (!user) return json({ ok: false, error: "未登录或登录已过期" }, 401);
       const meta = user.user_metadata || {};
 
-      if (action === "me") return json({ ok: true, email: user.email || "" });
+      if (action === "me") return json({ ok: true, email: user.email || "", isAdmin: isAdmin(user) });
 
       if (action === "projects-get") {
         return json({
@@ -127,6 +147,64 @@ export async function onRequestPost(context) {
         return json({ ok: false, error: "云端保存失败：" + msg }, 502);
       }
       return json({ ok: true, updatedAt, count: projects.length });
+    }
+
+
+    if (action.indexOf("admin-") === 0) {
+      const gate = await requireAdmin(s, request);
+      if (gate.error) return gate.error;
+      const admin = gate.user;
+
+      if (action === "admin-users") {
+        const r = await supaFetch(s, "/auth/v1/admin/users?page=1&per_page=1000", { headers: adminHeaders(s) });
+        if (r.status >= 400 || !r.data) return json({ ok: false, error: "拉取用户列表失败" }, 502);
+        const list = Array.isArray(r.data.users) ? r.data.users : (Array.isArray(r.data) ? r.data : []);
+        const users = list.map(function (u) {
+          const meta = u.user_metadata || {};
+          return {
+            id: u.id,
+            email: u.email || "",
+            createdAt: u.created_at || null,
+            lastSignInAt: u.last_sign_in_at || null,
+            bannedUntil: u.banned_until || null,
+            projectCount: Array.isArray(meta.actnow_projects) ? meta.actnow_projects.length : 0,
+            isAdmin: isAdmin(u)
+          };
+        }).sort(function (a, b) { return String(b.createdAt || "").localeCompare(String(a.createdAt || "")); });
+        return json({ ok: true, users: users, total: users.length });
+      }
+
+      const targetId = String(body.userId || "").trim();
+      if (!targetId) return json({ ok: false, error: "缺少目标账号" }, 400);
+      if (targetId === admin.id) return json({ ok: false, error: "不能对管理员自己的账号执行此操作" }, 400);
+
+      if (action === "admin-ban" || action === "admin-unban") {
+        const r = await supaFetch(s, "/auth/v1/admin/users/" + encodeURIComponent(targetId), {
+          method: "PUT", headers: adminHeaders(s),
+          body: { ban_duration: action === "admin-ban" ? "876000h" : "none" }
+        });
+        if (r.status >= 400) return json({ ok: false, error: "操作失败：" + ((r.data && (r.data.msg || r.data.message)) || r.status) }, 502);
+        return json({ ok: true, banned: action === "admin-ban" });
+      }
+
+      if (action === "admin-delete") {
+        const r = await supaFetch(s, "/auth/v1/admin/users/" + encodeURIComponent(targetId), {
+          method: "DELETE", headers: adminHeaders(s)
+        });
+        if (r.status >= 400) return json({ ok: false, error: "删除失败：" + ((r.data && (r.data.msg || r.data.message)) || r.status) }, 502);
+        return json({ ok: true, deleted: true });
+      }
+
+      if (action === "admin-reset-password") {
+        const pwd = tempPassword();
+        const r = await supaFetch(s, "/auth/v1/admin/users/" + encodeURIComponent(targetId), {
+          method: "PUT", headers: adminHeaders(s), body: { password: pwd }
+        });
+        if (r.status >= 400) return json({ ok: false, error: "重置失败：" + ((r.data && (r.data.msg || r.data.message)) || r.status) }, 502);
+        return json({ ok: true, tempPassword: pwd });
+      }
+
+      return json({ ok: false, error: "未知管理员操作" }, 400);
     }
 
     return json({ ok: false, error: "未知操作" }, 400);

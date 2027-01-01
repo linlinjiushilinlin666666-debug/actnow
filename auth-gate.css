@@ -38,3 +38,22 @@ html.actnow-gated body { overflow: hidden; background: #05080a; }
   font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
 #actnowAccountChip button { border: 0; background: transparent; color: #2ebd85; font-size: 12px; cursor: pointer; padding: 0; }
 #actnowAccountChip[hidden] { display: none !important; }
+
+/* 管理员账号管理面板 */
+#actnowAdminPanel{position:fixed;inset:0;z-index:9999;background:rgba(8,10,11,.72);display:flex;align-items:flex-start;justify-content:center;padding:24px 12px;overflow:auto}
+#actnowAdminPanel[hidden]{display:none}
+.admin-card{background:#171c1f;color:#eceff1;border:1px solid #262d31;border-radius:14px;width:min(960px,100%);padding:16px}
+.admin-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.admin-head strong{font-size:17px}
+.admin-head span{color:#9aa7ad;font-size:13px}
+.admin-head button{margin-left:auto;background:#0e1113;color:#eceff1;border:1px solid #262d31;border-radius:8px;padding:6px 12px;cursor:pointer}
+.admin-head button+button{margin-left:0}
+.admin-note{color:#9aa7ad;font-size:13px;margin:10px 0 4px}
+.admin-err{color:#f6465d;font-size:13px;min-height:18px;margin:4px 0}
+.admin-table-wrap{overflow-x:auto}
+.admin-table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
+.admin-table th,.admin-table td{border-bottom:1px solid #262d31;padding:8px;text-align:left}
+.admin-table th{color:#9aa7ad;font-weight:600}
+.admin-ops button{background:#0e1113;color:#2ebd85;border:1px solid #2ebd85;border-radius:7px;padding:4px 9px;margin-right:6px;cursor:pointer;font-size:12px}
+.admin-ops button.danger{color:#f6465d;border-color:#f6465d}
+.admin-tag{color:#2ebd85;font-size:12px}
