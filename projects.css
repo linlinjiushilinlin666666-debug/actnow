@@ -322,3 +322,33 @@ body.pj-modal-open{overflow:hidden}
 .pj-elig-summary{margin:6px 0 0;font-size:13px;color:var(--ink-2);line-height:1.65;overflow-wrap:anywhere}
 .pj-elig-note{margin:6px 0 0;font-size:11px;color:var(--muted);line-height:1.6}
 .pj-elig-alert{margin-top:10px;padding:9px 12px;border-radius:12px;background:rgba(240,185,11,.14);border:1px solid rgba(240,185,11,.55);color:#fde68a;font-size:13px;font-weight:700;line-height:1.6;overflow-wrap:anywhere}
+
+/* 2027-01-02：项目 logo/品牌色、绑定账号常显、完成摘要、AI 板块默认折叠 */
+.pj-card{position:relative;overflow:hidden}
+.pj-card::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--pj-brand,#3dd598);opacity:.85}
+.pj-logo{position:relative;flex:0 0 auto;width:46px;height:46px;border-radius:13px;display:grid;place-items:center;overflow:hidden;background:color-mix(in srgb,var(--pj-brand,#3dd598) 22%,rgba(255,255,255,.04));border:1px solid color-mix(in srgb,var(--pj-brand,#3dd598) 55%,transparent)}
+.pj-logo-initial{font-size:20px;font-weight:900;line-height:1;color:var(--pj-brand,#3dd598)}
+.pj-logo-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:6px;background:rgba(255,255,255,.92)}
+.pj-accounts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.pj-account{display:inline-flex;align-items:baseline;gap:6px;max-width:100%;padding:5px 10px;border-radius:999px;background:rgba(61,213,152,.08);border:1px solid rgba(61,213,152,.28);font-size:12px;line-height:1.5}
+.pj-account small{flex:0 0 auto;color:var(--accent2);font-weight:800}
+.pj-account b{color:var(--text);font-weight:700;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+.pj-account.unbound{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.14)}
+.pj-account.unbound small{color:var(--ink-3)}
+.pj-account.unbound b{color:var(--muted);font-family:inherit}
+.pj-done-summary{margin-top:9px;color:var(--ink-2);font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.pj-done-summary span{display:inline-block;margin-right:7px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:800;color:#042016;background:linear-gradient(135deg,#3dd598,#1fa470);vertical-align:1px}
+.pj-fold{margin-top:10px}
+.pj-fold-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:pointer;list-style:none;min-height:28px}
+.pj-fold-head::-webkit-details-marker{display:none}
+.pj-fold-head strong{font-size:13px;font-weight:800;letter-spacing:.02em}
+.pj-caution .pj-fold-head strong{color:#fde68a}
+.pj-caution.verified .pj-fold-head strong{color:#bff5dd}
+.pj-steps .pj-fold-head strong{color:#c7d7ff}
+.pj-elig .pj-fold-head strong{color:var(--accent2)}
+.pj-fold-count{font-size:11px;font-weight:700;color:var(--ink-3);background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:999px;padding:2px 8px;white-space:nowrap}
+.pj-fold-count.warn{color:#fde68a;border-color:rgba(251,191,36,.35)}
+.pj-fold-arrow{margin-left:auto;color:var(--ink-3);font-size:12px;transition:transform .15s}
+.pj-fold[open ] .pj-fold-arrow{transform:rotate(180deg)}
+.pj-fold-body{margin-top:7px}
+@media (prefers-reduced-motion:reduce){.pj-fold-arrow{transition:none}}

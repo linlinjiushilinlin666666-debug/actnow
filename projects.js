@@ -120,6 +120,112 @@
     return out;
   }
   function cautionLines(text) { return listLines(text, 8); }
+
+  /* 绑定账号抓取（前端兜底，与服务端同一口径）：
+     AI 总结里邮箱/地址常带 ** 脱敏，必须原样记下，不然不知道绑的是哪个账号 */
+  function firstMatch(text, re) {
+    var m = String(text || "").match(re);
+    return m ? m[0].trim() : "";
+  }
+  function extractAccounts(rawText) {
+    var text = String(rawText || "");
+    var out = { accountEmail: "", accountX: "", accountWallet: "", accountPhone: "" };
+    out.accountEmail = firstMatch(text, /[A-Za-z0-9][A-Za-z0-9._%+*-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+    var x = "";
+    var xUrl = text.match(/(?:x\.com|twitter\.com)\/([A-Za-z0-9_]{1,30})/i);
+    if (xUrl && !/^(home|explore|search|notifications|messages|i|intent|share)$/i.test(xUrl[1])) x = "@" + xUrl[1];
+    if (!x) {
+      var at = text.match(/(?:^|[^A-Za-z0-9._%+-])@([A-Za-z0-9_]{2,30})\b/);
+      if (at) x = "@" + at[1];
+    }
+    if (!x) {
+      var labelled = text.match(/(?:X|推特|Twitter)\s*(?:账号|帐号|用户名|ID)?\s*[:：]?\s*([A-Za-z0-9_]{2,30})/i);
+      if (labelled && !/^(com|帖子|帖|账号)$/i.test(labelled[1])) x = "@" + labelled[1];
+    }
+    out.accountX = x;
+    out.accountWallet =
+      firstMatch(text, /0x[a-fA-F0-9]{40}\b/) ||
+      firstMatch(text, /0x[a-fA-F0-9]{3,}(?:\*{2,}|…|\.\.\.)[a-fA-F0-9]{2,}/) ||
+      firstMatch(text, /0x[a-fA-F0-9]{6,}\b/);
+    if (!out.accountWallet) {
+      var wl = text.match(/(?:钱包地址|收款地址|地址|wallet)\s*[:：]?\s*([A-Za-z0-9*]{8,60})/i);
+      if (wl && /[0-9]/.test(wl[1]) && !/^(已|未|没有|绑定)/.test(wl[1])) out.accountWallet = wl[1];
+    }
+    out.accountPhone =
+      firstMatch(text, /(?:^|[^0-9])(1[3-9][0-9]{9})(?![0-9])/) ||
+      firstMatch(text, /(?:^|[^0-9])(1[3-9][0-9]{1,2}\*{2,}[0-9]{2,4})(?![0-9])/);
+    if (out.accountPhone && !/^1/.test(out.accountPhone)) out.accountPhone = out.accountPhone.replace(/^[^1]*/, "");
+    function bindState(labelRe) {
+      if (new RegExp("(?:未绑定|没绑定|没有绑定|未绑|没绑|不绑定|无需绑定|不用绑定)[^，。；\\n]{0,6}(?:" + labelRe + ")|(?:" + labelRe + ")[^，。；\\n]{0,6}(?:未绑定|没绑定|没有绑定|未绑|没绑)").test(text)) return "未绑定";
+      if (new RegExp("(?:已绑定|绑定了|绑定|绑了)[^，。；\\n]{0,6}(?:" + labelRe + ")|(?:" + labelRe + ")[^，。；\\n]{0,6}(?:已绑定|绑定了|已绑)").test(text)) return "已绑定（账号未写明）";
+      return "";
+    }
+    if (!out.accountEmail) out.accountEmail = bindState("邮箱|email|Email");
+    if (!out.accountX) out.accountX = bindState("X\\s*账号|推特|Twitter");
+    if (!out.accountWallet) out.accountWallet = bindState("钱包|地址");
+    if (!out.accountPhone) {
+      var st = bindState("手机号|手机|电话");
+      out.accountPhone = st === "已绑定（账号未写明）" ? "已绑定（号码未写明）" : st;
+    }
+    return out;
+  }
+  function extractDoneSummary(rawText, accounts) {
+    var text = String(rawText || "");
+    var parts = [];
+    function has(re) { return re.test(text); }
+    if (has(/(?:发|发布|发了|已发)[^，。；\n]{0,12}(?:X|推特|Twitter)[^，。；\n]{0,6}(?:帖|推文)|(?:X|推特)\s*帖子?\s*(?:已发|发了|发布)/i)) parts.push("已发 X 帖子");
+    if (has(/转发/)) parts.push("已转发");
+    if (has(/点赞/)) parts.push("已点赞");
+    if (has(/关注了|已关注|关注官方/)) parts.push("已关注官方账号");
+    if (has(/加入[^，。；\n]{0,8}(?:Discord|TG|Telegram|社群|群)/i)) parts.push("已加入社群");
+    if (has(/提交[^，。；\n]{0,10}(?:表单|申请|白名单|报名)|白名单[^，。；\n]{0,8}(?:申请|提交|报名)/)) parts.push("已提交白名单/表单申请");
+    if (has(/铸造|mint/i)) parts.push("已铸造");
+    if (has(/领取|领了|已领/)) parts.push("已领取奖励");
+    if (has(/质押|stake/i)) parts.push("已质押");
+    if (has(/签到/)) parts.push("已签到");
+    if (has(/答题|问卷/)) parts.push("已完成答题/问卷");
+    if (has(/报名|注册了|已注册/)) parts.push("已报名/注册");
+    var a = accounts || {};
+    if (a.accountWallet && a.accountWallet !== "未绑定") parts.push("绑定钱包 " + a.accountWallet);
+    if (a.accountEmail && a.accountEmail !== "未绑定") parts.push("绑定邮箱 " + a.accountEmail);
+    if (a.accountX && a.accountX !== "未绑定") parts.push("绑定 X " + a.accountX);
+    if (a.accountPhone === "未绑定") parts.push("未绑定手机号");
+    else if (a.accountPhone) parts.push("绑定手机号 " + a.accountPhone);
+    if (a.accountEmail === "未绑定") parts.push("未绑定邮箱");
+    if (a.accountWallet === "未绑定") parts.push("未绑定钱包");
+    return parts.join("；").slice(0, 300);
+  }
+
+  /* 项目标识：已知品牌用品牌色，其余按项目名哈希出固定色相，首字徽标兜底 */
+  var BRAND_COLORS = [
+    [/币安|binance/i, "#f0b90b"], [/okx|欧易/i, "#e8e8e8"], [/京东/, "#e1251b"],
+    [/淘宝|天猫/, "#ff5000"], [/拼多多/, "#e02e24"], [/抖音/, "#fe2c55"],
+    [/华泰/, "#d22630"], [/opensea/i, "#2081e2"], [/solana/i, "#9945ff"],
+    [/ethereum|以太坊/i, "#627eea"], [/\bbase\b/i, "#0052ff"], [/arbitrum/i, "#28a0f0"],
+    [/sui/i, "#4da2ff"], [/monad/i, "#836ef9"], [/hyperliquid/i, "#5eead4"],
+    [/discord/i, "#5865f2"], [/telegram/i, "#229ed9"], [/twitter|推特/i, "#e7e9ea"],
+    [/topnod/i, "#3dd598"], [/blots/i, "#a78bfa"], [/微信/, "#07c160"],
+    [/支付宝/, "#1677ff"], [/b站|哔哩/, "#fb7299"], [/小红书/, "#ff2442"]
+  ];
+  function brandColor(p) {
+    var hay = [p.name, p.platform, p.chain, p.url].join(" ");
+    for (var i = 0; i < BRAND_COLORS.length; i++) if (BRAND_COLORS[i][0].test(hay)) return BRAND_COLORS[i][1];
+    var h = 0, s = String(p.name || p.platform || "项目");
+    for (var j = 0; j < s.length; j++) h = ((h << 5) - h + s.charCodeAt(j)) | 0;
+    return "hsl(" + (Math.abs(h) % 360) + " 65% 55%)";
+  }
+  function brandInitial(p) {
+    var s = String(p.name || p.platform || "?").replace(/^[\s【\[（(《"'“]+/, "");
+    var ch = s.charAt(0) || "?";
+    return /[a-z]/.test(ch) ? ch.toUpperCase() : ch;
+  }
+  function logoUrlOf(p) {
+    if (p.logoUrl) return p.logoUrl;
+    if (p.url) {
+      try { return new URL(p.url).origin + "/favicon.ico"; } catch (e) { return ""; }
+    }
+    return "";
+  }
   function normEligibility(raw) {
     if (!raw || typeof raw !== "object") return null;
     var st = ["reviewing", "announced", "unannounced", "unknown"].indexOf(raw.status) >= 0 ? raw.status : "unknown";
@@ -167,6 +273,12 @@
       event: String(raw.event || "").trim().slice(0, 30),
       url: normUrl(raw.url),
       wallet: String(raw.wallet || "").trim().slice(0, 60),
+      accountEmail: String(raw.accountEmail || "").trim().slice(0, 100),
+      accountX: String(raw.accountX || "").trim().slice(0, 60),
+      accountWallet: String(raw.accountWallet || "").trim().slice(0, 140),
+      accountPhone: String(raw.accountPhone || "").trim().slice(0, 60),
+      doneSummary: String(raw.doneSummary || "").trim().slice(0, 400),
+      logoUrl: normUrl(raw.logoUrl),
       tags: Array.isArray(raw.tags) ? splitTags(raw.tags.join(" ")) : splitTags(raw.tags || ""),
       note: String(raw.note || "").trim().slice(0, 1000),
       steps: String(raw.steps || "").trim().slice(0, 1600),
@@ -489,7 +601,7 @@
   }
   function matches(p, q) {
     if (!q) return true;
-    var hay = [p.name, p.platform, p.chain, p.sector, p.wallet, p.event, p.note, p.caution, p.steps, p.missingSteps, p.rewardText, p.startDate, p.endDate,
+    var hay = [p.name, p.platform, p.chain, p.sector, p.wallet, p.accountEmail, p.accountX, p.accountWallet, p.accountPhone, p.doneSummary, p.event, p.note, p.caution, p.steps, p.missingSteps, p.rewardText, p.startDate, p.endDate,
       p.completed ? "已完成" : "未完成", p.tags.join(" ")].join(" ").toLowerCase();
     var words = q.toLowerCase().split(/\s+/).filter(Boolean);
     for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) < 0) return false;
@@ -668,25 +780,32 @@
         }).join("") + "</div>"
       : "";
     var when = p.cautionAt ? " · 核实于 " + esc(shortDate(p.cautionAt)) : "";
-    return '<section class="pj-caution' + (verified ? " verified" : "") + '" aria-label="注意事项">' +
-      '<div class="pj-caution-head"><strong>注意事项</strong><span class="pj-caution-badge">' + badge + when + "</span></div>" +
-      list + srcHTML + "</section>";
+    return '<details class="pj-fold pj-caution' + (verified ? " verified" : "") + '">' +
+      '<summary class="pj-fold-head"><strong>注意事项</strong>' +
+      (lines.length ? '<span class="pj-fold-count">' + lines.length + " 条</span>" : "") +
+      '<span class="pj-caution-badge">' + badge + when + "</span>" +
+      '<span class="pj-fold-arrow" aria-hidden="true">▾</span></summary>' +
+      '<div class="pj-fold-body">' + list + srcHTML + "</div></details>";
   }
 
   function stepsHTML(p) {
     var steps = listLines(p.steps, 12);
     var missing = listLines(p.missingSteps, 8);
     if (!steps.length && !missing.length) return "";
-    var h = '<section class="pj-steps" aria-label="标准步骤">';
+    var h = '<details class="pj-fold pj-steps">' +
+      '<summary class="pj-fold-head"><strong>标准步骤</strong>' +
+      (steps.length ? '<span class="pj-fold-count">' + steps.length + " 步</span>" : "") +
+      (missing.length ? '<span class="pj-fold-count warn">易漏 ' + missing.length + "</span>" : "") +
+      '<span class="pj-steps-badge">AI 补全</span>' +
+      '<span class="pj-fold-arrow" aria-hidden="true">▾</span></summary><div class="pj-fold-body">';
     if (steps.length) {
-      h += '<div class="pj-steps-head"><strong>标准步骤</strong><span class="pj-steps-badge">AI 补全</span></div>' +
-        '<ol class="pj-steps-list">' + steps.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ol>";
+      h += '<ol class="pj-steps-list">' + steps.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ol>";
     }
     if (missing.length) {
       h += '<div class="pj-missing"><strong>你漏掉的步骤</strong><ul>' +
         missing.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul></div>";
     }
-    return h + "</section>";
+    return h + "</div></details>";
   }
 
 
@@ -729,13 +848,44 @@
             (src.grade ? "[" + esc(src.grade) + "] " : "") + esc(src.title || src.url) + " ↗</a>";
         }).join("") + "</div>"
       : "";
-    return '<section class="pj-elig' + (e.verified ? " verified" : "") + '" aria-label="资格与时间查询结果">' +
-      '<div class="pj-elig-head"><strong>资格 / 时间</strong><span class="pj-elig-badge">' + badge + when + "</span></div>" +
-      rows.join("") +
+    return '<details class="pj-fold pj-elig' + (e.verified ? " verified" : "") + '">' +
+      '<summary class="pj-fold-head"><strong>资格 / 时间</strong>' +
+      '<span class="pj-fold-count">' + esc(ELIG_STATUS[e.status] || "待核实") + "</span>" +
+      '<span class="pj-elig-badge">' + badge + when + "</span>" +
+      '<span class="pj-fold-arrow" aria-hidden="true">▾</span></summary>' +
+      '<div class="pj-fold-body">' + rows.join("") +
       (e.summary ? '<p class="pj-elig-summary">' + esc(e.summary) + "</p>" : "") +
       srcHTML +
       '<p class="pj-elig-note">提醒为页面内提醒：打开本页时临近 48 小时或已过时间会在卡片顶部高亮，无后台推送。</p>' +
-      "</section>";
+      "</div></details>";
+  }
+
+  /* 绑定账号：常显不折叠，做完回头一眼知道绑的是哪个 */
+  function accountsHTML(p) {
+    var rows = [];
+    if (p.accountEmail) rows.push(["邮箱", p.accountEmail]);
+    if (p.accountX) rows.push(["X", p.accountX]);
+    if (p.accountWallet) rows.push(["钱包", p.accountWallet]);
+    if (p.accountPhone) rows.push(["手机", p.accountPhone]);
+    if (!rows.length && p.wallet) rows.push(["账号", p.wallet]);
+    if (!rows.length) return "";
+    return '<div class="pj-accounts" aria-label="绑定账号">' +
+      rows.map(function (r) {
+        var unbound = r[1] === "未绑定";
+        return '<span class="pj-account' + (unbound ? " unbound" : "") + '"><small>' + esc(r[0]) + "</small><b>" + esc(r[1]) + "</b></span>";
+      }).join("") + "</div>";
+  }
+  function doneSummaryHTML(p) {
+    if (!p.doneSummary) return "";
+    return '<p class="pj-done-summary"><span>' + (p.completed ? "完成摘要" : "操作摘要") + "</span>" + esc(p.doneSummary) + "</p>";
+  }
+  function logoHTML(p) {
+    var color = brandColor(p);
+    var logo = logoUrlOf(p);
+    return '<span class="pj-logo" style="--pj-brand:' + esc(color) + '" aria-hidden="true">' +
+      '<span class="pj-logo-initial">' + esc(brandInitial(p)) + "</span>" +
+      (logo ? '<img class="pj-logo-img" src="' + esc(logo) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") +
+      "</span>";
   }
 
   function cardHTML(p) {
@@ -744,7 +894,7 @@
     var netTitle = p.wear != null ? "净额 = 已实现收益 − 磨损" : "净额 = 已实现收益 − 投入成本";
     var netHTML = net == null ? "" : '<span class="pj-net' + netCls + '" title="' + netTitle + '">' + esc(signedUsd(net)) + "</span>";
 
-    var metaBits = [p.platform, p.chain, p.sector, p.wallet].filter(Boolean);
+    var metaBits = [p.platform, p.chain, p.sector].filter(Boolean);
     var metaHTML = metaBits.length ? '<p class="pj-meta">' + esc(metaBits.join(" · ")) + "</p>" : "";
 
     var metricsHTML = "";
@@ -791,8 +941,9 @@
       '<button type="button" class="pj-btn pj-btn-danger" data-act="del">删除</button>' +
       "</div></div>";
 
-    return '<article class="panel pj-card' + (p.status === "dropped" ? " pj-card-dropped" : "") + (p.completed ? " pj-card-done" : "") + '" data-id="' + esc(p.id) + '">' +
+    return '<article class="panel pj-card' + (p.status === "dropped" ? " pj-card-dropped" : "") + (p.completed ? " pj-card-done" : "") + '" data-id="' + esc(p.id) + '" style="--pj-brand:' + esc(brandColor(p)) + '">' +
       '<div class="pj-card-top">' +
+      logoHTML(p) +
       '<div class="pj-card-head">' +
       '<div class="pj-name-row">' +
       '<h3 class="pj-name">' + esc(p.name) + "</h3>" +
@@ -804,7 +955,7 @@
       "</div>" + metaHTML +
       "</div>" + netHTML +
       "</div>" +
-      eligibilityAlertHTML(p) + metricsHTML + rewardHTML + rangeHTML(p) + dateHTML + eligibilityHTML(p) + stepsHTML(p) + cautionHTML(p) + noteHTML + tagsHTML + footHTML + logsHTML(p) +
+      eligibilityAlertHTML(p) + accountsHTML(p) + doneSummaryHTML(p) + metricsHTML + rewardHTML + rangeHTML(p) + dateHTML + eligibilityHTML(p) + stepsHTML(p) + cautionHTML(p) + noteHTML + tagsHTML + footHTML + logsHTML(p) +
       "</article>";
   }
 
@@ -869,6 +1020,12 @@
     $("pjFEvent").value = p ? p.event : "";
     $("pjFUrl").value = p ? p.url : "";
     $("pjFWallet").value = p ? p.wallet : "";
+    $("pjFAccountEmail").value = p ? p.accountEmail : "";
+    $("pjFAccountX").value = p ? p.accountX : "";
+    $("pjFAccountWallet").value = p ? p.accountWallet : "";
+    $("pjFAccountPhone").value = p ? p.accountPhone : "";
+    $("pjFDoneSummary").value = p ? p.doneSummary : "";
+    $("pjFLogoUrl").value = p ? p.logoUrl : "";
     $("pjFTags").value = p ? p.tags.join(" ") : "";
     $("pjFSteps").value = p ? p.steps : "";
     $("pjFMissing").value = p ? p.missingSteps : "";
@@ -943,6 +1100,13 @@
       event: $("pjFEvent").value.trim().slice(0, 30),
       url: url,
       wallet: $("pjFWallet").value.trim().slice(0, 60),
+      accountEmail: $("pjFAccountEmail").value.trim().slice(0, 100),
+      accountX: $("pjFAccountX").value.trim().slice(0, 60),
+      accountWallet: $("pjFAccountWallet").value.trim().slice(0, 140),
+      accountPhone: $("pjFAccountPhone").value.trim().slice(0, 60),
+      doneSummary: $("pjFDoneSummary").value.trim().slice(0, 400),
+      logoUrl: normUrl($("pjFLogoUrl").value),
+      eligibility: exist ? exist.eligibility : null,
       tags: splitTags($("pjFTags").value),
       note: $("pjFNote").value.trim().slice(0, 1000),
       steps: $("pjFSteps").value.trim().slice(0, 1600),
@@ -1005,7 +1169,7 @@
   }
   function exportCsv() {
     if (!projects.length) { alert("还没有项目记录，先新增一条再导出。"); return; }
-    var head = ["项目名", "平台/渠道", "链/生态", "赛道", "状态", "完成情况", "优先级", "开始日期", "结束日期", "投入本金USD", "磨损USD", "已实现收益USD", "奖励明细", "奖励折算USD", "净额USD", "关键日期", "关键事件", "标准步骤", "易漏步骤核对", "注意事项", "核实来源", "链接", "参与账号", "标签", "备注", "编辑次数", "进度条数", "最近进度", "创建时间", "更新时间"];
+    var head = ["项目名", "平台/渠道", "链/生态", "赛道", "状态", "完成情况", "优先级", "开始日期", "结束日期", "投入本金USD", "磨损USD", "已实现收益USD", "奖励明细", "奖励折算USD", "净额USD", "关键日期", "关键事件", "标准步骤", "易漏步骤核对", "注意事项", "核实来源", "链接", "参与账号", "绑定邮箱", "绑定X", "绑定钱包", "绑定手机", "完成摘要", "标签", "备注", "编辑次数", "进度条数", "最近进度", "创建时间", "更新时间"];
     var rows = projects.map(function (p) {
       var ls = sortedLogs(p);
       var latest = ls.length ? ls[0].date + " " + ls[0].text : "";
@@ -1014,7 +1178,7 @@
         p.rewardText, p.rewardUsd == null ? "" : p.rewardUsd,
         netOf(p) == null ? "" : netOf(p), p.nextDate, p.event, p.steps, p.missingSteps, p.caution,
         (p.cautionSources || []).map(function (s) { return (s.title || "") + " " + s.url; }).join(" | "),
-        p.url, p.wallet, p.tags.join(" "), p.note, p.editCount || 0,
+        p.url, p.wallet, p.accountEmail, p.accountX, p.accountWallet, p.accountPhone, p.doneSummary, p.tags.join(" "), p.note, p.editCount || 0,
         p.logs.length, latest, fmtDateTime(p.createdAt), fmtDateTime(p.updatedAt)];
     });
     var csv = "\ufeff" + [head].concat(rows).map(function (r) { return r.map(csvCell).join(","); }).join("\r\n");
@@ -1222,6 +1386,13 @@
       var now = Date.now();
       var rec = norm(p);
       if (!rec) throw new Error("生成结果缺少项目名");
+      /* 前端再抓一遍原文：服务端/模型漏掉的脱敏邮箱、X、钱包地址在这里补回 */
+      var found = extractAccounts(text);
+      ["accountEmail", "accountX", "accountWallet", "accountPhone"].forEach(function (k) {
+        if (!rec[k] && found[k]) rec[k] = found[k];
+      });
+      if (!rec.doneSummary) rec.doneSummary = extractDoneSummary(text, rec);
+      if (!rec.logoUrl) rec.logoUrl = logoUrlOf(rec);
       rec.id = uid("p");
       rec.createdAt = now;
       rec.updatedAt = now;
@@ -1252,6 +1423,12 @@
       bits.push("步骤 " + listLines(rec.steps, 12).length + " 条");
       if (listLines(rec.missingSteps, 8).length) bits.push("补漏 " + listLines(rec.missingSteps, 8).length + " 条");
       bits.push("注意事项 " + cautionLines(rec.caution).length + " 条");
+      var boundBits = [];
+      if (rec.accountEmail) boundBits.push("邮箱 " + rec.accountEmail);
+      if (rec.accountX) boundBits.push("X " + rec.accountX);
+      if (rec.accountWallet) boundBits.push("钱包 " + rec.accountWallet);
+      if (rec.accountPhone) boundBits.push("手机 " + rec.accountPhone);
+      if (boundBits.length) bits.push("绑定：" + boundBits.join("、"));
       setGenStatus("已一键录入「" + rec.name + "」：" + bits.join(" · ") + "。可点卡片上的「编辑」继续补改。", "ok");
       setToast("已一键录入：" + rec.name + "（" + (rec.completed ? "已完成" : STATUS[rec.status]) + "）");
     }).catch(function (e) {
@@ -1450,5 +1627,5 @@
   else init();
 
   /* 调试 / 回归用：纯函数外露，不影响页面 */
-  window.__actnowProjectsTest = { KEY: KEY, CLOUD_KEY: CLOUD_KEY, norm: norm, netOf: netOf, dayDiff: dayDiff, splitTags: splitTags, normUrl: normUrl, normSources: normSources, cautionLines: cautionLines, cloudNewId: cloudNewId, cloudValidId: cloudValidId };
+  window.__actnowProjectsTest = { KEY: KEY, CLOUD_KEY: CLOUD_KEY, norm: norm, netOf: netOf, dayDiff: dayDiff, splitTags: splitTags, normUrl: normUrl, normSources: normSources, cautionLines: cautionLines, cloudNewId: cloudNewId, cloudValidId: cloudValidId, extractAccounts: extractAccounts, extractDoneSummary: extractDoneSummary, brandColor: brandColor, brandInitial: brandInitial, cardHTML: cardHTML };
 })();

@@ -221,7 +221,7 @@ function rankByRelevance(text, list) {
 }
 
 function collectGenerateEvidence(text, url, env, deadline) {
-  const raw = clean(text, 1200);
+  const raw = clean(redactForSearch(text), 1200);
   let host = "";
   try { if (url) host = new URL(url).hostname.replace(/^www\./, ""); } catch (e) { host = ""; }
   let third = raw.slice(0, 110) + " 活动规则 奖励 时间线 参与步骤 注意事项";
@@ -285,7 +285,7 @@ function buildGeneratePrompt(text, url, evidence) {
     "你是 ActNow 项目记录的「一键录入」标准化助手。今天是 " + todayCst() + "（UTC+8）。",
     "把用户的粗略描述标准化成一条项目记录，并结合检索资料补全用户没提到的重要步骤、活动时间和注意事项。",
     "只输出一个 JSON 对象，不要 markdown、不要代码块、不要解释。数字不能确定就填 null，不要估算或编造；日期必须能在【检索资料】或【用户描述】原文找到明确年月日，否则留空。",
-    "【用户描述】" + clean(text, 1200),
+    "【用户描述】" + clean(text, 3000),
     "【用户给的链接】" + (url || "（没给）"),
     "【检索资料】",
     evidenceText(evidence),
@@ -305,8 +305,10 @@ function buildGeneratePrompt(text, url, evidence) {
     "13. url：官方活动页/官网/公告链接，只能原样复制【用户给的链接】或【检索资料】里的 URL，没有就空字符串。tags：0–5 个短标签数组（如 [\"币安\",\"卡券\",\"代币券\"]），不要带 #。",
     "14. note：一句话要点（60 字内）：玩法条件 + 本金占用/磨损 + 奖励形态；只能基于用户描述或检索资料，不编造。",
     "15. caution：3–5 条「最容易出错或做错的点」数组，每条 {\"text\":\"...\",\"sourceIndex\":编号}。每条必须来自对应编号检索资料原文明确提到的规则、风险、说明或可直接推出的限制；没有依据就不要写，宁可为空数组。每条不超过 60 字，sourceIndex 必须是 1.." + n + " 的整数。特别检查：券有效期、券类型限制（仓位券/体验金不能直接提现）、是否需要报名、最低门槛/持有期、提现/赎回限制、手续费/磨损、时区、名额/地区/KYC 等。",
+    "16. accountEmail / accountX / accountWallet / accountPhone：用户这次做项目绑定/使用的账号标识，只能原样抄【用户描述】里出现的，中间带 ** 的脱敏写法（如 2233****77@qq.com、0x1234****abcd、188****7361）必须一字不改保留，不要补全被遮住的部分、不要猜。accountX 写 @handle 形式。描述只说绑了没写具体账号就填“已绑定（账号未写明）”，明确说没绑/未绑定就填“未绑定”，完全没提就填空字符串。密码、私钥、助记词、验证码绝不写入任何字段。",
+    "17. doneSummary：完成方式摘要（120 字内），说清用户是怎么做完的：发了 X 帖子/转发/关注/加社群/提交表单/铸造/领取等实际动作，加上绑定了钱包/邮箱/X、绑没绑手机号。只能写用户描述明确提到的，没提到的不要编；描述没写完成方式就填空字符串。",
     "输出 JSON 模板：",
-    '{"name":"","platform":"","chain":"","sector":"其他","status":"watch","completed":false,"priority":"","cost":null,"wear":null,"gain":null,"rewardText":"","rewardUsd":null,"steps":[""],"missingSteps":[""],"startDate":"","startDateSource":0,"endDate":"","endDateSource":0,"nextDate":"","event":"","url":"","tags":[""],"note":"","caution":[{"text":"","sourceIndex":1}]}',
+    '{"name":"","platform":"","chain":"","sector":"其他","status":"watch","completed":false,"priority":"","cost":null,"wear":null,"gain":null,"rewardText":"","rewardUsd":null,"steps":[""],"missingSteps":[""],"startDate":"","startDateSource":0,"endDate":"","endDateSource":0,"nextDate":"","event":"","url":"","tags":[""],"note":"","accountEmail":"","accountX":"","accountWallet":"","accountPhone":"","doneSummary":"","caution":[{"text":"","sourceIndex":1}]}',
   ].join("\n");
 }
 
@@ -374,6 +376,106 @@ function cleanTags(raw) {
     out.push(t);
   }
   return out;
+}
+
+/* ---------- 绑定账号抓取（确定性，不靠模型自觉） ----------
+   用户常把 AI 根据截图写的总结粘进来，邮箱/地址中间带 ** 脱敏，
+   如 2233****77@qq.com、0x1234****abcd。这类标识必须原样记下来，
+   否则做完项目不知道绑的是哪个账号。只抓用户原文里出现的，
+   不补全、不猜测被遮住的部分；密码/私钥/助记词一律不抓。 */
+function firstMatch(text, re) {
+  const m = String(text || "").match(re);
+  return m ? m[0].trim() : "";
+}
+function extractAccounts(rawText) {
+  const text = String(rawText || "");
+  const out = { accountEmail: "", accountX: "", accountWallet: "", accountPhone: "" };
+
+  // 邮箱（含 ** / •• / xx 脱敏写法）
+  out.accountEmail = firstMatch(text, /[A-Za-z0-9][A-Za-z0-9._%+*-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+
+  // X 账号：x.com/xxx、twitter.com/xxx、@handle（避开邮箱的 @ 部分）、X账号：xxx
+  let x = "";
+  const xUrl = text.match(/(?:x\.com|twitter\.com)\/([A-Za-z0-9_]{1,30})/i);
+  if (xUrl && !/^(home|explore|search|notifications|messages|i|intent|share)$/i.test(xUrl[1])) x = "@" + xUrl[1];
+  if (!x) {
+    const at = text.match(/(?<![A-Za-z0-9._%+-])@([A-Za-z0-9_]{2,30})\b/);
+    if (at) x = "@" + at[1];
+  }
+  if (!x) {
+    const labelled = text.match(/(?:X|推特|Twitter)\s*(?:账号|帐号|用户名|ID)?\s*[:：]?\s*([A-Za-z0-9_]{2,30})/i);
+    if (labelled && !/^(com|帖子|帖|账号)$/i.test(labelled[1])) x = "@" + labelled[1];
+  }
+  out.accountX = x;
+
+  // 钱包地址：0x 全地址 / 0x1234****abcd / 0x1234...abcd 脱敏；Solana 等只认带标签的
+  out.accountWallet =
+    firstMatch(text, /0x[a-fA-F0-9]{40}\b/) ||
+    firstMatch(text, /0x[a-fA-F0-9]{3,}(?:\*{2,}|…|\.\.\.)[a-fA-F0-9]{2,}/) ||
+    firstMatch(text, /0x[a-fA-F0-9]{6,}\b/);
+  if (!out.accountWallet) {
+    const labelled = text.match(/(?:钱包地址|收款地址|地址|wallet)\s*[:：]?\s*([A-Za-z0-9*]{8,60})/i);
+    if (labelled && /[0-9]/.test(labelled[1]) && !/^(已|未|没有|绑定)/.test(labelled[1])) out.accountWallet = labelled[1];
+  }
+
+  // 手机号：全号 / 188****7361 脱敏
+  out.accountPhone =
+    firstMatch(text, /(?<![0-9])1[3-9][0-9]{9}(?![0-9])/) ||
+    firstMatch(text, /(?<![0-9])1[3-9][0-9]{1,2}\*{2,}[0-9]{2,4}(?![0-9])/);
+
+  // 只说了绑没绑、没写具体账号时，把状态本身记下来（否定优先判断）
+  const bindState = (labelRe) => {
+    if (new RegExp("(?:未绑定|没绑定|没有绑定|未绑|没绑|不绑定|无需绑定|不用绑定)[^，。；\\n]{0,6}(?:" + labelRe + ")|(?:" + labelRe + ")[^，。；\\n]{0,6}(?:未绑定|没绑定|没有绑定|未绑|没绑)").test(text)) return "未绑定";
+    if (new RegExp("(?:已绑定|绑定了|绑定|绑了)[^，。；\\n]{0,6}(?:" + labelRe + ")|(?:" + labelRe + ")[^，。；\\n]{0,6}(?:已绑定|绑定了|已绑)").test(text)) return "已绑定（账号未写明）";
+    return "";
+  };
+  if (!out.accountEmail) out.accountEmail = bindState("邮箱|email|Email");
+  if (!out.accountX) out.accountX = bindState("X\\s*账号|推特|Twitter");
+  if (!out.accountWallet) out.accountWallet = bindState("钱包|地址");
+  if (!out.accountPhone) {
+    const st = bindState("手机号|手机|电话");
+    out.accountPhone = st === "已绑定（账号未写明）" ? "已绑定（号码未写明）" : st;
+  }
+  return out;
+}
+
+/* 完成方式摘要的确定性兜底：模型没给时，按原文里明确写了的动作拼一句 */
+function extractDoneSummary(rawText, accounts) {
+  const text = String(rawText || "");
+  const parts = [];
+  const has = (re) => re.test(text);
+  if (has(/(?:发|发布|发了|已发)[^，。；\n]{0,12}(?:X|推特|Twitter)[^，。；\n]{0,6}(?:帖|推文)|(?:X|推特)\s*帖子?\s*(?:已发|发了|发布)/i)) parts.push("已发 X 帖子");
+  if (has(/转发/)) parts.push("已转发");
+  if (has(/点赞/)) parts.push("已点赞");
+  if (has(/关注了|已关注|关注官方/)) parts.push("已关注官方账号");
+  if (has(/加入[^，。；\n]{0,8}(?:Discord|TG|Telegram|社群|群)/i)) parts.push("已加入社群");
+  if (has(/提交[^，。；\n]{0,10}(?:表单|申请|白名单|报名)|白名单[^，。；\n]{0,8}(?:申请|提交|报名)/)) parts.push("已提交白名单/表单申请");
+  if (has(/铸造|mint/i)) parts.push("已铸造");
+  if (has(/领取|领了|已领/)) parts.push("已领取奖励");
+  if (has(/质押|stake/i)) parts.push("已质押");
+  if (has(/签到/)) parts.push("已签到");
+  if (has(/答题|问卷/)) parts.push("已完成答题/问卷");
+  if (has(/报名|注册了|已注册/)) parts.push("已报名/注册");
+  const a = accounts || {};
+  if (a.accountWallet && a.accountWallet !== "未绑定") parts.push("绑定钱包 " + a.accountWallet);
+  if (a.accountEmail && a.accountEmail !== "未绑定") parts.push("绑定邮箱 " + a.accountEmail);
+  if (a.accountX && a.accountX !== "未绑定") parts.push("绑定 X " + a.accountX);
+  if (a.accountPhone === "未绑定") parts.push("未绑定手机号");
+  else if (a.accountPhone) parts.push("绑定手机号 " + a.accountPhone);
+  if (a.accountEmail === "未绑定") parts.push("未绑定邮箱");
+  if (a.accountWallet === "未绑定") parts.push("未绑定钱包");
+  return parts.join("；").slice(0, 300);
+}
+
+/* 检索查询里绝不能带用户的邮箱/地址/手机号/@账号，先脱敏再搜 */
+function redactForSearch(rawText) {
+  return String(rawText || "")
+    .replace(/[A-Za-z0-9][A-Za-z0-9._%+*-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, " ")
+    .replace(/0x[a-fA-F0-9*…]{4,}/g, " ")
+    .replace(/(?<![0-9])1[3-9][0-9*]{8,}(?![0-9])/g, " ")
+    .replace(/(?<![A-Za-z0-9._%+-])@[A-Za-z0-9_]{2,30}\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function pickSector(raw, name, text) {
@@ -495,6 +597,25 @@ function verifyGenerate(parsed, evidence, userText, userUrl) {
   if (evidence.length) notes.push("步骤已结合 " + evidence.length + " 条检索资料补全并标出易漏项");
   else notes.push("没有检索到公开资料：只标准化了你写的信息，日期和注意事项留待核实");
 
+  /* 绑定账号：确定性抓取优先，模型给的只有能在用户原文找到才采信，防编造标识 */
+  const extracted = extractAccounts(userText);
+  function pickAccount(parsedVal, extractedVal, max) {
+    const v = clean(parsedVal, max || 100);
+    if (v && (v === "未绑定" || v.indexOf("已绑定") === 0)) return extractedVal || v;
+    if (v && String(userText || "").indexOf(v.replace(/^@/, "")) >= 0) return v;
+    return extractedVal || "";
+  }
+  const accountEmail = pickAccount(parsed.accountEmail, extracted.accountEmail, 100);
+  const accountX = pickAccount(parsed.accountX, extracted.accountX, 60);
+  const accountWallet = pickAccount(parsed.accountWallet, extracted.accountWallet, 140);
+  const accountPhone = pickAccount(parsed.accountPhone, extracted.accountPhone, 60);
+  const accounts = { accountEmail, accountX, accountWallet, accountPhone };
+  let doneSummary = clean(parsed.doneSummary, 300);
+  if (/私钥|助记词|密码|验证码/.test(doneSummary)) doneSummary = "";
+  if (!doneSummary) doneSummary = extractDoneSummary(userText, accounts);
+  let logoUrl = "";
+  try { if (url) logoUrl = new URL(url).origin + "/favicon.ico"; } catch (e) { logoUrl = ""; }
+
   const now = Date.now();
   const reviewNeeded = evidence.length && (parsed.reviewNeeded === true);
   const project = {
@@ -515,7 +636,13 @@ function verifyGenerate(parsed, evidence, userText, userUrl) {
     nextDate,
     event,
     url,
-    wallet: "",
+    wallet: clean(parsed.wallet, 60),
+    accountEmail,
+    accountX,
+    accountWallet,
+    accountPhone,
+    doneSummary,
+    logoUrl,
     tags,
     note: clean(parsed.note, 600),
     steps: steps.join("\n"),
@@ -640,7 +767,7 @@ async function handleVerify(body, env) {
 }
 
 async function handleGenerate(body, env) {
-  const text = clean(body.text, 1200);
+  const text = clean(body.text, 3000);
   const url = safeUrl(body.url);
   if (text.length < 2) return json({ ok: false, error: "先写一句项目的大致信息，再点一键生成" }, 400);
   if (!env.DASHSCOPE_API_KEY) {
@@ -801,4 +928,5 @@ export const __test = {
   keenableSearch, dateInText, dateInUserText, isValidDate, parseModelJson,
   buildPrompt, buildGeneratePrompt, collectKeenableEvidence, collectGenerateEvidence,
   verifyGenerate, rankByRelevance, cleanLines, cleanTags, pickSector, gradeSource, buildEligibilityPrompt, collectEligibilityEvidence,
+  extractAccounts, extractDoneSummary, redactForSearch,
 };

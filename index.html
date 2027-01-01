@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="/glossary.css">
 <link rel="stylesheet" href="/keenable-clues.css">
 <link rel="stylesheet" href="/predict-motion.css">
-<link rel="stylesheet" href="/projects.css?v=20261231b">
+<link rel="stylesheet" href="/projects.css?v=20270102a">
 <link rel="stylesheet" href="/nav-custom.css">
 <link rel="stylesheet" href="/auth-gate.css?v=20270101d">
 <script>try{if(!JSON.parse(localStorage.getItem("actnow-auth-v1")||"null"))document.documentElement.classList.add("actnow-gated")}catch(e){document.documentElement.classList.add("actnow-gated")}</script>
@@ -809,7 +809,7 @@
         <span class="pj-gen-badge">AI 标准化 + Keenable 检索核实</span>
       </div>
       <label class="pj-sr-only" for="pjGenText">项目大致信息</label>
-      <textarea id="pjGenText" class="pj-gen-text" rows="2" maxlength="1200" placeholder="一句话说清：什么平台、做了什么、投入多少、磨损多少、到手什么、做没做完。只写项目名也行。"></textarea>
+      <textarea id="pjGenText" class="pj-gen-text" rows="2" maxlength="3000" placeholder="把做完项目的总结整段粘进来：做了什么（发X帖/绑定钱包邮箱/绑没绑手机号）、绑定账号（带 ** 脱敏的邮箱、X、钱包地址会原样记下）、投入/磨损/到手多少。只写项目名也行。"></textarea>
       <div class="pj-gen-row">
         <label class="pj-sr-only" for="pjGenUrl">活动链接（可选）</label>
         <input id="pjGenUrl" class="pj-gen-url" type="url" inputmode="url" maxlength="300" placeholder="活动链接 / 公告链接（可选，填了搜得更准）" autocomplete="off">
@@ -956,6 +956,24 @@
           <label>参与账号 / 钱包别名
             <input id="pjFWallet" maxlength="60" placeholder="如：主钱包 / 账号A（只写别名）" autocomplete="off">
           </label>
+          <label>绑定邮箱
+            <input id="pjFAccountEmail" maxlength="100" placeholder="如：2233****77@qq.com（脱敏写法原样记）" autocomplete="off">
+          </label>
+          <label>绑定 X 账号
+            <input id="pjFAccountX" maxlength="60" placeholder="如：@yourhandle / 未绑定" autocomplete="off">
+          </label>
+          <label>绑定钱包地址
+            <input id="pjFAccountWallet" maxlength="140" placeholder="如：0x1234****abcd（绝不填私钥/助记词）" autocomplete="off">
+          </label>
+          <label>绑定手机号
+            <input id="pjFAccountPhone" maxlength="60" placeholder="如：188****7361 / 未绑定" autocomplete="off">
+          </label>
+          <label class="pj-wide">完成摘要（怎么做完的）
+            <textarea id="pjFDoneSummary" rows="2" maxlength="400" placeholder="如：已发 X 帖子；绑定钱包 0x1234****abcd；绑定邮箱 2233****77@qq.com；未绑定手机号"></textarea>
+          </label>
+          <label class="pj-wide">项目 Logo 链接（可选，不填自动用官网图标 / 品牌色首字徽标）
+            <input id="pjFLogoUrl" type="url" inputmode="url" maxlength="300" placeholder="https://…/logo.png" autocomplete="off">
+          </label>
           <label>标签
             <input id="pjFTags" maxlength="120" placeholder="空格或逗号分隔，如：空投 测试网" autocomplete="off">
           </label>
@@ -1023,7 +1041,7 @@
 <script src="/glossary.js" defer></script>
 <script src="/keenable-clues.js" defer></script>
 <script src="/predict-motion.js" defer></script>
-<script src="/projects.js?v=20270101a" defer></script>
+<script src="/projects.js?v=20270102a" defer></script>
 <script src="/auth-gate.js?v=20270101d" defer></script>
 <script src="/nav-custom.js?v=20261230" defer></script>
 </body>
