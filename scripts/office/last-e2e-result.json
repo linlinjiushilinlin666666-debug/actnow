@@ -1,5 +1,5 @@
 {
-  "at": "2027-01-01T20:10:48.341Z",
+  "at": "2027-01-01T21:05:07.154Z",
   "passed": 30,
   "failed": 0,
   "results": [
@@ -26,7 +26,7 @@
     {
       "name": "教练面板：显示 7 步流程与当前步骤；「卡住了」→ 状态 blocked → 指派 Muse-1 → 进度日志真实入库 → 顶部紧急提醒 + KPI 阻塞",
       "pass": true,
-      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmydfdddstmkd 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
+      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmydhcggljb85 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
     },
     {
       "name": "教练「我做完了」：无证据=自报完成待补证据；有证据=待核验；核验通过=已完成并推进；让 Muse 代做=指派 Muse-1",
@@ -36,12 +36,12 @@
     {
       "name": "发布黑马公开交接包（复用既有接口）：DB 只存哈希 + 公开接口不泄露收益/账号/备份码",
       "pass": true,
-      "detail": "space=9850ab34… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
+      "detail": "space=0b1ad15b… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
     },
     {
       "name": "羊毛同事 Agent：资料内问题正常回答（带 packageVersion）；隐私/越界问题只返回 needOwner 并进入作者「待你确认」",
       "pass": true,
-      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 3c091fe5…"
+      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 214cffac…"
     },
     {
       "name": "办公室实时反映：KPI 待你确认=1、顶部紧急提醒、会客区看到问题与外部会话",
@@ -79,69 +79,69 @@
       "detail": "393×852：总览/作战桌/教练/会客区 scrollWidth=393，抽屉内部无横向溢出"
     },
     {
-      "name": "气泡：4 个内部 Agent 气泡出现且欢迎语各不相同；豆包精确包含默认欢迎语；锚定在舞台内",
+      "name": "初始 4 个气泡全部折叠：只显示职位胶囊（无欢迎语/按钮/头像/输入框），底边中心贴各自头顶锚点且互不重叠",
       "pass": true,
-      "detail": "4 个气泡（doubao/workbuddy/muse-1/muse-2）welcome 各不相同；豆包欢迎语精确；DOM 结构固定；全部 translate3d 锚定在舞台内"
+      "detail": "4 个胶囊仅职位文本；底边=头顶锚点（y=246.84）；pairwise 无重叠；DOM 无正文/按钮/头像/输入框"
     },
     {
-      "name": "豆包「我需要协助」：进入 guiding，一次只教当前第 1 步（项目名 · 第 1/3 步 / 做什么 / 证据提示 / 按钮 / 证据输入框）",
+      "name": "单展开切换：点豆包胶囊只展开豆包；点 WorkBuddy 胶囊豆包收起、只展开 WorkBuddy；点正文/按钮不误收起；头部/收起/Esc/空白点击均收回胶囊",
       "pass": true,
-      "detail": "guiding 第 1/3 步「打开官网并连接钱包」；progress 33%；按钮 我做完了/卡住了/打开完整面板"
+      "detail": "豆包→WorkBuddy 单展开切换；正文/按钮点击不收起；头部/收起按钮/Esc/空白点击均收起；WorkBuddy 真实数据（投入$0/已实现—/不可估值/提醒N条）"
     },
     {
-      "name": "气泡里点「我做完了」（无证据）→ 真实步骤 self_reported + progressLogs；气泡提示待补证据并出现「核验通过」",
+      "name": "点 3D 小人：优先展开该 Agent 气泡且右侧抽屉保持关闭；再点同一小人收起",
       "pass": true,
-      "detail": "s1=self_reported；progressLogs+1（待补证据）；气泡出现「核验通过」"
+      "detail": "点 3D 豆包/WorkBuddy → 只展开对应气泡且 drawer.hidden=true；再点同一小人 → 收起为胶囊"
     },
     {
-      "name": "气泡里非法证据链接被拒；填 https 证据点「我做完了」→ verify_pending 并记录 evidenceUrl",
+      "name": "豆包逐步引导：我需要协助 → 只教第 1 步（项目名·第1/3步/做什么/证据要求/输入框/按钮）；空证据、非法证据、合法证据、核验通过全部真实写回",
       "pass": true,
-      "detail": "非法 javascript: 链接被拒；verify_pending + evidenceUrl 写回；日志 2 条"
+      "detail": "guiding 第 1/3 步 → 无证据 self_reported(+日志) → 非法证据被拒 → 合法证据 verify_pending → 核验通过 done 并推进第 2/3 步；刷新后默认折叠、重开仍第 2 步"
     },
     {
-      "name": "气泡里点「核验通过」→ 步骤 done、自动推进第 2 步（标题/说明/证据要求更新、写 verify 日志）；刷新后状态仍在",
+      "name": "卡住了：真实步骤 blocked + 指派 Muse-1 + 阻塞事件/KPI；Muse-1 气泡显示「收到指派…尚未完成排查」且不假称完成",
       "pass": true,
-      "detail": "verify→done；自动推进第 2/3 步（需交证据，progress 67%）；刷新重进仍为第 2 步"
+      "detail": "s2=blocked+Muse-1；阻塞事件/KPI/日志入库；Muse-1 气泡=收到指派（在线 · 工作中，未假称完成）；豆包已自动收起"
     },
     {
-      "name": "气泡里点「卡住了」→ 步骤 blocked + 指派 Muse-1 + 阻塞事件；Muse-1 气泡显示「收到指派」但未假称完成",
+      "name": "真实数据应答：WorkBuddy 收益不可估值不编数字；Muse-2 统计与 KPI 一致；点气泡内按钮不误收起",
       "pass": true,
-      "detail": "s2=blocked+Muse-1；阻塞事件/KPI/日志入库；Muse-1 气泡=收到指派（在线 · 工作中，未假称完成）"
+      "detail": "WorkBuddy=已投入$0/已实现—/预计不可估值(未发币、无公开价格)/提醒N条；Muse-2=与 KPI 一致的 5 项统计"
     },
     {
-      "name": "WorkBuddy / Muse-1 / Muse-2「我需要协助」与真实项目/办公室数据一致，收益不可估值不编数字",
+      "name": "agent_message 实时接入：折叠胶囊只做提示点/高亮（不自动展开、不泄露正文）；展开后看到最新内容并标实时消息/离线上次消息",
       "pass": true,
-      "detail": "WorkBuddy=已投入$0/已实现—/预计不可估值(未发币、无公开价格)/提醒N条；Muse-1=第2步卡住+指派Muse-1；Muse-2=与KPI一致的5项统计"
+      "detail": "心跳后推送→折叠胶囊高亮+aria 提示且 DOM 无正文/无自动展开；展开 workbuddy=实时消息+CTA 打开真实作战桌；muse-2=离线 · 上次消息"
     },
     {
-      "name": "agent_message 真实接入：在线 Agent 推送后刷新覆盖欢迎语并标「实时消息」；离线 Agent 历史消息标「离线 · 上次消息」",
+      "name": "三视口定位（1440×900 / 1024×768 / 393×852）：各自头顶锚点、底边上方 9px、尾巴对准头部、最大高度不超舞台（内部滚动）、无底部裁切、无横向溢出",
       "pass": true,
-      "detail": "用户 token 403；workbuddy 在线→实时消息(CTA 打开真实作战桌)；muse-2 离线→离线 · 上次消息"
+      "detail": "1440×900 豆包 264×142 尾巴x=291/290 内部滚动 140/140；1024×768 豆包 264×142 尾巴x=147/146 内部滚动 140/140；393×852 豆包 280×91 尾巴x=138/137 内部滚动 89/89"
     },
     {
-      "name": "3D 锚点：镜头切换与窗口 resize 后气泡仍在舞台内、随锚点变化且不重建 DOM",
+      "name": "磨砂玻璃视觉：折叠胶囊与展开卡片均为半透明（alpha 0.45–0.65）+ backdrop-filter blur（含 -webkit-），四家强调色保留，动效只用 opacity/translate，reduced-motion 关闭",
       "pass": true,
-      "detail": "work 镜头后 4/4 气泡位置随锚点变化、DOM 引用不变；1100×760 resize 后全部在舞台内且无横向滚动"
+      "detail": "胶囊 alpha=0.5 blur(14px)；展开 alpha=0.56 blur(16px)；强调色 #9a7bff/#5aa7ff/#e3cfa5/#3ee08f；reduced-motion 动画 none；preview.html 4 卡片可用"
     },
     {
-      "name": "WebGL 不可用降级：舞台内横向卡片可点击，豆包引导功能不丢",
+      "name": "WebGL 不可用降级：4 个职位胶囊 + 点击展开完整卡片，引导/按钮可用，点空白可收起，无横向滚动",
       "pass": true,
-      "detail": "?nogl=1 → of-stage--fallback / of-bubbles--fallback；4 张流式卡片可点，无横向滚动；豆包引导（第 2/3 步）可用"
+      "detail": "?nogl=1 → 4 个职位胶囊可点；豆包展开第 2/3 步（已有阻塞指派）内容与按钮完整、无横向滚动；点空白收起"
     },
     {
-      "name": "393px 手机端：气泡不超出屏幕/不横向滚动，豆包引导按钮可点且真实落库",
+      "name": "393px 手机端：默认折叠 4 个窄胶囊不重叠；点豆包展开（宽 280）紧凑完整；「我需要协助」→ 引导 → 点按钮真实落库",
       "pass": true,
-      "detail": "393×852：4 气泡全部在舞台内/屏内，无横向滚动；引导第 2/3 步按钮可点 → s2=self_reported（真实落库）"
+      "detail": "393×852：胶囊 38.5px 窄标签不重叠；展开 280px 贴头顶（尾巴指向头部）；引导第 2/3 步可操作并真实写回 self_reported"
     },
     {
-      "name": "Agent 形象替换：真实 PNG 到位 → 3D 站立 Sprite + 2D 头像加载；缺图环境回退程序小人与首字圆形",
+      "name": "Agent 形象替换：真实最终 PNG 到位 → 3D 站立 Sprite + 气泡/在岗头像加载 1024px；缺图环境回退程序小人与首字圆形",
       "pass": true,
-      "detail": "真实 PNG：4 个 Sprite 加载成功、气泡头像 naturalWidth=1024、锚点正常；缺图（404）：3D 回退程序小人 + 气泡 of-bubble-noimg 首字占位 + 在岗头像隐藏破图"
+      "detail": "真实最终 PNG：4 个 Sprite 加载成功、气泡/在岗头像 naturalWidth=1024；缺图 404：3D 回退程序小人 + 气泡 of-bubble-noimg 首字占位 + 在岗头像隐藏破图"
     },
     {
-      "name": "气泡文档：数据契约更新 + Agent 气泡接入 API 文档存在且含四个 Agent 的 curl 示例",
+      "name": "气泡文档与静态资源：数据契约/接入文档存在；office.html 版本号统一；PNG 为 1024×1024 RGBA 且与最新 base64 解码一致",
       "pass": true,
-      "detail": "docs/office-agent-bubble-api.md（四个 Agent curl 示例）；docs/office-data-contract.md 已补 bubble 字段"
+      "detail": "docs 文档可访问；office.html 4 个资源版本 20270106a；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA"
     },
     {
       "name": "数据契约与文档存在且包含关键字段",

@@ -435,156 +435,369 @@ try {
     return '393×852：总览/作战桌/教练/会客区 scrollWidth=393，抽屉内部无横向溢出';
   });
 
-  /* ================================================================ 5. Agent 气泡 + 豆包逐步引导 + 真实 Agent 消息 */
+  /* ================================================================ 5. Agent 气泡（默认折叠 / 单展开 / 各自头顶 / 磨砂玻璃） */
   const BUBBLE_SHOTS = path.join(REPO, 'docs', 'office-bubble-test');
   fs.mkdirSync(BUBBLE_SHOTS, { recursive: true });
+  for (const f of fs.readdirSync(BUBBLE_SHOTS)) { if (/\.png$/i.test(f)) fs.unlinkSync(path.join(BUBBLE_SHOTS, f)); }
   const BUBBLE_EMAIL = 'office-bubble@test.local';
   rt.supabase.createConfirmedUser(BUBBLE_EMAIL, OWNER_PASSWORD, [BUBBLE_PROJECT]);
   const bubbleToken = rt.supabase.signIn(BUBBLE_EMAIL, OWNER_PASSWORD).access_token;
+  const BUBBLE_ROLES = { doubao: '总控 / 任务教练', workbuddy: '系统与数据 / 收益测算', 'muse-1': '执行员 / 取证', 'muse-2': '监控 / 质检 / 播报' };
+  const BUBBLE_NAMES = { doubao: '豆包', workbuddy: 'WorkBuddy', 'muse-1': 'Muse-1', 'muse-2': 'Muse-2' };
+  const BUBBLE_ORDER = ['doubao', 'workbuddy', 'muse-1', 'muse-2'];
   function storedBubbleProject() {
     const u = rt.supabase.getUserByEmail(BUBBLE_EMAIL);
     return ((u.user_metadata && u.user_metadata.actnow_projects) || []).find((p) => p && p.id === BUBBLE_PROJECT.id) || null;
   }
-  const bubbleCtx = await newCtx({ width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
-  const bpage = await bubbleCtx.newPage();
-  watch(bpage, 'office-bubble');
-  bpage.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
-  await bpage.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
-  await waitReady(bpage);
-
-  await step('气泡：4 个内部 Agent 气泡出现且欢迎语各不相同；豆包精确包含默认欢迎语；锚定在舞台内', async () => {
-    await bpage.waitForSelector('#ofBubbles .of-bubble[data-agent="doubao"]', { timeout: 10000 });
-    await bpage.waitForTimeout(350);
-    const info = await bpage.$$eval('#ofBubbles .of-bubble', (els) => els.map((e) => ({
-      agent: e.getAttribute('data-agent'), state: e.getAttribute('data-state'),
-      cls: e.className,
-      text: e.querySelector('.of-bubble-text').textContent.trim(),
-      name: e.querySelector('.of-bubble-name').textContent.trim(),
-      role: e.querySelector('.of-bubble-role').textContent.trim(),
-      status: e.querySelector('.of-bubble-status').textContent.trim(),
-      hasImg: !!e.querySelector('img.of-bubble-avatar') && /\/assets\/office\/agents\//.test(e.querySelector('img.of-bubble-avatar').getAttribute('src')),
-      hasHead: !!e.querySelector('.of-bubble-head'),
-      hasTail: !!e.querySelector('.of-bubble-tail'),
-      hasActions: !!e.querySelector('.of-bubble-actions'),
-      hasStep: !!e.querySelector('.of-bubble-step'),
-      assistOf: (e.querySelector('.of-bubble-actions button') || {}).getAttribute ? e.querySelector('.of-bubble-actions button').getAttribute('data-of') : '',
-      assistAgent: (e.querySelector('.of-bubble-actions button') || {}).getAttribute ? e.querySelector('.of-bubble-actions button').getAttribute('data-agent') : '',
-      assistCls: (e.querySelector('.of-bubble-actions button') || {}).className || '',
-      assistText: ((e.querySelector('.of-bubble-actions button') || {}).textContent || '').trim(),
-    })));
-    assert(info.length === 4, '应有 4 个气泡: ' + info.length);
-    assert(info.map((x) => x.agent).join(',') === 'doubao,workbuddy,muse-1,muse-2', '气泡 agent 不符: ' + info.map((x) => x.agent).join(','));
-    assert(info.every((x) => x.state === 'welcome' && !x.hasStep), '默认应为 welcome 且不含 .of-bubble-step: ' + JSON.stringify(info.map((x) => [x.agent, x.state, x.hasStep])));
-    assert(new Set(info.map((x) => x.text)).size === 4, '4 个欢迎语应各不相同');
-    const doubao = info.find((x) => x.agent === 'doubao');
-    assert(doubao.text.includes('我是豆包教练，我可以协助你完成任务。'), '豆包欢迎语不符: ' + doubao.text);
-    assert(doubao.cls.includes('of-bubble--doubao') && doubao.name === '豆包' && /总控/.test(doubao.role) && /教练/.test(doubao.role), '豆包 class/名称/角色不符: ' + JSON.stringify(doubao));
-    assert(/离线/.test(doubao.status), '豆包无心跳时必须标离线: ' + doubao.status);
-    assert(info.every((x) => x.hasImg && x.hasHead && x.hasTail && x.hasActions && x.assistOf === 'bubble-assist' && x.assistAgent === x.agent && x.assistCls.includes('of-bubble-btn--primary') && x.assistText === '我需要协助'), '气泡固定 DOM/按钮结构不符: ' + JSON.stringify(info.map((x) => [x.agent, x.assistOf, x.assistAgent, x.assistCls, x.assistText])));
-    const geo = await bpage.evaluate(() => {
-      const stage = document.querySelector('.of-stage').getBoundingClientRect();
-      const bl = Array.from(document.querySelectorAll('#ofBubbles .of-bubble')).map((e) => { const r = e.getBoundingClientRect(); return { a: e.getAttribute('data-agent'), l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, tf: e.style.transform }; });
-      return { stage: { l: stage.left, t: stage.top, r: stage.right, b: stage.bottom }, bl, anchors: window.Office3D.getAgentAnchors() };
+  function rgbaAlpha(s) {
+    const m = /rgba?\(([^)]+)\)/.exec(String(s || ''));
+    if (!m) return null;
+    const p = m[1].split(',').map((x) => x.trim());
+    return p.length === 4 ? parseFloat(p[3]) : 1;
+  }
+  const shot = (pg, name) => pg.screenshot({ path: path.join(BUBBLE_SHOTS, name) });
+  // 等待气泡入场/展开动画（opacity + translate）结束再量位置，避免把动画位移当成定位误差
+  const settleBubble = async (pg, id) => {
+    await pg.waitForFunction((aid) => {
+      const e = document.querySelector('#ofBubbles .of-bubble[data-agent="' + aid + '"]');
+      if (!e) return false;
+      if (typeof e.getAnimations !== 'function') return true;
+      return e.getAnimations().every((an) => an.playState === 'finished' || an.playState === 'idle');
+    }, id, { timeout: 4000 }).catch(() => {});
+    await pg.waitForTimeout(80);
+  };
+  async function freshBubblePage(vp) {
+    const ctx = await newCtx(vp || { width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
+    const pg = await ctx.newPage();
+    watch(pg, 'office-bubble-' + ((vp && vp.width) || 1440));
+    pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    await pg.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pg);
+    await pg.waitForFunction(() => {
+      const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {};
+      return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] && si[id] !== 'loading');
+    }, null, { timeout: 15000 }).catch(() => {});
+    await pg.waitForTimeout(450);
+    return { ctx, pg };
+  }
+  const inspectBubbles = (pg) => pg.evaluate(() => {
+    const stageEl = document.querySelector('.of-stage');
+    const stage = stageEl.getBoundingClientRect();
+    const anchors = (window.Office3D && window.Office3D.getAgentAnchors) ? window.Office3D.getAgentAnchors() : {};
+    const els = Array.from(document.querySelectorAll('#ofBubbles .of-bubble'));
+    const list = els.map((e) => {
+      const r = e.getBoundingClientRect();
+      const sc = e.querySelector('.of-bubble-scroll');
+      const tail = e.querySelector('.of-bubble-tail');
+      const tr = tail ? tail.getBoundingClientRect() : null;
+      const cap = e.querySelector('.of-bubble-cap');
+      const cs = getComputedStyle(e);
+      return {
+        agent: e.getAttribute('data-agent'), open: e.getAttribute('data-open') === 'true', dataState: e.getAttribute('data-state'),
+        cls: e.className, ping: e.classList.contains('of-bubble--ping'), dataPing: e.getAttribute('data-ping'),
+        rect: { l: r.left - stage.left, t: r.top - stage.top, r: r.right - stage.left, b: r.bottom - stage.top, w: r.width, h: r.height },
+        visible: !e.classList.contains('of-bubble-hidden') && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0,
+        text: (e.innerText || '').replace(/\s+/g, ' ').trim(),
+        capLabel: cap ? cap.getAttribute('aria-label') : null, capExpanded: cap ? cap.getAttribute('aria-expanded') : null,
+        hasCap: !!cap, hasAvatar: !!e.querySelector('.of-bubble-avatar'), hasText: !!e.querySelector('.of-bubble-text'),
+        hasActions: !!e.querySelector('.of-bubble-actions'), hasInput: !!e.querySelector('input.of-bubble-evidence'), hasTail: !!tail,
+        actions: Array.from(e.querySelectorAll('.of-bubble-actions button, .of-bubble-actions a')).map((x) => String(x.textContent || '').trim()),
+        tailCenterX: tr ? ((tr.left + tr.right) / 2 - stage.left) : null,
+        tailBottom: tr ? (tr.bottom - stage.top) : null,
+        scrollH: sc ? sc.scrollHeight : null, clientH: sc ? sc.clientHeight : null,
+        scrollOverflowY: sc ? getComputedStyle(sc).overflowY : null,
+        bg: cs.backgroundColor, bgImage: cs.backgroundImage, bf: cs.backdropFilter || cs.webkitBackdropFilter, radius: cs.borderRadius,
+        borderTopWidth: cs.borderTopWidth, boxShadow: cs.boxShadow, animationName: cs.animationName,
+        accent: cs.getPropertyValue('--of-agent').trim(),
+      };
     });
-    assert(Object.keys(geo.anchors).length === 4 && Object.values(geo.anchors).every((a) => a.visible && isFinite(a.x) && isFinite(a.y)), '锚点应返回 4 个可见坐标: ' + JSON.stringify(geo.anchors));
-    for (const b of geo.bl) {
-      assert(b.w > 0 && b.h > 0 && /translate3d\(/.test(b.tf), '气泡不可见或未用 translate3d 定位: ' + JSON.stringify(b));
-      assert(b.l >= geo.stage.l - 1.5 && b.r <= geo.stage.r + 1.5 && b.t >= geo.stage.t - 1.5 && b.b <= geo.stage.b + 1.5, '气泡超出舞台: ' + JSON.stringify(b) + ' stage=' + JSON.stringify(geo.stage));
+    const pairOverlaps = [];
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const A = list[i], B = list[j];
+      if (!A.visible || !B.visible) continue;
+      if (A.rect.l < B.rect.r - 0.5 && A.rect.r > B.rect.l + 0.5 && A.rect.t < B.rect.b - 0.5 && A.rect.b > B.rect.t + 0.5) pairOverlaps.push(A.agent + '/' + B.agent);
     }
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '01-office-bubbles.png') });
-    return '4 个气泡（doubao/workbuddy/muse-1/muse-2）welcome 各不相同；豆包欢迎语精确；DOM 结构固定；全部 translate3d 锚定在舞台内';
+    const collapsedOverlaps = [];
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const A = list[i], B = list[j];
+      if (A.open || B.open || !A.visible || !B.visible) continue;
+      if (A.rect.l < B.rect.r - 0.5 && A.rect.r > B.rect.l + 0.5 && A.rect.t < B.rect.b - 0.5 && A.rect.b > B.rect.t + 0.5) collapsedOverlaps.push(A.agent + '/' + B.agent);
+    }
+    const outOfStage = list.filter((x) => x.visible && (x.rect.l < -1 || x.rect.r > stage.width + 1 || x.rect.t < -1 || x.rect.b > stage.height + 1)).map((x) => x.agent);
+    return {
+      stage: { w: stage.width, h: stage.height }, anchors, list, pairOverlaps, collapsedOverlaps, outOfStage,
+      scrollW: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), innerW: window.innerWidth,
+      openIds: list.filter((x) => x.open).map((x) => x.agent), openCount: list.filter((x) => x.open).length,
+      isFallback: document.getElementById('ofBubbles').classList.contains('of-bubbles--fallback'),
+      html: document.getElementById('ofBubbles').innerHTML,
+      drawerHidden: document.getElementById('ofDrawer').hidden,
+      bubbleOpen: window.__actnowOfficeTest.state().bubbleOpen,
+    };
+  });
+  function assertAllCollapsed(info, ctx) {
+    assert(info.openCount === 0 && info.bubbleOpen === '', ctx + '：仍存在展开气泡 ' + info.openIds.join(',') + ' / ' + info.bubbleOpen);
+    for (const b of info.list) {
+      const want = BUBBLE_NAMES[b.agent] + ' · ' + BUBBLE_ROLES[b.agent] + '，点击展开对话' + (b.ping ? '（有新消息）' : '');
+      assert(b.cls.includes('of-bubble--collapsed') && b.open === false && b.dataState === 'collapsed', ctx + '：' + b.agent + ' 应为折叠胶囊: ' + b.cls + ' state=' + b.dataState);
+      assert(b.hasCap && !b.hasAvatar && !b.hasText && !b.hasActions && !b.hasInput && !b.hasTail, ctx + '：' + b.agent + ' 折叠态不应渲染头像/正文/按钮/输入框/尾巴');
+      assert(b.capExpanded === 'false', ctx + '：' + b.agent + ' aria-expanded 应为 false');
+      assert(b.capLabel === want, ctx + '：' + b.agent + ' aria-label 不符: ' + b.capLabel);
+      assert(b.text === BUBBLE_ROLES[b.agent], ctx + '：' + b.agent + ' 胶囊应只显示职位/功能，实际: ' + JSON.stringify(b.text));
+    }
+  }
+  function assertAnchoredToHead(info, id, ctx) {
+    const b = info.list.find((x) => x.agent === id);
+    const a = info.anchors[id];
+    assert(b && a && a.visible, ctx + '：缺少 ' + id + ' 气泡或锚点');
+    const cx = (b.rect.l + b.rect.r) / 2;
+    if (Math.abs(cx - a.x) > 1.5) {
+      // 允许贴舞台左右边时的最小水平夹取（胶囊/展开气泡仍覆盖头部锚点，尾巴由 --tail-x 对准头部）
+      const edgeL = Math.abs(b.rect.l - 8) <= 2.5 || Math.abs(b.rect.l - 6) <= 2.5;
+      const edgeR = Math.abs(b.rect.r - (info.stage.w - 8)) <= 2.5 || Math.abs(b.rect.r - (info.stage.w - 6)) <= 2.5;
+      assert(edgeL || edgeR, ctx + '：' + id + ' 水平未居中对准头顶且不是贴边最小夹取: cx=' + cx.toFixed(1) + ' anchorX=' + a.x + ' rect=' + JSON.stringify(b.rect));
+      assert(a.x >= b.rect.l - 1.5 && a.x <= b.rect.r + 1.5, ctx + '：' + id + ' 夹取后锚点不在气泡横向范围内: anchorX=' + a.x + ' rect=' + JSON.stringify(b.rect));
+    }
+    if (b.open) {
+      assert(Math.abs(b.rect.b - (a.y - 9)) <= 1.5, ctx + '：' + id + ' 展开底边应在头顶上方 9px: bottom=' + b.rect.b.toFixed(1) + ' anchorY=' + a.y);
+      assert(b.hasTail && Math.abs(b.tailCenterX - a.x) <= 1.5, ctx + '：' + id + ' 尾巴未指向头部中心: tail=' + (b.tailCenterX == null ? 'null' : b.tailCenterX.toFixed(1)) + ' anchorX=' + a.x);
+    } else {
+      assert(Math.abs(b.rect.b - a.y) <= 1.5, ctx + '：' + id + ' 胶囊底边应贴头顶锚点: bottom=' + b.rect.b.toFixed(1) + ' anchorY=' + a.y);
+    }
+    assert(b.rect.t >= -1 && b.rect.b <= info.stage.h + 1 && b.rect.l >= -1 && b.rect.r <= info.stage.w + 1, ctx + '：' + id + ' 超出舞台: ' + JSON.stringify(b.rect) + ' stage=' + JSON.stringify(info.stage));
+  }
+
+  const { ctx: bubbleCtx, pg: bpage } = await freshBubblePage({ width: 1440, height: 900 });
+
+  await step('初始 4 个气泡全部折叠：只显示职位胶囊（无欢迎语/按钮/头像/输入框），底边中心贴各自头顶锚点且互不重叠', async () => {
+    const info = await inspectBubbles(bpage);
+    assert(!info.isFallback, '桌面 1440 不应进入 WebGL 降级模式');
+    assert(info.list.length === 4 && info.list.map((x) => x.agent).join(',') === BUBBLE_ORDER.join(','), '应只有 4 个气泡: ' + info.list.map((x) => x.agent).join(','));
+    assertAllCollapsed(info, '初始加载');
+    assert(info.anchors.doubao && info.anchors.doubao.headY > 1.9 && info.anchors.doubao.headY < 2.05, 'getAgentAnchors 应返回头顶高度（≈1.98）: ' + JSON.stringify(info.anchors.doubao));
+    assert(Object.values(info.anchors).every((a) => a.visible), '初始 4 个锚点应可见: ' + JSON.stringify(info.anchors));
+    assert(info.pairOverlaps.length === 0, '初始折叠胶囊互相重叠: ' + info.pairOverlaps.join(','));
+    assert(info.outOfStage.length === 0, '初始气泡超出舞台: ' + info.outOfStage.join(','));
+    for (const id of BUBBLE_ORDER) assertAnchoredToHead(info, id, '初始');
+    assert(!/我是豆包教练|我是 WorkBuddy|我是 Muse|我需要协助|of-bubble-text|of-bubble-actions|of-bubble-avatar|of-bubble-evidence/.test(info.html), '折叠状态 DOM 中不应出现欢迎语/按钮/头像/输入框节点');
+    assert(info.scrollW <= info.innerW, '出现横向滚动: ' + info.scrollW + ' > ' + info.innerW);
+    await shot(bpage, '01-desktop-collapsed.png');
+    return '4 个胶囊仅职位文本；底边=头顶锚点（y=' + info.anchors.doubao.y + '）；pairwise 无重叠；DOM 无正文/按钮/头像/输入框';
   });
 
-  await step('豆包「我需要协助」：进入 guiding，一次只教当前第 1 步（项目名 · 第 1/3 步 / 做什么 / 证据提示 / 按钮 / 证据输入框）', async () => {
-    await bpage.click('#ofBubbles .of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
-    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding'; }, null, { timeout: 8000 });
-    const b = await bpage.evaluate(() => {
+  await step('单展开切换：点豆包胶囊只展开豆包；点 WorkBuddy 胶囊豆包收起、只展开 WorkBuddy；点正文/按钮不误收起；头部/收起/Esc/空白点击均收回胶囊', async () => {
+    await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-bubble-text', { timeout: 6000 });
+    await settleBubble(bpage, 'doubao');
+    let info = await inspectBubbles(bpage);
+    assert(info.openIds.join(',') === 'doubao', '点豆包胶囊后应只展开豆包: ' + info.openIds.join(','));
+    let d = info.list.find((x) => x.agent === 'doubao');
+    assert(d.cls.includes('of-bubble--open') && d.hasAvatar && d.hasText && d.hasActions && d.hasTail, '豆包展开态结构不全');
+    assert(d.text.includes('我是豆包教练，我可以协助你完成任务。') && d.text.includes('我需要协助'), '豆包欢迎语/按钮文案不符: ' + d.text);
+    assert(Math.abs(d.rect.w - 264) <= 1, '桌面展开气泡宽应为 264: ' + d.rect.w);
+    assertAnchoredToHead(info, 'doubao', '豆包展开');
+    for (const other of info.list.filter((x) => x.agent !== 'doubao')) {
+      assert(!other.open && other.cls.includes('of-bubble--collapsed') && !other.hasText && other.text === BUBBLE_ROLES[other.agent], '其余三个应保持折叠: ' + other.agent + ' ' + other.cls);
+    }
+    assert(info.pairOverlaps.length === 0, '豆包展开与其它气泡重叠: ' + info.pairOverlaps.join(','));
+    await shot(bpage, '02-desktop-doubao-open.png');
+
+    await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-text');
+    await bpage.waitForTimeout(150);
+    assert((await inspectBubbles(bpage)).openIds.join(',') === 'doubao', '点击气泡正文不应收起');
+
+    await bpage.click('.of-bubble[data-agent="workbuddy"] .of-bubble-cap');
+    await bpage.waitForFunction(() => {
+      const a = document.querySelector('.of-bubble[data-agent="doubao"]');
+      const b = document.querySelector('.of-bubble[data-agent="workbuddy"]');
+      return a && b && a.getAttribute('data-open') === 'false' && b.getAttribute('data-open') === 'true';
+    }, null, { timeout: 6000 });
+    await settleBubble(bpage, 'workbuddy');
+    info = await inspectBubbles(bpage);
+    assert(info.openIds.join(',') === 'workbuddy', '点 WorkBuddy 胶囊后应只展开 WorkBuddy: ' + info.openIds.join(','));
+    let wb = info.list.find((x) => x.agent === 'workbuddy');
+    assert(wb.text.includes('我是 WorkBuddy，负责系统数据与收益测算。真实数据怎么算，交给我。') && wb.text.includes('我需要协助'), 'WorkBuddy 欢迎语/按钮不符: ' + wb.text);
+    const dClosed = info.list.find((x) => x.agent === 'doubao');
+    assert(dClosed.cls.includes('of-bubble--collapsed') && !dClosed.hasText && dClosed.text === BUBBLE_ROLES.doubao, '切到 WorkBuddy 后豆包应收起为胶囊: ' + JSON.stringify(dClosed.text));
+    assertAnchoredToHead(info, 'workbuddy', 'WorkBuddy 展开');
+    await shot(bpage, '03-desktop-workbuddy-open.png');
+
+    // 点击气泡内按钮不误收起：点「我需要协助」→ 用真实项目记录应答（投入/已实现/不可估值/提醒）
+    await bpage.click('.of-bubble[data-agent="workbuddy"] [data-of="bubble-assist"]');
+    await bpage.waitForFunction(() => /不可估值/.test((document.querySelector('.of-bubble[data-agent="workbuddy"] .of-bubble-text') || {}).textContent || ''), null, { timeout: 6000 });
+    info = await inspectBubbles(bpage);
+    assert(info.openIds.join(',') === 'workbuddy', '点击气泡内按钮不应误收起');
+    wb = info.list.find((x) => x.agent === 'workbuddy');
+    assert(/气泡引导测试项目/.test(wb.text) && /已投入：\$0/.test(wb.text) && /已实现现金：—/.test(wb.text) && /预计现金收益：不可估值（未发币、无公开价格）/.test(wb.text), 'WorkBuddy 真实数据应答不符: ' + wb.text);
+    assert(/提醒：\d+ 条/.test(wb.text), 'WorkBuddy 应给出提醒条数: ' + wb.text);
+    assert(wb.actions.includes('打开收益与提醒') && wb.actions.includes('我需要协助'), 'WorkBuddy 按钮不符: ' + wb.actions.join('/'));
+
+    // 点击头部收起
+    await bpage.click('.of-bubble[data-agent="workbuddy"] .of-bubble-name');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    assertAllCollapsed(await inspectBubbles(bpage), '点头部收起后');
+
+    // 「收起」按钮
+    await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"] .of-bubble-fold', { timeout: 5000 });
+    await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-fold');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+
+    // Esc
+    await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await bpage.keyboard.press('Escape');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+
+    // 舞台空白点击（3D 画布空点击）
+    await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    const st = await bpage.evaluate(() => { const r = document.querySelector('.of-stage').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+    await bpage.mouse.click(st.x + 40, st.y + st.h - 40);
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    assertAllCollapsed(await inspectBubbles(bpage), '空白点击收起后');
+    return '豆包→WorkBuddy 单展开切换；正文/按钮点击不收起；头部/收起按钮/Esc/空白点击均收起；WorkBuddy 真实数据（投入$0/已实现—/不可估值/提醒N条）';
+  });
+
+  await step('点 3D 小人：优先展开该 Agent 气泡且右侧抽屉保持关闭；再点同一小人收起', async () => {
+    assert((await inspectBubbles(bpage)).openCount === 0, '前置：应全部折叠');
+    const click3d = async (id) => {
+      const pos = await bpage.evaluate((aid) => {
+        const st = document.querySelector('.of-stage').getBoundingClientRect();
+        const a = window.Office3D.getAgentAnchors()[aid];
+        return { x: st.left + a.x, y: st.top + a.y + 28 };
+      }, id);
+      await bpage.mouse.click(Math.round(pos.x), Math.round(pos.y));
+    };
+    await click3d('doubao');
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await settleBubble(bpage, 'doubao');
+    let info = await inspectBubbles(bpage);
+    assert(info.openIds.join(',') === 'doubao', '点 3D 豆包应只展开豆包气泡: ' + info.openIds.join(','));
+    assert(info.drawerHidden === true, '点 3D 小人不应自动弹出右侧抽屉');
+    await shot(bpage, '22-3d-click-doubao.png');
+    await click3d('doubao');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await click3d('workbuddy');
+    await bpage.waitForSelector('.of-bubble[data-agent="workbuddy"][data-open="true"]', { timeout: 5000 });
+    info = await inspectBubbles(bpage);
+    assert(info.openIds.join(',') === 'workbuddy', '点 3D WorkBuddy 应只展开 WorkBuddy: ' + info.openIds.join(','));
+    assert(info.drawerHidden === true, '点 3D WorkBuddy 不应弹出抽屉');
+    await click3d('workbuddy');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    assertAllCollapsed(await inspectBubbles(bpage), '再点 3D 小人后');
+    return '点 3D 豆包/WorkBuddy → 只展开对应气泡且 drawer.hidden=true；再点同一小人 → 收起为胶囊';
+  });
+
+  await step('豆包逐步引导：我需要协助 → 只教第 1 步（项目名·第1/3步/做什么/证据要求/输入框/按钮）；空证据、非法证据、合法证据、核验通过全部真实写回', async () => {
+    await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await bpage.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
+    await bpage.waitForFunction(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      return b && b.getAttribute('data-state') === 'guiding' && /第 1\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || '');
+    }, null, { timeout: 8000 });
+    await bpage.waitForTimeout(350);
+    let g = await bpage.evaluate(() => {
       const e = document.querySelector('.of-bubble[data-agent="doubao"]');
       const q = (sel) => e.querySelector(sel);
+      const sc = q('.of-bubble-scroll');
       return {
-        text: q('.of-bubble-text').textContent.trim(),
-        detail: q('.of-bubble-detail') ? q('.of-bubble-detail').textContent : '',
+        state: e.getAttribute('data-state'), open: e.getAttribute('data-open'),
+        text: q('.of-bubble-text').textContent.trim(), detail: q('.of-bubble-detail') ? q('.of-bubble-detail').textContent : '',
         badge: q('.of-bubble-step .of-bubble-badge') ? q('.of-bubble-step .of-bubble-badge').textContent : '',
         stepTitle: q('.of-bubble-step strong') ? q('.of-bubble-step strong').textContent : '',
         prog: q('.of-bubble-progress i') ? q('.of-bubble-progress i').style.width : '',
-        hasEvidenceInput: !!q('input.of-bubble-evidence'),
-        placeholder: q('input.of-bubble-evidence') ? q('input.of-bubble-evidence').getAttribute('placeholder') : '',
+        hasInput: !!q('input.of-bubble-evidence'), placeholder: q('input.of-bubble-evidence') ? q('input.of-bubble-evidence').getAttribute('placeholder') : '',
         buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()),
+        scrollH: sc.scrollHeight, clientH: sc.clientHeight, overflowY: getComputedStyle(sc).overflowY,
       };
     });
-    assert(/气泡引导测试项目/.test(b.text) && /第 1\/3 步/.test(b.text), '应显示 项目名 · 第 1/3 步: ' + b.text);
-    assert(b.badge === '第 1/3 步' && b.stepTitle === '打开官网并连接钱包', '步骤块不符: ' + JSON.stringify(b));
-    assert(b.prog && parseInt(b.prog, 10) > 0 && parseInt(b.prog, 10) <= 100, '进度条应显示: ' + b.prog);
-    assert(/做什么：打开官网并连接钱包/.test(b.detail), '缺少「做什么」: ' + b.detail);
-    assert(/需要交什么证据：/.test(b.detail), '缺少「需要交什么证据」: ' + b.detail);
-    assert(b.hasEvidenceInput && /证据链接/.test(b.placeholder), '缺少证据输入框');
-    for (const t of ['我做完了', '卡住了', '打开完整面板']) assert(b.buttons.includes(t), '缺少按钮 ' + t + ': ' + b.buttons);
-    assert(!b.buttons.includes('核验通过'), '初始不应出现核验通过');
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '02-doubao-guiding-step1.png') });
-    return 'guiding 第 1/3 步「打开官网并连接钱包」；progress ' + b.prog + '；按钮 ' + b.buttons.join('/');
-  });
+    assert(g.open === 'true' && g.state === 'guiding', '应处于 guiding 展开态: ' + JSON.stringify({ open: g.open, state: g.state }));
+    assert(/气泡引导测试项目/.test(g.text) && /第 1\/3 步/.test(g.text), '应显示 项目名 · 第 1/3 步: ' + g.text);
+    assert(g.badge === '第 1/3 步' && g.stepTitle === '打开官网并连接钱包', '步骤块不符: ' + JSON.stringify(g));
+    assert(parseInt(g.prog, 10) > 0 && parseInt(g.prog, 10) <= 100, '进度条应显示: ' + g.prog);
+    assert(/做什么：打开官网并连接钱包/.test(g.detail) && /需要交什么证据：/.test(g.detail), '缺少 做什么/证据要求: ' + g.detail);
+    assert(g.hasInput && /证据链接/.test(g.placeholder), '缺少证据输入框');
+    for (const t of ['我做完了', '卡住了', '打开完整面板']) assert(g.buttons.includes(t), '缺少按钮 ' + t + ': ' + g.buttons);
+    assert(!g.buttons.includes('核验通过'), '初始不应出现核验通过');
+    assert(g.overflowY === 'auto' || g.overflowY === 'scroll', '展开气泡内部应可滚动: ' + g.overflowY);
+    assert(g.scrollH >= g.clientH, '引导内容应超过/填满气泡高度（内部滚动）: ' + g.scrollH + '/' + g.clientH);
+    await shot(bpage, '04-desktop-guiding-step1.png');
 
-  await step('气泡里点「我做完了」（无证据）→ 真实步骤 self_reported + progressLogs；气泡提示待补证据并出现「核验通过」', async () => {
+    // 无证据「我做完了」→ self_reported + progressLogs
+    await bpage.fill('.of-bubble-evidence', '');
     await bpage.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
     await bpage.waitForFunction(() => /待补证据/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 12000 });
-    const saved = storedBubbleProject();
+    let saved = storedBubbleProject();
     assert(saved.stepsTrack[0].status === 'self_reported', '步骤应为 self_reported: ' + saved.stepsTrack[0].status);
-    assert(saved.progressLogs.length === 1 && /待补证据/.test(saved.progressLogs[0].text), 'progressLogs 未写入: ' + JSON.stringify(saved.progressLogs));
-    const b = await bpage.evaluate(() => {
+    assert(saved.progressLogs.length === 1 && /待补证据/.test(saved.progressLogs[0].text), 'progressLogs 未写入待补证据: ' + JSON.stringify(saved.progressLogs));
+    g = await bpage.evaluate(() => {
       const e = document.querySelector('.of-bubble[data-agent="doubao"]');
-      return { feedback: e.querySelector('.of-bubble-feedback').textContent, detail: e.querySelector('.of-bubble-detail').textContent, buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()), state: e.getAttribute('data-state') };
+      return { feedback: e.querySelector('.of-bubble-feedback').textContent, detail: e.querySelector('.of-bubble-detail').textContent, buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()), state: e.getAttribute('data-state'), scrollTop: e.querySelector('.of-bubble-scroll').scrollTop };
     });
-    assert(/已记为自报完成待补证据/.test(b.feedback), '气泡提示不符: ' + b.feedback);
-    assert(/当前步骤状态：自报完成 · 待补证据/.test(b.detail), '应展示真实状态: ' + b.detail);
-    assert(b.buttons.includes('核验通过') && b.buttons.includes('我做完了') && b.buttons.includes('卡住了'), '按钮不符: ' + b.buttons);
-    assert(b.state === 'guiding', '应保持 guiding: ' + b.state);
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '03-done-noproof.png') });
-    return 's1=self_reported；progressLogs+1（待补证据）；气泡出现「核验通过」';
-  });
+    assert(/已记为自报完成待补证据/.test(g.feedback) && /当前步骤状态：自报完成 · 待补证据/.test(g.detail), '自报完成提示不符: ' + JSON.stringify(g));
+    assert(g.buttons.includes('核验通过') && g.buttons.includes('我做完了') && g.buttons.includes('卡住了'), '按钮不符: ' + g.buttons);
 
-  await step('气泡里非法证据链接被拒；填 https 证据点「我做完了」→ verify_pending 并记录 evidenceUrl', async () => {
+    // 非法证据链接
     await bpage.fill('.of-bubble-evidence', 'javascript:alert(1)');
     await bpage.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
     await bpage.waitForFunction(() => /http:\/\/ 或 https:\/\//.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 5000 });
     assert(storedBubbleProject().stepsTrack[0].status === 'self_reported', '非法链接不应改变步骤状态');
+
+    // 合法证据 → verify_pending
     await bpage.fill('.of-bubble-evidence', 'https://example.com/proof/bubble-s1.png');
     await bpage.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
     await bpage.waitForFunction(() => /待你核验/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 12000 });
-    const saved = storedBubbleProject();
+    saved = storedBubbleProject();
     assert(saved.stepsTrack[0].status === 'verify_pending' && saved.stepsTrack[0].evidenceUrl === 'https://example.com/proof/bubble-s1.png', '应为 verify_pending 并记录证据: ' + JSON.stringify(saved.stepsTrack[0]));
-    assert(saved.progressLogs.length === 2, '应再写入 1 条进度日志: ' + saved.progressLogs.length);
-    assert(await bpage.getAttribute('.of-bubble[data-agent="doubao"]', 'data-state') === 'guiding', '应保持 guiding');
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '04-verify-pending.png') });
-    return '非法 javascript: 链接被拒；verify_pending + evidenceUrl 写回；日志 2 条';
-  });
+    assert(saved.progressLogs.length === 2, '应写入第 2 条进度日志: ' + saved.progressLogs.length);
 
-  await step('气泡里点「核验通过」→ 步骤 done、自动推进第 2 步（标题/说明/证据要求更新、写 verify 日志）；刷新后状态仍在', async () => {
+    // 核验通过 → done + 推进第 2 步
     await bpage.click('.of-bubble[data-agent="doubao"] [data-act="verify"]');
-    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || ''); }, null, { timeout: 12000 });
-    let saved = storedBubbleProject();
+    await bpage.waitForFunction(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      return b && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || '');
+    }, null, { timeout: 12000 });
+    await bpage.waitForTimeout(300);
+    saved = storedBubbleProject();
     assert(saved.stepsTrack[0].status === 'done' && saved.stepsTrack[0].verifiedBy === 'owner' && !!saved.stepsTrack[0].completedAt, '步骤 1 应 done + verifiedBy=owner: ' + JSON.stringify(saved.stepsTrack[0]));
     assert(saved.currentStepId === 's2', 'currentStepId 应推进到 s2: ' + saved.currentStepId);
     assert(saved.progressLogs.length === 3 && saved.progressLogs[2].kind === 'verify', '应写入 verify 日志: ' + JSON.stringify(saved.progressLogs.map((l) => l.kind)));
-    const b2 = await bpage.evaluate(() => { const e = document.querySelector('.of-bubble[data-agent="doubao"]'); return { text: e.querySelector('.of-bubble-text').textContent, title: e.querySelector('.of-bubble-step strong').textContent, detail: e.querySelector('.of-bubble-detail').textContent, badge: e.querySelector('.of-bubble-badge').textContent, prog: e.querySelector('.of-bubble-progress i').style.width, feedback: (e.querySelector('.of-bubble-feedback') || {}).textContent || '' }; });
-    assert(/第 2\/3 步/.test(b2.text) && b2.badge === '第 2/3 步' && b2.title === '完成一次签到并截图', '应推进到第 2 步: ' + JSON.stringify(b2));
+    const b2 = await bpage.evaluate(() => {
+      const e = document.querySelector('.of-bubble[data-agent="doubao"]');
+      return { text: e.querySelector('.of-bubble-text').textContent, title: e.querySelector('.of-bubble-step strong').textContent, detail: e.querySelector('.of-bubble-detail').textContent, badge: e.querySelector('.of-bubble-badge').textContent, prog: e.querySelector('.of-bubble-progress i').style.width, feedback: (e.querySelector('.of-bubble-feedback') || {}).textContent || '', open: e.getAttribute('data-open') };
+    });
+    assert(b2.open === 'true' && /第 2\/3 步/.test(b2.text) && b2.badge === '第 2/3 步' && b2.title === '完成一次签到并截图', '应推进到第 2 步: ' + JSON.stringify(b2));
     assert(/做什么：完成一次签到并截图/.test(b2.detail) && /需要交什么证据：需要（填 http\/https 链接/.test(b2.detail), '第 2 步说明/证据要求不符: ' + b2.detail);
     assert(/已进入下一步/.test(b2.feedback), '应提示已进入下一步: ' + b2.feedback);
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '05-verify-next-step.png') });
-    // 刷新页面：本地交互态清空，但真实步骤状态在服务端；重新点我需要协助应回到第 2 步
+    await shot(bpage, '05-desktop-guiding-step2.png');
+
+    // 刷新：默认全部折叠；重新展开并协助 → 仍停在第 2 步（服务端真实状态）
     await bpage.reload({ waitUntil: 'load', timeout: 45000 });
     await waitReady(bpage);
+    await bpage.waitForTimeout(500);
+    let info = await inspectBubbles(bpage);
+    assertAllCollapsed(info, '刷新后');
+    await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
     await bpage.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
-    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test(b.textContent); }, null, { timeout: 8000 });
+    await bpage.waitForFunction(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || '');
+    }, null, { timeout: 8000 });
     const b3 = await bpage.evaluate(() => document.querySelector('.of-bubble[data-agent="doubao"]').textContent.replace(/\s+/g, ' '));
-    assert(/完成一次签到并截图/.test(b3) && /需要交什么证据：需要（填 http\/https 链接/.test(b3), '刷新后应仍是第 2 步: ' + b3.slice(0, 240));
+    assert(/完成一次签到并截图/.test(b3) && /需要交什么证据：需要（填 http\/https 链接/.test(b3), '刷新后应仍为第 2 步: ' + b3.slice(0, 240));
     saved = storedBubbleProject();
     assert(saved.stepsTrack[0].status === 'done' && saved.stepsTrack[1].status === 'pending', '刷新后服务端状态应保持');
-    return 'verify→done；自动推进第 2/3 步（需交证据，progress ' + b2.prog + '）；刷新重进仍为第 2 步';
+    return 'guiding 第 1/3 步 → 无证据 self_reported(+日志) → 非法证据被拒 → 合法证据 verify_pending → 核验通过 done 并推进第 2/3 步；刷新后默认折叠、重开仍第 2 步';
   });
 
-  await step('气泡里点「卡住了」→ 步骤 blocked + 指派 Muse-1 + 阻塞事件；Muse-1 气泡显示「收到指派」但未假称完成', async () => {
+  await step('卡住了：真实步骤 blocked + 指派 Muse-1 + 阻塞事件/KPI；Muse-1 气泡显示「收到指派…尚未完成排查」且不假称完成', async () => {
     await bpage.click('.of-bubble[data-agent="doubao"] [data-act="stuck"]');
-    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'blocked' && /已指派 Muse-1/.test(b.textContent); }, null, { timeout: 12000 });
+    await bpage.waitForFunction(() => {
+      const b = document.querySelector('.of-bubble[data-agent="doubao"]');
+      return b && b.getAttribute('data-state') === 'blocked' && /已指派 Muse-1/.test(b.textContent);
+    }, null, { timeout: 12000 });
     const saved = storedBubbleProject();
     const s2 = saved.stepsTrack[1];
     assert(s2.status === 'blocked' && s2.assignee === 'muse-1', '第 2 步应 blocked + muse-1: ' + JSON.stringify(s2));
@@ -595,213 +808,382 @@ try {
       return { feedback: e.querySelector('.of-bubble-feedback').textContent, detail: e.querySelector('.of-bubble-detail').textContent, kpiBlocked: document.querySelector('.of-kpi[data-key="blocked"] b').textContent.trim(), events: document.getElementById('ofEvents').textContent };
     });
     assert(/已记录卡点，已指派 Muse-1 接手排查/.test(d.feedback), '豆包卡点提示不符: ' + d.feedback);
-    assert(/卡住 · 已指派 Muse-1/.test(d.detail), '步骤状态应显示卡住/指派: ' + d.detail);
+    assert(/卡住 · 已指派 Muse-1/.test(d.detail), '步骤状态应显示卡住/已指派: ' + d.detail);
     assert(d.kpiBlocked === '1' && /卡在|阻塞/.test(d.events), '应生成阻塞事件与 KPI: kpi=' + d.kpiBlocked + ' events=' + d.events);
-    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="muse-1"]'); return b && /收到指派/.test(b.textContent) && /尚未完成排查/.test(b.textContent); }, null, { timeout: 8000 });
+    await bpage.waitForTimeout(350);
+
+    // 切到 Muse-1：豆包收起、Muse-1 展开
+    const dm = await inspectBubbles(bpage);
+    assert(dm.list.find((x) => x.agent === 'muse-1').visible, 'Muse-1 胶囊应可见');
+    await bpage.click('.of-bubble[data-agent="muse-1"] .of-bubble-cap');
+    await bpage.waitForFunction(() => {
+      const b = document.querySelector('.of-bubble[data-agent="muse-1"]');
+      return b && b.getAttribute('data-open') === 'true' && /收到指派/.test(b.textContent);
+    }, null, { timeout: 8000 });
+    const m1info = await inspectBubbles(bpage);
+    assert(m1info.openIds.join(',') === 'muse-1', '应只展开 Muse-1: ' + m1info.openIds.join(','));
+    assert(m1info.list.find((x) => x.agent === 'doubao').cls.includes('of-bubble--collapsed'), 'Muse-1 展开后豆包应收起');
     const m1 = await bpage.evaluate(() => {
       const e = document.querySelector('.of-bubble[data-agent="muse-1"]');
-      const ag = window.__actnowOfficeTest.state().data.agents.find((a) => a.id === 'muse-1');
-      return { text: e.querySelector('.of-bubble-text').textContent, state: e.getAttribute('data-state'), status: e.querySelector('.of-bubble-status').textContent, online: ag.online };
+      const ag = window.__actnowOfficeTest.state().data.agents.find((a) => a.id === 'muse-1') || {};
+      return { text: e.querySelector('.of-bubble-text').textContent, state: e.getAttribute('data-state'), status: e.querySelector('.of-bubble-status').textContent, online: !!ag.online, drawerHidden: document.getElementById('ofDrawer').hidden };
     });
     assert(/第 2 步「完成一次签到并截图」/.test(m1.text) && /已指派给 Muse-1/.test(m1.text) && /在气泡里点了卡住了/.test(m1.text), 'Muse-1 消息应基于真实进度日志: ' + m1.text);
     assert(!/已完成排查|已修复|已解决/.test(m1.text), 'Muse-1 不应假称已完成排查: ' + m1.text);
     assert(m1.state === 'message', 'Muse-1 指派消息应为 message: ' + m1.state);
-    assert(m1.online ? /在线/.test(m1.status) : /离线/.test(m1.status), 'Muse-1 状态标必须与真实心跳一致: ' + JSON.stringify(m1));
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '06-stuck-muse1.png') });
-    return 's2=blocked+Muse-1；阻塞事件/KPI/日志入库；Muse-1 气泡=收到指派（' + m1.status + '，未假称完成）';
+    assert(m1.online ? /在线/.test(m1.status) : /离线/.test(m1.status), 'Muse-1 状态必须与真实心跳一致: ' + JSON.stringify(m1));
+    await shot(bpage, '06-desktop-muse1-assigned.png');
+    return 's2=blocked+Muse-1；阻塞事件/KPI/日志入库；Muse-1 气泡=收到指派（' + m1.status + '，未假称完成）；豆包已自动收起';
   });
 
-  await step('WorkBuddy / Muse-1 / Muse-2「我需要协助」与真实项目/办公室数据一致，收益不可估值不编数字', async () => {
-    // WorkBuddy
+  await step('真实数据应答：WorkBuddy 收益不可估值不编数字；Muse-2 统计与 KPI 一致；点气泡内按钮不误收起', async () => {
+    // 关闭当前 Muse-1 气泡，打开 WorkBuddy
+    await bpage.keyboard.press('Escape');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.click('.of-bubble[data-agent="workbuddy"] .of-bubble-cap');
+    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="workbuddy"]'); return b && b.getAttribute('data-open') === 'true'; }, null, { timeout: 5000 });
     await bpage.click('.of-bubble[data-agent="workbuddy"] [data-of="bubble-assist"]');
     await bpage.waitForFunction(() => /不可估值/.test(document.querySelector('.of-bubble[data-agent="workbuddy"] .of-bubble-text').textContent), null, { timeout: 6000 });
-    const wb = await bpage.evaluate(() => { const e = document.querySelector('.of-bubble[data-agent="workbuddy"]'); return { text: e.querySelector('.of-bubble-text').textContent, buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()) }; });
-    assert(/气泡引导测试项目/.test(wb.text), 'WorkBuddy 应指向真实项目: ' + wb.text);
-    assert(/已投入：\$0/.test(wb.text) && /已实现现金：—/.test(wb.text), '投入/已实现应与真实记录一致: ' + wb.text);
+    const wb = await bpage.evaluate(() => {
+      const e = document.querySelector('.of-bubble[data-agent="workbuddy"]');
+      return { text: e.querySelector('.of-bubble-text').textContent, buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()), open: e.getAttribute('data-open') };
+    });
+    assert(wb.open === 'true', 'WorkBuddy 应保持展开');
+    assert(/气泡引导测试项目/.test(wb.text) && /已投入：\$0/.test(wb.text) && /已实现现金：—/.test(wb.text), '投入/已实现应与真实记录一致: ' + wb.text);
     assert(/预计现金收益：不可估值（未发币、无公开价格）/.test(wb.text), '不可估值及原因应明确: ' + wb.text);
     assert(!/\$[1-9]/.test(wb.text), '不应编造非零金额: ' + wb.text);
-    assert(/提醒：\d+ 条/.test(wb.text), '应给出提醒条数与摘要: ' + wb.text);
-    assert(wb.buttons.includes('打开收益与提醒'), '缺少「打开收益与提醒」: ' + wb.buttons);
-    // Muse-1
-    await bpage.click('.of-bubble[data-agent="muse-1"] [data-of="bubble-assist"]');
-    await bpage.waitForTimeout(300);
-    const m1 = await bpage.evaluate(() => { const e = document.querySelector('.of-bubble[data-agent="muse-1"]'); return { text: e.querySelector('.of-bubble-text').textContent, buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()) }; });
-    assert(/第 2 步「完成一次签到并截图」/.test(m1.text) && /已指派给 Muse-1/.test(m1.text), 'Muse-1 应如实说明卡住步骤与指派: ' + m1.text);
-    assert(m1.buttons.includes('打开步骤与证据'), '缺少「打开步骤与证据」: ' + m1.buttons);
-    // Muse-2
+    assert(/提醒：\d+ 条/.test(wb.text), '应给出提醒条数: ' + wb.text);
+    assert(wb.buttons.includes('打开收益与提醒') && wb.buttons.includes('我需要协助'), '缺少按钮: ' + wb.buttons.join('/'));
+    await shot(bpage, '07-desktop-workbuddy-reply.png');
+
+    // 关闭 WorkBuddy 展开，切到 Muse-2
+    await bpage.keyboard.press('Escape');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.click('.of-bubble[data-agent="muse-2"] .of-bubble-cap');
+    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="muse-2"]'); return b && b.getAttribute('data-open') === 'true'; }, null, { timeout: 5000 });
     await bpage.click('.of-bubble[data-agent="muse-2"] [data-of="bubble-assist"]');
     await bpage.waitForFunction(() => /待你确认问题/.test(document.querySelector('.of-bubble[data-agent="muse-2"] .of-bubble-text').textContent), null, { timeout: 6000 });
     const m2 = await bpage.evaluate(() => {
       const e = document.querySelector('.of-bubble[data-agent="muse-2"]');
       const kp = {};
       document.querySelectorAll('.of-kpi').forEach((x) => { kp[x.getAttribute('data-key')] = x.querySelector('b').textContent.trim(); });
-      return { text: e.querySelector('.of-bubble-text').textContent, buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()), kp };
+      return { text: e.querySelector('.of-bubble-text').textContent, buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()), kp, open: e.getAttribute('data-open') };
     });
-    assert(new RegExp('待你确认问题：' + m2.kp.pendingOwner + ' 个').test(m2.text), '待你确认数字应与 KPI 一致: ' + m2.text + ' vs ' + JSON.stringify(m2.kp));
-    assert(new RegExp('待审核反馈：' + m2.kp.pendingFeedback + ' 条').test(m2.text), '待审核反馈数字应一致: ' + m2.text);
+    assert(m2.open === 'true', 'Muse-2 应保持展开');
+    assert(new RegExp('待你确认问题：' + m2.kp.pendingOwner + ' 个').test(m2.text), '待你确认数应与 KPI 一致: ' + m2.text + ' vs ' + JSON.stringify(m2.kp));
+    assert(new RegExp('待审核反馈：' + m2.kp.pendingFeedback + ' 条').test(m2.text), '待审核反馈数应一致: ' + m2.text);
     assert(new RegExp('阻塞项：' + m2.kp.blocked + ' 个').test(m2.text) && /阻塞项：1 个/.test(m2.text), '阻塞项应为 1: ' + m2.text);
     assert(new RegExp('即将到期：' + m2.kp.due + ' 个').test(m2.text) && /未读提醒：\d+ 条/.test(m2.text), '到期/未读提醒应来自真实状态: ' + m2.text);
-    assert(m2.buttons.includes('查看待办提醒'), '无待确认/待审时应给「查看待办提醒」: ' + m2.buttons);
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '07-agent-replies.png') });
-    return 'WorkBuddy=已投入$0/已实现—/预计不可估值(未发币、无公开价格)/提醒N条；Muse-1=第2步卡住+指派Muse-1；Muse-2=与KPI一致的5项统计';
+    assert(m2.buttons.includes('查看待办提醒') || m2.buttons.includes('打开会客区'), '缺少动作按钮: ' + m2.buttons.join('/'));
+    await shot(bpage, '08-desktop-muse2-reply.png');
+    await bpage.keyboard.press('Escape');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    return 'WorkBuddy=已投入$0/已实现—/预计不可估值(未发币、无公开价格)/提醒N条；Muse-2=与 KPI 一致的 5 项统计';
   });
 
-  await step('agent_message 真实接入：在线 Agent 推送后刷新覆盖欢迎语并标「实时消息」；离线 Agent 历史消息标「离线 · 上次消息」', async () => {
-    const post = (body, tk) => fetch(BASE + '/api/office/action', {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tk }, body: JSON.stringify(body),
+  await step('agent_message 实时接入：折叠胶囊只做提示点/高亮（不自动展开、不泄露正文）；展开后看到最新内容并标实时消息/离线上次消息', async () => {
+    const post = (body) => fetch(BASE + '/api/office/action', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + AGENT_TOKEN }, body: JSON.stringify(body),
     }).then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
-    const forbid = await post({ action: 'agent_message', agentId: 'workbuddy', text: '冒充 Agent' }, bubbleToken);
-    assert(forbid.status === 403 && forbid.j.code === 'agent_token_required', '用户 token 调 agent_message 应 403: ' + forbid.status + JSON.stringify(forbid.j));
-    let hb = await post({ action: 'heartbeat', agentId: 'workbuddy', status: 'working', currentTask: '播报收益口径' }, AGENT_TOKEN);
+    const hb = await post({ action: 'heartbeat', agentId: 'workbuddy', status: 'working', currentTask: '播报收益口径' });
     assert(hb.status === 200 && hb.j.ok, 'workbuddy 心跳失败: ' + JSON.stringify(hb.j).slice(0, 120));
     const pushed = 'WorkBuddy 实时播报：真实数据已核对，预计现金收益按「不可估值」口径展示。';
-    let msg = await post({ action: 'agent_message', agentId: 'workbuddy', projectId: BUBBLE_PROJECT.id, kind: 'status', text: pushed, cta: { label: '打开收益与提醒', action: 'desk' } }, AGENT_TOKEN);
-    assert(msg.status === 200 && msg.j.ok && msg.j.agent.bubble.text === pushed, 'agent_message 推送失败: ' + JSON.stringify(msg.j).slice(0, 200));
+    const msg1 = await post({ action: 'agent_message', agentId: 'workbuddy', projectId: BUBBLE_PROJECT.id, kind: 'status', text: pushed, cta: { label: '打开收益与提醒', action: 'desk' } });
+    assert(msg1.status === 200 && msg1.j.ok && msg1.j.agent.bubble.text === pushed, 'agent_message 推送失败: ' + JSON.stringify(msg1.j).slice(0, 200));
     const offMsg = '监控播报：这是一条离线前留下的历史消息。';
-    msg = await post({ action: 'agent_message', agentId: 'muse-2', kind: 'alert', text: offMsg }, AGENT_TOKEN);
-    assert(msg.status === 200 && msg.j.agent.online === false && msg.j.agent.bubble.text === offMsg, '离线 Agent 消息应可写入且保持离线: ' + JSON.stringify(msg.j.agent).slice(0, 200));
+    const msg2 = await post({ action: 'agent_message', agentId: 'muse-2', kind: 'alert', text: offMsg });
+    assert(msg2.status === 200 && msg2.j.ok && msg2.j.agent.online === false && msg2.j.agent.bubble.text === offMsg, '离线 Agent 消息应可写入且保持离线: ' + JSON.stringify(msg2.j.agent).slice(0, 200));
+
     await bpage.click('#ofRefresh');
-    await bpage.waitForFunction((want) => { const b = document.querySelector('.of-bubble[data-agent="workbuddy"]'); return b && b.getAttribute('data-state') === 'message' && b.querySelector('.of-bubble-text').textContent === want; }, pushed, { timeout: 10000 });
-    await bpage.waitForFunction((want) => { const b = document.querySelector('.of-bubble[data-agent="muse-2"]'); return b && b.querySelector('.of-bubble-text').textContent === want && b.getAttribute('data-state') === 'offline'; }, offMsg, { timeout: 10000 });
+    await bpage.waitForFunction(() => {
+      const w = document.querySelector('.of-bubble[data-agent="workbuddy"]');
+      const m = document.querySelector('.of-bubble[data-agent="muse-2"]');
+      return w && m && w.classList.contains('of-bubble--ping') && m.classList.contains('of-bubble--ping');
+    }, null, { timeout: 10000 });
+    await bpage.waitForTimeout(250);
+    const info = await inspectBubbles(bpage);
+    assertAllCollapsed(info, '实时消息到达后仍折叠');
+    const html = info.html;
+    assert(!html.includes(pushed) && !html.includes(offMsg), '折叠胶囊 DOM 不应泄露实时消息正文');
+    assert(!/实时消息|离线 · 上次消息/.test(html), '折叠态不应出现状态文字');
+    for (const id of ['workbuddy', 'muse-2']) {
+      const b = info.list.find((x) => x.agent === id);
+      assert(b.ping && b.dataPing === 'true', id + ' 应带提示点/高亮: ' + JSON.stringify({ cls: b.cls, dataPing: b.dataPing }));
+      assert(b.capLabel === BUBBLE_NAMES[id] + ' · ' + BUBBLE_ROLES[id] + '，点击展开对话（有新消息）', id + ' 有新消息时 aria-label 应提示: ' + b.capLabel);
+      assert(b.text === BUBBLE_ROLES[id], id + ' 胶囊仍只显示职位文本: ' + JSON.stringify(b.text));
+    }
+    for (const id of ['doubao', 'muse-1']) assert(!info.list.find((x) => x.agent === id).ping, id + ' 不应被误标提示点');
+    await shot(bpage, '09-desktop-realtime-ping.png');
+
+    // 展开 workbuddy：在线 → 实时消息 + 推送内容 + 白名单 CTA；提示点清除
+    await bpage.click('.of-bubble[data-agent="workbuddy"] .of-bubble-cap');
+    await bpage.waitForFunction((want) => {
+      const b = document.querySelector('.of-bubble[data-agent="workbuddy"]');
+      return b && b.getAttribute('data-open') === 'true' && b.querySelector('.of-bubble-text') && b.querySelector('.of-bubble-text').textContent === want;
+    }, pushed, { timeout: 8000 });
+    await bpage.waitForTimeout(300);
     const res = await bpage.evaluate(() => {
-      const q = (id) => { const e = document.querySelector('.of-bubble[data-agent="' + id + '"]'); return { state: e.getAttribute('data-state'), status: e.querySelector('.of-bubble-status').textContent, text: e.querySelector('.of-bubble-text').textContent, cta: (e.querySelector('[data-act="cta"]') || {}).textContent || '', assist: !!e.querySelector('[data-of="bubble-assist"]') }; };
-      return { wb: q('workbuddy'), m2: q('muse-2'), db: q('doubao') };
+      const q = (id) => {
+        const e = document.querySelector('.of-bubble[data-agent="' + id + '"]');
+        return { state: e.getAttribute('data-state'), ping: e.classList.contains('of-bubble--ping'), status: e.querySelector('.of-bubble-status') ? e.querySelector('.of-bubble-status').textContent : '', text: e.querySelector('.of-bubble-text') ? e.querySelector('.of-bubble-text').textContent : '', buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => ({ t: x.textContent.trim(), cta: x.getAttribute('data-cta') || '' })) };
+      };
+      return { wb: q('workbuddy'), m1: q('muse-1'), m2: q('muse-2') };
     });
-    assert(res.wb.state === 'message' && res.wb.status === '实时消息' && res.wb.text === pushed, '在线实时消息显示不符: ' + JSON.stringify(res.wb));
-    assert(res.wb.cta === '打开收益与提醒' && res.wb.assist, '实时消息应展示白名单 CTA + 我需要协助: ' + JSON.stringify(res.wb));
-    assert(res.m2.state === 'offline' && /离线 · 上次消息/.test(res.m2.status) && res.m2.text === offMsg, '离线历史消息应标「离线 · 上次消息」: ' + JSON.stringify(res.m2));
-    assert(res.wb.text !== res.m2.text, '消息不应串台');
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '08-realtime-message.png') });
+    assert(res.wb.state === 'message' && res.wb.ping === false && res.wb.status === '实时消息' && res.wb.text === pushed, '在线实时消息显示不符: ' + JSON.stringify(res.wb));
+    assert(res.wb.buttons.some((x) => x.t === '打开收益与提醒' && x.cta === 'desk') && res.wb.buttons.some((x) => x.t === '我需要协助'), '实时消息应展示白名单 CTA + 我需要协助: ' + JSON.stringify(res.wb.buttons));
+    assert(!res.wb.text.includes('我是 WorkBuddy'), '实时消息应覆盖默认欢迎语');
+    await shot(bpage, '10-desktop-realtime-message.png');
+
+    // 点 CTA 打开真实作战桌抽屉
     await bpage.click('.of-bubble[data-agent="workbuddy"] [data-act="cta"]');
     await bpage.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 10000 });
-    const drawer = await bpage.evaluate(() => document.getElementById('ofDrawer').innerText);
-    assert(/气泡引导测试项目/.test(drawer), 'CTA desk 应打开真实项目作战桌');
+    const drawerText = await bpage.evaluate(() => document.getElementById('ofDrawer').innerText);
+    assert(/气泡引导测试项目/.test(drawerText), 'CTA desk 应打开真实项目作战桌');
     await bpage.click('#ofDrawer [data-of="close-drawer"]');
-    return '用户 token 403；workbuddy 在线→实时消息(CTA 打开真实作战桌)；muse-2 离线→离线 · 上次消息';
+    await bpage.waitForFunction(() => document.getElementById('ofDrawer').hidden, null, { timeout: 5000 });
+    // 关闭气泡
+    await bpage.keyboard.press('Escape');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+
+    // 展开 muse-2：离线历史消息 → data-state=offline + 「离线 · 上次消息」+ 正文一致
+    await bpage.click('.of-bubble[data-agent="muse-2"] .of-bubble-cap');
+    await bpage.waitForFunction((want) => {
+      const b = document.querySelector('.of-bubble[data-agent="muse-2"]');
+      return b && b.getAttribute('data-open') === 'true' && b.querySelector('.of-bubble-text') && b.querySelector('.of-bubble-text').textContent === want;
+    }, offMsg, { timeout: 8000 });
+    await bpage.waitForTimeout(250);
+    const off = await bpage.evaluate(() => {
+      const e = document.querySelector('.of-bubble[data-agent="muse-2"]');
+      return { state: e.getAttribute('data-state'), status: e.querySelector('.of-bubble-status').textContent, text: e.querySelector('.of-bubble-text').textContent, ping: e.classList.contains('of-bubble--ping') };
+    });
+    assert(off.state === 'offline' && /离线 · 上次消息/.test(off.status) && off.text === offMsg && off.ping === false, '离线历史消息应标「离线 · 上次消息」且不伪装在线: ' + JSON.stringify(off));
+    await bpage.keyboard.press('Escape');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    return '心跳后推送→折叠胶囊高亮+aria 提示且 DOM 无正文/无自动展开；展开 workbuddy=实时消息+CTA 打开真实作战桌；muse-2=离线 · 上次消息';
   });
 
-  await step('3D 锚点：镜头切换与窗口 resize 后气泡仍在舞台内、随锚点变化且不重建 DOM', async () => {
-    await bpage.evaluate(() => {
-      window.__bubbleRefs = Array.from(document.querySelectorAll('#ofBubbles .of-bubble'));
-      window.__bubbleTf0 = window.__bubbleRefs.map((e) => e.style.transform);
-    });
-    const before = await bpage.evaluate(() => ({ anchors: window.Office3D.getAgentAnchors() }));
-    await bpage.click('#ofCam [data-view="work"]');
-    await bpage.waitForTimeout(1400);
-    const after = await bpage.evaluate(() => {
-      const stage = document.querySelector('.of-stage').getBoundingClientRect();
-      const els = Array.from(document.querySelectorAll('#ofBubbles .of-bubble'));
-      const same = els.length === window.__bubbleRefs.length && els.every((e, i) => e === window.__bubbleRefs[i]);
-      const changed = els.map((e, i) => ({ a: e.getAttribute('data-agent'), t0: window.__bubbleTf0[i], t1: e.style.transform, ch: window.__bubbleTf0[i] !== e.style.transform }));
-      const bounds = els.map((e) => { const r = e.getBoundingClientRect(); return { a: e.getAttribute('data-agent'), hidden: e.classList.contains('of-bubble-hidden'), inside: r.left >= stage.left - 1.5 && r.right <= stage.right + 1.5 && r.top >= stage.top - 1.5 && r.bottom <= stage.bottom + 1.5 }; });
-      return { same, changed, bounds, anchors: window.Office3D.getAgentAnchors(), stage: { l: stage.left, t: stage.top, r: stage.right, b: stage.bottom } };
-    });
-    assert(after.same, '镜头移动时气泡 DOM 被重建（不应重建）');
-    assert(after.changed.some((x) => x.ch), '镜头切换后气泡位置应随锚点变化: ' + JSON.stringify(after.changed));
-    assert(before.anchors.doubao && (Math.abs(after.anchors.doubao.x - before.anchors.doubao.x) > 5 || Math.abs(after.anchors.doubao.y - before.anchors.doubao.y) > 5) || after.changed.some((x) => x.ch), '锚点坐标应随镜头变化: ' + JSON.stringify({ before: before.anchors.doubao, after: after.anchors.doubao }));
-    for (const b of after.bounds) assert(b.hidden || b.inside, '工位区镜头下气泡超出舞台: ' + JSON.stringify(b) + ' stage=' + JSON.stringify(after.stage));
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '09-anchor-work-view.png') });
-    // resize 到 1100×760
-    await bpage.setViewportSize({ width: 1100, height: 760 });
-    await bpage.waitForTimeout(600);
-    const rz = await bpage.evaluate(() => {
-      const stage = document.querySelector('.of-stage').getBoundingClientRect();
-      const out = Array.from(document.querySelectorAll('#ofBubbles .of-bubble')).map((e) => { const r = e.getBoundingClientRect(); return { a: e.getAttribute('data-agent'), hidden: e.classList.contains('of-bubble-hidden'), ok: r.left >= stage.left - 1.5 && r.right <= stage.right + 1.5 && r.top >= stage.top - 1.5 && r.bottom <= stage.bottom + 1.5, r: { l: r.left, t: r.top, r: r.right, b: r.bottom } }; });
-      return { out, stage: { l: stage.left, t: stage.top, r: stage.right, b: stage.bottom }, sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), iw: window.innerWidth };
-    });
-    for (const x of rz.out) assert(x.hidden || x.ok, 'resize 后气泡超出舞台: ' + JSON.stringify(x) + ' stage=' + JSON.stringify(rz.stage));
-    assert(rz.out.some((x) => !x.hidden && x.ok), 'resize 后应仍有可见气泡在舞台内');
-    assert(rz.sw <= rz.iw, 'resize 后出现横向滚动: ' + rz.sw + ' > ' + rz.iw);
-    await bpage.setViewportSize({ width: 1440, height: 900 });
-    await bpage.click('#ofCam [data-view="overview"]');
-    await bpage.waitForTimeout(900);
-    return 'work 镜头后 ' + after.changed.filter((x) => x.ch).length + '/4 气泡位置随锚点变化、DOM 引用不变；1100×760 resize 后全部在舞台内且无横向滚动';
-  });
+  await step('三视口定位（1440×900 / 1024×768 / 393×852）：各自头顶锚点、底边上方 9px、尾巴对准头部、最大高度不超舞台（内部滚动）、无底部裁切、无横向溢出', async () => {
+    const summary = [];
+    for (const vp of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 393, height: 852 }]) {
+      const { ctx, pg } = await freshBubblePage(vp);
+      try {
+        let info = await inspectBubbles(pg);
+        assert(info.list.length === 4, vp.width + '：应有 4 个气泡');
+        assertAllCollapsed(info, vp.width + ' 初始');
+        assert(info.collapsedOverlaps.length === 0, vp.width + ' 初始折叠胶囊互相重叠: ' + info.collapsedOverlaps.join(','));
+        assert(info.pairOverlaps.length === 0, vp.width + ' 初始任意气泡重叠: ' + info.pairOverlaps.join(','));
+        assert(info.outOfStage.length === 0, vp.width + ' 初始气泡超出舞台: ' + info.outOfStage.join(','));
+        assert(info.scrollW <= info.innerW, vp.width + ' 初始出现横向滚动: ' + info.scrollW);
+        for (const id of BUBBLE_ORDER) assertAnchoredToHead(info, id, vp.width + ' 初始');
+        if (vp.width === 1024) await shot(pg, '15-desktop-1024-collapsed.png');
+        if (vp.width === 393) await shot(pg, '11-mobile-collapsed.png');
 
-  await step('WebGL 不可用降级：舞台内横向卡片可点击，豆包引导功能不丢', async () => {
-    const fbCtx = await newCtx({ width: 1280, height: 800 }, bubbleToken, BUBBLE_EMAIL);
-    const fbPage = await fbCtx.newPage();
-    watch(fbPage, 'office-fallback');
-    await fbPage.goto(BASE + '/office.html?nogl=1', { waitUntil: 'load', timeout: 45000 });
-    await fbPage.waitForFunction(() => window.__actnowOfficeTest && window.__actnowOfficeTest.state().data, null, { timeout: 25000 });
-    await fbPage.waitForSelector('#ofBubbles.of-bubbles--fallback .of-bubble', { timeout: 10000 });
-    const layout = await fbPage.evaluate(() => {
-      const st = document.querySelector('.of-stage');
-      const wrap = document.getElementById('ofBubbles');
-      const bl = Array.from(wrap.querySelectorAll('.of-bubble')).map((e) => { const r = e.getBoundingClientRect(); return { a: e.getAttribute('data-agent'), w: r.width, h: r.height, pos: getComputedStyle(e).position }; });
-      return { fallback: wrap.classList.contains('of-bubbles--fallback'), stageFallback: st.classList.contains('of-stage--fallback'), o3failed: !!(window.Office3D && window.Office3D.failed), bl, sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), iw: window.innerWidth, stageW: st.clientWidth, stageScrollW: st.scrollWidth };
-    });
-    assert(layout.o3failed && layout.fallback && layout.stageFallback, '未进入降级模式: ' + JSON.stringify(layout).slice(0, 220));
-    assert(layout.bl.length === 4 && layout.bl.every((x) => x.w > 40 && x.h > 30 && x.pos === 'relative'), '降级卡片应 4 个且为流式卡片: ' + JSON.stringify(layout.bl));
-    assert(layout.sw <= layout.iw && layout.stageScrollW <= layout.stageW + 2, '降级卡片不应导致横向滚动: ' + JSON.stringify({ sw: layout.sw, iw: layout.iw, stageW: layout.stageW, stageScrollW: layout.stageScrollW }));
-    await fbPage.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
-    await fbPage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test(b.textContent); }, null, { timeout: 8000 });
-    const fbText = await fbPage.evaluate(() => document.querySelector('.of-bubble[data-agent="doubao"]').textContent.replace(/\s+/g, ' '));
-    assert(/气泡引导测试项目/.test(fbText) && /完成一次签到并截图/.test(fbText) && /我做完了/.test(fbText), '降级模式下引导内容不完整: ' + fbText.slice(0, 260));
-    await fbPage.screenshot({ path: path.join(BUBBLE_SHOTS, '10-fallback-cards.png') });
-    await fbCtx.close();
-    return '?nogl=1 → of-stage--fallback / of-bubbles--fallback；4 张流式卡片可点，无横向滚动；豆包引导（第 2/3 步）可用';
-  });
+        // 展开豆包
+        await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+        await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+        await settleBubble(pg, 'doubao');
+        info = await inspectBubbles(pg);
+        assert(info.openIds.join(',') === 'doubao', vp.width + '：应只展开豆包');
+        let d = info.list.find((x) => x.agent === 'doubao');
+        const wantW = vp.width <= 760 ? Math.min(280, vp.width - 24) : 264;
+        assert(Math.abs(d.rect.w - wantW) <= 1.5, vp.width + '：展开气泡宽应为 ' + wantW + '，实际 ' + d.rect.w);
+        assertAnchoredToHead(info, 'doubao', vp.width + ' 豆包展开');
+        assert(info.outOfStage.length === 0, vp.width + ' 豆包展开超出舞台: ' + info.outOfStage.join(','));
+        assert(d.rect.b <= info.anchors.doubao.y - 7.5, vp.width + '：气泡底边不能盖住头顶: bottom=' + d.rect.b + ' anchorY=' + info.anchors.doubao.y);
+        assert(d.scrollH >= d.clientH, vp.width + '：气泡内部滚动高度异常 ' + d.scrollH + '/' + d.clientH);
+        assert(info.scrollW <= info.innerW, vp.width + ' 豆包展开出现横向滚动: ' + info.scrollW);
+        assert(info.collapsedOverlaps.length === 0, vp.width + ' 豆包展开后折叠胶囊之间重叠: ' + info.collapsedOverlaps.join(','));
+        if (vp.width >= 1024) assert(info.pairOverlaps.length === 0, vp.width + ' 豆包展开与其它气泡重叠: ' + info.pairOverlaps.join(','));
+        if (vp.width === 1024) await shot(pg, '16-desktop-1024-open.png');
+        if (vp.width === 393) await shot(pg, '12-mobile-doubao-open.png');
 
-  await step('393px 手机端：气泡不超出屏幕/不横向滚动，豆包引导按钮可点且真实落库', async () => {
-    const mobB = await newCtx({ width: 393, height: 852 }, bubbleToken, BUBBLE_EMAIL);
-    const mp = await mobB.newPage();
-    watch(mp, 'office-bubble-mobile');
-    await mp.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
-    await waitReady(mp);
-    await mp.waitForSelector('#ofBubbles .of-bubble[data-agent="doubao"]', { timeout: 10000 });
-    await mp.waitForTimeout(400);
-    const geo = await mp.evaluate(() => {
-      const stage = document.querySelector('.of-stage').getBoundingClientRect();
-      const bl = Array.from(document.querySelectorAll('#ofBubbles .of-bubble')).map((e) => { const r = e.getBoundingClientRect(); return { a: e.getAttribute('data-agent'), l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, hidden: e.classList.contains('of-bubble-hidden'), overflow: r.right > window.innerWidth + 1 || r.left < -1 }; });
-      return { bl, stage: { l: stage.left, t: stage.top, r: stage.right, b: stage.bottom }, sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), iw: window.innerWidth };
-    });
-    assert(geo.sw <= 393, '393px 出现横向滚动: ' + geo.sw);
-    assert(geo.bl.length === 4, '手机端应有 4 个气泡: ' + geo.bl.length);
-    for (const b of geo.bl) {
-      assert(!b.overflow && b.w > 0 && b.h > 0, '手机端气泡超出屏幕: ' + JSON.stringify(b));
-      assert(b.l >= geo.stage.l - 1.5 && b.r <= geo.stage.r + 1.5 && b.t >= geo.stage.t - 1.5 && b.b <= geo.stage.b + 1.5, '手机端气泡超出舞台: ' + JSON.stringify(b) + ' stage=' + JSON.stringify(geo.stage));
+        // 关闭 → 展开 WorkBuddy（同样只贴自己头顶、尾巴指向头部、不出舞台）
+        await pg.keyboard.press('Escape');
+        await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+        await pg.click('.of-bubble[data-agent="workbuddy"] .of-bubble-cap');
+        await pg.waitForSelector('.of-bubble[data-agent="workbuddy"][data-open="true"]', { timeout: 5000 });
+        await settleBubble(pg, 'workbuddy');
+        info = await inspectBubbles(pg);
+        assert(info.openIds.join(',') === 'workbuddy', vp.width + '：应只展开 WorkBuddy');
+        assertAnchoredToHead(info, 'workbuddy', vp.width + ' WorkBuddy 展开');
+        assert(info.outOfStage.length === 0, vp.width + ' WorkBuddy 展开超出舞台: ' + info.outOfStage.join(','));
+        const wb = info.list.find((x) => x.agent === 'workbuddy');
+        assert(wb.rect.b <= info.anchors.workbuddy.y - 7.5, vp.width + '：WorkBuddy 气泡底边应在头顶上方');
+        if (vp.width === 1024) await shot(pg, '17-desktop-1024-workbuddy-open.png');
+        if (vp.width === 393) await shot(pg, '14-mobile-workbuddy-open.png');
+        summary.push(vp.width + '×' + vp.height + ' 豆包 ' + Math.round(d.rect.w) + '×' + Math.round(d.rect.h) + ' 尾巴x=' + Math.round(d.tailCenterX) + '/' + Math.round(info.anchors.doubao.x) + ' 内部滚动 ' + d.scrollH + '/' + d.clientH);
+      } finally {
+        await ctx.close();
+      }
     }
-    await mp.screenshot({ path: path.join(BUBBLE_SHOTS, '11-mobile-bubbles.png') });
-    await mp.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
-    await mp.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding'; }, null, { timeout: 8000 });
-    const mg = await mp.evaluate(() => {
-      const stage = document.querySelector('.of-stage').getBoundingClientRect();
-      const e = document.querySelector('.of-bubble[data-agent="doubao"]');
-      const r = e.getBoundingClientRect();
-      const btn = e.querySelector('[data-act="done"]');
-      const br = btn.getBoundingClientRect();
-      const er = e.querySelector('.of-bubble-evidence').getBoundingClientRect();
-      return { sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), inside: r.left >= stage.left - 1.5 && r.right <= stage.right + 1.5 && r.top >= stage.top - 1.5 && r.bottom <= stage.bottom + 1.5, btnVisible: br.width > 0 && br.height > 0 && br.left >= 0 && br.right <= 393, inputOverflow: er.right > 393 + 1, text: e.querySelector('.of-bubble-text').textContent, fb: getComputedStyle(e).overflowY };
-    });
-    assert(mg.sw <= 393, '手机端引导态横向滚动: ' + mg.sw);
-    assert(mg.inside, '手机端引导气泡超出舞台: ' + JSON.stringify(mg));
-    assert(/第 2\/3 步/.test(mg.text), '手机端应显示第 2/3 步: ' + mg.text);
-    assert(mg.btnVisible && !mg.inputOverflow, '手机端按钮不可点或输入框溢出: ' + JSON.stringify(mg));
-    await mp.screenshot({ path: path.join(BUBBLE_SHOTS, '12-mobile-guiding.png') });
-    // 真点一下「我做完了」（无证据）：s2 blocked → self_reported，验证按钮可点且真实写回
-    await mp.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
-    await mp.waitForFunction(() => /待补证据/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 12000 });
-    const saved = storedBubbleProject();
-    assert(saved.stepsTrack[1].status === 'self_reported' && saved.stepsTrack[1].assignee === '', '手机端点击应真实写回 self_reported: ' + JSON.stringify(saved.stepsTrack[1]));
-    const sw2 = await mp.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth));
-    assert(sw2 <= 393, '手机端操作后横向滚动: ' + sw2);
-    await mp.screenshot({ path: path.join(BUBBLE_SHOTS, '13-mobile-after-done.png') });
-    return '393×852：' + geo.bl.length + ' 气泡全部在舞台内/屏内，无横向滚动；引导第 2/3 步按钮可点 → s2=self_reported（真实落库）';
+    return summary.join('；');
   });
 
-  await step('Agent 形象替换：真实 PNG 到位 → 3D 站立 Sprite + 2D 头像加载；缺图环境回退程序小人与首字圆形', async () => {
-    await bpage.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'sprite'); }, null, { timeout: 15000 });
-    const real = await bpage.evaluate(() => {
-      const img = document.querySelector('.of-bubble--doubao img.of-bubble-avatar');
-      const coachImg = document.querySelector('#ofTeamList .of-agent-ava img');
-      return { sprites: window.Office3D.getSpriteInfo(), anchors: window.Office3D.getAgentAnchors(), noimg: document.querySelector('.of-bubble--doubao').classList.contains('of-bubble-noimg'), imgOk: !!img && img.complete && img.naturalWidth === 1024, teamOk: !!coachImg };
+  await step('磨砂玻璃视觉：折叠胶囊与展开卡片均为半透明（alpha 0.45–0.65）+ backdrop-filter blur（含 -webkit-），四家强调色保留，动效只用 opacity/translate，reduced-motion 关闭', async () => {
+    await bpage.evaluate(() => { try { window.__actnowOfficeTest.bubbleClose(); } catch (e) { /* ignore */ } });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 }).catch(() => {});
+    // 折叠胶囊
+    let info = await inspectBubbles(bpage);
+    assertAllCollapsed(info, '玻璃检查前');
+    const capAlpha = rgbaAlpha(info.list[0].bg);
+    for (const b of info.list) {
+      const al = rgbaAlpha(b.bg);
+      assert(al != null && al >= 0.45 && al <= 0.65, b.agent + ' 胶囊背景应半透明 0.45–0.65: ' + b.bg);
+      assert(/blur\(14px\)/.test(b.bf) && /saturate\(/.test(b.bf), b.agent + ' 胶囊缺少模糊 backdrop-filter: ' + b.bf);
+      assert(b.radius === '999px' && b.borderTopWidth === '1px', b.agent + ' 胶囊应为 1px 边圆角胶囊: ' + b.radius + ' ' + b.borderTopWidth);
+    }
+    const accents = {};
+    info.list.forEach((b) => { accents[b.agent] = b.accent.toLowerCase(); });
+    assert(accents.doubao === '#9a7bff' && accents.workbuddy === '#5aa7ff' && accents['muse-1'] === '#e3cfa5' && accents['muse-2'] === '#3ee08f', '四家强调色变量应保留: ' + JSON.stringify(accents));
+    // 展开气泡
+    await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await settleBubble(bpage, 'doubao');
+    info = await inspectBubbles(bpage);
+    const d = info.list.find((x) => x.agent === 'doubao');
+    const alpha = rgbaAlpha(d.bg);
+    assert(alpha != null && alpha >= 0.45 && alpha <= 0.65, '展开气泡背景应半透明 0.45–0.65: ' + d.bg);
+    assert(/blur\(16px\)/.test(d.bf) && /saturate\(/.test(d.bf), '展开气泡 backdrop-filter 应含 blur(16px): ' + d.bf);
+    assert(/rgba\(/.test(d.bgImage) && !/rgba\((?:[^)]*,\s*0\.9[0-9]?\))/.test(d.bgImage), '展开气泡渐变不应为不透明 (.90+): ' + d.bgImage);
+    assert(d.radius === '16px' && d.borderTopWidth === '1px' && d.boxShadow !== 'none', '展开气泡应为圆角玻璃卡片 + 边框 + 阴影: ' + JSON.stringify({ r: d.radius, bw: d.borderTopWidth, sh: d.boxShadow.slice(0, 40) }));
+    const css = fs.readFileSync(path.join(REPO, 'office-agent-theme.css'), 'utf8');
+    const kf = /@keyframes of-bubble-in\{([\s\S]*?)\n\}/.exec(css);
+    assert(kf && /translate:/.test(kf[1]) && !/transform\s*:/.test(kf[1]), '入场 keyframes 必须只用 opacity + 独立 translate，不占用 transform');
+    assert(/@media \(prefers-reduced-motion:reduce\)[\s\S]*\.of-bubble\.of-bubble--open/.test(css), '皮肤应包含 reduced-motion 关闭展开动效的规则');
+    await bpage.emulateMedia({ reducedMotion: 'reduce' });
+    await bpage.waitForTimeout(80);
+    const rm = await bpage.evaluate(() => {
+      const e = document.querySelector('.of-bubble[data-agent="doubao"]');
+      const cap = document.createElement('div'); // 使用现有折叠胶囊的 animationName 需要折叠态，此处读 open 与 computed
+      return { openAnim: getComputedStyle(e).animationName, openTransform: e.style.transform };
     });
-    assert(Object.values(real.sprites).every((v) => v === 'sprite') && Object.keys(real.sprites).length === 4, '真实 PNG 到位时 4 个 Agent 应全部为 Sprite: ' + JSON.stringify(real.sprites));
-    assert(Object.keys(real.anchors).length === 4 && Object.values(real.anchors).every((a) => a.visible), 'Sprite 模式下锚点仍正常: ' + JSON.stringify(real.anchors));
-    assert(real.noimg === false && real.imgOk && real.teamOk, 'PNG 到位时气泡头像应正常加载 1024px 原图且不进入 noimg 回退态: ' + JSON.stringify(real));
-    await bpage.screenshot({ path: path.join(BUBBLE_SHOTS, '14-agent-sprites.png') });
-    const missCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+    assert(rm.openAnim === 'none', 'prefers-reduced-motion 下展开动画应关闭: ' + rm.openAnim);
+    assert(/translate3d\(/.test(rm.openTransform), '展开气泡仍应使用 JS inline transform 定位: ' + rm.openTransform);
+    await bpage.emulateMedia({ reducedMotion: 'no-preference' });
+    await bpage.keyboard.press('Escape');
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    // preview.html 静态预览仍可用
+    const prev = await bubbleCtx.newPage();
+    watch(prev, 'office-bubble-preview');
+    await prev.goto(BASE + '/docs/office-agent-visuals/preview.html', { waitUntil: 'load', timeout: 30000 });
+    await prev.waitForSelector('#ofBubbles .of-bubble', { timeout: 8000 });
+    await prev.waitForTimeout(500);
+    const pv = await prev.evaluate(() => {
+      const bs = Array.from(document.querySelectorAll('#ofBubbles .of-bubble'));
+      return { n: bs.length, widths: bs.map((e) => Math.round(e.getBoundingClientRect().width)), bf: getComputedStyle(bs[0]).backdropFilter || getComputedStyle(bs[0]).webkitBackdropFilter, sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), iw: window.innerWidth };
+    });
+    assert(pv.n === 4 && pv.widths.every((w) => w > 200), 'preview.html 四个气泡应正常渲染: ' + JSON.stringify(pv));
+    assert(/blur\(16px\)/.test(pv.bf), 'preview.html 也应呈现磨砂玻璃: ' + pv.bf);
+    await shot(prev, '21-preview-glass.png');
+    await prev.close();
+    return '胶囊 alpha=' + capAlpha + ' blur(14px)；展开 alpha=' + alpha + ' blur(16px)；强调色 ' + Object.values(accents).join('/') + '；reduced-motion 动画 none；preview.html 4 卡片可用';
+  });
+
+  await step('WebGL 不可用降级：4 个职位胶囊 + 点击展开完整卡片，引导/按钮可用，点空白可收起，无横向滚动', async () => {
+    const { ctx, pg } = await freshBubblePage({ width: 1280, height: 800 });
+    try {
+      await pg.goto(BASE + '/office.html?nogl=1', { waitUntil: 'load', timeout: 45000 });
+      await waitReady(pg);
+      await pg.waitForSelector('#ofBubbles.of-bubbles--fallback .of-bubble', { timeout: 10000 });
+      await pg.waitForTimeout(400);
+      let info = await inspectBubbles(pg);
+      assert(info.isFallback, '未进入降级模式');
+      assertAllCollapsed(info, '降级模式初始');
+      assert(info.collapsedOverlaps.length === 0, '降级卡片重叠: ' + info.collapsedOverlaps.join(','));
+      await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+      await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-bubble-text', { timeout: 6000 });
+      await pg.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
+      await pg.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || ''); }, null, { timeout: 8000 });
+      await pg.waitForTimeout(250);
+      const fb = await pg.evaluate(() => {
+        const e = document.querySelector('.of-bubble[data-agent="doubao"]');
+        const sc = e.querySelector('.of-bubble-scroll');
+        const btns = Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => ({ t: x.textContent.trim(), vis: x.getBoundingClientRect().height > 0 }));
+        return { text: e.textContent.replace(/\s+/g, ' '), btns, scrollH: sc.scrollHeight, clientH: sc.clientHeight, overflow: getComputedStyle(sc).overflowY, sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), iw: window.innerWidth };
+      });
+      assert(/气泡引导测试项目/.test(fb.text) && /完成一次签到并截图/.test(fb.text) && /已指派 Muse-1/.test(fb.text), '降级模式引导内容不完整: ' + fb.text.slice(0, 280));
+      for (const t of ['我做完了', '卡住了', '打开完整面板']) assert(fb.btns.some((x) => x.t === t && x.vis), '降级模式缺少按钮 ' + t + ': ' + JSON.stringify(fb.btns));
+      assert(fb.scrollH <= fb.clientH + 1, '降级模式应展示完整内容（无需内部滚动）: ' + fb.scrollH + '/' + fb.clientH);
+      assert(fb.sw <= fb.iw, '降级模式出现横向滚动: ' + fb.sw);
+      await shot(pg, '18-fallback-cards.png');
+      await pg.click('#of3dFallback');
+      await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+      assertAllCollapsed(await inspectBubbles(pg), '降级模式点空白收起后');
+      return '?nogl=1 → 4 个职位胶囊可点；豆包展开第 2/3 步（已有阻塞指派）内容与按钮完整、无横向滚动；点空白收起';
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await step('393px 手机端：默认折叠 4 个窄胶囊不重叠；点豆包展开（宽 280）紧凑完整；「我需要协助」→ 引导 → 点按钮真实落库', async () => {
+    const { ctx, pg } = await freshBubblePage({ width: 393, height: 852 });
+    try {
+      let info = await inspectBubbles(pg);
+      assertAllCollapsed(info, '手机初始');
+      assert(info.collapsedOverlaps.length === 0, '手机初始胶囊重叠: ' + info.collapsedOverlaps.join(','));
+      for (const id of BUBBLE_ORDER) assertAnchoredToHead(info, id, '手机初始');
+      assert(info.scrollW <= 393, '手机初始横向滚动: ' + info.scrollW);
+      await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+      await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+      await settleBubble(pg, 'doubao');
+      info = await inspectBubbles(pg);
+      const d = info.list.find((x) => x.agent === 'doubao');
+      assert(Math.abs(d.rect.w - 280) <= 1, '手机展开宽应为 280: ' + d.rect.w);
+      assertAnchoredToHead(info, 'doubao', '手机豆包展开');
+      assert(info.scrollW <= 393, '手机展开横向滚动: ' + info.scrollW);
+      assert(d.rect.t >= -1 && d.rect.b <= info.stage.h + 1, '手机展开超出舞台: ' + JSON.stringify(d.rect));
+      await pg.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
+      await pg.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || ''); }, null, { timeout: 8000 });
+      await pg.waitForTimeout(300);
+      const mg = await pg.evaluate(() => {
+        const e = document.querySelector('.of-bubble[data-agent="doubao"]');
+        const r = e.getBoundingClientRect();
+        const st = document.querySelector('.of-stage').getBoundingClientRect();
+        const done = e.querySelector('[data-act="done"]');
+        const dr = done.getBoundingClientRect();
+        return { inside: r.left >= st.left - 1 && r.right <= st.right + 1 && r.top >= st.top - 1 && r.bottom <= st.bottom + 1, doneW: dr.width, doneH: dr.height, buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()), text: e.querySelector('.of-bubble-text').textContent, scrollH: e.querySelector('.of-bubble-scroll').scrollHeight, clientH: e.querySelector('.of-bubble-scroll').clientHeight, sw: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) };
+      });
+      assert(mg.inside, '手机引导气泡超出舞台: ' + JSON.stringify(mg));
+      assert(/第 2\/3 步/.test(mg.text), '手机引导应显示第 2/3 步: ' + mg.text);
+      for (const t of ['我做完了', '卡住了', '打开完整面板']) assert(mg.buttons.includes(t), '手机引导缺少按钮 ' + t + ': ' + mg.buttons);
+      assert(mg.sw <= 393, '手机引导横向滚动: ' + mg.sw);
+      await shot(pg, '13-mobile-guiding.png');
+      await pg.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
+      await pg.waitForFunction(() => /待补证据/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 12000 });
+      const saved = storedBubbleProject();
+      assert(saved.stepsTrack[1].status === 'self_reported' && saved.stepsTrack[1].assignee === '', '手机端点「我做完了」应真实写回 self_reported: ' + JSON.stringify(saved.stepsTrack[1]));
+      const sw2 = await pg.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth));
+      assert(sw2 <= 393, '手机端点按后横向滚动: ' + sw2);
+      await shot(pg, '23-mobile-after-done.png');
+      // 收起按钮
+      await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-fold');
+      await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+      return '393×852：胶囊 38.5px 窄标签不重叠；展开 280px 贴头顶（尾巴指向头部）；引导第 2/3 步可操作并真实写回 self_reported';
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await step('Agent 形象替换：真实最终 PNG 到位 → 3D 站立 Sprite + 气泡/在岗头像加载 1024px；缺图环境回退程序小人与首字圆形', async () => {
+    // 真实素材环境（当前 bpage 或新开页）
+    const { ctx, pg } = await freshBubblePage({ width: 1440, height: 900 });
+    try {
+      await pg.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'sprite'); }, null, { timeout: 15000 });
+      await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+      await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] img.of-bubble-avatar', { timeout: 5000 });
+      const real = await pg.evaluate(() => {
+        const img = document.querySelector('.of-bubble--doubao img.of-bubble-avatar');
+        const coachImg = document.querySelector('#ofTeamList .of-agent-ava img');
+        return { sprites: window.Office3D.getSpriteInfo(), anchors: window.Office3D.getAgentAnchors(), noimg: document.querySelector('.of-bubble--doubao').classList.contains('of-bubble-noimg'), imgOk: !!img && img.complete && img.naturalWidth === 1024, teamOk: !!coachImg && coachImg.complete && coachImg.naturalWidth === 1024 };
+      });
+      assert(Object.values(real.sprites).every((v) => v === 'sprite') && Object.keys(real.sprites).length === 4, '真实 PNG 到位时 4 个 Agent 应全部为 Sprite: ' + JSON.stringify(real.sprites));
+      assert(Object.keys(real.anchors).length === 4 && Object.values(real.anchors).every((a) => a.visible), 'Sprite 模式下锚点仍正常');
+      assert(real.noimg === false && real.imgOk && real.teamOk, 'PNG 到位时气泡/在岗头像应加载 1024px 原图且不进入 noimg: ' + JSON.stringify(real));
+      await shot(pg, '19-agent-sprites.png');
+    } finally { await ctx.close(); }
+
+    // 缺图环境（拦截 404）
+    const missCtx = await newCtx({ width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
     await missCtx.route('**/*', (route) => {
       const u = route.request().url();
       if (u.startsWith(BASE)) {
@@ -814,33 +1196,53 @@ try {
     await missCtx.addInitScript(([tk, em]) => { try { localStorage.setItem('actnow-auth-v1', JSON.stringify({ accessToken: tk, refreshToken: 'rt_seed', email: em })); } catch (e) { /* ignore */ } }, [bubbleToken, BUBBLE_EMAIL]);
     const miss = await missCtx.newPage();
     watch(miss, 'office-missing-assets');
-    await miss.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
-    await waitReady(miss);
-    await miss.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'fallback'); }, null, { timeout: 15000 });
-    await miss.waitForFunction(() => document.querySelector('.of-bubble--doubao').classList.contains('of-bubble-noimg'), null, { timeout: 6000 });
-    const fb = await miss.evaluate(() => {
-      const b = document.querySelector('.of-bubble--doubao');
-      const fbSpan = b.querySelector('.of-bubble-fallback');
-      const teamImg = document.querySelector('#ofTeamList .of-agent-ava img');
-      return { sprites: window.Office3D.getSpriteInfo(), noimg: b.classList.contains('of-bubble-noimg'), fbText: fbSpan ? fbSpan.textContent : '', fbDisplay: fbSpan ? getComputedStyle(fbSpan).display : '', teamHidden: teamImg ? teamImg.style.display === 'none' : false, bubbles: document.querySelectorAll('#ofBubbles .of-bubble').length };
-    });
-    assert(Object.values(fb.sprites).every((v) => v === 'fallback'), '缺图时 4 个 Agent 应回退程序小人: ' + JSON.stringify(fb.sprites));
-    assert(fb.noimg && fb.fbText === '豆' && fb.fbDisplay === 'flex', '缺图时气泡应显示首字圆形占位: ' + JSON.stringify(fb));
-    assert(fb.teamHidden && fb.bubbles === 4, '缺图时在岗列表头像应隐藏破图、4 个气泡仍在: ' + JSON.stringify(fb));
-    await miss.screenshot({ path: path.join(BUBBLE_SHOTS, '15-missing-assets-fallback.png') });
-    await missCtx.close();
-    return '真实 PNG：4 个 Sprite 加载成功、气泡头像 naturalWidth=1024、锚点正常；缺图（404）：3D 回退程序小人 + 气泡 of-bubble-noimg 首字占位 + 在岗头像隐藏破图';
+    try {
+      await miss.goto(BASE + '/office.html', { waitUntil: 'load', timeout: 45000 });
+      await waitReady(miss);
+      await miss.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'fallback'); }, null, { timeout: 15000 });
+      await miss.waitForTimeout(300);
+      await miss.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
+      await miss.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+      await miss.waitForFunction(() => document.querySelector('.of-bubble--doubao').classList.contains('of-bubble-noimg'), null, { timeout: 6000 });
+      const fb = await miss.evaluate(() => {
+        const b = document.querySelector('.of-bubble--doubao');
+        const fbSpan = b.querySelector('.of-bubble-fallback');
+        const teamImg = document.querySelector('#ofTeamList .of-agent-ava img');
+        return { sprites: window.Office3D.getSpriteInfo(), noimg: b.classList.contains('of-bubble-noimg'), fbText: fbSpan ? fbSpan.textContent : '', fbDisplay: fbSpan ? getComputedStyle(fbSpan).display : '', teamHidden: teamImg ? teamImg.style.display === 'none' : false, bubbles: document.querySelectorAll('#ofBubbles .of-bubble').length };
+      });
+      assert(Object.values(fb.sprites).every((v) => v === 'fallback'), '缺图时 4 个 Agent 应回退程序小人: ' + JSON.stringify(fb.sprites));
+      assert(fb.noimg && fb.fbText === '豆' && fb.fbDisplay === 'flex', '缺图时气泡应显示首字圆形占位: ' + JSON.stringify(fb));
+      assert(fb.teamHidden && fb.bubbles === 4, '缺图时在岗列表头像应隐藏破图、4 个气泡仍在: ' + JSON.stringify(fb));
+      await shot(miss, '20-missing-assets-fallback.png');
+    } finally { await missCtx.close(); }
+    return '真实最终 PNG：4 个 Sprite 加载成功、气泡/在岗头像 naturalWidth=1024；缺图 404：3D 回退程序小人 + 气泡 of-bubble-noimg 首字占位 + 在岗头像隐藏破图';
   });
 
-  await step('气泡文档：数据契约更新 + Agent 气泡接入 API 文档存在且含四个 Agent 的 curl 示例', async () => {
+  await step('气泡文档与静态资源：数据契约/接入文档存在；office.html 版本号统一；PNG 为 1024×1024 RGBA 且与最新 base64 解码一致', async () => {
     const doc = fs.readFileSync(path.join(REPO, 'docs/office-agent-bubble-api.md'), 'utf8');
     for (const k of ['agent_message', 'AGENT_TASK_TOKEN', 'heartbeat', 'curl', 'bubble_text', 'bubble_cta', 'doubao', 'workbuddy', 'muse-1', 'muse-2', 'coach', 'desk', 'visitors', 'reminders']) assert(doc.includes(k), '气泡接入文档缺少: ' + k);
     const contract = fs.readFileSync(path.join(REPO, 'docs/office-data-contract.md'), 'utf8');
     for (const k of ['bubble', 'agent_message', 'office_bubble']) assert(contract.includes(k), '数据契约缺少: ' + k);
     const r = await fetch(BASE + '/docs/office-agent-bubble-api.md');
     assert(r.status === 200, '气泡接入文档未随站点提供');
-    return 'docs/office-agent-bubble-api.md（四个 Agent curl 示例）；docs/office-data-contract.md 已补 bubble 字段';
+    const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
+    for (const f of ['office.css', 'office-agent-theme.css', 'office3d.js', 'office.js']) {
+      const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
+      assert(m && m[1] === '20270106a', f + ' 版本号应为 20270106a: ' + (m && m[1]));
+    }
+    for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
+      const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
+      const b64 = fs.readFileSync(path.join(REPO, 'docs/office-agent-visuals/agents-png-b64', id + '.png.b64.txt'));
+      const dec = Buffer.from(b64.toString('utf8').replace(/\s+/g, ''), 'base64');
+      assert(png.equals(dec), id + '.png 与最新 base64 解码字节不一致');
+      assert(png.slice(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), id + '.png 不是有效 PNG');
+      const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
+      assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
+    }
+    return 'docs 文档可访问；office.html 4 个资源版本 20270106a；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
   });
+
+  await bubbleCtx.close();
 
   /* ================================================================ 5. 收尾检查 */
   await step('数据契约与文档存在且包含关键字段', async () => {

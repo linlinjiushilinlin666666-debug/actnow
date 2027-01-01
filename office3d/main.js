@@ -73,9 +73,12 @@ const world = buildWorld(scene);
 // ---------------------------------------------------------------- 工位上的真实 Agent
 const runtimes = {}; // id -> { cfg, avatar, seat, screen, labelText, sprite, ... }
 const pickables = [];
-const AGENT_ANCHOR_Y = 2.52; // 头顶气泡锚点（世界坐标高度，位于名字标签上方）
-const SPRITE_SCALE = 2.6;    // 形象 PNG 1024×1024：人物约占高 76%（顶 10% / 底 14% 透明留白）
-const SPRITE_BASE_Y = 0.94;  // SPRITE_SCALE*0.36 使脚底落在地面，人物高约 1.98
+// 形象 PNG（1024×1024 RGBA，Muse 终检版）：人物占画面高 77.8%，顶部留白 9.2%，脚底留白 13.0%，水平居中 50%。
+// 取 SPRITE_SCALE=2.544 → 人物高约 1.98 世界单位；SPRITE_BASE_Y=0.942 使脚底落在 y=0。
+// SPRITE_SCALE*(0.5-0.092)=1.038 为头顶到 Sprite 中心的距离，故头顶世界高度 ≈ 1.98（气泡锚点取此点）。
+const SPRITE_SCALE = 2.544;
+const SPRITE_BASE_Y = 0.942;
+const AGENT_ANCHOR_Y = SPRITE_BASE_Y + SPRITE_SCALE * (0.5 - 0.092); // ≈ 1.98：立绘头顶中心（不是脚底/桌位/舞台中心）
 const texLoader = new THREE.TextureLoader();
 
 // 优先把 Muse 提供的透明 PNG（/assets/office/agents/{id}.png）作为站立 Sprite 贴在小人位置；
@@ -281,11 +284,14 @@ function getAgentAnchors() {
   for (const cfg of D.AGENTS) {
     const rt = runtimes[cfg.id];
     if (!rt || rt.unassigned || !rt.avatar) continue;
+    // 锚点 = 该 Agent 立绘/小人的头顶中心（世界坐标 x,z 取头像位置；y = AGENT_ANCHOR_Y 头顶高度）
     anchorVec.set(rt.avatar.position.x, AGENT_ANCHOR_Y, rt.avatar.position.z).project(camera);
-    const x = (anchorVec.x * 0.5 + 0.5) * w;
-    const y = (-anchorVec.y * 0.5 + 0.5) * h;
-    const visible = isFinite(x) && isFinite(y) && anchorVec.z >= -1 && anchorVec.z <= 1;
-    out[cfg.id] = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, visible };
+    const ndcX = anchorVec.x, ndcY = anchorVec.y, ndcZ = anchorVec.z;
+    const x = (ndcX * 0.5 + 0.5) * w;
+    const y = (-ndcY * 0.5 + 0.5) * h;
+    // 锚点在相机视锥外（被裁掉/在身后）时标记不可见：前端据此隐藏气泡，而不是把它挪到屏幕底部
+    const visible = isFinite(x) && isFinite(y) && ndcZ >= -1 && ndcZ <= 1 && ndcX >= -1 && ndcX <= 1 && ndcY >= -1 && ndcY <= 1;
+    out[cfg.id] = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, visible, headY: AGENT_ANCHOR_Y };
   }
   return out;
 }
@@ -401,7 +407,8 @@ canvas.addEventListener('pointerup', (e) => {
   downPt = null;
   if (moved > 6) return;
   const pk = pickAt(e.clientX, e.clientY);
-  if (pk && typeof api.onSelect === 'function') api.onSelect(pk);
+  // 空点击（没点到 Agent / 包裹 / 访客）也通知页面：用于收起展开的气泡
+  if (typeof api.onSelect === 'function') api.onSelect(pk || null);
 });
 canvas.addEventListener('pointermove', (e) => {
   if (downPt) return;

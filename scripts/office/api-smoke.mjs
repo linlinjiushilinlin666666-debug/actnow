@@ -1,7 +1,12 @@
 // AI 协作办公室 · 后端接口冒烟测试（真实 Pages Functions + 真实 Postgres 引擎 PGlite）
 // 运行：node scripts/office/api-smoke.mjs
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startRuntime } from '../handoff/runtime.mjs';
 import { DARKHORSE, ACTIVE_PROJECT } from './fixtures.mjs';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 const rt = await startRuntime({});
 const BASE = rt.pagesUrl;
@@ -256,6 +261,30 @@ try {
     const after = await act('local-agent-task-token', { action: 'agent_message', agentId: 'muse-2', kind: 'alert', text: '配置已恢复，实时消息可用' });
     assert(after.status === 200 && after.j.ok && after.j.agent.bubble.text === '配置已恢复，实时消息可用', '恢复配置后应可推送');
     return '未配置 → 心跳/消息均 403 agent_token_not_configured；恢复后推送成功';
+  });
+
+  await step('静态资源：office.html 资源版本统一为 20270106a；主题含折叠胶囊/磨砂玻璃；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA', async () => {
+    const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
+    for (const f of ['office.css', 'office-agent-theme.css', 'office3d.js', 'office.js']) {
+      assert(html.includes(f + '?v=20270106a'), f + ' 未引用 20270106a 版本');
+    }
+    const css = fs.readFileSync(path.join(REPO, 'office-agent-theme.css'), 'utf8');
+    assert(css.includes('.of-bubble--collapsed'), '主题缺少折叠胶囊样式段');
+    assert(css.includes('backdrop-filter:blur(16px) saturate(1.3)'), '主题缺少展开气泡磨砂玻璃');
+    assert(css.includes('backdrop-filter:blur(14px) saturate(1.3)'), '主题缺少折叠胶囊磨砂玻璃');
+    assert(css.includes('left:var(--tail-x,50%)'), '主题尾巴未使用 --tail-x 对齐头部');
+    for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
+      const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
+      const b64 = fs.readFileSync(path.join(REPO, 'docs/office-agent-visuals/agents-png-b64', id + '.png.b64.txt'));
+      const dec = Buffer.from(b64.toString('utf8').replace(/\s+/g, ''), 'base64');
+      assert(png.equals(dec), id + '.png 与最新 base64 解码不一致');
+      const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+      assert(png.slice(0, 8).equals(sig), id + '.png 不是合法 PNG');
+      assert(png.readUInt32BE(16) === 1024 && png.readUInt32BE(20) === 1024 && png[24] === 8 && png[25] === 6, id + '.png 应为 1024×1024 8bit RGBA');
+    }
+    const off = await fetch(BASE + '/office.html');
+    assert(off.status === 200 && /20270106a/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
+    return '4 个资源版本 20270106a；主题含折叠/玻璃/--tail-x；4 张 PNG 与 base64 解码字节一致（1024×1024 RGBA）';
   });
 
   function blockedEvIdFromDb() { return '1'; }

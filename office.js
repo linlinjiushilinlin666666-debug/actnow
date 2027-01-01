@@ -35,7 +35,11 @@
     bubbleEvidence: "",
     bubbleBusy: "",
     bubbleServerSig: {},
-    bubbleFocus: "",
+    bubbleOpen: "",      // 同一时间只展开一个：'' 表示四个全部折叠
+    bubblePing: {},      // 折叠胶囊的新消息提示（agentId -> sig），不展示正文
+    bubbleSeen: {},      // 已看过/已展开的实时消息签名
+    bubbleOpenedAt: 0,
+    bubbleScroll: {},    // 展开气泡的滚动位置（重渲染时保留）
   };
 
   function $(id) { return document.getElementById(id); }
@@ -503,7 +507,7 @@
     dr.hidden = false; dr.setAttribute("aria-hidden", "false"); mask.hidden = false;
   }
 
-  /* ================================================================ Agent 头顶气泡（真实数据投影） */
+  /* ================================================================ Agent 头顶气泡（真实数据投影 · 单气泡默认折叠） */
   var BUBBLE_ORDER = ["doubao", "workbuddy", "muse-1", "muse-2"];
   var BUBBLE_META = {
     doubao: { name: "豆包", role: "总控 / 任务教练", welcome: "我是豆包教练，我可以协助你完成任务。" },
@@ -513,6 +517,7 @@
   };
   var NO_PROJECT_TEXT = "还没有项目记录，先去项目记录新增一条";
   var ALL_DONE_TEXT = "全部步骤已完成；如有周期领取，按提醒继续打卡";
+  var BUBBLE_GAP_Y = 9;   // 气泡底边与头顶锚点的间距（8–10px）
 
   function clampNum(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
   function getAgent(id) {
@@ -539,7 +544,6 @@
     return [{ label: "去项目记录新增", href: "/index.html#projects", primary: true }, { label: "我需要协助", act: "assist" }];
   }
 
-  /* 本地交互态视图：所有文案都从真实项目记录 / 办公室状态即时派生，不缓存假数据 */
   function buildLocalView(v, agentId, agent, local) {
     var p = local.projectId ? getProject(local.projectId) : null;
 
@@ -718,25 +722,52 @@
     }).join("");
   }
 
-  function bubbleHTML(agentId) {
+
+  /* ---------- 一个 Agent 只有一个对话框：默认折叠为职位胶囊，同一时间只展开一个 ---------- */
+  function bubbleCollapsedHTML(agentId) {
+    var meta = BUBBLE_META[agentId];
+    var ping = !!S.bubblePing[agentId];
+    var label = meta.name + " · " + meta.role + "，点击展开对话" + (ping ? "（有新消息）" : "");
+    return '<section class="of-bubble of-bubble--' + esc(agentId) + ' of-bubble--collapsed' + (ping ? " of-bubble--ping" : "") + '" data-agent="' + esc(agentId) + '" data-open="false" data-state="collapsed" data-ping="' + (ping ? "true" : "false") + '">' +
+      '<button type="button" class="of-bubble-cap" data-of="bubble-toggle" data-agent="' + esc(agentId) + '" aria-expanded="false" aria-label="' + esc(label) + '">' +
+        '<span class="of-bubble-cap-dot" aria-hidden="true"></span>' +
+        '<span class="of-bubble-cap-role">' + esc(meta.role) + "</span>" +
+      "</button>" +
+      "</section>";
+  }
+
+  function bubbleExpandedHTML(agentId) {
     var v = bubbleView(agentId);
-    var img = '<img class="of-bubble-avatar" src="/assets/office/agents/' + esc(agentId) + '.png" alt="' + esc(v.name) + '" onerror="this.style.display=\'none\';this.parentNode.classList.add(\'of-bubble-noimg\');">';
+    var img = '<img class="of-bubble-avatar" src="/assets/office/agents/' + esc(agentId) + '.png" alt="' + esc(v.name) + '" onerror="this.style.display=\'none\';this.closest(\'.of-bubble\').classList.add(\'of-bubble-noimg\');">';
     var stepHTML = "";
     if (v.stepOn && (v.state === "guiding" || v.state === "blocked")) {
       stepHTML = '<div class="of-bubble-step"><span class="of-bubble-badge">' + esc(v.badge) + "</span><strong>" + esc(v.stepTitle) + '</strong><div class="of-bubble-progress"><i style="width:' + v.progress + '%"></i></div></div>';
     }
-    return '<section class="of-bubble of-bubble--' + esc(agentId) + '" data-agent="' + esc(agentId) + '" data-state="' + esc(v.state) + '">' +
-      img +
-      '<span class="of-bubble-fallback" aria-hidden="true">' + esc(v.char) + "</span>" +
-      '<div class="of-bubble-head"><span class="of-bubble-name">' + esc(v.name) + '</span><span class="of-bubble-role">' + esc(v.role) + '</span><span class="of-bubble-status">' + esc(v.statusLabel) + "</span></div>" +
-      '<p class="of-bubble-text">' + esc(v.text) + "</p>" +
-      stepHTML +
-      (v.detail ? '<p class="of-bubble-detail">' + esc(v.detail) + "</p>" : "") +
-      (v.feedback ? '<p class="of-bubble-feedback" role="status">' + esc(v.feedback) + "</p>" : "") +
-      (v.input ? '<input type="url" class="of-bubble-evidence" data-of="bubble-evidence" data-agent="' + esc(agentId) + '" placeholder="证据链接 https://…（可选）" value="' + esc(S.bubbleEvidence) + '" maxlength="400" aria-label="证据链接">' : "") +
-      '<div class="of-bubble-actions">' + bubbleActionsHTML(v) + "</div>" +
-      '<span class="of-bubble-tail"></span>' +
+    // .of-bubble-scroll 只负责内部滚动（内容多时不撑破舞台）；尾巴在外层，不被滚动容器裁剪
+    return '<section class="of-bubble of-bubble--' + esc(agentId) + ' of-bubble--open" data-agent="' + esc(agentId) + '" data-open="true" data-state="' + esc(v.state) + '" aria-label="' + esc(v.name + " · " + v.role + " 对话") + '">' +
+      '<div class="of-bubble-scroll">' +
+        img +
+        '<span class="of-bubble-fallback" aria-hidden="true">' + esc(v.char) + "</span>" +
+        '<div class="of-bubble-head" data-of="bubble-collapse" data-agent="' + esc(agentId) + '" title="点击收起">' +
+          '<span class="of-bubble-name">' + esc(v.name) + "</span>" +
+          '<span class="of-bubble-role">' + esc(v.role) + "</span>" +
+          '<span class="of-bubble-status">' + esc(v.statusLabel) + "</span>" +
+          '<button type="button" class="of-bubble-fold" data-of="bubble-collapse" data-agent="' + esc(agentId) + '" aria-label="收起' + esc(v.name) + '对话" title="收起">收起</button>' +
+        "</div>" +
+        '<p class="of-bubble-text">' + esc(v.text) + "</p>" +
+        stepHTML +
+        (v.detail ? '<p class="of-bubble-detail">' + esc(v.detail) + "</p>" : "") +
+        (v.feedback ? '<p class="of-bubble-feedback" role="status">' + esc(v.feedback) + "</p>" : "") +
+        (v.input ? '<input type="url" class="of-bubble-evidence" data-of="bubble-evidence" data-agent="' + esc(agentId) + '" placeholder="证据链接 https://…（可选）" value="' + esc(S.bubbleEvidence) + '" maxlength="400" aria-label="证据链接">' : "") +
+        '<div class="of-bubble-actions">' + bubbleActionsHTML(v) + "</div>" +
+      "</div>" +
+      '<span class="of-bubble-tail" aria-hidden="true"></span>' +
       "</section>";
+  }
+
+  function bubbleHTML(agentId) {
+    if (S.bubbleOpen === agentId) return bubbleExpandedHTML(agentId);
+    return bubbleCollapsedHTML(agentId);
   }
 
   function is3dBubbleFallback() {
@@ -748,54 +779,21 @@
     var wrap = $("ofBubbles");
     if (!wrap) return;
     var stage = wrap.parentElement;
+    var oldOpen = wrap.querySelector('.of-bubble[data-open="true"]');
+    var keepId = oldOpen ? oldOpen.getAttribute("data-agent") : "";
+    var oldScroll = wrap.querySelector(".of-bubble--open .of-bubble-scroll");
+    if (oldOpen && oldScroll) S.bubbleScroll[keepId] = oldScroll.scrollTop;
     var fb = is3dBubbleFallback();
     wrap.classList.toggle("of-bubbles--fallback", fb);
     if (stage) stage.classList.toggle("of-stage--fallback", fb);
     wrap.innerHTML = BUBBLE_ORDER.map(bubbleHTML).join("");
     if (!fb) layoutBubbles();
+    if (keepId && S.bubbleScroll[keepId]) {
+      var ne = wrap.querySelector('.of-bubble[data-agent="' + keepId + '"] .of-bubble-scroll');
+      if (ne) ne.scrollTop = S.bubbleScroll[keepId];
+    }
   }
 
-  function bubblesOverlap(list, x, y, w, h) {
-    for (var i = 0; i < list.length; i++) {
-      var r = list[i];
-      if (x < r.x + r.w + 5 && x + w + 5 > r.x && y < r.y + r.h + 5 && y + h + 5 > r.y) return true;
-    }
-    return false;
-  }
-  function bubbleOverlapArea(list, x, y, w, h) {
-    var area = 0;
-    for (var i = 0; i < list.length; i++) {
-      var r = list[i];
-      var ox = Math.min(x + w, r.x + r.w) - Math.max(x, r.x);
-      var oy = Math.min(y + h, r.y + r.h) - Math.max(y, r.y);
-      if (ox > 0 && oy > 0) area += ox * oy;
-    }
-    return area;
-  }
-  // 在候选点里找离锚点目标最近、且与已放气泡不重叠（含 5px 间距）的位置；找不到就取重叠面积最小的
-  function bestBubbleSlot(placed, wantX, wantY, w, h, minX, maxX, minY, maxY) {
-    var xs = [wantX, minX, maxX], ys = [wantY, minY, maxY];
-    for (var i = 0; i < placed.length; i++) {
-      var r = placed[i];
-      xs.push(clampNum(r.x - w - 10, minX, maxX), clampNum(r.x + r.w + 10, minX, maxX), clampNum(r.x, minX, maxX), clampNum(r.x + r.w - w, minX, maxX));
-      ys.push(clampNum(r.y - h - 10, minY, maxY), clampNum(r.y + r.h + 10, minY, maxY), clampNum(r.y, minY, maxY), clampNum(r.y + r.h - h, minY, maxY));
-    }
-    for (var t = 1; t <= 6; t++) {
-      xs.push(clampNum(wantX + (t % 2 ? -1 : 1) * Math.ceil(t / 2) * 0.34 * w, minX, maxX));
-      ys.push(clampNum(wantY + (t % 2 ? -1 : 1) * Math.ceil(t / 2) * 0.52 * h, minY, maxY));
-    }
-    var best = null;
-    for (var xi = 0; xi < xs.length; xi++) {
-      for (var yi = 0; yi < ys.length; yi++) {
-        var x = Math.round(xs[xi]), y = Math.round(ys[yi]);
-        if (!bubblesOverlap(placed, x, y, w, h)) return { x: x, y: y };
-        var ov = bubbleOverlapArea(placed, x, y, w, h);
-        var dist = Math.abs(x - wantX) + Math.abs(y - wantY);
-        if (!best || ov < best.ov || (ov === best.ov && dist < best.dist)) best = { x: x, y: y, ov: ov, dist: dist };
-      }
-    }
-    return best || { x: Math.round(wantX), y: Math.round(wantY) };
-  }
   function applyBubbleTransform(sec, x, y) {
     var tx = Math.round(x), ty = Math.round(y);
     if (sec._lx === tx && sec._ly === ty) return;
@@ -803,69 +801,9 @@
     sec.style.transform = "translate3d(" + tx + "px," + ty + "px,0)";
   }
 
-  // 窄屏（<=520px）：按锚点 x 排序对半分两列，列内纵向排布不重叠；
-  // 有聚焦气泡时其余气泡收窄成「头部 + 按钮」小卡（folded），聚焦气泡获得更多高度并可在气泡内滚动
-  function layoutBubblesColumns(secs, anchors, W, H) {
-    var topMin = 40, pad = 6, gap = 5;
-    var focusId = S.bubbleFocus || "";
-    var colW = Math.max(132, Math.min(220, Math.floor((W - pad * 2 - gap) / 2)));
-    var items = [];
-    for (var i = 0; i < secs.length; i++) {
-      var sec = secs[i], id = sec.getAttribute("data-agent"), a = anchors[id];
-      sec.classList.remove("of-bubble--folded");
-      sec.style.maxHeight = "";
-      sec.style.width = colW + "px";
-      sec.style.zIndex = id === focusId ? "5" : "2";
-      if (!a || a.visible === false) { sec.classList.add("of-bubble-hidden"); continue; }
-      sec.classList.remove("of-bubble-hidden");
-      items.push({ sec: sec, id: id, a: a, idx: i });
-    }
-    if (!items.length) return;
-    items.sort(function (p, q) { return (p.a.x - q.a.x) || (p.idx - q.idx); });
-    var half = Math.ceil(items.length / 2);
-    var cols = [items.slice(0, half), items.slice(half)];
-    var hasFocus = !!focusId && items.some(function (x) { return x.id === focusId; });
-    if (hasFocus) {
-      for (var f = 0; f < items.length; f++) if (items[f].id !== focusId) items[f].sec.classList.add("of-bubble--folded");
-    }
-    cols.forEach(function (list) {
-      if (!list.length) return;
-      list.sort(function (p, q) { return (p.a.y - q.a.y) || (p.idx - q.idx); });
-      var avail = Math.max(60, H - topMin - pad);
-      var n = list.length;
-      var gapTotal = gap * (n - 1);
-      var focusHere = hasFocus && list.some(function (x) { return x.id === focusId; });
-      var focusMax = 0, otherCount = 0;
-      if (focusHere && n > 1) {
-        focusMax = Math.floor((avail - gapTotal) * (n === 2 ? 0.66 : 0.5));
-        otherCount = n - 1;
-      }
-      var otherMax = 0;
-      if (focusHere && n > 1) otherMax = Math.floor((avail - gapTotal - focusMax) / otherCount);
-      else otherMax = Math.floor((avail - gapTotal) / n);
-      var total = 0, meanY = 0;
-      for (var j = 0; j < list.length; j++) {
-        var se = list[j].sec;
-        var mh = (focusHere && list[j].id === focusId) ? focusMax : otherMax;
-        se.style.maxHeight = Math.max(56, mh) + "px";
-        total += se.offsetHeight;
-        meanY += list[j].a.y;
-      }
-      total += gapTotal;
-      meanY = meanY / n;
-      var startY = clampNum(Math.round(meanY - total / 2), topMin, Math.max(topMin, H - total - pad));
-      var y = startY;
-      for (var k = 0; k < list.length; k++) {
-        var s2 = list[k].sec;
-        var w = s2.offsetWidth, hh = s2.offsetHeight;
-        var x = (cols[0].indexOf(list[k]) >= 0) ? pad : Math.max(pad, W - w - pad);
-        applyBubbleTransform(s2, x, y);
-        y += hh + gap;
-      }
-    });
-  }
-
-  // 只更新已有 DOM 的 transform / max-height / z-index（不重建 DOM、不读 innerHTML）；坐标相对 #ofBubbles = 舞台
+  // 每个气泡只贴在自己 Agent 的头顶：锚点 = getAgentAnchors()[id]（立绘头顶中心，相对舞台左上角 CSS px）。
+  // 不再做全局避让 / 两列堆叠：折叠胶囊底边中心对准锚点；展开气泡底边在锚点上方 BUBBLE_GAP_Y，向上生长，
+  // 高度不够时限制 max-height 由气泡内部滚动；水平只做最小夹取并用 --tail-x 让尾巴仍指向头部。
   function layoutBubbles() {
     var wrap = $("ofBubbles");
     if (!wrap || wrap.classList.contains("of-bubbles--fallback")) return;
@@ -878,31 +816,47 @@
     var W = stage.clientWidth, H = stage.clientHeight;
     if (!W || !H) return;
     var secs = wrap.querySelectorAll(".of-bubble");
-    for (var r = 0; r < secs.length; r++) { secs[r].style.maxHeight = ""; secs[r].style.width = ""; secs[r].classList.remove("of-bubble--folded"); }
-    if (W <= 520) { layoutBubblesColumns(secs, anchors, W, H); return; }
-    var topMin = 48;
-    var focusId = S.bubbleFocus || "";
-    var arr = [];
+    var narrow = W <= 520;
+    var padX = narrow ? 8 : 6;
+    var padTop = narrow ? 4 : 6;
     for (var i = 0; i < secs.length; i++) {
-      var sec = secs[i], id = sec.getAttribute("data-agent"), a = anchors[id];
-      arr.push({ sec: sec, id: id, a: a, hidden: !a || a.visible === false, ord: id === focusId ? -1 : i });
-    }
-    arr.sort(function (p, q) { return p.ord - q.ord; });
-    var placed = [];
-    for (var k = 0; k < arr.length; k++) {
-      var it = arr[k], se = it.sec;
-      se.style.zIndex = it.id === focusId ? "5" : "2";
-      if (it.hidden) { se.classList.add("of-bubble-hidden"); continue; }
-      se.classList.remove("of-bubble-hidden");
-      var w = se.offsetWidth, h = se.offsetHeight;
-      if (!w || !h) continue;
-      var maxX = Math.max(6, W - w - 6);
-      var maxY = Math.max(topMin, H - h - 6);
-      var wantX = clampNum(it.a.x - w / 2, 6, maxX);
-      var wantY = clampNum(it.a.y - h - 12, topMin, maxY);
-      var best = bestBubbleSlot(placed, wantX, wantY, w, h, 6, maxX, topMin, maxY);
-      placed.push({ x: best.x, y: best.y, w: w, h: h });
-      applyBubbleTransform(se, best.x, best.y);
+      var sec = secs[i];
+      var id = sec.getAttribute("data-agent");
+      var a = anchors[id];
+      sec.classList.remove("of-bubble-hidden");
+      sec.style.removeProperty("--tail-x");
+      sec.style.maxHeight = "";
+      var oldScrollEl = sec.querySelector(".of-bubble-scroll");
+      if (oldScrollEl) oldScrollEl.style.maxHeight = "";
+      // 锚点不存在 / 视锥外 / 超出舞台：隐藏此气泡（不挪到屏幕底部）
+      if (!a || a.visible === false || !isFinite(a.x) || !isFinite(a.y) || a.x < 0 || a.x > W || a.y < 0 || a.y > H) {
+        sec.classList.add("of-bubble-hidden");
+        continue;
+      }
+      var open = sec.getAttribute("data-open") === "true";
+      sec.style.zIndex = open ? "8" : "2";
+      var w = sec.offsetWidth;
+      if (!w) continue;
+      var maxX = Math.max(padX, W - w - padX);
+      var x = clampNum(a.x - w / 2, padX, maxX); // 只做最小水平夹取
+      if (open) {
+        var bottom = a.y - BUBBLE_GAP_Y;
+        var avail = Math.floor(bottom - padTop - 2); // 2px 外边框；可用高度全部给气泡
+        if (avail < 48) avail = 48;
+        var scrollEl = sec.querySelector(".of-bubble-scroll");
+        if (scrollEl) scrollEl.style.maxHeight = avail + "px"; // 内容多时在 .of-bubble-scroll 内部滚动
+        var h = sec.offsetHeight;
+        var y = bottom - h;
+        if (y < padTop) y = padTop;
+        var tailRel = clampNum(a.x - x, 14, w - 14); // 尾巴始终对准头部中心
+        sec.style.setProperty("--tail-x", Math.round(tailRel) + "px");
+        applyBubbleTransform(sec, x, y);
+      } else {
+        var hc = sec.offsetHeight;
+        var yc = a.y - hc; // 折叠胶囊：底边中心对准头顶锚点
+        if (yc < padTop) yc = padTop;
+        applyBubbleTransform(sec, x, yc);
+      }
     }
   }
 
@@ -919,20 +873,50 @@
     });
   }
 
-  // 真实 Agent 消息变化时清掉对应本地交互态，让 agent_message 覆盖生效
+  // 真实 Agent 消息变化时清掉对应本地交互态，让 agent_message 覆盖生效；
+  // 折叠中的 Agent 只标记提示（不自动展开、不把正文写进 DOM）。
   function syncServerBubbles() {
     var list = (S.data && S.data.agents) || [];
     list.forEach(function (a) {
       if (!a || !a.id) return;
       var sig = a.bubble && a.bubble.text ? (a.bubble.text + "|" + (a.bubble.updatedAt || "")) : "";
-      if (S.bubbleServerSig[a.id] !== undefined && S.bubbleServerSig[a.id] !== sig) delete S.bubbleLocal[a.id];
+      var prev = S.bubbleServerSig[a.id];
+      if (prev !== undefined && prev !== sig) {
+        delete S.bubbleLocal[a.id];
+        if (sig && S.bubbleOpen !== a.id && S.bubbleSeen[a.id] !== sig) S.bubblePing[a.id] = sig;
+        if (!sig) delete S.bubblePing[a.id];
+      }
+      if (S.bubbleOpen === a.id) S.bubbleSeen[a.id] = sig;
       S.bubbleServerSig[a.id] = sig;
     });
   }
 
+  function bubbleOpenAgent(agentId) {
+    if (!BUBBLE_META[agentId] || S.bubbleOpen === agentId) return;
+    S.bubbleOpen = agentId;
+    S.bubbleOpenedAt = Date.now();
+    S.bubbleSeen[agentId] = S.bubbleServerSig[agentId] || "";
+    delete S.bubblePing[agentId];
+    renderBubbles();
+  }
+  function bubbleClose() {
+    if (!S.bubbleOpen) return;
+    S.bubbleOpen = "";
+    renderBubbles();
+  }
+  function bubbleToggle(agentId) {
+    if (!BUBBLE_META[agentId]) return;
+    if (S.bubbleOpen === agentId) bubbleClose(); else bubbleOpenAgent(agentId);
+  }
+
   function bubbleAssist(agentId) {
     if (S.bubbleBusy || !BUBBLE_META[agentId]) return;
-    S.bubbleFocus = agentId;
+    if (S.bubbleOpen !== agentId) {
+      S.bubbleOpen = agentId;
+      S.bubbleOpenedAt = Date.now();
+      S.bubbleSeen[agentId] = S.bubbleServerSig[agentId] || "";
+      delete S.bubblePing[agentId];
+    }
     var p = coachTargetProject();
     S.bubbleEvidence = "";
     if (agentId === "doubao") {
@@ -960,7 +944,6 @@
     openProject(p.id, "coach", step ? step.id : "");
   }
   function bubbleCta(agentId, action, projectId) {
-    S.bubbleFocus = agentId;
     if (action === "coach") { if (agentId === "doubao") bubbleAssist("doubao"); else bubbleOpenCoach(projectId); return; }
     if (action === "desk" || action === "reminders") { bubbleOpenDesk(projectId); return; }
     if (action === "visitors") { openVisitors("questions"); return; }
@@ -968,7 +951,6 @@
 
   function bubbleAct(agentId, act, el) {
     if (S.bubbleBusy) return;
-    S.bubbleFocus = agentId;
     var g = function (k) { return el && el.getAttribute ? el.getAttribute(k) : ""; };
     if (act === "open-desk" || act === "open-reminders") { bubbleOpenDesk(g("data-project")); return; }
     if (act === "open-coach") { bubbleOpenCoach(g("data-project")); return; }
@@ -1126,12 +1108,10 @@
     return l.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); })[0] || null;
   }
   function on3dSelect(pick) {
-    if (!pick) return;
+    if (!pick) { if (S.bubbleOpen) bubbleClose(); return; } // 点舞台空白处：收起气泡
     if (pick.kind === "agent") {
-      var p = coachTargetProject();
-      if (!p) { toast("还没有项目记录：先到项目记录新增一条。"); return; }
-      openProject(p.id, pick.id === "doubao" ? "coach" : "desk");
-      toast(pick.id === "doubao" ? "已打开「" + p.name + "」· 教练面板" : "已打开「" + p.name + "」· 作战桌");
+      // 点击 3D 小人：只展开/收起该 Agent 的气泡，不再自动弹出右侧抽屉（完整面板入口在气泡按钮与项目队列里）
+      if (BUBBLE_META[pick.id]) bubbleToggle(pick.id);
     } else if (pick.kind === "boss") {
       var h = (S.data && S.data.handoff) || {};
       if ((h.pendingQuestions || []).length || (h.pendingFeedback || []).length) openVisitors((h.pendingQuestions || []).length ? "questions" : "feedback");
@@ -1289,6 +1269,8 @@
       if (!el) return;
       var act = el.getAttribute("data-of");
       if (act === "refresh") { refresh(); return; }
+      if (act === "bubble-toggle") { bubbleToggle(el.getAttribute("data-agent")); return; }
+      if (act === "bubble-collapse") { bubbleClose(); return; }
       if (act === "bubble-assist") { bubbleAssist(el.getAttribute("data-agent")); return; }
       if (act === "bubble-act") { bubbleAct(el.getAttribute("data-agent"), el.getAttribute("data-act"), el); return; }
       if (act === "filter") {
@@ -1390,7 +1372,9 @@
     });
 
     document.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape" && S.drawer) { S.drawer = null; S.roleDraft = null; S.detail = null; renderQueue(); renderDrawer(); }
+      if (ev.key !== "Escape") return;
+      if (S.bubbleOpen) { bubbleClose(); return; } // Esc 先收起展开的气泡
+      if (S.drawer) { S.drawer = null; S.roleDraft = null; S.detail = null; renderQueue(); renderDrawer(); }
     });
 
     var mask = $("ofMask");
@@ -1414,11 +1398,18 @@
     if (stageEl && typeof ResizeObserver !== "undefined") {
       try { new ResizeObserver(scheduleBubbleLayout).observe(stageEl); } catch (e) { /* 忽略 */ }
     }
+    // WebGL 降级模式没有 3D 画布，点舞台空白同样收起气泡（正常模式由 Office3D 拾取空点击触发 on3dSelect(null)）
+    if (stageEl) stageEl.addEventListener("click", function (ev) {
+      if (!is3dBubbleFallback()) return;
+      if (ev.target && ev.target.closest && ev.target.closest(".of-bubble")) return;
+      if (S.bubbleOpen) bubbleClose();
+    });
     refresh({ silent: true });
     window.__actnowOfficeTest = {
       state: function () { return S; },
       refresh: refresh, openProject: openProject, openVisitors: openVisitors, on3dSelect: on3dSelect,
       layoutBubbles: layoutBubbles, bubbleView: bubbleView, bubbleAssist: bubbleAssist, bubbleAct: bubbleAct,
+      bubbleToggle: bubbleToggle, bubbleOpenAgent: bubbleOpenAgent, bubbleClose: bubbleClose,
     };
   }
 

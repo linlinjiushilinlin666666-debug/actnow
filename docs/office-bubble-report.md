@@ -1,184 +1,223 @@
-# ActNow · AI 协作办公室 · Agent 气泡消息 + 游戏式逐步引导 + 真实 Agent 接入 · 实施与验收报告
+# ActNow · AI 协作办公室 · 折叠气泡 + 单气泡展开 + 头顶锚点 + 磨砂玻璃 · 实施与验收报告
 
-> 验收时间：2027-01-02（本地等价运行时，真实代码 + 真实 Postgres 引擎 PGlite + 无头 Chrome）
-> 线上需执行的迁移：**`supabase/migrations/20270104000000_office_bubble.sql`**
-> 基线：已合并远端 `26a0c7a`（Muse 交付的 `office-agent-theme.css`、4 张 Agent 形象 base64 文本与视觉规范），本提交把 4 张 PNG 解码落位到 `assets/office/agents/` 并完成皮肤适配。
-> 截图目录：`docs/office-bubble-test/`（15 张）
+> 验收时间：2027-01-02（本地等价运行时：真实 Pages Functions + 真实 Postgres 引擎 PGlite + 无头 Chrome）
+> 基线：`origin/main` **`63c72ea`**（已包含 Muse 的 `4f1504e` 建模/配色、`ed8e241` 与 `63c72ea` 两次重新抠图）；本提交在其之上只改气泡相关文件。
+> 本次**没有新增数据库迁移、没有改任何 `/api/*` 契约、没有改项目数据结构**；线上无需执行 SQL。
+> 截图目录：`docs/office-bubble-test/`（23 张，本轮全部重新生成）
 > 原始结果：`scripts/office/last-e2e-result.json`
 
 ---
 
-## 一、实现清单
+## 一、本次目标与结果概览
 
-### 第一阶段：气泡 + 豆包逐步引导 + 其他 Agent 响应 + 兜底
+用户实测反馈「四个大气泡默认全部展开、互相乱挤，WorkBuddy / 豆包飘在半空，Muse-1 / Muse-2 被挤到底部裁切」。本轮按提示词完成：
 
-| 需求 | 实现位置 | 说明 |
-| --- | --- | --- |
-| 4 个真实 Agent 头顶气泡（doubao / workbuddy / muse-1 / muse-2） | `office.js`（`BUBBLE_META` / `bubbleView` / `bubbleHTML` / `renderBubbles`） | 固定 DOM 结构与 class / data 属性（`#ofBubbles.of-bubbles > section.of-bubble.of-bubble--{id}[data-agent][data-state]`）；默认欢迎语与提示词表格逐字一致 |
-| 默认欢迎语各不相同、统一按钮「我需要协助」 | 同上 | 豆包：`我是豆包教练，我可以协助你完成任务。`；WorkBuddy / Muse-1 / Muse-2 各一句；按钮恒为 `data-of="bubble-assist" data-agent="…"`、`of-bubble-btn of-bubble-btn--primary` |
-| 气泡真实锚定 3D 小人 | `office3d/main.js`（`getAgentAnchors` / `notifyViewIfChanged`）+ `office.js`（`layoutBubbles` / `scheduleBubbleLayout`） | 头顶锚点世界坐标 y=2.52 投影到 `#office3d` 画布 CSS 像素；相机移动 / 缩放 / 窗口 resize 由 `Office3D.onViewChange` 通知，rAF 节流只改已有 DOM 的 `transform: translate3d()`，**不重建 DOM** |
-| 气泡不出舞台、相互避让 / 收窄 | `office.js`（`bestBubbleSlot` / `layoutBubblesColumns`）+ `office.css` | 桌面：候选点（含相邻气泡贴边位）求不重叠位置，实在放不下取重叠面积最小并抬高聚焦气泡 `z-index`；窄屏 ≤520px：按锚点 x 对半分两列，聚焦气泡展开，其余折叠为「头部 + 按钮」收窄卡，列内独立滚动、**零重叠** |
-| 豆包「我需要协助」逐步引导 | `office.js`（`buildLocalView` 的 `doubao` 分支 + `bubbleAct`） | 目标项目：抽屉中的项目 → 有阻塞/待确认 → 进行中 → 最近更新；一次只教当前步：`项目名 · 第 x/y 步`、证据/进度条、`做什么`（`instruction \|\| title`）、`需要交什么证据`（`evidenceRequired` 提示 http/https）、证据输入框 `input.of-bubble-evidence`；按钮 我做完了 / 卡住了 / 打开完整面板，`self_reported` / `verify_pending` 时出现 核验通过 |
-| 「我做完了」有证据 / 无证据 | `office.js` → `POST /api/office/action`（`coach` + `op:"done"` [+ `evidenceUrl`]） | 复用既有接口与核验语义：无证据 → `self_reported`；有证据 → `verify_pending`（记录 `evidenceUrl`）；非法链接（非 http/https）在气泡内直接拒绝，不发请求 |
-| 「核验通过」自动推进 | 同上（`op:"verify"`） | 步骤 `done`、`verifiedBy=owner`、写 `progressLogs`（kind=`verify`）；气泡自动展示下一步标题 / 操作说明 / 证据要求；全部步骤走完 → `data-state="success"`，文案「全部步骤已完成；如有周期领取，按提醒继续打卡」+「查看提醒」按钮 |
-| 「卡住了」 | 同上（`op:"stuck"`） | `blocked` + `assignee=muse-1` + 阻塞事件 + `progressLogs`；豆包气泡 `data-state="blocked"` 回复「已记录卡点，已指派 Muse-1 接手排查」；Muse-1 气泡同步显示「收到指派：第 x 步…（上报：…）」并明确「尚未完成排查」，不假称完成 |
-| 打开完整面板 | `bubbleOpenCoach` | 打开右侧抽屉教练页签并定位当前步骤；与气泡共用同一份真实记录 |
-| WorkBuddy / Muse-1 / Muse-2 响应 | `office.js` `buildLocalView` 对应分支 | WorkBuddy：已投入 / 已实现现金 / 预计现金收益（`unvaluable` 明确写「不可估值（未发币、无公开价格）」或估算值+人工核验提示）/ 权益摘要 / 提醒条数与摘要 +「打开收益与提醒」；Muse-1：卡住步骤与真实指派、无卡住则当前待办 +「打开步骤与证据」；Muse-2：待你确认问题 / 待审核反馈 / 阻塞项 / 即将到期 / 未读提醒 5 项真实统计，有待确认/待审给「打开会客区」否则「查看待办提醒」 |
-| 无项目数据时 | 各 Agent 分支 | 统一空状态「还没有项目记录，先去项目记录新增一条」+ `/index.html#projects` 链接，不猜数据 |
-| WebGL 不可用降级 | `office3d/main.js` + `office.js`（`is3dBubbleFallback`）+ `office.css` | 3D 失败（原生不支持或 `?nogl=1` 降级测试开关）时同一批气泡切为舞台内流式横向卡片（`.of-stage--fallback` / `.of-bubbles--fallback`），`豆包引导 / 我做完了 / 打开面板` 等功能不丢 |
-| 基础兜底样式 | `office.css`（追加段落） | 深色半透明卡片、可读、可点击、`translate3d` 定位、393px 无横向滚动；**不覆盖** `office-agent-theme.css` |
-| 正式皮肤接入与兼容 | `office.html`（`/office.css` 之后引用 `/office-agent-theme.css?v=20270105a`）+ `office.css` 气泡基础段重写 | 采用 Muse 正式 `office-agent-theme.css`（未改其内容）；按皮肤的 grid 布局（48px 头像列 + 1fr）重写基础兜底段，去掉会冲突的 `position:absolute` 头像 / 状态胶囊边框 / 小尾巴双重旋转；补充 `.of-bubble-detail` / `.of-bubble-feedback` 跨列布局；对真实数据长回复（message/offline/blocked/success）放开皮肤 4 行截断，避免 5 项统计 / 提醒被截掉；窄屏两列宽度由 `office.js` 按列宽 inline 控制（皮肤 760px 下 220px 放不下两列） |
-| Agent 形象替换（3D） | `office3d/main.js`（`tryLoadAgentSprite`）+ `office3d.js`（已重新构建） | 优先加载 `/assets/office/agents/{id}.png`（Muse 交付，已解码落位）作为透明 `THREE.Sprite`（`transparent:true`、`alphaTest:0.06`、`depthWrite:false`、`SRGBColorSpace`、`toneMapped:false`）贴在小人位置：按人物占画面 76%、底部留白 14% 换算 `SPRITE_SCALE=2.6`、`SPRITE_BASE_Y=0.94` 使脚底落地、身高约 1.98；隐藏程序小人身体与光环，保留名字标签 / 点击热区 / 在岗状态 / 精灵轻微浮动微动效；加载失败自动回退程序小人（e2e 用 404 拦截验证过回退路径） |
-| Agent 形象替换（2D） | `office.js`（`agentAvatarHTML`）+ `office.css` | 气泡头像、右侧 Agent 在岗头像、教练面板头像均用 `/assets/office/agents/{id}.png`（真实 1024×1024 RGBA，`naturalWidth=1024` 已验），`object-fit: contain` 不拉伸；`onerror` 隐藏破图，气泡加 `of-bubble-noimg` 显示首字圆形占位 |
-| 3D 源码入库 | `office3d/`（`main.js` / `avatar.js` / `world.js` / `data.js` / `build.mjs`） | 后续改 3D 请改 `office3d/` 源码后执行构建命令，不要直接手改 565KB 产物 |
-
-### 第二阶段：真实 Agent 消息接入
-
-| 需求 | 实现位置 | 说明 |
-| --- | --- | --- |
-| 幂等迁移 | `supabase/migrations/20270104000000_office_bubble.sql` | `office_agents` 增加 `bubble_text`（默认 `''`）、`bubble_kind`（默认 `'welcome'`）、`bubble_cta`（jsonb 默认 `{}`）、`bubble_project_id`、`bubble_updated_at`；RLS 与 `service_role` 授权沿用原表；`notify pgrst, 'reload schema'` |
-| `agentView()` 带 `bubble` | `functions/api/_office-lib.js` | `{ text, kind, cta, projectId, updatedAt }`；`kind` 非法回退 `welcome`；CTA 用白名单清洗 |
-| `setAgentBubble()` | 同上 | 仅内部 Agent（`doubao/workbuddy/muse-1/muse-2`，拒绝 `owner` 与未知值）；`text` 去空格 1–500 字；`kind ∈ welcome/guide/status/alert/reply`；`cta` 只保留 `{ label, action }`，`action ∈ coach/desk/visitors/reminders`，其余字段丢弃；写 `bubble_updated_at = now()` |
-| `POST /api/office/action` `agent_message` | `functions/api/office/action.js` | `Authorization: Bearer <AGENT_TASK_TOKEN>` 允许 `heartbeat` 与 `agent_message`，返回 `{ ok: true, agent: agentView }`；用户 token 调 `agent_message` → `403 agent_token_required`；Agent token 仍不能调 `coach / update_roles / ack_event`（`403 owner_only`） |
-| 未配置 `AGENT_TASK_TOKEN` | 同上 | `heartbeat` / `agent_message` 返回 `403 agent_token_not_configured`，不写入、不假装成功；气泡回退默认欢迎语；用户侧接口不受影响 |
-| 前端覆盖规则 | `office.js`（`bubbleView` / `syncServerBubbles`） | 服务端 `bubble.text` 非空 → 覆盖默认欢迎语；在线状态标「实时消息」，离线仍展示历史消息但 `data-state="offline"` 且状态标「离线 · 上次消息」；服务端消息变化会清掉对应 Agent 的本地交互态，保证真实消息覆盖 |
-| 刷新策略 | `office.js` | **仅手动刷新**（右上「刷新」按钮；操作后自动刷新一次），不轮询；页面不常驻后台任务 |
-| 接入文档 | `docs/office-agent-bubble-api.md`、`docs/office-data-contract.md` | 新增接口文档（字段、kind/CTA 白名单、错误码、四个 Agent 的「先 heartbeat 再 agent_message」curl 示例）；数据契约补 `bubble_*` 字段与 `agent_message` |
+1. **先同步 Muse 最终抠图**：拉取 `origin/main` 到 `63c72ea`，把最新 4 份 base64 解码覆盖 `assets/office/agents/*.png`，校验 1024×1024 RGBA、与 base64 解码字节逐字节一致，PNG 本体随本次提交入库。
+2. **一个 Agent 只有一个对话框，默认折叠**：`#ofBubbles` 仍只渲染 4 个气泡；初始 4 个全部折叠为小胶囊，胶囊内只显示职位/功能文本；不渲染欢迎语、状态文字、姓名、按钮、输入框、头像。
+3. **同一时间只展开一个**：点胶囊或点 3D 小人只展开该 Agent 的气泡；再点同一 Agent / 点气泡头部 / 点「收起」/ 点舞台空白 / 按 `Esc` 收起；点气泡内正文、按钮、输入框不会误收起；`agent_message` 到达时折叠胶囊只做提示点/高亮，不自动展开、不把正文写入 DOM。
+4. **只贴在各自 Agent 头顶**：删除旧的 `bestBubbleSlot` 全局避让、`layoutBubblesColumns` 两列堆叠、`of-bubble--folded` 收窄卡片逻辑；`getAgentAnchors()` 修正为立绘**头顶中心**（不是脚底/桌位/舞台中心）；折叠胶囊底边中心 = 头顶锚点，展开气泡底边 = 头顶锚点上方 9px，尾巴用 `--tail-x` 指向头部；只做最小水平夹取；锚点不可见/出舞台则隐藏气泡；限制 `max-height` 由气泡内部滚动。
+5. **半透明磨砂玻璃**：折叠胶囊与展开卡片均为半透明（alpha 0.50 / 0.56，渐变 0.48–0.62）+ `backdrop-filter: blur(...) saturate(1.3)`（含 `-webkit-`），保留四家强调色变量与全部既有 class 契约；入场/展开只用 `opacity` + 独立 `translate`，不覆盖 JS 的 inline `transform: translate3d()`；`prefers-reduced-motion` 关闭全部动效。
+6. **测试与截图**：`api-smoke` 12→**13**、`office e2e` 30 项全部重写后 **30 passed / 0 failed**、交接室回归 **23 passed / 0 failed**；浏览器 `pageerror` + 同源 console error = 0。
 
 ---
 
-## 二、接口示例
+## 二、实现清单（逐条对应提示词）
 
-```bash
-# 先心跳
-curl -sS -X POST "https://actnow-cwi.pages.dev/api/office/action" \
-  -H "content-type: application/json" \
-  -H "authorization: Bearer $AGENT_TASK_TOKEN" \
-  -d '{"action":"heartbeat","agentId":"doubao","status":"working","currentTask":"带教第 2 步"}'
+### 0. 素材同步与基线（不覆盖 Muse）
 
-# 再推送真实气泡消息
-curl -sS -X POST "https://actnow-cwi.pages.dev/api/office/action" \
-  -H "content-type: application/json" \
-  -H "authorization: Bearer $AGENT_TASK_TOKEN" \
-  -d '{"action":"agent_message","agentId":"doubao","projectId":"p-darkhorse","kind":"guide","text":"请先完成第 2 步：绑定 X 账号并提交截图链接。","cta":{"label":"我需要协助","action":"coach"}}'
-```
+| 项 | 结果 |
+| --- | --- |
+| 基线 | `git fetch` + `merge --ff-only origin/main` → `63c72ea`（含 `4f1504e` / `ed8e241` / `63c72ea`） |
+| base64 来源 | `docs/office-agent-visuals/agents-png-b64/{doubao,workbuddy,muse-1,muse-2}.png.b64.txt`（Muse 最终版） |
+| 解码落位 | `assets/office/agents/{doubao,workbuddy,muse-1,muse-2}.png`，脚本校验解码后字节与 base64 解码结果**完全一致**（`Buffer.equals` → true，e2e/api-smoke 均断言） |
+| 规格 | 4 张全部 **1024×1024、8bit、colortype 6（RGBA）**；透明通道包围盒：顶部留白 9.2%、脚底留白 13.0%、人物占高 77.8%，水平中心 49.9%–51.2% |
+| SHA-256 | doubao `77e359099984e8b8ae45b5231a84ee71a306676948e6225a51becd0c2ce0e042`（678,049 B）<br>workbuddy `6156c62e3341efaa1ddc1ecaceb73cf3ce113720dcf5c4a160aba2d31a378ab2`（660,872 B）<br>muse-1 `85afc5c9794edea2fd42de4f2e0bfbbe13e79c0aec423a0cc03e18dd34b235a6`（554,302 B）<br>muse-2 `87d1ad91b8286ee38edb6bd5e7dc1152ff69c896f6d26c7698594b46b2f9e2bb`（555,872 B） |
+| 未覆盖 Muse | `office-agent-theme.css` 保留远端强调色变量与 class 契约（`--of-agent`：豆包 `#9a7bff` / WorkBuddy `#5aa7ff` / Muse-1 `#e3cfa5` / Muse-2 `#3ee08f`）；`docs/office-agent-visual-spec.md`、`models-preview.html`、`preview.html` 未改；`office-agent-models.js` 未接入（原因见第七节） |
 
-成功响应 `{ "ok": true, "agent": { ..., "bubble": { "text": "...", "kind": "guide", "cta": { "label": "我需要协助", "action": "coach" }, "projectId": "p-darkhorse", "updatedAt": "..." } } }`。`GET /api/office/state` 的 `agents[]` 同样带 `bubble`。四个 Agent 的完整示例见 `docs/office-agent-bubble-api.md` 第 5 节。
+### 1. 一个 Agent 只有一个对话框，默认折叠
+
+| 需求 | 实现位置 | 说明 |
+| --- | --- | --- |
+| 只渲染 4 个气泡 | `office.js`（`renderBubbles` / `BUBBLE_ORDER`） | `#ofBubbles` 内恒为 4 个 `<section class="of-bubble of-bubble--{id}">`；删除旧的「聚焦一个、其余折成头部 + 按钮」逻辑 |
+| 首次加载全部折叠 | `office.js`（`S.bubbleOpen = ""` 默认值 + `bubbleCollapsedHTML`） | 折叠态只渲染 `<button class="of-bubble-cap" data-of="bubble-toggle" data-agent aria-expanded="false" aria-label="<名字> · <职位>，点击展开对话">` + 强调色圆点 + `.of-bubble-cap-role` 文本 |
+| 胶囊只显示职位/功能 | `BUBBLE_META[id].role` | 豆包 `总控 / 任务教练`；WorkBuddy `系统与数据 / 收益测算`；Muse-1 `执行员 / 取证`；Muse-2 `监控 / 质检 / 播报`。折叠态 DOM 不含头像、欢迎语、状态文字、按钮组、输入框、尾巴（e2e 逐项断言） |
+| 折叠态 `data-state` | `bubbleCollapsedHTML` | 折叠根节点 `data-open="false" data-state="collapsed" data-ping="false"`；展开后才写真实 `welcome / message / guiding / success / blocked / offline` 并套用对应状态样式 |
+| 折叠胶囊 `aria` | 同上 | `button` + `aria-expanded="false"` + `aria-label="豆包 · 总控 / 任务教练，点击展开对话"`；有新消息时追加「（有新消息）」 |
+
+### 2. 点击展开 / 收起，同一时间只展开一个
+
+| 需求 | 实现位置 | 说明 |
+| --- | --- | --- |
+| 点胶囊展开自己 | `bubbleToggle` / `bubbleOpenAgent` | 设置 `S.bubbleOpen = id`、清除该 Agent 提示点，重渲染；其余 3 个仍为折叠胶囊（`data-open="false"`，不渲染正文） |
+| 点 3D 小人展开气泡，不弹抽屉 | `office3d/main.js`（`api.onSelect(pk || null)`）+ `office.js` `on3dSelect` | `pick.kind === "agent"` 只调用 `bubbleToggle(pick.id)`，不再 `openProject`；e2e 断言点 3D 豆包 / WorkBuddy 后 `#ofDrawer.hidden === true`。完整面板入口保留在气泡按钮「打开完整面板 / 打开收益与提醒 / 打开步骤与证据」与左侧项目队列 |
+| 再次点同一 Agent 收起 | `bubbleToggle` | 展开状态再点同一 3D 小人 → 收起为胶囊（e2e 覆盖） |
+| 点头部 / 「收起」按钮 | `bubbleExpandedHTML` | `.of-bubble-head` 带 `data-of="bubble-collapse"`；头部内另有 `button.of-bubble-fold` 文案「收起」；点击后 `bubbleClose()` |
+| 点舞台空白 | `office3d/main.js` + `on3dSelect(null)`；降级模式由 `.of-stage` 点击兜底 | 3D 画布空点击（未拖动）→ `onSelect(null)` → 若 `S.bubbleOpen` 则收起；降级模式（无画布）点非气泡区域同样收起 |
+| 按 `Esc` | `bind()` keydown | 有展开气泡时先收起气泡（不再顺带关抽屉）；无气泡时维持原有关闭抽屉逻辑 |
+| 点正文 / 按钮 / 输入框不误收起 | 事件委托按 `data-of` 判定 | 只有 `bubble-toggle` / `bubble-collapse` 触发收起；`.of-bubble-text`、`.of-bubble-evidence`、`.of-bubble-btn` 等不会命中收起分支；e2e 验证点正文、点「我需要协助」后仍展开 |
+| 展开后功能全部保留 | `bubbleExpandedHTML` + 原 `bubbleView` / `buildLocalView` / `bubbleAct` | 欢迎语（豆包「我是豆包教练，我可以协助你完成任务。」）、「我需要协助」、豆包逐步引导、步骤进度、证据输入、我做完了 / 卡住了 / 核验通过、收益与提醒、会客区、`agent_message` 实时消息全部保留，全部仍走真实记录与既有接口 |
+| 实时消息到达时折叠胶囊提示 | `syncServerBubbles` + `bubbleCollapsedHTML` | 仅在签名变化且该 Agent 当前不是展开态时写入 `S.bubblePing[id]`；折叠胶囊加 `.of-bubble--ping` + `data-ping="true"`（圆点脉冲 + 边框高亮 + aria-label 追加「有新消息」）；**不自动展开、DOM 中不存在消息正文**（e2e 断言 `#ofBubbles.innerHTML` 不含推送文本、不含「实时消息 / 离线 · 上次消息」）；展开时清除提示并标记已读（`S.bubbleSeen`） |
+| 展开后服务端消息覆盖 | `bubbleView` + `syncServerBubbles`（逻辑保留） | 服务端 `bubble.text` 非空 → 覆盖默认欢迎语；在线标「实时消息」，离线标「离线 · 上次消息」且 `data-state="offline"`；服务端签名变化清掉对应 `bubbleLocal` |
+
+### 3. 位置：只贴在各自 Agent 头上
+
+| 需求 | 实现位置 | 说明 |
+| --- | --- | --- |
+| 彻底移除全局避让 | `office.js` | 删除 `bubblesOverlap` / `bubbleOverlapArea` / `bestBubbleSlot` / `layoutBubblesColumns` / `S.bubbleFocus` / `.of-bubble--folded` 全部相关代码与样式 |
+| 锚点 = 头顶中心 | `office3d/main.js` `getAgentAnchors` | 世界坐标取 `(avatar.position.x, AGENT_ANCHOR_Y, avatar.position.z)`，`AGENT_ANCHOR_Y = SPRITE_BASE_Y + SPRITE_SCALE * (0.5 - 0.092) ≈ 1.979952`（新图头顶高度，非脚底 / 桌位 / 舞台中心）；返回 `{ x, y, visible, headY }`（相对画布 CSS px）；`visible` 同时要求 NDC 在视锥内且投影点位于舞台内 |
+| 新图精灵尺度 | `office3d/main.js` | `SPRITE_SCALE = 2.544`、`SPRITE_BASE_Y = 0.942`（按新图 77.8% 人物、上留白 9.2%、脚底留白 13.0% 重算：人物高≈1.98，脚底 y≈0）；`office3d.js` 已重新构建（568 KB） |
+| 折叠胶囊定位 | `layoutBubbles` | `x = clamp(a.x - w/2, padX, W - w - padX)`（padX：宽舞台 6px / 窄舞台 8px）；`y = a.y - h` → **底边中心对准头顶锚点**；不参与任何其他气泡避让 |
+| 展开气泡定位 | `layoutBubbles` | `bottom = a.y - 9`（8–10px 间距）；`avail = floor(bottom - padTop - 2)`；在 `.of-bubble-scroll` 上设 `max-height = avail`（内容多时**气泡内部滚动**，外框 `overflow: visible` 保留尾巴）；`x` 最小水平夹取；`--tail-x = clamp(a.x - x, 14, w - 14)` 让尾巴始终对准头部中心 |
+| 尾巴单独在外层 | `bubbleExpandedHTML` + CSS | 新增内部滚动容器 `.of-bubble-scroll`；尾巴 `.of-bubble-tail` 为气泡直接子元素（不在滚动容器内，避免被 `overflow:auto` 裁剪）；`left: var(--tail-x, 50%)` |
+| 锚点不可见 / 被遮挡 | `layoutBubbles` | 锚点不存在、`visible === false`、非有限值或超出舞台（`x<0/x>W/y<0/y>H`）→ 加 `.of-bubble-hidden`（`opacity:0; visibility:hidden`），**不挪到屏幕底部**；恢复可见后回到原位 |
+| 任何视口不重叠 | 见第五节测试 | 初始 4 个折叠胶囊在 1440×900 / 1024×768 / 393×852 均两两零重叠；同一时间最多 1 个展开气泡（因此不存在两个展开气泡重叠）；展开气泡与舞台边界无裁切；无横向滚动 |
+| 窄屏同一模型 | `office.css` / `office-agent-theme.css` | 删除两列堆叠逻辑；≤760px 展开卡片宽 `min(280px, 100vw - 24px)`（393px 下实测 280px）；≤520px 折叠胶囊 38.5px 窄标签（见第七节边界）；展开气泡高度仍按锚点上方空间限制 |
+| 平台边界 | `office.html` | 提示文案改为「点击工位上的 Agent 展开对话；点击审核台包裹或访客打开会客区」 |
+
+### 4. 视觉：半透明磨砂玻璃
+
+| 项 | 折叠胶囊 `.of-bubble--collapsed` | 展开气泡 `.of-bubble--open` |
+| --- | --- | --- |
+| 背景 | `background-color: rgba(12,18,36,.50)` + 渐变 `rgba(20,28,52,.58) → rgba(9,15,32,.46/.52)` | `background-color: rgba(12,18,36,.56)` + 渐变 `rgba(20,28,52,.62) → rgba(9,15,32,.48) → rgba(9,15,32,.58)` |
+| 模糊 | `-webkit-backdrop-filter` / `backdrop-filter: blur(14px) saturate(1.3)` | `-webkit-backdrop-filter` / `backdrop-filter: blur(16px) saturate(1.3)` |
+| 边框 / 阴影 | 1px `rgba(var(--of-agent-rgb), .48)` + 淡光晕 + 内高光 | 1px `rgba(var(--of-agent-rgb), .50)` + 外阴影 + 内高光；`border-radius:16px` |
+| 强调色 | 保留 `--of-agent` / `--of-agent-rgb`：`#9a7bff` / `#5aa7ff` / `#e3cfa5` / `#3ee08f` | 同左；尾巴边框与背景使用同色系半透明 |
+| 正文 / 按钮对比度 | 胶囊文字 `rgba(233,238,251,.96)`、10px 700、`height:15px` 小胶囊 | 保留皮肤既有正文 / 按钮 / 徽标 / 状态样式；展开卡片背景变半透明后文字仍为亮色 |
+| 入场 / 展开动效 | `of-cap-in 150ms ease-out both`（`opacity` + `translate: 0 4px→0`） | `of-bubble-in 170ms ease-out both`（`opacity` + `translate: 0 6px→0`）；未使用 `transform`，不覆盖 JS inline `transform: translate3d()` |
+| reduced-motion | 关闭 | 关闭（含脉冲提示点与 blocked 脉冲） |
+| 兼容 | 皮肤既有 `.of-bubble` 基础规则改为玻璃底色 + 16px 模糊；追加新段「折叠胶囊 + 单气泡展开」；`docs/office-agent-visuals/preview.html` 4 个静态展开卡片仍正常显示玻璃效果，e2e 验证 4 张卡片渲染与 `backdrop-filter` |
+| 溢出 | — | `.of-bubble-scroll` `overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin`；内容多时内部滚动，不撑破舞台 |
+| 收起交互 | 整颗胶囊是 `<button>` | 头部可点（`cursor:pointer`）+「收起」小按钮（`button.of-bubble-fold`，`aria-label="收起豆包对话"`）；头部 / 按钮均有 `data-of="bubble-collapse"` |
 
 ---
 
 ## 三、改动文件清单
 
 **修改**
-- `office.html`：引入 `/office-agent-theme.css?v=20270105a`（在 `/office.css` 之后）；舞台内新增 `<div id="ofBubbles" class="of-bubbles" aria-live="polite">`；更新 `office.css` / `office3d.js` / `office.js` 版本参数
-- `office.css`：追加气泡基础样式、聚焦/状态样式、降级卡片样式、窄屏两列/折叠收窄、2D 头像回退样式
-- `office.js`：气泡状态机、4 Agent 视图与引导动作、定位/避让/窄屏排布、服务端消息覆盖、2D 头像回退、30 秒自动刷新未启用（仅手动）
-- `office3d.js`：由 `node office3d/build.mjs` 重新生成（565KB → 568KB）
-- `functions/api/_office-lib.js`：`OFFICE.BUBBLE_TEXT_MAX`、`BUBBLE_KINDS`、`BUBBLE_CTA_ACTIONS`、`normalizeBubbleCta`、`agentView().bubble`、`setAgentBubble`
-- `functions/api/office/action.js`：`agent_message`、未配置 token 的清晰 403
-- `docs/office-data-contract.md`：新增 2.1 节 bubble 字段与接口说明
-- `scripts/office/fixtures.mjs`：新增 `BUBBLE_PROJECT`
-- `scripts/office/api-smoke.mjs`：新增 2 项（共 12 项）
-- `scripts/office/e2e.mjs`：新增 13 项气泡相关验收（共 30 项）
-- `scripts/office/last-e2e-result.json`：最终 30/30 结果
-- `docs/office-test/*.png`：重跑时自动更新的既有办公室截图（现含气泡）
+- `office.html`：`office.css` / `office-agent-theme.css` / `office3d.js` / `office.js` 版本号统一更新为 `?v=20270106a`；舞台提示文案更新（无结构变化）。
+- `office.js`：气泡状态机重写（`S.bubbleOpen / bubblePing / bubbleSeen / bubbleOpenedAt / bubbleScroll`）；折叠胶囊与展开卡片渲染；单展开与所有收起入口；`layoutBubbles` 重写为纯锚点定位 + `--tail-x`；`syncServerBubbles` 增加折叠提示逻辑；`on3dSelect` 点 Agent 改展开气泡、空点击收起气泡；`Esc` 先收气泡；`renderBubbles` 保留 `.of-bubble-scroll` 滚动位置；`bubbleAssist` 兼容直接调用；测试钩子新增 `bubbleToggle / bubbleOpenAgent / bubbleClose`。
+- `office.css`：气泡基础段按新 DOM 重写（`.of-bubble--collapsed` 胶囊、`.of-bubble--open` 外框、`.of-bubble-scroll` 内部滚动、`.of-bubble-fold`、尾巴 `left: var(--tail-x)`、降级模式卡片流式排布、手机紧凑排版与 38.5px 窄标签）；删除旧的 `of-bubble--folded` / 两列宽度类样式。
+- `office-agent-theme.css`：主 `.of-bubble` 底色改为半透明玻璃 + `blur(16px) saturate(1.3)`；尾巴 `left` 改 `var(--tail-x,50%)` 且底色半透明；追加「折叠胶囊 + 单气泡展开（WorkBuddy 追加段）」：胶囊玻璃、`.of-bubble-cap`、提示点脉冲、展开玻璃、`.of-bubble-scroll`、`of-bubble-fold`、窄屏 280px 宽度、reduced-motion。强调色变量和既有 class 契约未改。
+- `office3d/main.js`：`SPRITE_SCALE=2.544`、`SPRITE_BASE_Y=0.942`、`AGENT_ANCHOR_Y≈1.979952`；`getAgentAnchors()` 返回 `visible` 加入 NDC 范围判定与 `headY`；3D 画布空点击也回调 `api.onSelect(pk || null)`（用于点空白收起气泡）。
+- `office3d.js`：`node office3d/build.mjs` 重新构建产物（568 KB）。
+- `scripts/office/e2e.mjs`：气泡段（原 15 项）全部替换为新的 15 项（初始折叠 / 单展开切换 / 3D 点击 / 引导全流程 / 卡住 / 真实数据应答 / 实时消息 / 三视口定位 / 磨砂玻璃 / 降级 / 手机 / 形象替换 / 文档与静态资源等），总项数保持 30。
+- `scripts/office/api-smoke.mjs`：新增 1 项静态资源校验（资源版本 `20270106a`、主题含折叠胶囊/玻璃/`--tail-x`、4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA），总项数 13。
+- `scripts/office/last-e2e-result.json`：最终 30/30 结果。
+- `docs/office-bubble-report.md`：本文件（按本轮重写）。
+- `docs/office-test/*.png`：e2e 重跑时自动更新的既有办公室截图（现为折叠胶囊/单展开新界面）。
 
-**新增**
-- `supabase/migrations/20270104000000_office_bubble.sql`
-- `office3d/`（`main.js`、`avatar.js`、`world.js`、`data.js`、`build.mjs`）
-- `assets/office/agents/doubao.png`、`workbuddy.png`、`muse-1.png`、`muse-2.png`（由 Muse 提交的 `docs/office-agent-visuals/agents-png-b64/*.b64.txt` 解码落位，1024×1024 RGBA，约 470–522KB）
-- `docs/office-agent-bubble-api.md`
-- `docs/office-bubble-test/`（15 张截图）
-- `docs/office-bubble-report.md`（本文件）
-- `office3d/` 构建产物 `office3d.js`（修改）
+**素材更新**
+- `assets/office/agents/doubao.png`（678,049 B）
+- `assets/office/agents/workbuddy.png`（660,872 B）
+- `assets/office/agents/muse-1.png`（554,302 B）
+- `assets/office/agents/muse-2.png`（555,872 B）
+  （均来自 `docs/office-agent-visuals/agents-png-b64/*.png.b64.txt` 最新版解码，SHA-256 见第二节）
 
-**沿用远端 Muse 提交（未改动）**
-- `office-agent-theme.css`（正式 NPC 气泡皮肤，240 行，直接使用）
-- `docs/office-agent-visual-spec.md`、`docs/office-agent-visuals/preview.html`、`docs/office-agent-visuals/agents-png-b64/*`
+**新增截图**
+- `docs/office-bubble-test/` 23 张（清单见第六节；每轮 e2e 先清空该目录再生成）
+
+**未改动（按要求）**
+- Supabase 迁移文件、`functions/api/*` 所有接口与 `agent_message` 契约、`project-handoff-*`、`app.js / projects.js / auth-gate.js / sw.js`、`office3d/avatar.js / world.js / data.js`、`office-agent-models.js`、`docs/office-agent-visual-spec.md`、`docs/office-agent-visuals/preview.html` 与 `models-preview.html`、`docs/office-agent-bubble-api.md`、`docs/office-data-contract.md`、`docs/project-handoff-*`、`docs/office-test-report.md`（均未改）。
 
 ---
 
 ## 四、构建与部署
 
-1. **3D 源码构建**（只在改了 `office3d/` 源码时需要；产物 `office3d.js` 已入库）：
+1. **无需数据库迁移、无需新增环境变量**：本轮只改前端静态文件、4 张 PNG 与 3D 锚点/精灵尺度；`/api/*` 无变更。
+2. **已有 3D 源码变更已构建**：`office3d.js` 已随本次提交更新；如后续修改 `office3d/` 源码，在仓库根执行：
    ```bash
    cd actnow
-   npm i -D esbuild three   # 仓库当前无 node_modules 时；仅构建用，不影响 Pages 部署
-   node office3d/build.mjs  # 输出 ../office3d.js（即 actnow/office3d.js）
+   node office3d/build.mjs     # 需要本地可解析 three / esbuild（仅构建用，不影响 Pages）
    ```
-2. **Supabase 迁移**：SQL Editor 执行 `supabase/migrations/20270104000000_office_bubble.sql`（幂等，可重复执行）。
-3. **Cloudflare Pages 环境变量**：无需新增；沿用 `AGENT_TASK_TOKEN`（内部 Agent 心跳 / 实时消息）；未配置时 `heartbeat` / `agent_message` 会明确返回 403 `agent_token_not_configured`。
-4. **前端资源**：`office.html` 已带版本参数；`sw.js` 为网络优先策略，无需改 SW 缓存版本。
-5. **Muse 素材已到位**：`office-agent-theme.css` 采用远端 `26a0c7a` 版本；4 张 PNG 已从 base64 文本解码落位到 `assets/office/agents/`，随本次提交把 PNG 本体入库（原 `.b64.txt` 保留在 `docs/office-agent-visuals/agents-png-b64/` 作为来源备份）。部署无需额外步骤。
+3. **静态资源版本**：`office.html` 已把 `office.css` / `office-agent-theme.css` / `office3d.js` / `office.js` 统一为 `?v=20270106a`；`sw.js` 未改（上游 v11 为网络优先）。
+4. **部署方式**：推送 `main` → Cloudflare Pages 自动构建即可；4 张 PNG 随提交入库到 `assets/office/agents/`，`_headers`/缓存无需变更。
+5. **上线冒烟**：打开 `/office.html`（强刷一次确保拿到 `?v=20270106a`）→ 应看到 4 个职位胶囊贴在各自 Agent 头顶（初始全折叠、无欢迎语）→ 点豆包胶囊或 3D 豆包小人展开 → 点「我需要协助」走一步（看气泡内部滚动/按钮真实写回）→ 点头部/收起/Esc/舞台空白收起 → 点 WorkBuddy 胶囊切换 → `curl` 推一条 `agent_message` 后刷新看折叠胶囊提示点，展开看「实时消息」→ 手机 393px 看 4 个窄胶囊与展开卡片。
 
 ---
 
 ## 五、实际测试结果（全部实际运行）
 
-环境说明同上次：本机没有真实 Supabase / Cloudflare / 模型密钥，使用**真实 Pages Functions 代码 + 真实 Postgres 引擎 PGlite + 协议兼容 Supabase 模拟器 + 无头 Chrome**；本轮功能不涉及模型调用。
+环境说明同上一轮：本机没有真实 Supabase / Cloudflare 凭据，采用**真实 Pages Functions 代码 + 真实 Postgres 引擎 PGlite + 协议兼容 Supabase 模拟器 + 无头 Chrome（SwiftShader WebGL）**；本页功能不涉及模型调用，无需模型桩。
 
 | 命令 | 结果 |
 | --- | --- |
-| `node scripts/office/api-smoke.mjs` | **12 passed, 0 failed**（原 10 项 + 新增 2 项） |
-| `node scripts/office/e2e.mjs` | **30 passed, 0 failed**（原 17 项 + 新增 13 项） |
+| `node scripts/office/api-smoke.mjs` | **13 passed, 0 failed**（原 12 + 新增静态资源/PNG 校验 1） |
+| `node scripts/office/e2e.mjs` | **30 passed, 0 failed**（原非气泡 15 项 + 气泡段重写 15 项） |
 | `node scripts/handoff/e2e.mjs`（交接室回归） | **23 passed, 0 failed** |
+| 浏览器控制台 | 所有办公室页面（桌面 + 手机 + 降级 + 缺图 + 预览页）`pageerror` / 同源 `console.error` = **0** |
 
-### e2e 新增 13 项逐条（PASS + 实际现象）
+### 气泡段 15 项逐条（PASS + 实际现象）
 
-1. **4 个气泡欢迎语**：`doubao/workbuddy/muse-1/muse-2` 四个 `.of-bubble` 全部 `data-state="welcome"`、欢迎语各不相同、豆包精确包含「我是豆包教练，我可以协助你完成任务。」；DOM 固定 class/按钮 `data-of="bubble-assist"`；`getAgentAnchors()` 返回 4 个可见坐标，气泡全部 `translate3d` 定位且在舞台内。
-2. **豆包引导**：点「我需要协助」→ `data-state="guiding"`，显示 `气泡引导测试项目 · 第 1/3 步`、进度 33%、`做什么：打开官网并连接钱包`、`需要交什么证据：…`、按钮 我做完了 / 卡住了 / 打开完整面板（初始无「核验通过」）、证据输入框占位「证据链接 https://…（可选）」。
-3. **无证据「我做完了」**：真实记录 s1 → `self_reported`，`progressLogs` +1（含「待补证据」），气泡提示「已记为自报完成待补证据；补上证据链接后再核验」，出现「核验通过」。
-4. **证据校验**：`javascript:alert(1)` 被拒且不改记录；填 `https://example.com/proof/bubble-s1.png` 点「我做完了」→ `verify_pending`、`evidenceUrl` 写回、日志 2 条。
-5. **核验通过推进**：s1 → `done` + `verifiedBy=owner`，`currentStepId=s2`，写 `verify` 日志（3 条）；气泡自动进入 `第 2/3 步 · 完成一次签到并截图`（progress 67%，证据要求变为「需要」）；**刷新后重进仍需从第 2 步开始（服务端状态保持）**。
-6. **卡住了**：s2 → `blocked` + `assignee=muse-1`，`stuck` 日志（文字「在气泡里点了卡住了」），阻塞事件 + KPI 阻塞=1；豆包 `data-state="blocked"` 回复「已记录卡点，已指派 Muse-1 接手排查」；Muse-1 气泡显示「收到指派：第 2 步「完成一次签到并截图」…尚未完成排查」，状态标与真实心跳一致（当时因前面用例心跳过，显示「在线 · 工作中」）。
-7. **WorkBuddy / Muse-1 / Muse-2**：WorkBuddy 输出「已投入：$0 / 已实现现金：— / 预计现金收益：不可估值（未发币、无公开价格）/ 权益 / 提醒 N 条」且无非零金额；Muse-1 如实说明第 2 步卡住并指派 Muse-1；Muse-2 五项统计与页面 KPI 完全一致（待你确认 0 / 待审核反馈 0 / 阻塞项 1 / 即将到期 1 / 未读提醒 N）。
-8. **agent_message 真实接入**：用户 token 调 `agent_message` 403；心跳后推送 workbuddy 消息 → 刷新后气泡 `data-state="message"`、状态标「实时消息」、正文为真实推送内容、展示白名单 CTA「打开收益与提醒」+「我需要协助」，点 CTA 打开对应项目作战桌；muse-2 未心跳但有历史消息 → `data-state="offline"`、状态标「离线 · 上次消息」、正文仍是历史消息。
-9. **锚点 / resize**：切「工位区」镜头后 4/4 气泡 `transform` 随锚点变化、DOM 引用完全不变（未重建）；气泡全部在舞台内；窗口缩到 1100×760 后气泡仍全部在舞台内、无横向滚动。
-10. **WebGL 降级**：`/office.html?nogl=1` → `Office3D.failed=true`、`.of-stage--fallback` + `.of-bubbles--fallback`，4 张流式卡片 `position:relative`，无横向滚动；点豆包「我需要协助」仍可进入引导并显示第 2/3 步内容与按钮。
-11. **393px 手机端**：4 个气泡全部在舞台与屏幕内、页面 `scrollWidth=393`；点豆包「我需要协助」→ guiding，气泡不超舞台、按钮与输入框不溢出；点「我做完了」真实写回 s2=`self_reported` 并清空 assignee，操作后仍无横向滚动。
-12. **形象替换**：真实素材环境 → `getSpriteInfo()` 4 个全 `sprite`（3D 站立 Sprite），气泡头像 `<img>` `complete && naturalWidth === 1024`、在岗列表头像正常、`.of-bubble--doubao` 不带 `of-bubble-noimg`；缺图环境（路由拦截 `/assets/office/agents/*.png` → 404）→ 4 个全 `fallback`（程序 3D 小人），气泡进入 `of-bubble-noimg` 且 `.of-bubble-fallback` 显示「豆」首字圆形，在岗列表破图被 `onerror` 隐藏，4 个气泡仍可用。
-13. **文档**：`docs/office-agent-bubble-api.md` 含 `agent_message / AGENT_TASK_TOKEN / heartbeat / curl / bubble_text / bubble_cta` 与四个 Agent 示例，可经站点访问；`docs/office-data-contract.md` 含 `bubble / agent_message / office_bubble`。
+1. **初始 4 个全部折叠**：4 个 `.of-bubble--collapsed[data-open="false"][data-state="collapsed"]`，每个只有 1 个 `button.of-bubble-cap[aria-expanded="false"]` 与职位文本（`总控 / 任务教练`、`系统与数据 / 收益测算`、`执行员 / 取证`、`监控 / 质检 / 播报`）；DOM 内无 `.of-bubble-text / .of-bubble-actions / .of-bubble-avatar / .of-bubble-evidence / .of-bubble-tail`，无任何欢迎语；`getAgentAnchors()` 返回 4 个可见锚点（`headY≈1.98`）；胶囊底边=各自锚点、水平居中、pairwise 无重叠；有/无横向滚动检查通过。
+2. **单展开切换与所有收起入口**：点豆包胶囊 → 只豆包展开（`width=264`，底边 = 头顶上方 9px，尾巴中心 x=290.6 → 与锚点 289.73 对齐；其余 3 个折叠胶囊仅职位文本、无正文）→ 点正文不变 → 点 WorkBuddy 胶囊 → 豆包自动收起、只 WorkBuddy 展开（欢迎语 + 我需要协助）→ 点「我需要协助」显示真实收益（`已投入：$0 / 已实现现金：— / 预计现金收益：不可估值（未发币、无公开价格）/ 提醒 N 条`，按钮「打开收益与提醒 / 我需要协助」）且不收起 → 点头部名称收起 → 「收起」按钮收起 → `Esc` 收起 → 点舞台空白收起，每次均为 4 个折叠胶囊。
+3. **点 3D 小人**：按锚点下方 28px 点击 3D 豆包 → 只展开豆包、`#ofDrawer.hidden=true`；再点同一小人 → 收起；点 3D WorkBuddy → 只展开 WorkBuddy、抽屉仍 hidden；再点 → 收起。
+4. **豆包逐步引导全流程**：点「我需要协助」→ `data-state="guiding"`，`气泡引导测试项目 · 第 1/3 步`、徽标 `第 1/3 步`、进度 33%、`做什么：打开官网并连接钱包`、`需要交什么证据：…`、证据输入框、按钮「我做完了 / 卡住了 / 打开完整面板」（初始无「核验通过」）；`overflowY=auto` 且 `scrollHeight(342) > clientHeight(229)`（内部滚动）。无证据点「我做完了」→ `s1=self_reported`、`progressLogs+1（待补证据）`、提示「已记为自报完成待补证据」并出现「核验通过」；`javascript:alert(1)` 被拒且记录不变；填 `https://example.com/proof/bubble-s1.png` → `s1=verify_pending`、记录 `evidenceUrl`、日志 2 条；点「核验通过」→ `s1=done / verifiedBy=owner / currentStepId=s2 / 日志 3 条`，气泡自动变 `第 2/3 步 · 完成一次签到并截图`（证据要求变为「需要（填 http/https 链接…）」）；**刷新后默认全部折叠**，重新展开并协助仍为第 2/3 步（服务端状态保持）。
+5. **卡住了**：点「卡住了」→ `s2=blocked + assignee=muse-1`、`stuck` 日志、KPI 阻塞=1、顶部阻塞事件；豆包气泡 `data-state="blocked"`、提示「已记录卡点，已指派 Muse-1 接手排查」、详情含 `卡住 · 已指派 Muse-1`；点 Muse-1 胶囊 → 豆包自动收起、Muse-1 展开且 `收到指派 / 第 2 步「完成一次签到并截图」/ 已指派给 Muse-1 / 在气泡里点了卡住了 / 尚未完成排查`；不含「已完成排查/已修复/已解决」；状态标与真实心跳一致（本次为「在线 · 工作中」，因前置用例已心跳过 Muse-1）。
+6. **真实数据应答**：WorkBuddy（见第 2 条）无非零金额、不可估值原因明确、按钮齐全；Muse-2 五项统计与页面 KPI 逐项一致（待你确认 0 / 待审核反馈 0 / 阻塞项 1 / 即将到期 1 / 未读提醒 N），按钮为查看待办提醒或打开会客区；点按钮均保持展开。
+7. **`agent_message` 实时接入与折叠提示**：心跳 workbuddy（working）+ 推送 `WorkBuddy 实时播报：真实数据已核对，预计现金收益按「不可估值」口径展示。`（带 CTA `打开收益与提醒 / desk`）；推送 muse-2 离线历史消息（不心跳）。点刷新后：4 个气泡仍全部折叠（`bubbleOpen === ""`）；`#ofBubbles.innerHTML` **不含两条消息正文**、不含「实时消息 / 离线 · 上次消息」；workbuddy 与 muse-2 胶囊带 `.of-bubble--ping` + `data-ping="true"`，`aria-label` 变为 `…，点击展开对话（有新消息）`，可见文本仍只有职位；另两个无提示点。展开 workbuddy（有提示点）→ 正文变为推送内容、`data-state="message"`、状态标「实时消息」、按钮「打开收益与提醒（data-cta=desk）/ 我需要协助」、提示点清除；点 CTA 打开真实项目作战桌抽屉，关闭抽屉正常。展开 muse-2 → 正文为离线历史消息、`data-state="offline"`、状态标「离线 · 上次消息」、提示点清除、未伪装在线。
+8. **三视口定位（1440×900 / 1024×768 / 393×852）**：每个视口独立新开页面：
+   - 初始：4 个折叠胶囊全部 `data-open=false`、`pairOverlaps=[]`、`collapsedOverlaps=[]`、`outOfStage=[]`、`scrollW<=innerW`；
+   - 展开豆包：只有豆包展开，宽度 1440/1024 = **264px**、393 = **280px**；底边均在头顶锚点上方（`anchorY-9`，误差 ≤1.5px）；尾巴中心与锚点 x 误差 ≤1.5px（实测 291/290、147/146、138/137）；`outOfStage=[]`；`overflowY=auto` 且 `scrollH>=clientH`；1440 与 1024 下豆包展开与其它气泡零重叠；三个视口均无横向滚动；
+   - 关闭后展开 WorkBuddy：同样只展开 WorkBuddy、底边在头顶上方 9px、尾巴对准头部、不出舞台；1440/1024/393 截图见第六节。
+9. **磨砂玻璃视觉**：折叠胶囊计算样式 `backgroundColor = rgba(12,18,36,0.5)`、`backdropFilter` 含 `blur(14px)` + `saturate(`、`borderTopWidth=1px`、`borderRadius=999px`（桌面）；展开豆包 `backgroundColor = rgba(12,18,36,0.56)`、`backgroundImage` 为低 alpha 渐变、`blur(16px)`、`borderRadius=16px`、`borderTopWidth=1px`、`boxShadow≠none`；四家 `--of-agent` = `#9a7bff / #5aa7ff / #e3cfa5 / #3ee08f`；解析 `office-agent-theme.css` 的 `@keyframes of-bubble-in`：只含 `translate:` 与 `opacity`，不含 `transform:`；`emulateMedia({ reducedMotion:'reduce' })` 后展开气泡 `animationName === 'none'`；恢复后 `transform` 仍为 JS inline `translate3d(...)`；`docs/office-agent-visuals/preview.html` 静态预览 4 个卡片宽 >200px、`backdropFilter` 含 `blur(16px)`。
+10. **WebGL 降级（`?nogl=1`）**：`of-bubbles--fallback` 生效；初始 4 个职位胶囊流式横排、互不重叠；点豆包胶囊 → 展开完整卡片（显示第 2/3 步、已有阻塞的 Muse-1 指派状态），「我做完了 / 卡住了 / 打开完整面板」按钮均可见，`scrollH(<=clientH+1)`（完整展开、无需内部滚动），无横向滚动；点降级提示区空白 → 收起为 4 个胶囊。
+11. **393px 手机端**：初始 4 个 `38.5px` 窄标签胶囊，pairwise 无重叠、底边贴各自锚点、页面 `scrollWidth=393`；点豆包展开 → 宽 **280px**、位于舞台内（top 4 / bottom 101 ≤ 375）、页面无横向滚动；点「我需要协助」→ guiding 第 2/3 步（紧凑排版，按钮齐全且可点 → 点「我做完了」真实写回 `s2=self_reported` 且 `assignee=''`，操作后 `scrollWidth=393`）；点「收起」回到折叠。
+12. **Agent 形象替换**：真实最终 PNG 环境：`getSpriteInfo()` 4 个全 `sprite`、4 个锚点可见、`img.of-bubble-avatar` 与在岗列表头像 `naturalWidth=1024`、`of-bubble--doubao` 不带 `of-bubble-noimg`；缺图环境（路由拦截 `/assets/office/agents/*.png` → 404）：4 个 `fallback`（程序 3D 小人）、打开豆包后 `of-bubble--doubao` 带 `of-bubble-noimg` 且 `.of-bubble-fallback` 显示「豆」字（`display:flex`）、在岗列表破图 `display:none`、4 个气泡仍存在。
+13. **气泡文档与静态资源**：`docs/office-agent-bubble-api.md` 含 `agent_message / AGENT_TASK_TOKEN / heartbeat / curl / bubble_text / bubble_cta` 与四个 Agent 示例；`docs/office-data-contract.md` 含 `bubble / agent_message / office_bubble`；`office.html` 四个资源版本号均为 `20270106a`；4 张 PNG 与最新 base64 解码字节一致且 1024×1024 8bit RGBA。
+14. **数据契约与文档可访问**（既有回归项）：`docs/office-data-contract.md` 可经站点访问，含 `office_agents / office_events / stepsTrack / progressLogs / earnings / unvaluable / dedupe_key / heartbeat / /api/office/state`。
+15. **浏览器控制台**：`pageerror` 与同源 console error = 0。
 
-### api-smoke 新增 2 项（PASS + 现象）
+### api-smoke 13 项
 
-- **agent_message**：用户 token → 403 `agent_token_required`；`ghost` / `owner` → 400 `unknown_agent`；501 字 → 400 `bubble_text_too_long`；空白 → 400 `bubble_text_required`；非法 kind → 400 `bad_bubble_kind`；合法推送（带多余字段 `evil`）→ 200，`bubble.cta` 仅 `{label,action}`；workbuddy 非法 CTA action → 保存为 `{}`；DB `office_agents.bubble_*` 逐列核对；`state.agents[]` 均带 `bubble`，未推送的 muse-1 仍为 `text='' / kind='welcome' / cta={}`；Agent token 仍不能改项目记录（既有用例通过）。
-- **未配置 AGENT_TASK_TOKEN**：临时置空后心跳与 `agent_message` 均 403 `agent_token_not_configured`，不写入消息/在线状态；恢复后立即推送成功。
+原有 12 项全部保持 PASS（state 真实派生 / 事件去重 / 教练卡住与做完了 / 让 Muse 代做 / 角色分派 / 心跳鉴权 / 事件已读 / 越权隔离 / agent_message 校验与落库 / 未配置 `AGENT_TASK_TOKEN` 403 等）；新增第 13 项：`office.html` 4 个资源版本 `20270106a`；主题含 `.of-bubble--collapsed`、`backdrop-filter:blur(16px) saturate(1.3)`、`backdrop-filter:blur(14px) saturate(1.3)`、`left:var(--tail-x,50%)`；4 张 PNG 与最新 base64 解码一致且 1024×1024 RGBA；本地站点 `/office.html` 返回 200 且带新版本号。
 
-### 原有 17 项办公室 e2e + 交接室 23 项
+### 交接室回归 23 项
 
-全部保持 PASS（KPI / 项目队列 / 作战桌 / 角色分派 / 教练 / 交接发布提问回复反馈撤销 / 项目记录页 / 393px / 控制台 0 报错）。浏览器 `pageerror` 与同源 console error = 0。
-
----
-
-## 六、Muse 皮肤 / 图片到位情况
-
-**已全部到位并已接入**：
-
-- **`office-agent-theme.css`**：Muse 随远端提交 `26a0c7a` 交付（240 行正式 NPC 气泡皮肤），本提交直接采用、未改其内容；`office.html` 引用 `/office-agent-theme.css?v=20270105a`（在 `/office.css` 之后）。
-- **4 张 Agent 形象 PNG**：Muse 以 base64 文本形式交付；本提交按规范解码落位到：
-  - `assets/office/agents/doubao.png`（485,640 B）
-  - `assets/office/agents/workbuddy.png`（534,119 B）
-  - `assets/office/agents/muse-1.png`（480,886 B）
-  - `assets/office/agents/muse-2.png`（498,034 B）
-  - 均校验为 PNG 签名 + **1024×1024、8bit、colortype 6（RGBA）**，视觉为原创拟人手办形象（豆包橙耳机教鞭 / WorkBuddy 蓝数据眼镜 / Muse-1 紫贝雷帽相机 / Muse-2 绿棒球帽喇叭），已用于 3D Sprite、气泡头像、在岗列表与教练面板。
-- **兜底表现**（缺图时，e2e 通过 404 拦截验证）：3D 自动回退程序生成的 3D 小人；气泡头像进入 `of-bubble-noimg` 显示首字圆形占位；在岗列表 / 教练面板 `onerror` 隐藏破图显示首字；功能与布局不受影响。
-- **与皮肤的必要适配**（写在 `office.css` 基础段，不修改 Muse 文件）：
-  1. 头像/状态/小尾巴/徽标去掉与皮肤重复或冲突的属性（`position:absolute`、胶囊边框、双重 rotate 等），基础段与皮肤同为 `grid: 48px + 1fr`；
-  2. 额外节点 `.of-bubble-detail`（做什么/证据要求）与 `.of-bubble-feedback`（操作反馈）跨满两列；
-  3. 皮肤默认对正文做 4 行截断（guiding 6 行），会把 Muse-2 的 5 项统计、WorkBuddy 的权益/提醒截掉；故对 `message / offline / blocked / success` 四种状态放开行数限制，`welcome / guiding` 维持皮肤设定；
-  4. ≤520px 两列布局时按列宽 inline 设置气泡宽度（约 188px@393），并缩小头像/字号（皮肤 760px 档为 220px 宽，两列放不下 393px）；聚焦气泡之外的其余气泡折叠为「头部 + 按钮」小卡（`of-bubble--folded`），隐藏正文/步骤/输入以保证不重叠且按钮可点。
+全部保持 PASS（注册登录/邮箱验证、项目记录与云备份、发布交接包、游客/Agent 提问、待确认回复、总结、反馈审核、撤销过期、限流、393px、控制台 0 报错）；本轮未改动交接室源码与数据。
 
 ---
 
-## 七、未完成项与需要你确认的边界
+## 六、截图清单（`docs/office-bubble-test/`，23 张）
 
-1. **未启用自动轮询**：按提示词「可在页面可见时 30 秒静默刷新一次**或仅手动刷新**」，选择了手动刷新（更省流量、避免打字/填证据时被重绘打断）。如需 30 秒自动刷新可再加（逻辑一行开关）。
-2. **气泡只保留最后一条**：`office_agents` 每 Agent 一行 `bubble_*`，后推覆盖前推，不存历史消息表；`agent_message` 无独立审计表（沿用 office 日志策略）。
-3. **离线 Agent 也允许点「我需要协助」**：气泡是本地基于真实记录生成的引导/统计（不是 Agent 在跑），所以即使心跳离线也可用；状态标仍如实显示「离线」。若你希望离线时禁用按钮，需要改。
-4. **窄屏（≤520px）排布为折中**：为了 393px 下不重叠、按钮可点，气泡按锚点 x 对半分两列，聚焦气泡展开、其余收成「头部 + 按钮」小卡；聚焦气泡内容超出时在气泡内部滚动（不是整页滚动）。大屏仍严格按各自身后锚点投影定位。
-5. **`?nogl=1` 是降级测试开关**：访问 `/office.html?nogl=1` 会强制走 WebGL 降级卡片模式（便于回归测试与低端设备排查），不影响正常用户。
-6. **3D 形象为「Sprite 替换」而非换骨骼模型**：按要求用透明 PNG 站立 Sprite 贴在小人位置，保留名称标签/热区/状态/微动效；已按图片 76% 人物占比换算 `SPRITE_SCALE=2.6 / SPRITE_BASE_Y=0.94`，如 Muse 后续换图改变了留白比例，需要同步调这两个常量。
-7. **`agent_message` 后写覆盖**：同一 Agent 并发调用以最后写入为准；没有做「消息过期自动清空」，历史消息会一直保留直到下一次推送。
-8. **测试仍是本地等价环境**：真实 Supabase 迁移执行、Cloudflare Pages 部署与真实浏览器/CDN 缓存未在本机验证；上线后请按第 4 节清单做一次线上冒烟（`/office.html` 看 4 气泡 → 点豆包走一步 → 配 `AGENT_TASK_TOKEN` 后按文档 curl 推一条 → 刷新看「实时消息」/ 不心跳看「离线 · 上次消息」）。
-9. **与皮肤的两处偏离**：① 对真实数据长回复放开了 4 行截断（原因见第六节）；② 393px 下气泡宽度按列宽收窄到约 188px 并折叠非聚焦气泡。如果设计上更希望保留 4 行截断（改为点击「打开收益与提醒」看完整统计），或希望手机端改用 Muse 的 `.of-bubble--compact`（只露头部、隐藏按钮），告诉我即可调整。
-10. **旧截图更新**：为了反映当前界面，`docs/office-test/` 下 12 张既有截图被 e2e 重写为含气泡的版本；`docs/project-handoff-test/` 未纳入本次提交（已还原）。
+| 文件 | 内容 |
+| --- | --- |
+| `01-desktop-collapsed.png` | 1440×900 初始：4 个职位胶囊贴在各自头顶，无欢迎语/按钮 |
+| `02-desktop-doubao-open.png` | 点豆包胶囊展开：磨砂玻璃卡片、尾巴指向豆包头顶、其余 3 个折叠 |
+| `03-desktop-workbuddy-open.png` | 切换到 WorkBuddy 展开（豆包自动收起） |
+| `04-desktop-guiding-step1.png` | 豆包引导第 1/3 步（做什么 / 证据要求 / 输入框 / 按钮，内部滚动） |
+| `05-desktop-guiding-step2.png` | 核验通过后自动推进第 2/3 步 |
+| `06-desktop-muse1-assigned.png` | 点「卡住了」后展开 Muse-1：收到指派、尚未完成排查 |
+| `07-desktop-workbuddy-reply.png` | WorkBuddy 收益与提醒（不可估值、不编数字） |
+| `08-desktop-muse2-reply.png` | Muse-2 五项统计与 KPI 一致 |
+| `09-desktop-realtime-ping.png` | `agent_message` 到达后：折叠胶囊提示点/高亮（不展开、不泄露正文） |
+| `10-desktop-realtime-message.png` | 展开 WorkBuddy：实时消息 + 白名单 CTA |
+| `11-mobile-collapsed.png` | 393×852 初始：4 个 38.5px 窄标签胶囊互不重叠 |
+| `12-mobile-doubao-open.png` | 393px 点豆包：280px 玻璃卡片贴头顶，内部滚动 |
+| `13-mobile-guiding.png` | 393px 豆包引导（紧凑排版，第 2/3 步） |
+| `14-mobile-workbuddy-open.png` | 393px WorkBuddy 展开（尾巴指向头部） |
+| `15-desktop-1024-collapsed.png` | 1024×768 初始折叠胶囊 |
+| `16-desktop-1024-open.png` | 1024×768 豆包展开（尾巴对准锚点） |
+| `17-desktop-1024-workbuddy-open.png` | 1024×768 WorkBuddy 展开（实时消息状态） |
+| `18-fallback-cards.png` | `?nogl=1` 降级：流式卡片 + 完整引导内容 |
+| `19-agent-sprites.png` | 最新 4 张 PNG 解码后：3D 站立 Sprite + 气泡头像 1024px |
+| `20-missing-assets-fallback.png` | 缺图（404）回退：程序 3D 小人 + 首字圆形占位 |
+| `21-preview-glass.png` | `docs/office-agent-visuals/preview.html` 静态预览仍为磨砂玻璃卡片 |
+| `22-3d-click-doubao.png` | 点 3D 豆包小人：只展开豆包气泡、右侧抽屉保持关闭 |
+| `23-mobile-after-done.png` | 393px 点「我做完了」真实写回后（仍无横向滚动） |
+
+---
+
+## 七、遗留问题与需要你本人确认的边界
+
+1. **手机 393px 的折叠胶囊做成 38.5px 窄标签（多行）**：四个 Agent 的头部锚点在 393px 下横坐标只有 `81.9 / 137.5 / 176.4 / 219.6`（相邻差 39–44px），而完整职位文本单行宽 70–100px，单行胶囊必然互相重叠。为同时满足「只显示职位文本 / 贴自己头顶 / 不重叠」，手机端把胶囊做成 38.5px 宽的圆角窄标签（如「总控 /」「任务教练」自动折行），桌面端仍是单行小胶囊（17px 高）。如果你更想要「单行小胶囊 + 允许轻微重叠」或「手机上缩短为两字标签」，告诉我即可切换。
+2. **展开气泡可能盖住相邻折叠胶囊（不是两个展开气泡重叠）**：同一时间只有一个展开气泡；但因为每个气泡都必须留在自己头顶、不能避让，1440 下 WorkBuddy 展开会盖住豆包胶囊，1024 下同理，393 下展开卡片（280px 宽）会盖住其余 3 个胶囊（其下方仍露出部分）。这是「只贴各自头顶 + 展开向上生长」的必然几何结果；被盖住的胶囊在气泡半透明玻璃后面。如果你希望「展开时把会被盖住的胶囊隐藏（不可见也不可点）」或「点胶囊时改为从下方弹出」，请确认。
+3. **展开气泡内部滚动**：1440 下豆包头顶距舞台上沿约 247px，展开卡片可用高度约 229px；引导态完整内容约 342px，所以步骤详情/按钮在 `.of-bubble-scroll` 内滚动（初始能看到标题、步骤块、做什么/证据要求的前几行，按钮需在气泡内下滚，或直接滚动到「打开完整面板」）。手机端更紧：锚点距舞台顶约 110px，展开卡片约 91–97px 高（欢迎态刚好完整，引导态需内部滚动）。没有做「按钮吸附底部」，因为吸附会盖住「做什么 / 需要什么证据」的正文；如果你更希望按钮常驻底部，可以改。
+4. **锚点取「立绘头顶中心」后，3D 名字标签被胶囊/尾巴部分遮挡**：`getAgentAnchors()` 现在返回 `headY≈1.98`（不是之前的 2.52 标签上方）；3D 名字标签（`豆包 · 离线`）在名字/状态里已有对应信息，胶囊直接压在头顶，透过滤镜可隐约看到。若希望保留名字标签完整可见，可以把锚点抬到标签上方（改 `AGENT_ANCHOR_Y` 一个常量），但那样气泡就不再严格贴头顶。
+5. **贴舞台左右边的胶囊/卡片做了最小水平夹取**：1024 下 Muse-2 锚点在舞台 x≈40.7，单行胶囊宽约 108px，居中会伸出舞台左边界，因此左对齐到 8px、中心比头部偏右约 21px（尾巴/底部仍覆盖其头顶）；393 下豆包展开卡片宽 280px 居中会超出左边，同样夹取到 x=8（尾巴用 `--tail-x` 精确指向锚点 x=137.45）。e2e 对这种贴边情况按「最小水平夹取」判定。
+6. **Muse 的 `office-agent-models.js`（提交 `4f1504e`）本次未接入**：提示词要求「只改气泡相关文件…不要重构 3D 场景」，所以 3D 仍使用 4 张新 PNG 的透明 Sprite（已按新图 77.8% 占比重算 `SPRITE_SCALE=2.544 / SPRITE_BASE_Y=0.942`），程序化 3D 模型文件留在仓库中但未被 `office.html` 加载。若要把 3D 小人替换成 `office-agent-models.js` 的模型，属于另一项 3D 场景改造，请确认后单独做（需同步调整锚点高度与点击热区）。
+7. **DOM/契约变更（供 Muse 与后续维护知悉）**：展开态现在多了内部滚动容器 `.of-bubble-scroll`（原头像/头部/正文/步骤/输入框/按钮仍是它的直接子元素，既有主题选择器全部兼容）；折叠态是 `.of-bubble--collapsed > button.of-bubble-cap`；`data-state="collapsed"` 仅用于折叠态；旧的 `.of-bubble--folded`、`.of-bubble--compact`（皮肤里仍保留但未使用）、`bestBubbleSlot` 等已不再使用；`bubbleView()` 仍返回 `welcome/message/guiding/success/blocked/offline`。
+8. **`getAgentAnchors()` 的 `visible` 不含遮挡射线检测**：目前只判断「在相机视锥内 + 投影点在舞台内」，不做「被桌子/其他人挡住」的屏幕遮挡测试；当镜头转到角色被场景物件遮住时，气泡可能仍显示在对应位置。提示词说「被遮挡则隐藏」，若需要严格遮挡判定，需要加射线检测（会有性能成本），请确认是否要做。
+9. **仅手动刷新**：实时消息仍需点右上「刷新」或操作后自动刷新一次后才会体现在胶囊提示点上，没有开 30 秒轮询（沿用上一轮选择）。
+10. **测试环境**：本机无真实 Supabase / Cloudflare 凭据，验证用的是本地等价运行时（真实 Functions 代码 + PGlite + 无头 Chrome）；真实 Cloudflare 构建、真实手机浏览器（Safari `backdrop-filter` 前缀 / 字体宽度差异）、真实 CDN 缓存需要上线后按第四节冒烟确认。特别是移动端窄标签在真实手机（不同字体渲染）可能换行行数略有差异，但宽度固定 38.5px、水平不重叠的性质不变。
+11. **横向对比度**：展开卡片为半透明玻璃，在极亮的舞台背景（例如窗外亮色天空）上对比度会略低于纯深色卡片；当前截图与计算样式在 3 种视口均可读。如后续觉得对比不足，可把背景 alpha 提到 0.62 上限或加深文字阴影。
+12. **旧截图**：`docs/office-test/` 下既有办公室截图会随 e2e 重跑自动替换为新的折叠胶囊界面；`docs/project-handoff-test/` 未纳入本次提交（已还原）。
