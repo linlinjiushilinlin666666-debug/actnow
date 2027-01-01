@@ -269,7 +269,11 @@ export function stepsProgress(steps) {
 /* ---- 收益模型：只按已核实数据算；没有公开价格就明确“不可估值”，不编金额 ---- */
 export function itemsFromRewardText(text) {
   const out = [];
-  const parts = String(text || '').split(/[；;\n]+/);
+  // 真实项目记录里多项奖励常用「）+下一项」或「 + 下一项」连写；先拆成独立项，避免整段被首个状态（如待发放）吞掉。
+  const src = String(text || '')
+    .replace(/[）)]\s*[+＋]\s*/g, '）；')
+    .replace(/\s*[+＋]\s*(?=[\u4e00-\u9fa5])/g, '；');
+  const parts = src.split(/[；;\n]+/);
   for (let i = 0; i < parts.length && out.length < 12; i++) {
     const t = parts[i].replace(/^[\s•·\-*]+/, '').trim();
     if (!t) continue;

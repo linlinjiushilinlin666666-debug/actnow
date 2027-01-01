@@ -18,7 +18,7 @@ export const DARKHORSE = {
   wear: null,
   gain: null,
   rewardUsd: null,
-  rewardText: '黑马骑士身份（UDA 待平台发放）；1,000 马蹄铁（已领取）；算力 110（身份保底 100）；挖矿每日约 25 马蹄铁（需定期领取，未领取部分每轮销毁）；邀请奖励直推 +200、二级 +50',
+  rewardText: '黑马骑士身份（UDA 待平台发放）+1,000 马蹄铁（已领取）+算力 110（身份保底 100）+挖矿每日约 25 马蹄铁（需定期领取，未领取每轮销毁）+直推 +200 / 二级 +50',
   nextDate: '',
   event: '',
   url: 'https://example.com/darkhorse',
