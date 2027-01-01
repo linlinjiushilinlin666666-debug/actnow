@@ -1,5 +1,5 @@
 {
-  "at": "2027-01-01T21:05:07.154Z",
+  "at": "2027-01-01T21:17:18.119Z",
   "passed": 30,
   "failed": 0,
   "results": [
@@ -26,7 +26,7 @@
     {
       "name": "教练面板：显示 7 步流程与当前步骤；「卡住了」→ 状态 blocked → 指派 Muse-1 → 进度日志真实入库 → 顶部紧急提醒 + KPI 阻塞",
       "pass": true,
-      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmydhcggljb85 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
+      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmydhs29gmnv0 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
     },
     {
       "name": "教练「我做完了」：无证据=自报完成待补证据；有证据=待核验；核验通过=已完成并推进；让 Muse 代做=指派 Muse-1",
@@ -36,12 +36,12 @@
     {
       "name": "发布黑马公开交接包（复用既有接口）：DB 只存哈希 + 公开接口不泄露收益/账号/备份码",
       "pass": true,
-      "detail": "space=0b1ad15b… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
+      "detail": "space=1df7ed03… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
     },
     {
       "name": "羊毛同事 Agent：资料内问题正常回答（带 packageVersion）；隐私/越界问题只返回 needOwner 并进入作者「待你确认」",
       "pass": true,
-      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 214cffac…"
+      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 ca7ed694…"
     },
     {
       "name": "办公室实时反映：KPI 待你确认=1、顶部紧急提醒、会客区看到问题与外部会话",
@@ -141,7 +141,7 @@
     {
       "name": "气泡文档与静态资源：数据契约/接入文档存在；office.html 版本号统一；PNG 为 1024×1024 RGBA 且与最新 base64 解码一致",
       "pass": true,
-      "detail": "docs 文档可访问；office.html 4 个资源版本 20270106a；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA"
+      "detail": "docs 文档可访问；office.html 4 个资源版本 20270106b；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA"
     },
     {
       "name": "数据契约与文档存在且包含关键字段",

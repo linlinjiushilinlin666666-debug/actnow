@@ -442,10 +442,11 @@ button{font-family:inherit}
   #ofBubbles.of-bubbles .of-bubble--open .of-bubble-step strong{font-size:11.5px}
   #ofBubbles.of-bubbles .of-bubble--open .of-bubble-badge{font-size:10px;margin-right:4px}
   #ofBubbles.of-bubbles .of-bubble--open .of-bubble-evidence{height:34px;font-size:11.5px;padding:5px 7px}
-  /* 手机端 4 个 Agent 头部间距仅 39–44px：胶囊固定 38px 窄标签（两行以上），文字仍完整显示职位，互不重叠 */
+  /* 手机端 4 个 Agent 头部间距仅 39–44px：胶囊固定 38.5px，视觉上显示两字职位缩写（单行），完整职位仍在 aria-label / innerText 中 */
   #ofBubbles.of-bubbles .of-bubble--collapsed{width:38.5px;max-width:38.5px;border-radius:12px}
-  #ofBubbles.of-bubbles .of-bubble--collapsed .of-bubble-cap{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;height:auto;min-height:16px;padding:3px 0 4px;border-radius:12px;font-size:9px;line-height:1.15;white-space:normal;word-break:break-all;text-align:center}
-  #ofBubbles.of-bubbles .of-bubble--collapsed .of-bubble-cap-role{display:block;overflow-wrap:anywhere}
+  #ofBubbles.of-bubbles .of-bubble--collapsed .of-bubble-cap{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:2px;width:100%;height:auto;min-height:16px;padding:4px 1px;border-radius:12px;font-size:10px;line-height:1.1;white-space:nowrap;word-break:keep-all;overflow:hidden;text-align:center}
+  #ofBubbles.of-bubbles .of-bubble--collapsed .of-bubble-cap-role{display:inline-block;font-size:0;line-height:1;overflow:hidden}
+  #ofBubbles.of-bubbles .of-bubble--collapsed .of-bubble-cap-role::after{content:attr(data-short-role);font-size:10px;line-height:1.1;letter-spacing:-.2px;white-space:nowrap}
   #ofBubbles.of-bubbles .of-bubble--collapsed .of-bubble-cap-dot{width:4px;height:4px}
   #ofBubbles.of-bubbles .of-bubble-tail{width:10px;height:10px;bottom:-6px}
 }

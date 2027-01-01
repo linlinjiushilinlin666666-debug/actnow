@@ -263,10 +263,10 @@ try {
     return '未配置 → 心跳/消息均 403 agent_token_not_configured；恢复后推送成功';
   });
 
-  await step('静态资源：office.html 资源版本统一为 20270106a；主题含折叠胶囊/磨砂玻璃；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA', async () => {
+  await step('静态资源：office.html 资源版本统一为 20270106b；主题含折叠胶囊/磨砂玻璃；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA', async () => {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office3d.js', 'office.js']) {
-      assert(html.includes(f + '?v=20270106a'), f + ' 未引用 20270106a 版本');
+      assert(html.includes(f + '?v=20270106b'), f + ' 未引用 20270106b 版本');
     }
     const css = fs.readFileSync(path.join(REPO, 'office-agent-theme.css'), 'utf8');
     assert(css.includes('.of-bubble--collapsed'), '主题缺少折叠胶囊样式段');
@@ -283,8 +283,8 @@ try {
       assert(png.readUInt32BE(16) === 1024 && png.readUInt32BE(20) === 1024 && png[24] === 8 && png[25] === 6, id + '.png 应为 1024×1024 8bit RGBA');
     }
     const off = await fetch(BASE + '/office.html');
-    assert(off.status === 200 && /20270106a/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
-    return '4 个资源版本 20270106a；主题含折叠/玻璃/--tail-x；4 张 PNG 与 base64 解码字节一致（1024×1024 RGBA）';
+    assert(off.status === 200 && /20270106b/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
+    return '4 个资源版本 20270106b；主题含折叠/玻璃/--tail-x；4 张 PNG 与 base64 解码字节一致（1024×1024 RGBA）';
   });
 
   function blockedEvIdFromDb() { return '1'; }

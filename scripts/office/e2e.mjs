@@ -1228,7 +1228,7 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office3d.js', 'office.js']) {
       const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(m && m[1] === '20270106a', f + ' 版本号应为 20270106a: ' + (m && m[1]));
+      assert(m && m[1] === '20270106b', f + ' 版本号应为 20270106b: ' + (m && m[1]));
     }
     for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
       const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
@@ -1239,7 +1239,7 @@ try {
       const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
       assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
     }
-    return 'docs 文档可访问；office.html 4 个资源版本 20270106a；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
+    return 'docs 文档可访问；office.html 4 个资源版本 20270106b；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
   });
 
   await bubbleCtx.close();

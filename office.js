@@ -510,10 +510,10 @@
   /* ================================================================ Agent 头顶气泡（真实数据投影 · 单气泡默认折叠） */
   var BUBBLE_ORDER = ["doubao", "workbuddy", "muse-1", "muse-2"];
   var BUBBLE_META = {
-    doubao: { name: "豆包", role: "总控 / 任务教练", welcome: "我是豆包教练，我可以协助你完成任务。" },
-    workbuddy: { name: "WorkBuddy", role: "系统与数据 / 收益测算", welcome: "我是 WorkBuddy，负责系统数据与收益测算。真实数据怎么算，交给我。" },
-    "muse-1": { name: "Muse-1", role: "执行员 / 取证", welcome: "我是 Muse-1，负责执行与取证。哪一步卡住，我来接手。" },
-    "muse-2": { name: "Muse-2", role: "监控 / 质检 / 播报", welcome: "我是 Muse-2，负责监控、质检与播报。有异常我会提醒你。" },
+    doubao: { name: "豆包", role: "总控 / 任务教练", short: "总控", welcome: "我是豆包教练，我可以协助你完成任务。" },
+    workbuddy: { name: "WorkBuddy", role: "系统与数据 / 收益测算", short: "数据", welcome: "我是 WorkBuddy，负责系统数据与收益测算。真实数据怎么算，交给我。" },
+    "muse-1": { name: "Muse-1", role: "执行员 / 取证", short: "执行", welcome: "我是 Muse-1，负责执行与取证。哪一步卡住，我来接手。" },
+    "muse-2": { name: "Muse-2", role: "监控 / 质检 / 播报", short: "监控", welcome: "我是 Muse-2，负责监控、质检与播报。有异常我会提醒你。" },
   };
   var NO_PROJECT_TEXT = "还没有项目记录，先去项目记录新增一条";
   var ALL_DONE_TEXT = "全部步骤已完成；如有周期领取，按提醒继续打卡";
@@ -731,7 +731,7 @@
     return '<section class="of-bubble of-bubble--' + esc(agentId) + ' of-bubble--collapsed' + (ping ? " of-bubble--ping" : "") + '" data-agent="' + esc(agentId) + '" data-open="false" data-state="collapsed" data-ping="' + (ping ? "true" : "false") + '">' +
       '<button type="button" class="of-bubble-cap" data-of="bubble-toggle" data-agent="' + esc(agentId) + '" aria-expanded="false" aria-label="' + esc(label) + '">' +
         '<span class="of-bubble-cap-dot" aria-hidden="true"></span>' +
-        '<span class="of-bubble-cap-role">' + esc(meta.role) + "</span>" +
+        '<span class="of-bubble-cap-role" data-short-role="' + esc(meta.short) + '">' + esc(meta.role) + "</span>" +
       "</button>" +
       "</section>";
   }
