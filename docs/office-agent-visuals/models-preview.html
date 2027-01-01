@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 协作办公室 · Agent 3D 建模预览</title>
+<style>
+  *{box-sizing:border-box} html,body{margin:0;padding:0}
+  body{background:#070b14;color:#e9eefb;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;overflow-x:hidden}
+  .top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 18px;border-bottom:1px solid rgba(140,170,255,.16)}
+  .top h1{margin:0;font-size:16px} .top p{margin:0;font-size:12px;color:#8fa3c8}
+  #stage{position:relative;height:calc(100vh - 53px);min-height:520px}
+  #stage canvas{display:block}
+  .labels{position:absolute;left:0;right:0;bottom:26px;display:grid;grid-template-columns:repeat(4,1fr);text-align:center;pointer-events:none}
+  .labels b{display:block;font-size:15px} .labels span{font-size:12px;color:#8fa3c8}
+  @media (max-width:760px){.labels b{font-size:12px}.labels span{font-size:11px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.170.0/build/three.module.js"}}</script>
+</head>
+<body>
+<header class="top"><h1>Agent 3D 建模预览</h1><p>按形象建模 · 豆包 / WorkBuddy(DeepSeek) / Muse-1(Meta) / Muse-2(Meta 二号) · 拖动旋转</p></header>
+<main id="stage">
+  <div class="labels">
+    <div><b style="color:#9a7bff">豆包</b><span>总控 / 任务教练</span></div>
+    <div><b style="color:#5aa7ff">WorkBuddy</b><span>系统与数据</span></div>
+    <div><b style="color:#e3cfa5">Muse-1</b><span>执行 / 取证</span></div>
+    <div><b style="color:#3ee08f">Muse-2</b><span>监控 / 质检播报</span></div>
+  </div>
+</main>
+<script src="../../office-agent-models.js?v=20270105a"></script>
+<script type="module">
+  import * as THREE from "three";
+  const stage = document.getElementById("stage");
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  stage.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x070b14);
+  scene.fog = new THREE.Fog(0x070b14, 14, 30);
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+  camera.position.set(0, 2.1, 8.6);
+  camera.lookAt(0, 0.82, 0);
+
+  scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x1a2038, 1.15));
+  const key = new THREE.DirectionalLight(0xffffff, 2.4);
+  key.position.set(4, 7, 6); key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0x7fb2ff, 1.1);
+  rim.position.set(-6, 4, -5); scene.add(rim);
+
+  const floor = new THREE.Mesh(
+    new THREE.CircleGeometry(7.5, 64),
+    new THREE.MeshStandardMaterial({ color: 0x0d1528, roughness: 0.9 })
+  );
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+  scene.add(floor);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(4.35, 0.02, 8, 96),
+    new THREE.MeshBasicMaterial({ color: 0x2c4a7d })
+  );
+  ring.rotation.x = Math.PI / 2; ring.position.y = 0.01;
+  scene.add(ring);
+
+  const ids = ["doubao", "workbuddy", "muse-1", "muse-2"];
+  const models = ids.map((id, i) => {
+    const m = window.OfficeAgentModels.create(id, THREE);
+    m.position.x = (i - 1.5) * 2.05;
+    m.scale.setScalar(1.18);
+    scene.add(m);
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.62, 40),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(window.OfficeAgentModels.COLORS[id]), transparent: true, opacity: 0.2 })
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.set(m.position.x, 0.012, 0);
+    scene.add(disc);
+    return m;
+  });
+
+  let dragging = false, px = 0, yaw = 0;
+  stage.addEventListener("pointerdown", e => { dragging = true; px = e.clientX; });
+  addEventListener("pointerup", () => dragging = false);
+  addEventListener("pointermove", e => {
+    if (!dragging) return;
+    yaw += (e.clientX - px) * 0.008; px = e.clientX;
+  });
+
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.position.z = w < 760 ? 23 : 8.6;
+    camera.updateProjectionMatrix();
+  }
+  addEventListener("resize", resize); resize();
+
+  const clock = new THREE.Clock();
+  (function tick() {
+    requestAnimationFrame(tick);
+    const t = clock.getElapsedTime();
+    models.forEach((m, i) => {
+      m.rotation.y = yaw + Math.sin(t * 0.7 + i * 1.7) * 0.16;
+      m.position.y = Math.abs(Math.sin(t * 1.6 + i * 1.3)) * 0.035;
+      if (m.userData.head) m.userData.head.rotation.z = Math.sin(t * 1.1 + i) * 0.045;
+      if (m.userData.armR) m.userData.armR.rotation.z = Math.sin(t * 1.6 + i * 1.3) * 0.14;
+      if (m.userData.tail) m.userData.tail.rotation.y = Math.sin(t * 2.2) * 0.28;
+    });
+    renderer.render(scene, camera);
+  })();
+</script>
+</body>
+</html>

@@ -30,9 +30,9 @@
   backdrop-filter:blur(14px) saturate(1.15);
   animation:of-bubble-in 190ms ease-out both;
 }
-#ofBubbles .of-bubble--doubao{--of-agent:#ff9a62;--of-agent-rgb:255,154,98}
+#ofBubbles .of-bubble--doubao{--of-agent:#9a7bff;--of-agent-rgb:154,123,255}
 #ofBubbles .of-bubble--workbuddy{--of-agent:#5aa7ff;--of-agent-rgb:90,167,255}
-#ofBubbles .of-bubble--muse-1{--of-agent:#a78bfa;--of-agent-rgb:167,139,250}
+#ofBubbles .of-bubble--muse-1{--of-agent:#e3cfa5;--of-agent-rgb:227,207,165}
 #ofBubbles .of-bubble--muse-2{--of-agent:#3ee08f;--of-agent-rgb:62,224,143}
 
 @keyframes of-bubble-in{
