@@ -9,7 +9,7 @@
 #page-predict #decisionBox::before{
   content:"";position:absolute;inset:0;z-index:0;pointer-events:none;border-radius:inherit;
   background:
-    radial-gradient(420px circle at var(--pm-x,50%) var(--pm-y,0%),rgba(255,255,255,.22),rgba(255,255,255,.05) 38%,transparent 62%),
+    radial-gradient(260px circle at var(--pm-x,50%) var(--pm-y,0%),rgba(255,255,255,.15),rgba(255,255,255,.03) 38%,transparent 62%),
     linear-gradient(115deg,transparent 30%,rgba(255,255,255,.14) 45%,transparent 60%);
   background-size:100% 100%,220% 100%;background-position:0 0,120% 0;
   transition:background-position .9s cubic-bezier(.22,1.4,.36,1);

@@ -1194,7 +1194,7 @@ section.page:not([hidden]){animation:lg-page-in .18s cubic-bezier(.22,1,.36,1)}
 @media (hover:hover) and (pointer:fine){
   .panel,.card,.sig-card,.deal,.wool-card,.mr-card{position:relative}
   .sig-card,.deal,.wool-card,.mr-card{transition:transform .24s ease,border-color .24s ease}
-  .panel::after,.card::after,.sig-card::after,.deal::after,.wool-card::after,.mr-card::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;background:radial-gradient(240px circle at var(--mx,50%) var(--my,0%),rgba(255,255,255,.14),transparent 65%);transition:opacity .24s ease}
+  .panel::after,.card::after,.sig-card::after,.deal::after,.wool-card::after,.mr-card::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;background:radial-gradient(150px circle at var(--mx,50%) var(--my,0%),rgba(255,255,255,.10),transparent 65%);transition:opacity .24s ease}
   .panel:hover::after,.card:hover::after,.sig-card:hover::after,.deal:hover::after,.wool-card:hover::after,.mr-card:hover::after{opacity:1}
   .sig-card:hover,.deal:hover,.wool-card:hover,.mr-card:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.18)}
 }
