@@ -1363,7 +1363,7 @@
         if (rc.open) continue;
         var ox = Math.min(rc.r, openRect.r) - Math.max(rc.l, openRect.l);
         var oy = Math.min(rc.b, openRect.b) - Math.max(rc.t, openRect.t);
-        if (ox > 4 && oy > 4) rc.sec.classList.add("of-bubble--covered");
+        if (ox > 0.5 && oy > 0.5) rc.sec.classList.add("of-bubble--covered");
       }
     }
   }

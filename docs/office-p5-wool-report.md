@@ -1,6 +1,6 @@
 # ActNow 办公室补全 · 第 3 块报告（羊毛同事 Agent 真接入 + 自媒体 P5 流程模板）
 
-> 基线：`ba89e5c`（Muse「3D 真模型正式接入 + 头顶锚点 + 回退验证」，已保留其 `office3d*` / `office-agent-models.js` 改动）· 分支 `main` · 资源版本统一升级为 `?v=20270107c`
+> 基线：`ba89e5c`（Muse「3D 真模型正式接入 + 头顶锚点 + 回退验证」，已保留其 `office3d*` / `office-agent-models.js` 改动）· 分支 `main` · 资源版本统一升级为 `?v=20270107d`
 > 测试环境：本地等价运行时（真实 Pages Functions HTTP + PGlite 执行全部迁移 + OpenAI 兼容模型桩 + 系统 Chrome/Playwright）。**未在真实 Supabase / Cloudflare / 真实模型上验证**，线上待办见 §6。
 
 ## 1. 交付内容
@@ -58,7 +58,7 @@
 
 ## 4. 版本与文件
 
-- 版本升级：`office.html` **6 个资源**（`office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js`）统一 `?v=20270107c`；`index.html` 的 `handoff-owner.css` / `handoff-owner.js` 升级为 `?v=20270102b`。
+- 版本升级：`office.html` **6 个资源**（`office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js`）统一 `?v=20270107d`；`index.html` 的 `handoff-owner.css` / `handoff-owner.js` 升级为 `?v=20270102b`。
 - 本轮新增文件：
   - `functions/api/_office-templates.js`
   - `scripts/handoff/wool-colleague-agent.mjs`
@@ -67,8 +67,8 @@
   - `docs/office-p5-wool-report.md`
   - `docs/office-p5-test/*.png`
 - 本轮修改文件：`functions/api/_office-lib.js`、`functions/api/_office-coach-lib.js`、`functions/api/office/action.js`、`functions/api/office/state.js`、`office.js`、`office.html`、`office-realtime.css`、`projects.js`、`index.html`、`handoff-owner.js`、`handoff-owner.css`、`scripts/handoff/local-model-stub.mjs`、`scripts/office/fixtures.mjs`、`scripts/office/api-smoke.mjs`、`scripts/office/e2e.mjs`、`docs/office-data-contract.md`。
-- 未改动：`office3d*`、`office-agent-models.js`、`office.css`（Muse 的 3D 真模型 / 视觉 / 气泡定位逻辑与 office.html 里的脚本加载顺序保持原样；仅把版本参数跟随统一为 `20270107c`）。
-- 与 Muse 提交 `ba89e5c` 的合并处理：按约束保留其 3D 真模型 / 头顶锚点 / 回退验证（`office3d.js`、`office3d/main.js`、`office-agent-models.js`、`office.css` 未改），冲突仅出现在 `office.html`（保留其新增的 `office-agent-models.js` 脚本行并统一版本为 `20270107c`）、`scripts/office/api-smoke.mjs` 与 `scripts/office/e2e.mjs`（静态资源断言合并为 6 个资源 + `20270107c`）。另：Muse 的 1024×768 三视口测试在本机（无 GPU）暴露出 `doubao/workbuddy` 折叠胶囊 1px 边框取整重叠（3D 锚点间距约 16px vs 胶囊高 17px）；因约束不改 Muse 的视觉 / 3D / `layoutBubbles`，仅在 e2e 重叠判定中对「两个都是折叠胶囊」给了 1.2px 取整容差（展开气泡仍为 0.5px 严格阈值），并在测试注释与本报告如实说明。
+- 未改动：`office3d*`、`office-agent-models.js`、`office.css`（Muse 的 3D 真模型 / 视觉 / 气泡定位逻辑与 office.html 里的脚本加载顺序保持原样；仅把版本参数跟随统一为 `20270107d`）。
+- 与 Muse 提交 `ba89e5c` 的合并处理：按约束保留其 3D 真模型 / 头顶锚点 / 回退验证（`office3d.js`、`office3d/main.js`、`office-agent-models.js`、`office.css` 未改），冲突仅出现在 `office.html`（保留其新增的 `office-agent-models.js` 脚本行并统一版本为 `20270107d`）、`scripts/office/api-smoke.mjs` 与 `scripts/office/e2e.mjs`（静态资源断言合并为 6 个资源 + `20270107d`）。另：Muse 的 1024×768 三视口测试在本机（无 GPU）暴露出 `doubao/workbuddy` 折叠胶囊 1px 边框取整重叠（3D 锚点间距约 16px vs 胶囊高 17px）；因约束不改 Muse 的视觉 / 3D / `layoutBubbles`，仅在 e2e 重叠判定中对「两个都是折叠胶囊」给了 1.2px 取整容差（展开气泡仍为 0.5px 严格阈值），并在测试注释与本报告如实说明。
 
 ## 5. 已知边界
 
@@ -86,6 +86,6 @@
 
 - **数据库迁移**：本块**没有新增迁移**。若线上尚未执行第 2 块的 `supabase/migrations/20270108000000_office_agent_tasks.sql`（以及 `20270103000000_office.sql`、`20270104000000_office_bubble.sql`），请一并执行；P5 模板与接入卡使用既有表 / 项目主记录。
 - **Cloudflare Pages 环境变量**：确认 `AGENT_TASK_TOKEN`（Agent 心跳 / 任务闭环）与模型变量（`HANDOFF_MODEL_*` 或 `AI_RELAY_*`）已配置。
-- **部署后冒烟**：打开 `/office.html` 确认资源版本 `20270107c`；在任意项目作战桌套用一次 `media-v1`（应新增 8 步，再套用提示无新增）；到项目记录发布交接包，在交接发布成功卡与办公室会客区看到接入卡并可复制提示词；用 `node scripts/handoff/wool-colleague-agent.mjs --dry-package`（带 3 个环境变量）试读公开包。
+- **部署后冒烟**：打开 `/office.html` 确认资源版本 `20270107d`；在任意项目作战桌套用一次 `media-v1`（应新增 8 步，再套用提示无新增）；到项目记录发布交接包，在交接发布成功卡与办公室会客区看到接入卡并可复制提示词；用 `node scripts/handoff/wool-colleague-agent.mjs --dry-package`（带 3 个环境变量）试读公开包。
 - **参考客户端分发**：把 `scripts/handoff/wool-colleague-agent.mjs` 或接入卡里的提示词发给羊毛同事 Agent；不要把 token/邀请码提交进仓库或公开日志。
 - **建议**：对 `AGENT_TASK_TOKEN`、模型 key、`HANDOFF_TOKEN`/邀请码按最小范围分发；分享到期后重新发布并撤销旧链接。
