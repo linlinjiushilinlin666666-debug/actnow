@@ -1059,7 +1059,7 @@
       (c.url ? '<p><a class="of-step-ev" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer">打开项目链接 ↗</a></p>' : "") +
       "</div>";
     html += '<div class="of-sec"><h3>公开步骤 <span class="of-sec-sub">' + (c.stepCount || 0) + " 步</span></h3>" +
-      ((c.steps && c.steps.length) ? sharedStepsHTML(c.steps) : "<p>这个任务暂时没有可执行步骤。</p>") + "</div>";
+      ((c.steps && c.steps.length) ? sharedStepsHTML(c.steps) : '<p class="of-shared-pre">这个任务还没有公开步骤。领取后系统会生成第 1 步「查清任务规则并给出可执行步骤」，由所选 Agent 先调研并整理可执行清单，不确定项会标出来等你确认。</p>') + "</div>";
     if (c.caution) html += '<div class="of-sec"><h3>注意事项</h3><p class="of-shared-pre">' + esc(c.caution) + "</p></div>";
     if (c.missingSteps) html += '<div class="of-sec"><h3>易漏核对</h3><p class="of-shared-pre">' + esc(c.missingSteps) + "</p></div>";
     var agents = ["doubao", "workbuddy", "muse-1", "muse-2"];

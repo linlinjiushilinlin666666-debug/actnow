@@ -3,7 +3,7 @@
 //  - 其他成员记录过、当前账号没有同名项目 → 状态 todo（前端标注「未做任务」）
 //  - 当前账号自己的项目：其他成员也记录过 → shared（已互通）；没人记录 → mine_only（对方未做）
 //  - 永不向其他账号输出邮箱 / 手机 / 钱包 / 收益 / 私密备注 / 证据链接 / 用户 id
-import { scrubText, safeHttpUrl } from './_handoff-lib.js';
+import { scrubText } from './_handoff-lib.js';
 import {
   adminListUsers, enrichProject, str, DEFAULT_ROLES, agentDisplayName, newLogId,
 } from './_office-lib.js';
@@ -31,17 +31,6 @@ function cleanPublic(raw, max) {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   return s.slice(0, max || 400);
-}
-
-function publicUrl(raw) {
-  const u = safeHttpUrl(raw);
-  if (!u) return '';
-  try {
-    const x = new URL(u);
-    if (x.protocol !== 'http:' && x.protocol !== 'https:') return '';
-    // 只保留 origin + pathname，去掉可能带 token / 邀请参数的 query 与 hash
-    return (x.origin + x.pathname).replace(/\/+$/, '').slice(0, 280);
-  } catch (e) { return ''; }
 }
 
 function publicTags(raw) {
@@ -85,7 +74,8 @@ export function buildPublicTask(raw, key) {
     tags: publicTags(p.tags),
     status: STATUSES.indexOf(p.status) >= 0 ? p.status : 'watch',
     isCompleted: p.completed === true,
-    url: publicUrl(p.url),
+    // 不共享项目 URL：部分项目 URL 可能是带个人 token 的订阅/邀请链接，步骤里已包含公开玩法
+    url: '',
     stepCount: steps.length,
     steps,
     missingSteps: cleanPublic(p.missingSteps, 600),
@@ -189,7 +179,7 @@ export async function findSharedSource(env, viewerId, rawKey) {
 // 生成本地项目副本：只写公开任务字段，不复制别人账号/钱包/收益/备注/证据
 export function buildAdoptedProject(pub, agentId, nowMs) {
   const now = nowMs || Date.now();
-  const steps = (pub.steps || []).slice(0, SHARED_STEP_MAX).map((s, i) => {
+  let steps = (pub.steps || []).slice(0, SHARED_STEP_MAX).map((s, i) => {
     const step = {
       id: 's' + (i + 1),
       title: s.title,
@@ -208,6 +198,23 @@ export function buildAdoptedProject(pub, agentId, nowMs) {
     if (s.risks) step.risks = s.risks;
     return step;
   });
+  // 对方只记了项目名、没有写步骤：仍允许选择 Agent 协助，生成「查清规则 → 给出可执行清单」的第 1 步
+  if (!steps.length) {
+    steps = [{
+      id: 's1',
+      title: '查清任务规则并给出可执行步骤',
+      instruction: '先检索该项目公开信息，确认参与条件、截止时间、所需账号/钱包与奖励；输出下一步可执行清单，并把不确定项标注为需用户确认。',
+      status: 'pending',
+      evidenceRequired: true,
+      evidenceHint: '公开规则链接或截图 + 可执行步骤清单',
+      evidenceUrl: '',
+      evidenceNote: '',
+      completedAt: null,
+      verifiedBy: '',
+      assignee: agentId,
+      updatedAt: now,
+    }];
+  }
   const roles = Object.assign({}, DEFAULT_ROLES, { executor: agentId });
   if (agentId === 'doubao') { roles.coach = 'doubao'; roles.director = 'doubao'; roles.recorder = 'doubao'; }
   if (agentId === 'muse-2') { roles.notifier = 'muse-2'; roles.reviewer = 'muse-2'; }

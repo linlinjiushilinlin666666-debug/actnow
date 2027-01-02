@@ -220,11 +220,11 @@
   - `todo`：其他成员记录过、当前账号没有同名项目 → 前端「未做任务」卡片；`mine=false`。
   - `shared`：当前账号有，且其他成员也记录过 → 自己的项目卡片标「已互通 · N 人记录」。
   - `mine_only`：只有当前账号有，其他成员没有记录 → 自己的项目卡片标「对方未做」；在对方账号视角里该任务就是 `todo`。
-- **共享字段（严格白名单）**：`name / platform / chain / sector / tags / status / isCompleted / url(去 query+hash) / steps[{title,instruction,evidenceRequired,evidenceHint,prep,risks}] / missingSteps / caution`，全部经 `scrubText` 脱敏并清理邀请码与长令牌。**绝不下发**：`ownerId`、邮箱、手机、社交账号、钱包地址、备用码、密码、成本/收益/奖励、私密 `note`、进度日志、证据链接。
+- **共享字段（严格白名单）**：`name / platform / chain / sector / tags / status / isCompleted / steps[{title,instruction,evidenceRequired,evidenceHint,prep,risks}] / missingSteps / caution`，全部经 `scrubText` 脱敏并清理邀请码与长令牌；**不共享项目 URL**（部分 URL 可能是带个人 token 的订阅/邀请链接）。**绝不下发**：`ownerId`、邮箱、手机、社交账号、钱包地址、备用码、密码、成本/收益/奖励、私密 `note`、进度日志、证据链接。
 - **领取并选择 Agent**：`POST /api/office/action`（用户 Bearer）`{ action:"adopt_shared", key, agentId }`；`agentId` 仅允许 `doubao / workbuddy / muse-1 / muse-2`。成功后：
   1. 在当前用户 `actnow_projects` 创建本地项目副本（`sharedFrom.key` 标记来源，仅公开步骤/注意事项，个人敏感字段为空）；
   2. 第 1 步 `pending`、`assignee=agentId`，写一条 `assign` 进度日志，`roles.executor=agentId`；
   3. 通过 `upsertTaskForStep` 生成 `office_agent_tasks` 的 `pending` 任务并进入所选 Agent 收件箱（`GET /api/office/agent-inbox?agentId=...` 可读、可 `agent_claim`）；
-  4. 若任务入队失败则回滚刚创建的项目副本，不伪装成功。重复领取返回 409 `already_recorded`；找不到来源 404 `shared_task_not_found`；无步骤 400 `no_steps`。
+  4. 若任务入队失败则回滚刚创建的项目副本，不伪装成功。重复领取返回 409 `already_recorded`；找不到来源 404 `shared_task_not_found`；若对方只记了项目名没写步骤，则自动补 1 步「查清任务规则并给出可执行步骤」再入队，不因 0 步卡住。
 - **前端**：`office.html` 新增「未做任务」筛选标签 + KPI；共享卡片 `data-of="open-shared"` 打开共享抽屉（公开步骤 + 4 个 Agent 按钮），点击 `data-of="adopt-shared"` 领取后自动刷新并打开新项目的教练面板。`office.js` / `office.css` 资源版本 `20270108a`。
 - **测试**：`scripts/office/api-smoke.mjs`（31 项，含跨用户脱敏、领取、入队、claim、重复 409）；`scripts/office/e2e.mjs` 第 43 步「跨用户项目互通（桌面 + 393px 手机端）」；截图存 `docs/office-test/shared-*.png`。

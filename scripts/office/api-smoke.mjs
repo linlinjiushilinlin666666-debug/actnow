@@ -222,6 +222,7 @@ try {
     const SHARED_NAME = '共享池新任务 · 链上签到';
     const SHARED = {
       id: 'p-shared-source', name: SHARED_NAME, platform: 'ShareLab', chain: 'Base', sector: '空投任务', status: 'watch', completed: false, tags: ['签到', '测试'],
+      url: 'https://sub.example.com/api/v1/sub/SECRET_SUB_TOKEN_1234567890',
       steps: '1. 打开官网连接钱包\n2. 关注 X 并完成验证\n3. 完成后在奖励页领取（邀请码 ABCD1234）',
       missingSteps: '准备一个独立钱包，不要混用',
       caution: '不要用主钱包；有问题联系 secret-shared@example.com 或 0x1234567890abcdef1234567890abcdef12345678；收益 999 USDT',
@@ -243,9 +244,10 @@ try {
     assert(own && own.mine === true && own.status === 'mine_only' && own.otherOwnersCount === 0, '自己的项目未有他人记录时应标 mine_only（对方未做）: ' + JSON.stringify(own && { status: own.status, other: own.otherOwnersCount }));
     // 隐私：绝不下发账号/钱包/手机/收益/私密备注/备份码/原始 user id
     const rawCommunity = JSON.stringify(st.j.community);
-    for (const secret of ['private-shared@example.com', 'secret-shared@example.com', '13800138000', '0x1234567890abcdef1234567890abcdef12345678', '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd', 'AN-SHARED-BACKUP-9999', 'SECRET_NOTE', 'ABCD1234', 'ownerId', 'owner_user_id', 'accountEmail', 'accountWallet', 'backupCode', 'rewardUsd']) {
+    for (const secret of ['private-shared@example.com', 'secret-shared@example.com', '13800138000', '0x1234567890abcdef1234567890abcdef12345678', '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd', 'AN-SHARED-BACKUP-9999', 'SECRET_NOTE', 'ABCD1234', 'SECRET_SUB_TOKEN', 'ownerId', 'owner_user_id', 'accountEmail', 'accountWallet', 'backupCode', 'rewardUsd']) {
       assert(!rawCommunity.includes(secret), 'community 泄露隐私字段/值: ' + secret);
     }
+    assert(!todo.url, '共享任务不应下发原始项目 URL（可能含个人订阅/邀请 token）: ' + todo.url);
     assert(!('note' in todo) && !('cost' in todo) && !('gain' in todo) && !('progressLogs' in todo), '共享条目不应包含 note/cost/gain/progressLogs 字段');
     // 反向互通：对方账号在共享池里看到 owner 的黑马项目为「未做任务」
     const st2 = await state(tok);
@@ -257,6 +259,8 @@ try {
 
   await step('未做任务 → 选择 Agent 协助：adopt_shared 建本人副本（仅公开字段）+ 入队所选 Agent 收件箱，可被接单；重复/非法参数拒绝', async () => {
     const key = '共享池新任务链上签到';
+    const EMPTY = { id: 'p-shared-empty', name: '零步骤共享任务', platform: 'EmptyLab', chain: 'Base', sector: '调研', status: 'watch', completed: false, steps: '', caution: '联系 empty-owner@example.com', accountEmail: 'empty-owner@example.com', logs: [], updatedAt: Date.now() };
+    rt.supabase.createConfirmedUser('office-shared-empty@test.local', 'Passw0rd!23', [EMPTY]);
     const badAgent = await act(ownerToken, { action: 'adopt_shared', key, agentId: 'owner' });
     assert(badAgent.status === 400 && badAgent.j.code === 'unknown_agent', '选择 owner/未知 Agent 应 400: ' + badAgent.status + JSON.stringify(badAgent.j));
     const miss = await act(ownerToken, { action: 'adopt_shared', key: '不存在的共享任务', agentId: 'doubao' });
@@ -294,7 +298,16 @@ try {
     assert(entry && entry.mine === true && entry.status === 'shared' && entry.otherOwnersCount === 1 && entry.ownerCount === 2, '领取后共享池应变为 shared（2 人记录）: ' + JSON.stringify(entry && { mine: entry.mine, status: entry.status, ownerCount: entry.ownerCount }));
     assert(!st.j.community.projects.some((c) => c.key === key && c.status === 'todo'), '领取后该任务不应再出现在未做任务里');
     assert(st.j.kpis.communityTodo === st.j.community.todoCount, 'KPI 未做任务应随领取减少');
-    return 'adopt_shared→本人副本 3 步 + Muse-1 pending 任务 → inbox → claim 成功（步骤 in_progress）；重复 409；共享池转 shared';
+    // 0 步任务（对方只记了项目名）也可选择 Agent 协助：自动补「查清规则」第 1 步并入队
+    const emptyEntry = st.j.community.projects.find((c) => c.key === '零步骤共享任务');
+    assert(emptyEntry && emptyEntry.status === 'todo' && emptyEntry.stepCount === 0, '0 步共享任务应仍显示为未做任务: ' + JSON.stringify(emptyEntry && { status: emptyEntry.status, stepCount: emptyEntry.stepCount }));
+    const er = await act(ownerToken, { action: 'adopt_shared', key: '零步骤共享任务', agentId: 'muse-2' });
+    assert(er.status === 200 && er.j.ok && er.j.taskCreated === true, '0 步任务选择 Agent 应可领取: ' + er.status + JSON.stringify(er.j).slice(0, 300));
+    assert(er.j.project.stepsTrack.length === 1 && er.j.project.stepsTrack[0].title === '查清任务规则并给出可执行步骤' && er.j.project.stepsTrack[0].assignee === 'muse-2' && er.j.project.stepsTrack[0].evidenceRequired === true, '0 步任务应自动生成调研第 1 步并指派 Muse-2: ' + JSON.stringify(er.j.project.stepsTrack));
+    assert(/检索该项目公开信息/.test(er.j.project.stepsTrack[0].instruction) && !JSON.stringify(er.j.project).includes('empty-owner@example.com'), '调研步骤应说明做法且不泄露来源邮箱');
+    const inM2 = await inbox(AGENT_TK, 'muse-2');
+    assert(inM2.status === 200 && inM2.j.tasks.some((t) => t.id === er.j.task.id && t.projectId === er.j.project.id && t.agentId === 'muse-2' && t.status === 'pending'), '0 步任务生成的任务应进入 Muse-2 收件箱: ' + JSON.stringify(inM2.j.tasks));
+    return 'adopt_shared→本人副本 3 步 + Muse-1 pending 任务 → inbox → claim 成功（步骤 in_progress）；重复 409；共享池转 shared；0 步任务自动补调研步骤并入队 Muse-2';
   });
 
   await step('agent_message：真实 Agent 推送气泡写入 bubble_* 并在 state 读出；用户 token 403；非法入参被拒', async () => {

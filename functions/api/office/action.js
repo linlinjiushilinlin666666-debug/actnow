@@ -338,9 +338,6 @@ async function handleAdoptShared(env, user, body) {
   }
   const pub = await findSharedSource(env, user.id, key);
   if (!pub) fail(404, 'shared_task_not_found', '共享任务池里找不到这个任务（可能已被删除或更新）');
-  if (!Array.isArray(pub.steps) || !pub.steps.length) {
-    fail(400, 'no_steps', '这个共享任务还没有可执行步骤，暂时不能交给 Agent 协助');
-  }
   const record = buildAdoptedProject(pub, agentId, Date.now());
   const project = await mutateProjects(env, user.id, (list) => {
     if (list.some((p) => normalizeProjectKey(p && p.name) === key)) {
