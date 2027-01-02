@@ -156,21 +156,24 @@ try {
     return 'KPI 进行中=1 待你确认=0 反馈=0 阻塞=0 到期=1；项目 2 个；3D ready';
   });
 
-  await step('Agent 在岗：5 个注册 Agent，无心跳全部标离线；真实心跳后 Muse-1 变在线/工作中', async () => {
+  await step('Agent 在岗：仅展示 4 个内部 Agent（排除 owner「你」），无心跳全部离线；真实心跳后 Muse-1 变在线/工作中', async () => {
     let agents = await page.$$eval('#ofTeamList .of-agent', (els) => els.map((e) => ({ text: e.innerText.replace(/\s+/g, ' '), cls: e.className })));
-    assert(agents.length === 5, '应有 5 个注册 Agent: ' + agents.length);
+    assert(agents.length === 4, '在岗面板应只展示 4 个内部 Agent: ' + agents.length);
+    assert(!agents.some((a) => /人工负责人|最终审核官|(^|\s)你(\s|$)/.test(a.text)), '在岗面板不应展示 owner「你」: ' + JSON.stringify(agents.map((a) => a.text)));
+    assert(await page.textContent('#ofTeamOnline') === '0 / 4 在线', '初始在岗摘要应为 0 / 4 在线: ' + await page.textContent('#ofTeamOnline'));
     assert(agents.every((a) => /离线/.test(a.text) && !/online/.test(a.cls)), '无心跳时应全部离线: ' + JSON.stringify(agents.map((a) => a.text)));
     const hb = await heartbeat('muse-1', 'working', '排查每日领取提醒');
     assert(hb.status === 200 && hb.j.ok, '心跳失败: ' + JSON.stringify(hb.j));
     await page.click('#ofRefresh');
-    await page.waitForFunction(() => /在线/.test(document.getElementById('ofTeamOnline').textContent) && /1 \/ 5 在线/.test(document.getElementById('ofTeamOnline').textContent), null, { timeout: 60000 });
+    await page.waitForFunction(() => /在线/.test(document.getElementById('ofTeamOnline').textContent) && /1 \/ 4 在线/.test(document.getElementById('ofTeamOnline').textContent), null, { timeout: 60000 });
     agents = await page.$$eval('#ofTeamList .of-agent', (els) => els.map((e) => ({ text: e.innerText.replace(/\s+/g, ' '), cls: e.className })));
+    assert(agents.length === 4, '心跳后在岗面板仍应只展示 4 个内部 Agent: ' + agents.length);
     const m1 = agents.find((a) => /Muse-1/.test(a.text));
     assert(m1 && /online/.test(m1.cls) && /工作中/.test(m1.text) && /排查每日领取提醒/.test(m1.text), 'Muse-1 心跳后应在线/工作中: ' + JSON.stringify(m1));
     const m2 = agents.find((a) => /Muse-2/.test(a.text));
     assert(m2 && /离线/.test(m2.text) && !/online/.test(m2.cls), 'Muse-2 未心跳仍应离线');
     await page.screenshot({ path: path.join(SHOTS, '02-office-agent-online.png') });
-    return '5 个 Agent 初始全离线 → 心跳后 Muse-1 在线（工作中）· 1/5 在线';
+    return '在岗面板仅 4 个内部 Agent（无 owner「你」）初始 0/4 全离线 → 心跳后 Muse-1 在线（工作中）· 1/4 在线';
   });
 
   await step('黑马作战桌：真实记录字段 + 4 类角色 + 7 步 + 收益「不可估值」+ 周期领取提醒', async () => {
@@ -1257,25 +1260,36 @@ try {
     }
   });
 
-  await step('Agent 形象接入：真 3D 模型(model)优先 + 气泡/在岗头像加载 1024px；缺图仍 model；缺模型模块回退 Sprite；双缺回退程序小人与首字圆形', async () => {
-    // 真实素材环境（当前 bpage 或新开页）
+  await step('Agent 形象接入：四 Agent 透明立绘 Sprite（不加载 office-agent-models.js，getSpriteInfo 均 sprite）+ 气泡/在岗头像 1024px；缺图回退程序小人不白屏', async () => {
+    // 真实素材环境：四 Agent 均直接加载 /assets/office/agents/{id}.png 透明 Sprite
     const { ctx, pg } = await freshBubblePage({ width: 1440, height: 900 });
     try {
-      await pg.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'model'); }, null, { timeout: 60000 });
+      await pg.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'sprite'); }, null, { timeout: 60000 });
       await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
       await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] img.of-bubble-avatar', { timeout: 60000 });
       const real = await pg.evaluate(() => {
         const img = document.querySelector('.of-bubble--doubao img.of-bubble-avatar');
         const coachImg = document.querySelector('#ofTeamList .of-agent-ava img');
-        return { sprites: window.Office3D.getSpriteInfo(), anchors: window.Office3D.getAgentAnchors(), noimg: document.querySelector('.of-bubble--doubao').classList.contains('of-bubble-noimg'), imgOk: !!img && img.complete && img.naturalWidth === 1024, teamOk: !!coachImg && coachImg.complete && coachImg.naturalWidth === 1024 };
+        const resNames = performance.getEntriesByType('resource').map((e) => e.name);
+        return {
+          sprites: window.Office3D.getSpriteInfo(), anchors: window.Office3D.getAgentAnchors(),
+          noimg: document.querySelector('.of-bubble--doubao').classList.contains('of-bubble-noimg'),
+          imgOk: !!img && img.complete && img.naturalWidth === 1024, teamOk: !!coachImg && coachImg.complete && coachImg.naturalWidth === 1024,
+          hasModelLib: typeof window.OfficeAgentModels !== 'undefined',
+          modelScriptDom: !!document.querySelector('script[src*="office-agent-models"]'),
+          modelRequests: resNames.filter((n) => /office-agent-models\.js/.test(n)).length,
+          pngRequests: Array.from(new Set(resNames.filter((n) => /\/assets\/office\/agents\/[a-z0-9-]+\.png/.test(n)).map((n) => n.replace(/^.*\/assets\//, '/assets/')))).sort(),
+        };
       });
-      assert(Object.values(real.sprites).every((v) => v === 'model') && Object.keys(real.sprites).length === 4, '真模型接入时 4 个 Agent 应全部为 model: ' + JSON.stringify(real.sprites));
-      assert(Object.keys(real.anchors).length === 4 && Object.values(real.anchors).every((a) => a.visible && a.headY > 1.8 && a.headY < 2.2), 'model 模式下锚点应投影真实模型头顶: ' + JSON.stringify(real.anchors));
+      assert(Object.values(real.sprites).every((v) => v === 'sprite') && Object.keys(real.sprites).length === 4, '四个 Agent 应全部为透明立绘 sprite: ' + JSON.stringify(real.sprites));
+      assert(Object.keys(real.anchors).length === 4 && Object.values(real.anchors).every((a) => a.visible && a.headY > 1.8 && a.headY < 2.2), 'sprite 模式下锚点应在立绘头顶(≈1.98): ' + JSON.stringify(real.anchors));
       assert(real.noimg === false && real.imgOk && real.teamOk, 'PNG 到位时气泡/在岗头像应加载 1024px 原图且不进入 noimg: ' + JSON.stringify(real));
-      await shot(pg, '19-agent-models.png');
+      assert(real.hasModelLib === false && real.modelScriptDom === false && real.modelRequests === 0, '页面不应加载 office-agent-models.js / OfficeAgentModels: ' + JSON.stringify(real));
+      assert(real.pngRequests.length === 4, '四个 Agent 应各请求 1 张立绘 PNG: ' + JSON.stringify(real.pngRequests));
+      await shot(pg, '19-agent-sprites.png');
     } finally { await ctx.close(); }
 
-    // 缺图环境（拦截 404）
+    // 缺图环境（阻断 PNG 404）：回退程序小人，不白屏；头像首字占位
     const missCtx = await newCtx({ width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
     await missCtx.route('**/*', (route) => {
       const u = route.request().url();
@@ -1292,7 +1306,7 @@ try {
     try {
       await miss.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
       await waitReady(miss);
-      await miss.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'model'); }, null, { timeout: 60000 });
+      await miss.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'fallback'); }, null, { timeout: 60000 });
       await miss.waitForTimeout(300);
       await miss.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
       await miss.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
@@ -1301,59 +1315,22 @@ try {
         const b = document.querySelector('.of-bubble--doubao');
         const fbSpan = b.querySelector('.of-bubble-fallback');
         const teamImg = document.querySelector('#ofTeamList .of-agent-ava img');
-        return { sprites: window.Office3D.getSpriteInfo(), noimg: b.classList.contains('of-bubble-noimg'), fbText: fbSpan ? fbSpan.textContent : '', fbDisplay: fbSpan ? getComputedStyle(fbSpan).display : '', teamHidden: teamImg ? teamImg.style.display === 'none' : false, bubbles: document.querySelectorAll('#ofBubbles .of-bubble').length };
+        const cv = document.getElementById('office3d');
+        return {
+          sprites: window.Office3D.getSpriteInfo(), anchors: window.Office3D.getAgentAnchors(), ready: window.Office3D.ready,
+          noimg: b.classList.contains('of-bubble-noimg'), fbText: fbSpan ? fbSpan.textContent : '', fbDisplay: fbSpan ? getComputedStyle(fbSpan).display : '',
+          teamHidden: teamImg ? teamImg.style.display === 'none' : false, bubbles: document.querySelectorAll('#ofBubbles .of-bubble').length,
+          canvasVisible: !!cv && getComputedStyle(cv).display !== 'none' && cv.clientWidth > 0 && cv.clientHeight > 0,
+        };
       });
-      assert(Object.values(fb.sprites).every((v) => v === 'model'), '缺图但模型模块在时 4 个 Agent 应仍为真模型: ' + JSON.stringify(fb.sprites));
+      assert(Object.values(fb.sprites).every((v) => v === 'fallback') && Object.keys(fb.sprites).length === 4, '缺图时 4 个 Agent 应回退程序小人 fallback: ' + JSON.stringify(fb.sprites));
+      assert(fb.ready === true && fb.canvasVisible === true, '缺图回退时 3D 场景应正常渲染不白屏: ' + JSON.stringify(fb));
+      assert(Object.keys(fb.anchors).length === 4 && Object.values(fb.anchors).every((a) => a && a.headY > 1.8 && a.headY < 2.2), '缺图回退时锚点仍应在头顶(≈1.98): ' + JSON.stringify(fb.anchors));
       assert(fb.noimg && fb.fbText === '豆' && fb.fbDisplay === 'flex', '缺图时气泡应显示首字圆形占位: ' + JSON.stringify(fb));
       assert(fb.teamHidden && fb.bubbles === 4, '缺图时在岗列表头像应隐藏破图、4 个气泡仍在: ' + JSON.stringify(fb));
       await shot(miss, '20-missing-assets-fallback.png');
     } finally { await missCtx.close(); }
-    // 缺模型模块环境（拦截 office-agent-models.js）：回退 PNG Sprite
-    const noModelCtx = await newCtx({ width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
-    await noModelCtx.route('**/*', (route) => {
-      const u = route.request().url();
-      if (u.startsWith(BASE)) {
-        if (/office-agent-models\.js/.test(u)) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'missing' });
-        return route.continue();
-      }
-      if (u.startsWith('data:') || u.startsWith('blob:')) return route.continue();
-      return route.abort();
-    });
-    await noModelCtx.addInitScript(([tk, em]) => { try { localStorage.setItem('actnow-auth-v1', JSON.stringify({ accessToken: tk, refreshToken: 'rt_seed', email: em })); } catch (e) { /* ignore */ } }, [bubbleToken, BUBBLE_EMAIL]);
-    const noModel = await noModelCtx.newPage();
-    watch(noModel, 'office-no-model-module');
-    try {
-      await noModel.goto(BASE + '/office.html', { waitUntil: 'domcontentloaded', timeout: 120000 });
-      await waitReady(noModel);
-      await noModel.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'sprite'); }, null, { timeout: 60000 });
-      const nm = await noModel.evaluate(() => ({ info: window.Office3D.getSpriteInfo(), anchors: window.Office3D.getAgentAnchors(), bubbles: document.querySelectorAll('#ofBubbles .of-bubble').length }));
-      assert(Object.values(nm.info).every((v) => v === 'sprite') && nm.bubbles === 4, '缺模型模块应回退 Sprite 且气泡正常: ' + JSON.stringify(nm.info));
-      await shot(noModel, '24-no-model-sprite-fallback.png');
-    } finally { await noModelCtx.close(); }
-
-    // 双缺环境（模型模块 + PNG 都 404）：回退程序小人
-    const bothCtx = await newCtx({ width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
-    await bothCtx.route('**/*', (route) => {
-      const u = route.request().url();
-      if (u.startsWith(BASE)) {
-        if (/office-agent-models\.js/.test(u) || /\/assets\/office\/agents\/[a-z0-9-]+\.png/.test(u)) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'missing' });
-        return route.continue();
-      }
-      if (u.startsWith('data:') || u.startsWith('blob:')) return route.continue();
-      return route.abort();
-    });
-    await bothCtx.addInitScript(([tk, em]) => { try { localStorage.setItem('actnow-auth-v1', JSON.stringify({ accessToken: tk, refreshToken: 'rt_seed', email: em })); } catch (e) { /* ignore */ } }, [bubbleToken, BUBBLE_EMAIL]);
-    const both = await bothCtx.newPage();
-    watch(both, 'office-both-missing');
-    try {
-      await both.goto(BASE + '/office.html', { waitUntil: 'domcontentloaded', timeout: 120000 });
-      await waitReady(both);
-      await both.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'fallback'); }, null, { timeout: 60000 });
-      const bt = await both.evaluate(() => ({ info: window.Office3D.getSpriteInfo(), bubbles: document.querySelectorAll('#ofBubbles .of-bubble').length, ready: window.Office3D.ready }));
-      assert(Object.values(bt.info).every((v) => v === 'fallback') && bt.bubbles === 4 && bt.ready, '双缺应回退程序小人且不黑屏: ' + JSON.stringify(bt));
-      await shot(both, '25-both-missing-fallback.png');
-    } finally { await bothCtx.close(); }
-    return '真模型 model×4 + 头顶锚点 + 头像 1024px；缺图仍 model + noimg 首字占位；缺模型模块回退 sprite×4；双缺回退 fallback×4 不黑屏';
+    return '四 Agent 透明立绘 sprite×4（锚点≈1.98 + 头像 1024px；无 office-agent-models.js/OfficeAgentModels 请求）；缺 PNG 回退程序小人 fallback×4 不白屏 + 气泡 noimg 首字占位';
   });
 
   await step('气泡文档与静态资源：数据契约/接入文档存在；office.html 版本号统一；PNG 为 1024×1024 RGBA 且与最新 base64 解码一致', async () => {
@@ -1364,20 +1341,22 @@ try {
     const r = await fetch(BASE + '/docs/office-agent-bubble-api.md');
     assert(r.status === 200, '气泡接入文档未随站点提供');
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
-    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
       const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(m && m[1] === '20270107g', f + ' 版本号应为 20270107g: ' + (m && m[1]));
+      assert(m && m[1] === '20270107h', f + ' 版本号应为 20270107h: ' + (m && m[1]));
     }
     for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
       const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
-      const b64 = fs.readFileSync(path.join(REPO, 'docs/office-agent-visuals/agents-png-b64', id + '.png.b64.txt'));
+      const cleanB64 = path.join(REPO, 'docs/office-agent-visuals/agents-clean-b64', id + '.png.b64.txt');
+      const oldB64 = path.join(REPO, 'docs/office-agent-visuals/agents-png-b64', id + '.png.b64.txt');
+      const b64 = fs.readFileSync(fs.existsSync(cleanB64) ? cleanB64 : oldB64);
       const dec = Buffer.from(b64.toString('utf8').replace(/\s+/g, ''), 'base64');
       assert(png.equals(dec), id + '.png 与最新 base64 解码字节不一致');
       assert(png.slice(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), id + '.png 不是有效 PNG');
       const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
       assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
     }
-    return 'docs 文档可访问；office.html 6 个资源版本 20270107g；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
+    return 'docs 文档可访问；office.html 5 个资源版本 20270107h；4 张 PNG 与最新 base64（agents-clean-b64 v2）字节一致且 1024×1024 RGBA';
   });
 
   await bubbleCtx.close();
@@ -1476,7 +1455,7 @@ try {
     let sync = await syncText(pg);
     assert(sync.state === 'ok' && /^自动同步 · 上次更新 \d{2}:\d{2}:\d{2}$/.test(sync.text), '同步指示文案不符: ' + JSON.stringify(sync));
     assert(await kpi(pg, 'blocked') === '0', '初始 KPI 阻塞应 0');
-    assert(/\d \/ 5 在线/.test(await pg.textContent('#ofTeamOnline')), '在岗摘要应为 N / 5 在线');
+    assert(/\d \/ 4 在线/.test(await pg.textContent('#ofTeamOnline')), '在岗摘要应为 N / 4 在线（仅内部 Agent）');
     let bub = await inspectBubbles(pg);
     assertAllCollapsed(bub, '轮询页初始');
     assert(bub.list.every((b) => !b.ping), '初始不应有提示点');
@@ -1532,7 +1511,7 @@ try {
     const callsNow = await pg.evaluate(() => window.__stateCalls);
     assert(callsNow >= 4, '轮询应持续发出 state 请求: ' + callsNow);
     await liveCtx.close();
-    return '默认 15000ms / ?poll=50 夹到 1000ms；无变化两轮不重绘 DOM；心跳→1/5 在线；agent_message→仅 workbuddy 提示点且 DOM 无正文/不展开；卡住→KPI 阻塞 0→1；共 ' + callsNow + ' 次 state 请求均非点击触发';
+    return '默认 15000ms / ?poll=50 夹到 1000ms；无变化两轮不重绘 DOM；心跳→1/4 在线；agent_message→仅 workbuddy 提示点且 DOM 无正文/不展开；卡住→KPI 阻塞 0→1；共 ' + callsNow + ' 次 state 请求均非点击触发';
   });
 
   await step('自动轮询：抽屉输入/气泡证据输入聚焦时不打断、不冲掉内容与滚动位置，失焦后补应用并保留打开状态', async () => {
@@ -2231,11 +2210,11 @@ try {
     const help = execFileSync(process.execPath, [path.join(REPO, 'scripts/office/agent-client.mjs'), '--help'], { env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 15000 });
     for (const k of ['heartbeat', 'message', 'inbox', 'claim', 'progress', 'result', 'ACTNOW_BASE', 'AGENT_TASK_TOKEN', 'AGENT_ID', '不常驻', '不轮询']) assert(help.includes(k), 'agent-client --help 缺少: ' + k);
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
-    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107g', f + ' 版本号应为 20270107g: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270107h', f + ' 版本号应为 20270107h: ' + (mm && mm[1]));
     }
-    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107g';
+    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 5 个资源 20270107h';
   });
 
   /* ================================================================ 第 3 块：P5 自媒体流程模板 + 羊毛同事 Agent 接入卡 */
@@ -2583,11 +2562,11 @@ try {
     const help = execFileSync(process.execPath, [path.join(REPO, 'scripts/handoff/wool-colleague-agent.mjs'), '--help'], { env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 15000 });
     for (const k of ['ACTNOW_BASE', 'HANDOFF_TOKEN', 'HANDOFF_INVITE_CODE', '--dry-package', '羊毛同事 Agent']) assert(help.includes(k), 'wool-colleague-agent --help 缺少: ' + k);
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
-    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107g', f + ' 版本号应为 20270107g: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270107h', f + ' 版本号应为 20270107h: ' + (mm && mm[1]));
     }
-    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107g';
+    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 5 个资源 20270107h';
   });
 
   /* ================================================================ 5. 收尾检查 */
@@ -2805,6 +2784,46 @@ try {
       }
     }
     return '直载/缓存命中/慢网（先挂起后放行、加载中不露字母、初始化预加载 4 张）全部通过；' + vpNotes.join('；');
+  });
+
+  await step('在岗面板全员上线：仅 4 个内部 Agent，心跳到位显示 4 / 4 在线（在线/工作中），owner「你」不出现', async () => {
+    await rt.supabase.query("update public.office_agents set last_seen_at = null, status = 'offline'");
+    const presCtx = await newCtx({ width: 1440, height: 900 }, ownerToken, OWNER_EMAIL);
+    const pp = await presCtx.newPage();
+    watch(pp, 'office-presence-4of4');
+    try {
+      await pp.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
+      await waitReady(pp);
+      await pp.waitForFunction(() => /0 \/ 4 在线/.test(document.getElementById('ofTeamOnline').textContent), null, { timeout: 60000 });
+      let rows = await pp.$$eval('#ofTeamList .of-agent', (els) => els.map((e) => ({ text: e.innerText.replace(/\s+/g, ' '), cls: e.className })));
+      assert(rows.length === 4 && rows.every((r) => /离线/.test(r.text) && !/online/.test(r.cls)), '重置后 4 个内部 Agent 应全部离线: ' + JSON.stringify(rows));
+      assert(!rows.some((r) => /人工负责人|最终审核官|(^|\s)你(\s|$)/.test(r.text)), '在岗面板不应出现 owner「你」: ' + JSON.stringify(rows.map((r) => r.text)));
+      const beats = [
+        { agentId: 'doubao', status: 'idle', currentTask: '项目总控 / 任务教练 · 在岗待命' },
+        { agentId: 'workbuddy', status: 'working', currentTask: '系统与数据 / 收益测算 · 核对中' },
+        { agentId: 'muse-1', status: 'working', currentTask: '执行员 / 取证 · 处理任务' },
+        { agentId: 'muse-2', status: 'idle', currentTask: '监控 / 质检 / 播报 · 在岗待命' },
+      ];
+      for (const b of beats) {
+        const r = await agentAct({ action: 'heartbeat', ...b });
+        assert(r.status === 200 && r.j.ok, b.agentId + ' 心跳失败: ' + JSON.stringify(r.j).slice(0, 200));
+      }
+      await pp.click('#ofRefresh');
+      await pp.waitForFunction(() => /4 \/ 4 在线/.test(document.getElementById('ofTeamOnline').textContent), null, { timeout: 60000 });
+      rows = await pp.$$eval('#ofTeamList .of-agent', (els) => els.map((e) => ({ text: e.innerText.replace(/\s+/g, ' '), cls: e.className })));
+      assert(rows.length === 4, '全员在线时面板仍应只有 4 个内部 Agent: ' + rows.length);
+      assert(rows.every((r) => /online/.test(r.cls) && /在线|工作中/.test(r.text)), '四个内部 Agent 应全部显示在线/工作中: ' + JSON.stringify(rows));
+      for (const b of beats) {
+        const row = rows.find((r) => r.text.indexOf(b.agentId === 'doubao' ? '豆包' : b.agentId === 'workbuddy' ? 'WorkBuddy' : b.agentId === 'muse-1' ? 'Muse-1' : 'Muse-2') >= 0);
+        assert(row && row.text.includes(b.currentTask), b.agentId + ' 行应显示真实 currentTask: ' + JSON.stringify(row));
+        if (b.status === 'working') assert(/工作中/.test(row.text), b.agentId + ' 应显示工作中: ' + row.text);
+        else assert(/在线/.test(row.text) && !/离线/.test(row.text), b.agentId + ' 应显示在线: ' + row.text);
+      }
+      assert(!rows.some((r) => /人工负责人|最终审核官|(^|\s)你(\s|$)/.test(r.text)), '全员在线时仍不应显示 owner「你」');
+      return '重置离线 0/4（4 行，无 owner）→ 四 Agent 真实心跳 → 4/4 在线（idle=在线 / working=工作中，currentTask 真实显示）';
+    } finally {
+      await presCtx.close();
+    }
   });
 
   await step('浏览器控制台无报错（办公室桌面 + 手机、项目记录页）', async () => {

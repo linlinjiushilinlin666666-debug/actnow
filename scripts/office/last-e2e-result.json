@@ -1,9 +1,9 @@
 {
-  "at": "2027-01-02T11:56:24.652Z",
-  "passed": 42,
+  "at": "2027-01-02T12:44:20.264Z",
+  "passed": 43,
   "failed": 0,
   "skipped": 0,
-  "totalMs": 131215,
+  "totalMs": 89824,
   "filter": {
     "only": "",
     "from": ""
@@ -14,290 +14,297 @@
       "name": "办公室真实数据加载：KPI 全部来自项目记录（进行中 1 / 即将到期 1），无演示假数字",
       "pass": true,
       "detail": "KPI 进行中=1 待你确认=0 反馈=0 阻塞=0 到期=1；项目 2 个；3D ready",
-      "ms": 1066
+      "ms": 946
     },
     {
       "index": 2,
-      "name": "Agent 在岗：5 个注册 Agent，无心跳全部标离线；真实心跳后 Muse-1 变在线/工作中",
+      "name": "Agent 在岗：仅展示 4 个内部 Agent（排除 owner「你」），无心跳全部离线；真实心跳后 Muse-1 变在线/工作中",
       "pass": true,
-      "detail": "5 个 Agent 初始全离线 → 心跳后 Muse-1 在线（工作中）· 1/5 在线",
-      "ms": 366
+      "detail": "在岗面板仅 4 个内部 Agent（无 owner「你」）初始 0/4 全离线 → 心跳后 Muse-1 在线（工作中）· 1/4 在线",
+      "ms": 174
     },
     {
       "index": 3,
       "name": "黑马作战桌：真实记录字段 + 4 类角色 + 7 步 + 收益「不可估值」+ 周期领取提醒",
       "pass": true,
       "detail": "7 步 / 7 角色 / 已实现 — / 预计现金收益 不可估值（未发币、无公开价格）/ 提醒 2 条",
-      "ms": 472
+      "ms": 287
     },
     {
       "index": 4,
       "name": "角色分派可配置：总控改为 WorkBuddy → 保存 → 记录写回并带指派时间与操作人",
       "pass": true,
       "detail": "director→WorkBuddy；roleMeta.assignedBy=owner；其余角色不变",
-      "ms": 169
+      "ms": 49
     },
     {
       "index": 5,
       "name": "教练面板：显示 7 步流程与当前步骤；「卡住了」→ 状态 blocked → 指派 Muse-1 → 进度日志真实入库 → 顶部紧急提醒 + KPI 阻塞",
       "pass": true,
-      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmyed67lfsz87 带 at/actor/next；KPI 阻塞=1；顶部提醒出现",
-      "ms": 744
+      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmyeewnvhfh2c 带 at/actor/next；KPI 阻塞=1；顶部提醒出现",
+      "ms": 259
     },
     {
       "index": 6,
       "name": "教练「我做完了」：无证据=自报完成待补证据；有证据=待核验；核验通过=已完成并推进；让 Muse 代做=指派 Muse-1",
       "pass": true,
       "detail": "self_reported → verify_pending（非法链接被拒）→ verify done（推进 s2）→ assign_muse blocked；4 条日志入库",
-      "ms": 1473
+      "ms": 432
     },
     {
       "index": 7,
       "name": "发布黑马公开交接包（复用既有接口）：DB 只存哈希 + 公开接口不泄露收益/账号/备份码",
       "pass": true,
-      "detail": "space=c7c14562… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段",
-      "ms": 83
+      "detail": "space=c678f0b8… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段",
+      "ms": 43
     },
     {
       "index": 8,
       "name": "羊毛同事 Agent：资料内问题正常回答（带 packageVersion）；隐私/越界问题只返回 needOwner 并进入作者「待你确认」",
       "pass": true,
-      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 1bf8ccfd…",
-      "ms": 90
+      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 2aa4e727…",
+      "ms": 45
     },
     {
       "index": 9,
       "name": "办公室实时反映：KPI 待你确认=1、顶部紧急提醒、会客区看到问题与外部会话",
       "pass": true,
       "detail": "KPI 待你确认=1；顶部提醒 + 舞台提示；会客区列出问题与会话",
-      "ms": 779
+      "ms": 365
     },
     {
       "index": 10,
       "name": "办公室会客区回复：作者亲自回复 → 落库为 role=owner → 游客 poll 立刻看到「作者本人」回复 → 待确认清零、事件自动归档",
       "pass": true,
       "detail": "owner 回复入库（replyTo=3）；poll 可见；待你确认 1→0；事件自动归档",
-      "ms": 421
+      "ms": 188
     },
     {
       "index": 11,
       "name": "反馈审核：羊毛同事提交新坑 → 办公室待审核反馈=1 → 通过并生成新版本 v2（实操补充）→ 原始项目记录零改动；公开包不含隐私",
       "pass": true,
       "detail": "feedback pending→approved（v2，备注已存）；原始项目记录逐字节相同；公开包 v2 含「实操补充」",
-      "ms": 884
+      "ms": 395
     },
     {
       "index": 12,
       "name": "撤销立即生效：撤销分享后公开接口/聊天接口 410 revoked，办公室显示已撤销，反馈审核不受影响",
       "pass": true,
       "detail": "公开/聊天接口均 410 revoked；会客区显示「已撤销」",
-      "ms": 95
+      "ms": 38
     },
     {
       "index": 13,
       "name": "项目记录页升级：卡片显示角色、步骤状态、收益「不可估值」、提醒、协作进度日志；按钮改为「交给羊毛同事」且仍能打开交接室",
       "pass": true,
       "detail": "角色/收益不可估值/权益分类/周期提醒/步骤状态/协作日志齐全；「交给羊毛同事」按钮仍打开交接室",
-      "ms": 561
+      "ms": 732
     },
     {
       "index": 14,
       "name": "回归：原有项目记录功能正常（统计、筛选、新增表单、导出按钮、云同步状态）",
       "pass": true,
       "detail": "统计 8 项；搜索过滤正常；新增表单可打开；云备份状态：「已开启：新增或修改项目后自动备份到云端」",
-      "ms": 407
+      "ms": 362
     },
     {
       "index": 15,
       "name": "393px 手机端办公室：全景 / 作战桌 / 教练 / 会客区 均无横向滚动",
       "pass": true,
       "detail": "393×852：总览/作战桌/教练/会客区 scrollWidth=393，抽屉内部无横向溢出",
-      "ms": 744
+      "ms": 293
     },
     {
       "index": 16,
       "name": "初始 4 个气泡全部折叠：只显示职位胶囊（无欢迎语/按钮/头像/输入框），底边中心贴各自头顶锚点且互不重叠",
       "pass": true,
-      "detail": "4 个胶囊仅职位文本；底边=头顶锚点（y=376.9）；pairwise 无重叠；DOM 无正文/按钮/头像/输入框",
-      "ms": 200
+      "detail": "4 个胶囊仅职位文本；底边=头顶锚点（y=376.5）；pairwise 无重叠；DOM 无正文/按钮/头像/输入框",
+      "ms": 108
     },
     {
       "index": 17,
       "name": "单展开切换：点豆包胶囊只展开豆包；点 WorkBuddy 胶囊豆包收起、只展开 WorkBuddy；点正文/按钮不误收起；头部/收起/Esc/空白点击均收回胶囊",
       "pass": true,
       "detail": "豆包→WorkBuddy 单展开切换；正文/按钮点击不收起；头部/收起按钮/Esc/空白点击均收起；WorkBuddy 真实数据（投入$0/已实现—/不可估值/提醒N条）",
-      "ms": 3259
+      "ms": 2025
     },
     {
       "index": 18,
       "name": "点 3D 小人：优先展开该 Agent 气泡且右侧抽屉保持关闭；再点同一小人收起",
       "pass": true,
       "detail": "点 3D 豆包/WorkBuddy → 只展开对应气泡且 drawer.hidden=true；再点同一小人 → 收起为胶囊",
-      "ms": 651
+      "ms": 411
     },
     {
       "index": 19,
       "name": "豆包逐步引导：我需要协助 → 只教第 1 步（项目名·第1/3步/做什么/证据要求/输入框/按钮）；空证据、非法证据、合法证据、核验通过全部真实写回",
       "pass": true,
       "detail": "guiding 第 1/3 步 → 无证据 self_reported(+日志) → 非法证据被拒 → 合法证据 verify_pending → 核验通过 done 并推进第 2/3 步；刷新后默认折叠、重开仍第 2 步",
-      "ms": 4559
+      "ms": 3120
     },
     {
       "index": 20,
       "name": "卡住了：真实步骤 blocked + 指派 Muse-1 + 阻塞事件/KPI；Muse-1 气泡显示「收到指派…尚未完成排查」且不假称完成",
       "pass": true,
       "detail": "s2=blocked+Muse-1；阻塞事件/KPI/日志入库；Muse-1 气泡=收到指派（在线 · 工作中，未假称完成）；豆包已自动收起",
-      "ms": 1094
+      "ms": 713
     },
     {
       "index": 21,
       "name": "真实数据应答：WorkBuddy 收益不可估值不编数字；Muse-2 统计与 KPI 一致；点气泡内按钮不误收起",
       "pass": true,
       "detail": "WorkBuddy=已投入$0/已实现—/预计不可估值(未发币、无公开价格)/提醒N条；Muse-2=与 KPI 一致的 5 项统计",
-      "ms": 1755
+      "ms": 1022
     },
     {
       "index": 22,
       "name": "agent_message 实时接入：折叠胶囊只做提示点/高亮（不自动展开、不泄露正文）；展开后看到最新内容并标实时消息/离线上次消息",
       "pass": true,
       "detail": "心跳后推送→折叠胶囊高亮+aria 提示且 DOM 无正文/无自动展开；展开 workbuddy=实时消息+CTA 打开真实作战桌；muse-2=离线 · 上次消息",
-      "ms": 2150
+      "ms": 1373
     },
     {
       "index": 23,
       "name": "三视口定位（1440×900 / 1024×768 / 393×852）：各自头顶锚点、底边上方 9px、尾巴对准头部、最大高度不超舞台（内部滚动）、无底部裁切、无横向溢出",
       "pass": true,
       "detail": "1440×900 豆包 264×259 尾巴x=279/278 内部滚动 257/257；1024×768 豆包 264×259 尾巴x=156/155 内部滚动 257/257；393×852 豆包 280×167 尾巴x=128/127 内部滚动 201/165",
-      "ms": 8532
+      "ms": 5631
     },
     {
       "index": 24,
       "name": "磨砂玻璃视觉：折叠胶囊与展开卡片均为半透明（alpha 0.45–0.65）+ backdrop-filter blur（含 -webkit-），四家强调色保留，动效只用 opacity/translate，reduced-motion 关闭",
       "pass": true,
       "detail": "胶囊 alpha=0.5 blur(14px)；展开 alpha=0.56 blur(16px)；强调色 #9a7bff/#5aa7ff/#e3cfa5/#3ee08f；reduced-motion 动画 none；preview.html 4 卡片可用",
-      "ms": 1387
+      "ms": 1113
     },
     {
       "index": 25,
       "name": "WebGL 不可用降级：4 个职位胶囊 + 点击展开完整卡片，引导/按钮可用，点空白可收起，无横向滚动",
       "pass": true,
       "detail": "?nogl=1 → 4 个职位胶囊可点；豆包展开第 2/3 步（已有阻塞指派）内容与按钮完整、无横向滚动；点空白收起",
-      "ms": 3075
+      "ms": 2111
     },
     {
       "index": 26,
       "name": "393px 手机端：默认折叠 4 个窄胶囊不重叠；点豆包展开（宽 280）紧凑完整；「我需要协助」→ 引导 → 点按钮真实落库",
       "pass": true,
       "detail": "393×852：胶囊 38.5px 窄标签不重叠；展开 280px 贴头顶（尾巴指向头部）；引导第 2/3 步可操作并真实写回 self_reported；豆包/WorkBuddy 展开可见气泡零重叠",
-      "ms": 3450
+      "ms": 2450
     },
     {
       "index": 27,
-      "name": "Agent 形象接入：真 3D 模型(model)优先 + 气泡/在岗头像加载 1024px；缺图仍 model；缺模型模块回退 Sprite；双缺回退程序小人与首字圆形",
+      "name": "Agent 形象接入：四 Agent 透明立绘 Sprite（不加载 office-agent-models.js，getSpriteInfo 均 sprite）+ 气泡/在岗头像 1024px；缺图回退程序小人不白屏",
       "pass": true,
-      "detail": "真模型 model×4 + 头顶锚点 + 头像 1024px；缺图仍 model + noimg 首字占位；缺模型模块回退 sprite×4；双缺回退 fallback×4 不黑屏",
-      "ms": 6499
+      "detail": "四 Agent 透明立绘 sprite×4（锚点≈1.98 + 头像 1024px；无 office-agent-models.js/OfficeAgentModels 请求）；缺 PNG 回退程序小人 fallback×4 不白屏 + 气泡 noimg 首字占位",
+      "ms": 2123
     },
     {
       "index": 28,
       "name": "气泡文档与静态资源：数据契约/接入文档存在；office.html 版本号统一；PNG 为 1024×1024 RGBA 且与最新 base64 解码一致",
       "pass": true,
-      "detail": "docs 文档可访问；office.html 6 个资源版本 20270107g；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA",
-      "ms": 31
+      "detail": "docs 文档可访问；office.html 5 个资源版本 20270107h；4 张 PNG 与最新 base64（agents-clean-b64 v2）字节一致且 1024×1024 RGBA",
+      "ms": 14
     },
     {
       "index": 29,
       "name": "自动轮询：默认 15s（测试注入可调且最小 1000ms）；无变化不重绘 DOM；心跳/agent_message/卡住后不点刷新，一个周期内自动更新在线/提示点/KPI（不自动展开、不泄露正文）",
       "pass": true,
-      "detail": "默认 15000ms / ?poll=50 夹到 1000ms；无变化两轮不重绘 DOM；心跳→1/5 在线；agent_message→仅 workbuddy 提示点且 DOM 无正文/不展开；卡住→KPI 阻塞 0→1；共 6 次 state 请求均非点击触发",
-      "ms": 7731
+      "detail": "默认 15000ms / ?poll=50 夹到 1000ms；无变化两轮不重绘 DOM；心跳→1/4 在线；agent_message→仅 workbuddy 提示点且 DOM 无正文/不展开；卡住→KPI 阻塞 0→1；共 6 次 state 请求均非点击触发",
+      "ms": 6322
     },
     {
       "index": 30,
       "name": "自动轮询：抽屉输入/气泡证据输入聚焦时不打断、不冲掉内容与滚动位置，失焦后补应用并保留打开状态",
       "pass": true,
       "detail": "抽屉输入：deferred 期间输入/焦点/抽屉滚动(90)不变，失焦后补应用且内容与滚动保留；气泡证据输入：deferred 期间不收起/不丢输入/不改滚动，失焦后保留 guiding+证据并应用心跳",
-      "ms": 8215
+      "ms": 6763
     },
     {
       "index": 31,
       "name": "自动轮询：document.hidden 暂停、切回可见立即补一次；连续失败退避 2x/4x 并恢复；401 停止轮询并提示登录过期（控制台 0 错）",
       "pass": true,
       "detail": "隐藏 1900ms 0 请求→可见立即补 1 次；失败退避 1000→2000→4000→成功恢复 1000；401 停止轮询并显示登录已过期",
-      "ms": 14889
+      "ms": 13673
     },
     {
       "index": 32,
       "name": "Agent 任务闭环（页面自动同步 + agent-client.mjs）：卡住生成 pending → 脚本 inbox/claim → 「Agent 处理中 · Muse-1」+ 日志 + 气泡已接单 → progress → result 带证据「待你核验」→ 用户核验通过 → verified；done/skip 取消任务",
       "pass": true,
       "detail": "卡住→pending；脚本 inbox/claim→Agent 处理中·Muse-1+日志+气泡提示点；progress→日志/气泡；坏证据 400；result 带证据→待你核验（非 done）+事件+CTA；用户核验→verified+事件归档；done/skip 取消任务",
-      "ms": 7052
+      "ms": 5427
     },
     {
       "index": 33,
       "name": "豆包对话教练（桌面端）：气泡内对话区发送→loading→豆包回复（引用当前步骤/证据）、不收起气泡、不冲掉证据输入、不改步骤；刷新后历史仍在；教练抽屉对话+主按钮真实写回；模型未配置 503 清晰降级",
       "pass": true,
       "detail": "气泡对话：loading→豆包回复引用第 1/3 步/证据，不收起、不改步骤、保留证据输入；刷新后历史仍在；抽屉对话+主按钮写回 verify_pending（coachChat 保留）；503 降级清晰且不伪造回复/保留草稿，恢复后重试成功",
-      "ms": 7973
+      "ms": 5766
     },
     {
       "index": 34,
       "name": "豆包对话教练（393px 手机 + ?nogl=1 降级）：输入框/发送按钮可点、无横向溢出、主按钮可达可点；降级卡片内对话可用",
       "pass": true,
       "detail": "393px：对话区在气泡内、输入/发送可点(高≥30/宽≥44)、无横向溢出；发送→回复后仍展开、证据保留；滚动后主按钮命中可点并真实写回 self_reported；?nogl=1 降级卡片对话可用且无溢出",
-      "ms": 4221
+      "ms": 2929
     },
     {
       "index": 35,
       "name": "第 2 块文档与接入桥：Agent 执行 API 文档 / 教练对话 API 文档 / 数据契约 / 实时报告；agent-client.mjs --help 列全子命令且无常驻轮询/无写死 token",
       "pass": true,
-      "detail": "4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107g",
-      "ms": 80
+      "detail": "4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 5 个资源 20270107h",
+      "ms": 47
     },
     {
       "index": 36,
       "name": "P5 自媒体流程模板（桌面端作战桌）：下拉+说明+内联确认 → 套用后 8 步 m1..m8 + 模板日志 → 再次套用无新增不重复 → 本地未同步项目提示先同步 → 教练按自媒体步骤引导并真实推进 → 豆包对话引用当前步",
       "pass": true,
       "detail": "入口下拉 media-v1（8 步）+ 说明含 $BTC；内联确认不写库；套用→8 步 m1..m8 + 模板日志 + currentStepId=m1；再次套用无新增/不重复；本地未同步项目提示先同步；教练展示证据提示/准备/风险并在核验后推进到 m2；豆包对话引用自媒体第 2 步",
-      "ms": 3185
+      "ms": 1361
     },
     {
       "index": 37,
       "name": "P5 自媒体流程模板（393px 手机端）：套用按钮与确认框可点不溢出 → 套用后 8 步无横向滚动 → 教练面板显示第 1/8 步与证据提示",
       "pass": true,
       "detail": "393×852：模板按钮/确认框可点且不溢出；套用 8 步无横向滚动；再次套用提示无新增；教练显示当前第 1/8 步、证据提示与风险",
-      "ms": 2194
+      "ms": 880
     },
     {
       "index": 38,
       "name": "交给羊毛同事 Agent 接入卡（交接发布成功 + 办公室会客区）：发布后可复制接入提示词/参考客户端命令（含站点/token/邀请码/API 要点/安全边界）→ 撤销后禁用并说明原因；未发布/非本人空间禁用；静态资源不含 token",
       "pass": true,
       "detail": "交接发布成功卡与办公室会客区卡均就绪（提示词含站点/token/邀请码/API 要点/安全边界；命令含 3 个变量）；交接室·接入提示词：已复制（剪贴板一致）；交接室·参考客户端命令：已复制（剪贴板一致）；办公室·接入提示词：已复制（剪贴板一致）；办公室·参考客户端命令：已复制（剪贴板一致）；撤销后本地保存即时清除且按钮禁用说明原因；未发布/非本人空间禁用且不泄露伪造 token；静态资源不含动态 token/邀请码",
-      "ms": 4126
+      "ms": 2085
     },
     {
       "index": 39,
       "name": "第 3 块文档与参考客户端：羊毛同事指南 / P5 模板文档 / P5-羊毛报告 / 数据契约；wool-colleague-agent.mjs --help 与无写死 token",
       "pass": true,
-      "detail": "3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107g",
-      "ms": 82
+      "detail": "3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 5 个资源 20270107h",
+      "ms": 48
     },
     {
       "index": 40,
       "name": "数据契约与文档存在且包含关键字段",
       "pass": true,
       "detail": "docs/office-data-contract.md 可访问，含注册表/字段/事件/接口",
-      "ms": 2
+      "ms": 4
     },
     {
       "index": 41,
       "name": "头像加载与裁切回归：4 个在岗头像与展开气泡头像 complete/naturalWidth=1024/可见、fallback 字母不显示；直载+慢网+缓存命中；1440/1024/980/393/360 零重叠无横滚",
       "pass": true,
       "detail": "直载/缓存命中/慢网（先挂起后放行、加载中不露字母、初始化预加载 4 张）全部通过；1440×900(4头像+4气泡/无重叠)；1024×768(4头像+4气泡/无重叠)；980×700(4头像+4气泡/无重叠)；393×852(4头像+4气泡/无重叠)；360×800(4头像+4气泡/无重叠)",
-      "ms": 13957
+      "ms": 10043
     },
     {
       "index": 42,
+      "name": "在岗面板全员上线：仅 4 个内部 Agent，心跳到位显示 4 / 4 在线（在线/工作中），owner「你」不出现",
+      "pass": true,
+      "detail": "重置离线 0/4（4 行，无 owner）→ 四 Agent 真实心跳 → 4/4 在线（idle=在线 / working=工作中，currentTask 真实显示）",
+      "ms": 560
+    },
+    {
+      "index": 43,
       "name": "浏览器控制台无报错（办公室桌面 + 手机、项目记录页）",
       "pass": true,
       "detail": "pageerror / console error = 0",

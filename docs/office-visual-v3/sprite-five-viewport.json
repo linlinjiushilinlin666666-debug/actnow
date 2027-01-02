@@ -1,0 +1,621 @@
+{
+  "at": "2027-01-02T12:42:12.716Z",
+  "browser": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "viewports": [
+    {
+      "vp": {
+        "width": 1440,
+        "height": 900
+      },
+      "shot": "sprite-1440x900.png",
+      "checks": {
+        "spriteOk": true,
+        "anchorsOk": true,
+        "overlapFree": true,
+        "noHScroll": true,
+        "noModel": true,
+        "team4": true,
+        "ready": true,
+        "consoleErrors": true,
+        "openOk": true
+      },
+      "sprites": {
+        "doubao": "sprite",
+        "workbuddy": "sprite",
+        "muse-1": "sprite",
+        "muse-2": "sprite"
+      },
+      "anchors": {
+        "doubao": {
+          "x": 278,
+          "y": 376.5,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "workbuddy": {
+          "x": 360.93,
+          "y": 391.88,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-1": {
+          "x": 452.28,
+          "y": 408.81,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-2": {
+          "x": 170.93,
+          "y": 414.51,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        }
+      },
+      "modelLib": false,
+      "modelScript": [],
+      "teamRows": 4,
+      "teamTitle": "0 / 4 在线",
+      "avatarOk": true,
+      "stage": {
+        "w": 844,
+        "h": 782.15625
+      },
+      "bubbles": [
+        {
+          "agent": "doubao",
+          "open": false,
+          "cls": "of-bubble of-bubble--doubao of-bubble--collapsed",
+          "rect": {
+            "l": 229,
+            "t": 363,
+            "r": 326.59375,
+            "b": 377
+          },
+          "visible": true,
+          "text": "总控 / 任务教练"
+        },
+        {
+          "agent": "workbuddy",
+          "open": false,
+          "cls": "of-bubble of-bubble--workbuddy of-bubble--collapsed",
+          "rect": {
+            "l": 297,
+            "t": 378,
+            "r": 424.890625,
+            "b": 392
+          },
+          "visible": true,
+          "text": "系统与数据 / 收益测算"
+        },
+        {
+          "agent": "muse-1",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-1 of-bubble--collapsed",
+          "rect": {
+            "l": 409,
+            "t": 395,
+            "r": 496.484375,
+            "b": 409
+          },
+          "visible": true,
+          "text": "执行员 / 取证"
+        },
+        {
+          "agent": "muse-2",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-2 of-bubble--collapsed",
+          "rect": {
+            "l": 116,
+            "t": 401,
+            "r": 224.578125,
+            "b": 415
+          },
+          "visible": true,
+          "text": "监控 / 质检 / 播报"
+        }
+      ],
+      "scrollW": 1440,
+      "innerW": 1440,
+      "ready": true,
+      "openCheck": {
+        "open": true,
+        "bottom": 368.0625,
+        "anchorY": 376.5,
+        "tailX": 279,
+        "anchorX": 278,
+        "scrollW": 1440,
+        "innerW": 1440,
+        "pass": true
+      },
+      "pass": true
+    },
+    {
+      "vp": {
+        "width": 1024,
+        "height": 768
+      },
+      "shot": "sprite-1024x768.png",
+      "checks": {
+        "spriteOk": true,
+        "anchorsOk": true,
+        "overlapFree": true,
+        "noHScroll": true,
+        "noModel": true,
+        "team4": true,
+        "ready": true,
+        "consoleErrors": true
+      },
+      "sprites": {
+        "doubao": "sprite",
+        "workbuddy": "sprite",
+        "muse-1": "sprite",
+        "muse-2": "sprite"
+      },
+      "anchors": {
+        "doubao": {
+          "x": 155.2,
+          "y": 288.14,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "workbuddy": {
+          "x": 212.88,
+          "y": 298.79,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-1": {
+          "x": 275.61,
+          "y": 310.37,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-2": {
+          "x": 84.67,
+          "y": 315.14,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        }
+      },
+      "modelLib": false,
+      "modelScript": [],
+      "teamRows": 4,
+      "teamTitle": "0 / 4 在线",
+      "avatarOk": true,
+      "stage": {
+        "w": 514,
+        "h": 600.15625
+      },
+      "bubbles": [
+        {
+          "agent": "doubao",
+          "open": false,
+          "cls": "of-bubble of-bubble--doubao of-bubble--collapsed",
+          "rect": {
+            "l": 138,
+            "t": 268,
+            "r": 173,
+            "b": 287.5
+          },
+          "visible": true,
+          "text": "总控 / 任务教练"
+        },
+        {
+          "agent": "workbuddy",
+          "open": false,
+          "cls": "of-bubble of-bubble--workbuddy of-bubble--collapsed",
+          "rect": {
+            "l": 195,
+            "t": 279,
+            "r": 230,
+            "b": 298.5
+          },
+          "visible": true,
+          "text": "系统与数据 / 收益测算"
+        },
+        {
+          "agent": "muse-1",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-1 of-bubble--collapsed",
+          "rect": {
+            "l": 258,
+            "t": 290,
+            "r": 293,
+            "b": 309.5
+          },
+          "visible": true,
+          "text": "执行员 / 取证"
+        },
+        {
+          "agent": "muse-2",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-2 of-bubble--collapsed",
+          "rect": {
+            "l": 67,
+            "t": 295,
+            "r": 102,
+            "b": 314.5
+          },
+          "visible": true,
+          "text": "监控 / 质检 / 播报"
+        }
+      ],
+      "scrollW": 1024,
+      "innerW": 1024,
+      "ready": true,
+      "openCheck": null,
+      "pass": true
+    },
+    {
+      "vp": {
+        "width": 980,
+        "height": 700
+      },
+      "shot": "sprite-980x700.png",
+      "checks": {
+        "spriteOk": true,
+        "anchorsOk": true,
+        "overlapFree": true,
+        "noHScroll": true,
+        "noModel": true,
+        "team4": true,
+        "ready": true,
+        "consoleErrors": true
+      },
+      "sprites": {
+        "doubao": "sprite",
+        "workbuddy": "sprite",
+        "muse-1": "sprite",
+        "muse-2": "sprite"
+      },
+      "anchors": {
+        "doubao": {
+          "x": 144.73,
+          "y": 255.49,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "workbuddy": {
+          "x": 195.88,
+          "y": 264.93,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-1": {
+          "x": 251.5,
+          "y": 275.2,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-2": {
+          "x": 82.2,
+          "y": 279.43,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        }
+      },
+      "modelLib": false,
+      "modelScript": [],
+      "teamRows": 4,
+      "teamTitle": "0 / 4 在线",
+      "avatarOk": true,
+      "stage": {
+        "w": 470,
+        "h": 532.15625
+      },
+      "bubbles": [
+        {
+          "agent": "doubao",
+          "open": false,
+          "cls": "of-bubble of-bubble--doubao of-bubble--collapsed",
+          "rect": {
+            "l": 127,
+            "t": 235,
+            "r": 162,
+            "b": 254.5
+          },
+          "visible": true,
+          "text": "总控 / 任务教练"
+        },
+        {
+          "agent": "workbuddy",
+          "open": false,
+          "cls": "of-bubble of-bubble--workbuddy of-bubble--collapsed",
+          "rect": {
+            "l": 178,
+            "t": 245,
+            "r": 213,
+            "b": 264.5
+          },
+          "visible": true,
+          "text": "系统与数据 / 收益测算"
+        },
+        {
+          "agent": "muse-1",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-1 of-bubble--collapsed",
+          "rect": {
+            "l": 234,
+            "t": 255,
+            "r": 269,
+            "b": 274.5
+          },
+          "visible": true,
+          "text": "执行员 / 取证"
+        },
+        {
+          "agent": "muse-2",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-2 of-bubble--collapsed",
+          "rect": {
+            "l": 65,
+            "t": 259,
+            "r": 100,
+            "b": 278.5
+          },
+          "visible": true,
+          "text": "监控 / 质检 / 播报"
+        }
+      ],
+      "scrollW": 980,
+      "innerW": 980,
+      "ready": true,
+      "openCheck": null,
+      "pass": true
+    },
+    {
+      "vp": {
+        "width": 393,
+        "height": 852
+      },
+      "shot": "sprite-393x852.png",
+      "checks": {
+        "spriteOk": true,
+        "anchorsOk": true,
+        "overlapFree": true,
+        "noHScroll": true,
+        "noModel": true,
+        "team4": true,
+        "ready": true,
+        "consoleErrors": true
+      },
+      "sprites": {
+        "doubao": "sprite",
+        "workbuddy": "sprite",
+        "muse-1": "sprite",
+        "muse-2": "sprite"
+      },
+      "anchors": {
+        "doubao": {
+          "x": 127.45,
+          "y": 180.55,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "workbuddy": {
+          "x": 167.21,
+          "y": 187.92,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-1": {
+          "x": 211.02,
+          "y": 196.04,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-2": {
+          "x": 76.1,
+          "y": 198.77,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        }
+      },
+      "modelLib": false,
+      "modelScript": [],
+      "teamRows": 4,
+      "teamTitle": "0 / 4 在线",
+      "avatarOk": true,
+      "stage": {
+        "w": 393,
+        "h": 374.875
+      },
+      "bubbles": [
+        {
+          "agent": "doubao",
+          "open": false,
+          "cls": "of-bubble of-bubble--doubao of-bubble--collapsed",
+          "rect": {
+            "l": 110,
+            "t": 161,
+            "r": 145,
+            "b": 180.5
+          },
+          "visible": true,
+          "text": "总控 / 任务教练"
+        },
+        {
+          "agent": "workbuddy",
+          "open": false,
+          "cls": "of-bubble of-bubble--workbuddy of-bubble--collapsed",
+          "rect": {
+            "l": 150,
+            "t": 168,
+            "r": 185,
+            "b": 187.5
+          },
+          "visible": true,
+          "text": "系统与数据 / 收益测算"
+        },
+        {
+          "agent": "muse-1",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-1 of-bubble--collapsed",
+          "rect": {
+            "l": 194,
+            "t": 176,
+            "r": 229,
+            "b": 195.5
+          },
+          "visible": true,
+          "text": "执行员 / 取证"
+        },
+        {
+          "agent": "muse-2",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-2 of-bubble--collapsed",
+          "rect": {
+            "l": 59,
+            "t": 179,
+            "r": 94,
+            "b": 198.5
+          },
+          "visible": true,
+          "text": "监控 / 质检 / 播报"
+        }
+      ],
+      "scrollW": 393,
+      "innerW": 393,
+      "ready": true,
+      "openCheck": null,
+      "pass": true
+    },
+    {
+      "vp": {
+        "width": 360,
+        "height": 800
+      },
+      "shot": "sprite-360x800.png",
+      "checks": {
+        "spriteOk": true,
+        "anchorsOk": true,
+        "overlapFree": true,
+        "noHScroll": true,
+        "noModel": true,
+        "team4": true,
+        "ready": true,
+        "consoleErrors": true
+      },
+      "sprites": {
+        "doubao": "sprite",
+        "workbuddy": "sprite",
+        "muse-1": "sprite",
+        "muse-2": "sprite"
+      },
+      "anchors": {
+        "doubao": {
+          "x": 115.18,
+          "y": 169.47,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "workbuddy": {
+          "x": 152.51,
+          "y": 176.39,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-1": {
+          "x": 193.63,
+          "y": 184.02,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        },
+        "muse-2": {
+          "x": 66.99,
+          "y": 186.58,
+          "visible": true,
+          "headY": 1.98,
+          "occludedBy": null
+        }
+      },
+      "modelLib": false,
+      "modelScript": [],
+      "teamRows": 4,
+      "teamTitle": "0 / 4 在线",
+      "avatarOk": true,
+      "stage": {
+        "w": 360,
+        "h": 352
+      },
+      "bubbles": [
+        {
+          "agent": "doubao",
+          "open": false,
+          "cls": "of-bubble of-bubble--doubao of-bubble--collapsed",
+          "rect": {
+            "l": 98,
+            "t": 149,
+            "r": 133,
+            "b": 168.5
+          },
+          "visible": true,
+          "text": "总控 / 任务教练"
+        },
+        {
+          "agent": "workbuddy",
+          "open": false,
+          "cls": "of-bubble of-bubble--workbuddy of-bubble--collapsed",
+          "rect": {
+            "l": 135,
+            "t": 156,
+            "r": 170,
+            "b": 175.5
+          },
+          "visible": true,
+          "text": "系统与数据 / 收益测算"
+        },
+        {
+          "agent": "muse-1",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-1 of-bubble--collapsed",
+          "rect": {
+            "l": 176,
+            "t": 164,
+            "r": 211,
+            "b": 183.5
+          },
+          "visible": true,
+          "text": "执行员 / 取证"
+        },
+        {
+          "agent": "muse-2",
+          "open": false,
+          "cls": "of-bubble of-bubble--muse-2 of-bubble--collapsed",
+          "rect": {
+            "l": 49,
+            "t": 167,
+            "r": 84,
+            "b": 186.5
+          },
+          "visible": true,
+          "text": "监控 / 质检 / 播报"
+        }
+      ],
+      "scrollW": 360,
+      "innerW": 360,
+      "ready": true,
+      "openCheck": null,
+      "pass": true
+    }
+  ]
+}

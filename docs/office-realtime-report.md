@@ -1,7 +1,7 @@
 # ActNow · AI 协作办公室 · 第 2 块验收报告（实时协作闭环 + 豆包 AI 对话教练）
 
-> 日期：2027-01-07（仓库时间；实测 2027-01-02）· 累计基线：`46f23cf`（含 `2e02e6a` 头像加载/裁切修复与 Muse 五视口验收记录）；办公室资源版本为 `?v=20270107g`，`auth-gate.js` 版本为 `?v=20270103b`
-> 本轮未改动：`office3d/`、`office3d.js`、`office-agent-models.js`、`office.js` 的 `layoutBubbles` 胶囊定位逻辑与 `ox>0.5 && oy>0.5` 遮挡阈值（保持 Muse 的 3D/视觉/取景实现）；`office.css` / `office-agent-theme.css` 仅追加头像圆角裁切与 fallback 可见性规则，不改气泡定位/尺寸/视觉主题。
+> 日期：2027-01-07（仓库时间；实测 2027-01-02）· 累计基线：`4d1a242`（Muse「Agent 立绘抠图净化 v2 base64+报告」，含 `a313810` 云端同步防丢修复；本轮 3D 透明立绘 Sprite 替换低多边形模型 + 本地在岗心跳上线）；办公室 `office.html` 资源版本为 `?v=20270107h`（**5 个资源，不再加载 `office-agent-models.js`**），`auth-gate.js` 版本为 `?v=20270103b`
+> 本轮改动范围：`office3d/main.js` + 重建 `office3d.js`、`office.html`、`office.js`（仅在岗面板过滤 owner）、`scripts/office/{local-presence.ps1,install-local-presence.ps1,presence-local-test.mjs,sprite-five-viewport-check.mjs}`、`scripts/office/{api-smoke,e2e}.mjs`、文档与 `docs/office-visual-v3/sprite-*` 截图/`sprite-five-viewport.json`；`office.css` / `office-agent-theme.css` / `office-realtime.css` / `office3d/avatar.js` / `office3d/world.js` / `office3d/data.js` 未改，`layoutBubbles` 与 `ox>0.5&&oy>0.5` 遮挡阈值未改。
 
 ## 1. 交付内容
 
@@ -64,6 +64,23 @@
   - 新增 `scripts/handoff/auth-gate-sync-test.mjs`（Node `vm` 执行真实 `auth-gate.js` 源码 + 受控 fetch，精确断言 GET/SAVE 次数、上传内容与本地/云端状态）：**14 passed, 0 failed**。覆盖：云端 3+本地空/`[]` → GET=1、SAVE=0、云端仍 3 且本地回填；云端 3+本地 1 条新增 → 合并 4 条上传 1 次；同 id 本地较新 → 本地胜出且其余保留；同 id 本地较旧 → 云端胜出且 SAVE=0；并发 `syncNow+syncProjects+syncNow` 与先 `syncProjects` 后 `syncNow` 均 GET=1/SAVE=1 且合并 4 条；GET 网络/500/`ok:false` → `syncNow=false`、SAVE=0；GET 401 refresh 成功重试/失败登出且 SAVE=0；上传 502/网络/401 失败 → `syncNow=false` 且云端仍 3 条；未登录无请求。
   - `scripts/handoff/e2e.mjs` 新增真实浏览器步骤「新设备空本地数据保护」：真实云端 3 条 + 全新 context 仅注入登录态、清空 `actnow-projects-v1` → 打开 `#projects` 后清空本地 → 调 `ActNowHandoff.open()` 走真实 `syncNow` → 云端仍 3 条且内容完整、无空数组 `projects-save`、`create_draft` 成功 `phase=ready`（不报 `project_not_found`）、本地回填 3 条。handoff e2e 现为 **24 passed, 0 failed**（16.0s）。
 
+### 1.8 3D 舞台换透明立绘 Sprite（基线 `4d1a242`，不再用低多边形模型）
+- **实现（`office3d/main.js`）**：四个内部 Agent 一律直接 `tryLoadAgentSprite()` 加载 `/assets/office/agents/{id}.png`，完全移除 `tryBuildAgentModel` / `OfficeAgentModels.create` / `MODEL_SCALE` / `rt.model` 分支；`office.html` 删除 `office-agent-models.js` 脚本标签（文件保留未动）。`SPRITE_SCALE=2.544 / SPRITE_BASE_Y=0.942 / AGENT_ANCHOR_Y≈1.98` 与气泡锚点公式不变。
+- **透明边缘防白边**：Sprite 仍 `transparent:true, alphaTest:0.06`（0.06×255≈15，与 Muse 清理 alpha<16 雾边一致）、`depthWrite:false, toneMapped:false`，新增 `tex.premultiplyAlpha=true` + `SpriteMaterial.premultipliedAlpha=true`（预乘 alpha 上传/混合，透明像素 RGB 不参与边缘采样）；加载期间先隐藏程序小人避免闪低多边形，加载失败才恢复程序小人（`fallback`）。
+- **名称标签/点击热区/待机/锚点**：`avatar.userData.label`、`addHitMesh` 透明命中柱、`tick` 的 Sprite 轻浮动/轻摆（±0.035、±0.018rad）保持；`getAgentAnchors()` 用立绘头顶 `AGENT_ANCHOR_Y=1.98` 投影并保留射线遮挡检测；`getSpriteInfo()` 返回 `sprite`（加载中 `loading`，失败 `fallback`），`getModelInfo` 仍为别名。
+- **PNG 素材核对（`assets/office/agents/*.png`，Muse 净化 v2）**：已按最新 `docs/office-agent-visuals/agents-clean-b64/*.png.b64.txt`（Muse 提交 `4d1a242`，旧 `agents-png-b64` 保留未覆盖）解码覆盖并提交入库；4 张均为 1024×1024 8bit RGBA，字节/sha256 与 v2 base64 及 `agents-clean-v2-report.md` 完全一致：`doubao 3bfb500b3be55fafa8cd3175bc1708ead4f3722467b7d594167d97edf8fe39e6`（668166 B）、`workbuddy 6598d661e25876114ee45e94ef4a76ebcedfdd4e35b81cfcc0a6fc25c63abe5d`（657212 B）、`muse-1 c9e2da8a1761a933d8c863bedf682fbbf051e016375f5e19b7b18e5ff6791aa7`（561182 B）、`muse-2 17c1e88d7e813cdafa80fb78458f16ccc1df4e6f79f9a1e0748deb13acb570bb`（567561 B）。v2 做 alpha 收缩净化/去除孤立点/边缘白边去污染，人物占位与锚点参数不变；`api-smoke`/`e2e` 的 PNG 校验改为优先读取 `agents-clean-b64`。
+- **构建与版本**：运行 `node office3d/build.mjs` 重建 `office3d.js`（570 KB）；`office.html` 5 个资源（`office.css / office-agent-theme.css / office-realtime.css / office3d.js / office.js`）统一 `?v=20270107h`，同步 `api-smoke`/`e2e` 断言。
+- **五视口实测（`scripts/office/sprite-five-viewport-check.mjs`，系统 Chrome headless）**：1440×900 / 1024×768 / 980×700 / 393×852 / 360×800 全部 `getSpriteInfo()` 四人 `sprite`、锚点 `visible=true` 且 `headY=1.98`、折叠气泡零重叠、无横向滚动、`OfficeAgentModels` 未加载、console/pageerror 0；1440 豆包展开底边 368.06 vs 锚点 376.5（上方 8.44px，误差≤2.5）尾巴对准头部（279 vs 278）。截图存 `docs/office-visual-v3/sprite-{1440x900,1024x768,980x700,393x852,360x800}.png` 与 `sprite-1440x900-doubao-open.png`，原始测量 `docs/office-visual-v3/sprite-five-viewport.json`。
+- **测试更新**：e2e [27] 改为断言四 Agent `sprite×4`、无 `office-agent-models.js`/`OfficeAgentModels` 请求、4 张 PNG 各 1 次请求、锚点≈1.98、气泡/在岗头像 1024；保留缺图 404 回退测试（`fallback×4`、`ready=true`、画布可见不白屏、气泡 `noimg` 首字占位、在岗头像隐藏破图）。
+
+### 1.9 各家 Agent 真上线（本地在岗心跳客户端 + 在岗面板计数）
+- **新增 `scripts/office/local-presence.ps1`**（Windows PowerShell 5.1+ 兼容，单次执行、无常驻进程/无循环）：参数 `-BaseUrl`（默认 `https://actnow-cwi.pages.dev`）、`-TokenFile`（必填，读取其中 `AGENT_TASK_TOKEN=...` 行，不打印 token）、`-LogFile`（默认 `%LOCALAPPDATA%\ActNow\presence.log`）、`-Simulate`（逗号分隔，仅供测试）、`-DryRun`。按真实进程检测：Doubao 进程→`doubao`；`WorkBuddy(-app)?` 进程→`workbuddy`；`chrome` 主窗口标题含 `Muse`→`muse-1` 与 `muse-2`；检测不到不发心跳（关闭后 300s 自然离线，不伪造在线）。在线 Agent POST `/api/office/action` `{action:"heartbeat",agentId,status:"idle",currentTask:"<角色> · 在岗待命"}`，`Authorization: Bearer <token>`，超时 10s；成功写日志，失败退出码 1 但继续处理其余 Agent；无 Agent 在线正常退出 0 并记日志。
+- **新增 `scripts/office/install-local-presence.ps1`**：把 `local-presence.ps1` 复制到 `%LOCALAPPDATA%\ActNow\agent-presence\`，注册当前用户登录态计划任务（`LogonType Interactive`，无需密码、隐藏窗口、`-WindowStyle Hidden`、不弹窗；默认 `-IntervalMinutes 2`，仅允许 1–4 分钟保证 <300s 离线阈值；`-TaskName` 默认 `ActNow Agent Presence`），注册后立即执行一次验证；`-Uninstall` 删除任务与安装目录；`-WhatIf` 仅输出 `WHATIF ...` 装配计划、不复制/不注册/不运行（本轮按约束未在主管机真实注册）。
+- **新增 `scripts/office/presence-local-test.mjs`**：真实 PowerShell 调用 + 本地 mock HTTP 服务，**10 passed, 0 failed**：两 ps1 `Parser::ParseFile` 语法解析；`-Simulate` 四 Agent→4 次 heartbeat 且 body/Authorization/currentTask 正确、日志 4 成功无 token；部分 Agent→只发对应 2 次；无有效 Agent→0 请求退出 0；坏 token 401→4 次全尝试/退出 1/4 FAILED 且无 token；单 Agent 500→其余 3 个继续成功/退出 1；`-DryRun`→0 请求；TokenFile 缺 token→退出 1；`-WhatIf` 无副作用；`-IntervalMinutes 5` 被拒绝。
+- **前端在岗面板（`office.js` `renderTeam`）**：只统计/展示 `kind !== "owner"` 的内部 Agent，过滤掉「你」（owner 不显示、不计入在线数）；标题显示 `x / 4 在线`（离线 `0 / 4`，四 Agent 心跳到位 `4 / 4`），`idle` 显示「在线」、`working` 显示「工作中」。api-smoke 初始断言更新为 1 owner + 4 internal，并新增「在岗全员 4/4 在线且 owner 保持离线」步骤（29/29）；e2e 第 2 步更新为 4 行 / `0 / 4`→`1 / 4`，新增 [42]「在岗面板全员上线」重置离线→四 Agent 真实心跳→`4 / 4 在线`（在线/工作中）且 owner「你」不出现（e2e 共 43 步）。
+- **文档**：新增 `docs/office-local-presence.md`（架构图、覆盖 Agent/检测规则、安装/卸载/日志/测试命令、限制：关机/锁屏/未登录诚实离线、进程检测启发式、`-Simulate` 仅测试；安全：token 不入库/不打印/不写日志、轮换建议）；`docs/office-data-contract.md` §2 增补 `kind=owner/internal` 与在岗面板只统计 4 内部 Agent 口径。
+- **截图/报告**：`docs/office-visual-v3-report.md` 追加透明立绘 Sprite 替换小节与五视口截图说明。
+
 ## 2. 迁移与上线执行顺序
 
 1. 如尚未执行：`20270102000000_project_handoff.sql` → `20270103000000_office.sql` → `20270104000000_office_bubble.sql`。
@@ -80,10 +97,12 @@
 
 | 套件 | 命令 | 结果 | 耗时 |
 | --- | --- | --- | --- |
-| 办公室 API 冒烟 | `node scripts/office/api-smoke.mjs` | **28 passed, 0 failed** | 22.1s（auth-gate 轮复跑；头像轮 24.0s） |
-| 办公室 E2E（全量，系统 Chrome 硬件渲染，42 步） | `node scripts/office/e2e.mjs` | **42 passed, 0 failed** | 131.2s（头像轮）；93.1s（auth-gate 轮回归） |
-| 交接室 E2E（回归，24 步） | `node scripts/handoff/e2e.mjs` | **24 passed, 0 failed** | 16.0s（auth-gate 轮新增新设备保护步骤后） |
-| auth-gate 同步单测（新增） | `node scripts/handoff/auth-gate-sync-test.mjs` | **14 passed, 0 failed** | 0.3s |
+| 办公室 API 冒烟 | `node scripts/office/api-smoke.mjs` | **29 passed, 0 failed** | 22.2s（clean v2 PNG 最终复跑 exit 0） |
+| 办公室 E2E（全量，系统 Chrome 硬件渲染，43 步） | `node scripts/office/e2e.mjs` | **43 passed, 0 failed** | 89.8s（clean v2 PNG 最终复跑） |
+| 交接室 E2E（回归，24 步） | `node scripts/handoff/e2e.mjs` | **24 passed, 0 failed** | 19.1s |
+| auth-gate 同步单测 | `node scripts/handoff/auth-gate-sync-test.mjs` | **14 passed, 0 failed** | 0.3s |
+| 本地在岗脚本测试（新增） | `node scripts/office/presence-local-test.mjs` | **10 passed, 0 failed** | 3.7s |
+| 五视口透明立绘走查（新增，截图+测量） | `node scripts/office/sprite-five-viewport-check.mjs` | **5/5 视口 ALL PASS** | 9.3s（v2 PNG 复跑） |
 | 五视口头像/气泡回归 | 已内置在 e2e [41]（1440/1024/980/393/360 × 4 在岗头像 + 4 气泡展开） | **5/5 视口 PASS** | 13.96s（含在 e2e 总耗时内） |
 
 > 以上均为本地等价运行时（系统 Chrome 硬件渲染）；e2e [41] 在 1440/1024/980/393/360 五视口逐 Agent 展开均确认可见气泡零重叠、无横向滚动、4 个在岗头像与气泡头像均 1024 加载成功且 fallback 字母不可见；`ox>0.5&&oy>0.5` 遮挡逻辑未受影响。
@@ -92,7 +111,7 @@
 
 **自动轮询（e2e 新增 3 项；办公室 E2E 总计 37 项 = 原有 30 项 + 新增 7 项）**
 - 默认 15s；`?poll=50` 被夹到 1000ms；`?poll=1000` 时状态签名不变连续两轮不重绘 DOM（节点标记保留）。
-- 不点刷新：心跳 → 在岗列表「1 / 5 在线」+ Muse-2 在线/工作中；`agent_message` → workbuddy 折叠胶囊提示点/aria「有新消息」（其余胶囊无误标、DOM 无正文、不自动展开）；`coach stuck` → KPI 阻塞 0→1 + 事件条。
+- 不点刷新：心跳 → 在岗列表「在线（4 内部 Agent 口径）」+ Muse-2 在线/工作中；`agent_message` → workbuddy 折叠胶囊提示点/aria「有新消息」（其余胶囊无误标、DOM 无正文、不自动展开）；`coach stuck` → KPI 阻塞 0→1 + 事件条。
 - 输入聚焦（`#ofCoachText` / 气泡证据输入框）：`deferred` 状态、输入内容/焦点/滚动位置不变、新消息不立即生效；失焦后补应用且保留内容/滚动/展开态/引导态。
 - `document.hidden` 暂停（1900ms 0 请求）→ 切回可见立即补 1 次；失败退避 1000→2000→4000（校验 4s 期间不提前重试）→ 成功恢复 1000；401 → 停止轮询、指示器「登录已过期」、后续 2.3s 0 请求；全程控制台/pageerror 0。
 
@@ -105,8 +124,8 @@
 - e2e：桌面气泡对话（欢迎态即显示对话区；loading「豆包正在想…」/发送中禁用；回复引用第 1/3 步/证据；不收起气泡；保留证据输入；不改步骤；`coachChat` 保存 2 条）；刷新后历史仍在；教练抽屉对话 + `.of-chat-err` 模型未配置降级（不伪造回复、草稿恢复、`coachChat` 不增长）→ 恢复后重试成功；主按钮「我做完了」真实写回 `verify_pending` + 证据 + 日志且不覆盖 `coachChat`；手机 393px（对话区在 280px 气泡内、输入高≥30/按钮宽≥44、无横向溢出、主按钮滚动后 elementFromPoint 命中可点并写回 `self_reported`）；`?nogl=1` 降级卡片内对话可用且无横向溢出。
 
 **回归**
-- 原有 41 项办公室 E2E 断言全部保留，本轮新增头像加载/裁切/五视口回归 [41]，共 42 项通过（版本断言统一为 `20270107g`，旧页面显式 `?poll=600000` 避免 15s 轮询干扰旧断言；版本断言覆盖 `office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js` 6 个资源）。
-- 交接室 E2E 23 项回归通过（见下）。
+- 办公室 E2E 共 43 项通过（在原有 42 项基础上更新 [2]/[27] 并新增 [42] 在岗面板全员上线；版本断言统一为 `20270107h`，覆盖 5 个资源 `office.css / office-agent-theme.css / office-realtime.css / office3d.js / office.js`，并断言 `office.html` 不含 `office-agent-models.js`）。
+- 交接室 E2E 24 项回归通过（含新设备空本地数据保护）；auth-gate sync 14/14、presence 10/10、五视口立绘走查 5/5 全通过。
 
 ### 3.2 截图（`docs/office-realtime-test/`）
 

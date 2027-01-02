@@ -434,7 +434,8 @@
   function renderTeam() {
     var box = $("ofTeamList");
     if (!box) return;
-    var agents = (S.data && S.data.agents) || [];
+    // 只统计/展示内部 Agent（kind !== "owner"）：人工负责人「你」不算在线 Agent
+    var agents = ((S.data && S.data.agents) || []).filter(function (a) { return a && a.kind !== "owner"; });
     if (!S.data) { box.innerHTML = '<div class="of-empty">正在读取 Agent 注册表…</div>'; return; }
     var online = agents.filter(function (a) { return a.online; }).length;
     var sub = $("ofTeamOnline");

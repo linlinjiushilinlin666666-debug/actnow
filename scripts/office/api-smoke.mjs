@@ -1,6 +1,7 @@
 // AI 协作办公室 · 后端接口冒烟测试（真实 Pages Functions + 真实 Postgres 引擎 PGlite）
 // 运行：node scripts/office/api-smoke.mjs
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -65,7 +66,10 @@ try {
     const r = await state(ownerToken);
     assert(r.status === 200 && r.j.ok, 'state 应 200: ' + r.status + JSON.stringify(r.j).slice(0, 200));
     const j = r.j;
-    assert(j.agents.length === 5, '应有 5 个注册 Agent');
+    assert(j.agents.length === 5, '应有 5 个注册 agent 条目（1 owner + 4 内部 Agent）');
+    const internal = j.agents.filter((a) => a.kind === 'internal');
+    const owners = j.agents.filter((a) => a.kind === 'owner');
+    assert(internal.length === 4 && owners.length === 1 && owners[0].id === 'owner', '注册表应为 4 内部 Agent + 1 owner: ' + JSON.stringify(j.agents.map((a) => [a.id, a.kind])));
     assert(j.agents.every((a) => a.online === false && a.status === 'offline'), '无心跳的 Agent 必须标离线');
     const p = j.projects.find((x) => x.id === DARKHORSE.id);
     assert(p, '缺少黑马项目');
@@ -277,11 +281,17 @@ try {
     return '未配置 → 心跳/消息均 403 agent_token_not_configured；恢复后推送成功';
   });
 
-  await step('静态资源：office.html 资源版本统一为 20270107g；主题含折叠胶囊/磨砂玻璃；office-realtime.css 含同步/对话/模板/接入卡样式；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA', async () => {
+  await step('静态资源：office.html 资源版本统一为 20270107h（5 资源，不再加载 office-agent-models.js）；主题含折叠胶囊/磨砂玻璃；office-realtime.css 含同步/对话/模板/接入卡样式；4 张 PNG 与最新 base64 字节/sha256 一致且 1024×1024 RGBA', async () => {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
-    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
-      assert(html.includes(f + '?v=20270107g'), f + ' 未引用 20270107g 版本');
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
+      assert(html.includes(f + '?v=20270107h'), f + ' 未引用 20270107h 版本');
     }
+    assert(!html.includes('office-agent-models.js'), 'office.html 不应再加载 office-agent-models.js');
+    const o3src = fs.readFileSync(path.join(REPO, 'office3d/main.js'), 'utf8');
+    assert(!/OfficeAgentModels|office-agent-models/.test(o3src), 'office3d/main.js 不应再引用 OfficeAgentModels');
+    assert(/tryLoadAgentSprite/.test(o3src) && /SpriteMaterial/.test(o3src), 'office3d/main.js 缺少透明立绘 Sprite 逻辑');
+    const o3built = fs.readFileSync(path.join(REPO, 'office3d.js'), 'utf8');
+    assert(!/OfficeAgentModels/.test(o3built) && /assets\/office\/agents\//.test(o3built), 'office3d.js 构建产物应为纯立绘 Sprite 版本');
     assert(html.includes('id="ofSync"'), 'office.html 缺少自动同步指示 #ofSync');
     const rtcss = fs.readFileSync(path.join(REPO, 'office-realtime.css'), 'utf8');
     for (const k of ['.of-sync', '.of-sync-upd', '.of-chat', '.of-chat-input', '.of-chat-send', '.of-chat-msg--bot', '.of-chat-err', '.of-tpl-card', '.of-tpl-confirm', '.of-agent-card', '.of-agent-text']) {
@@ -294,20 +304,25 @@ try {
     assert(css.includes('left:var(--tail-x,50%)'), '主题尾巴未使用 --tail-x 对齐头部');
     for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
       const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
-      const b64 = fs.readFileSync(path.join(REPO, 'docs/office-agent-visuals/agents-png-b64', id + '.png.b64.txt'));
+      const cleanB64 = path.join(REPO, 'docs/office-agent-visuals/agents-clean-b64', id + '.png.b64.txt');
+      const oldB64 = path.join(REPO, 'docs/office-agent-visuals/agents-png-b64', id + '.png.b64.txt');
+      const b64 = fs.readFileSync(fs.existsSync(cleanB64) ? cleanB64 : oldB64);
       const dec = Buffer.from(b64.toString('utf8').replace(/\s+/g, ''), 'base64');
       assert(png.equals(dec), id + '.png 与最新 base64 解码不一致');
+      const shaPng = crypto.createHash('sha256').update(png).digest('hex');
+      const shaDec = crypto.createHash('sha256').update(dec).digest('hex');
+      assert(shaPng === shaDec, id + '.png sha256 与 base64 解码不一致: ' + shaPng + ' vs ' + shaDec);
       const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
       assert(png.slice(0, 8).equals(sig), id + '.png 不是合法 PNG');
       assert(png.readUInt32BE(16) === 1024 && png.readUInt32BE(20) === 1024 && png[24] === 8 && png[25] === 6, id + '.png 应为 1024×1024 8bit RGBA');
     }
     const off = await fetch(BASE + '/office.html');
-    assert(off.status === 200 && /20270107g/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
+    assert(off.status === 200 && /20270107h/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
     const hcss = fs.readFileSync(path.join(REPO, 'handoff-owner.css'), 'utf8');
     assert(hcss.includes('.ho-agent-card'), 'handoff-owner.css 缺少接入卡样式 .ho-agent-card');
     const indexHtml = fs.readFileSync(path.join(REPO, 'index.html'), 'utf8');
     assert(indexHtml.includes('/handoff-owner.css?v=20270102b') && indexHtml.includes('/handoff-owner.js?v=20270102b'), 'index.html 交接室资源应升级到 20270102b');
-    return '6 个资源版本 20270107g；主题含折叠/玻璃/--tail-x；realtime.css 含同步/对话/模板/接入卡样式；handoff-owner 资源 20270102b；4 张 PNG 与 base64 解码字节一致（1024×1024 RGBA）';
+    return '5 个资源版本 20270107h（无 office-agent-models.js）；office3d 纯立绘 Sprite；主题含折叠/玻璃/--tail-x；realtime.css 含同步/对话/模板/接入卡样式；handoff-owner 资源 20270102b；4 张 PNG 与 base64 解码字节及 sha256 一致（1024×1024 RGBA）';
   });
 
   /* ================================================================ 第 2 块：Agent 任务闭环 + 豆包对话教练 */
@@ -952,6 +967,29 @@ try {
     const directBadTok = await pubGet('A'.repeat(43), inviteCode);
     assert(directBadTok.status === 404 && directBadTok.j.code === 'invalid_link', '公开接口未知 token 应 404 invalid_link');
     return '无登录态全流程 PASS（4 条消息 + 反馈 pending → 作者通过 v2 fieldNotes 更新，原项目记录零改动）；dry-package 不建会话；错邀请码 403 / 未知 token 404；token/邀请码未出现在输出或错误日志';
+  });
+
+  await step('在岗全员：4 个内部 Agent 心跳到位 → state 4/4 在线（owner 不计入）；四个均为在线/工作中且保留真实 currentTask', async () => {
+    const beats = [
+      { agentId: 'doubao', status: 'idle', currentTask: '项目总控 / 任务教练 · 在岗待命' },
+      { agentId: 'workbuddy', status: 'working', currentTask: '系统与数据 / 收益测算 · 核对数据' },
+      { agentId: 'muse-1', status: 'working', currentTask: '执行员 / 取证 · 在岗待命' },
+      { agentId: 'muse-2', status: 'idle', currentTask: '监控 / 质检 / 播报 · 在岗待命' },
+    ];
+    for (const b of beats) {
+      const r = await act('local-agent-task-token', { action: 'heartbeat', ...b });
+      assert(r.status === 200 && r.j.ok && r.j.agent.online === true, b.agentId + ' 心跳应成功在线: ' + r.status + ' ' + JSON.stringify(r.j).slice(0, 200));
+    }
+    const st = await state(ownerToken);
+    const internal = st.j.agents.filter((a) => a.kind === 'internal');
+    const owner = st.j.agents.find((a) => a.id === 'owner');
+    assert(internal.length === 4 && internal.every((a) => a.online === true && (a.status === 'idle' || a.status === 'working')), '4 个内部 Agent 应全部在线: ' + JSON.stringify(internal.map((a) => [a.id, a.online, a.status])));
+    assert(owner && owner.online === false, 'owner 不应被心跳误标在线: ' + JSON.stringify(owner));
+    for (const b of beats) {
+      const a = internal.find((x) => x.id === b.agentId);
+      assert(a && a.currentTask === b.currentTask && a.status === (b.status === 'working' ? 'working' : 'idle'), b.agentId + ' 在线状态/任务不符: ' + JSON.stringify(a));
+    }
+    return '内部 Agent 4/4 在线（doubao idle、workbuddy working、muse-1 working、muse-2 idle）；owner 保持离线不计入在岗';
   });
 
   function blockedEvIdFromDb() { return '1'; }

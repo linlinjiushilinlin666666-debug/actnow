@@ -105,56 +105,21 @@ const SPRITE_SCALE = 2.544;
 const SPRITE_BASE_Y = 0.942;
 const AGENT_ANCHOR_Y = SPRITE_BASE_Y + SPRITE_SCALE * (0.5 - 0.092); // ≈ 1.98：立绘头顶中心（不是脚底/桌位/舞台中心）
 const texLoader = new THREE.TextureLoader();
-const MODEL_SCALE = 1.09; // 模型包围盒高约1.82（含耳/呆毛）→ 头顶约1.98，与之前 PNG 立绘一致
-
-// 优先把 Muse 提供的透明 PNG（/assets/office/agents/{id}.png）作为站立 Sprite 贴在小人位置；
-// 加载失败时保持程序生成的 3D 小人（不白屏、不影响点击热区 / 名称标签 / 在岗状态）。
-// 优先用 office-agent-models.js 的真 3D 模型；模块缺失/create 抛错时回退 PNG Sprite，再失败保留程序小人。
-function tryBuildAgentModel(rt) {
-  if (!rt || !rt.avatar || !renderer) return false;
-  const lib = typeof window !== 'undefined' ? window.OfficeAgentModels : null;
-  if (!lib || typeof lib.create !== 'function') return false;
-  try {
-    const model = lib.create(rt.cfg.id, THREE);
-    if (!model) return false;
-    model.scale.setScalar(MODEL_SCALE);
-    model.rotation.y = Math.PI; // avatar 已转 PI 面向审核台；模型本地面朝 +z，转回面朝镜头/工位前方
-    rt.avatar.add(model);
-    rt.avatar.updateMatrixWorld(true);
-    const bbox = new THREE.Box3().setFromObject(model);
-    const headObj = model.userData && model.userData.head;
-    const headWorld = new THREE.Vector3();
-    if (headObj) headObj.getWorldPosition(headWorld);
-    rt.model = model;
-    rt.headTopY = bbox.max.y;
-    rt.headTopOffset = Math.max(0, bbox.max.y - (headWorld.y || bbox.max.y));
-    rt.modelBase = {
-      armLz: model.userData.armL ? model.userData.armL.rotation.z : 0,
-      armRz: model.userData.armR ? model.userData.armR.rotation.z : 0,
-      armLx: model.userData.armL ? model.userData.armL.rotation.x : 0,
-      armRx: model.userData.armR ? model.userData.armR.rotation.x : 0,
-    };
-    model.traverse((o) => {
-      if (o.isMesh) { o.userData.pick = { kind: 'agent', id: rt.cfg.id }; pickables.push(o); }
-    });
-    if (rt.avatar.userData.rig) rt.avatar.userData.rig.visible = false;
-    if (rt.avatar.userData.ring) rt.avatar.userData.ring.visible = false;
-    return true;
-  } catch (e) {
-    rt.modelFailed = true;
-    return false;
-  }
-}
-
 function tryLoadAgentSprite(rt) {
   if (!rt || !rt.avatar || !renderer) return;
+  rt.spriteFailed = false;
+  // 加载期间先隐藏程序小人，避免真立绘出现前闪一下低多边形；加载失败再恢复为回退小人
+  if (rt.avatar.userData.rig) rt.avatar.userData.rig.visible = false;
+  if (rt.avatar.userData.ring) rt.avatar.userData.ring.visible = false;
   const url = '/assets/office/agents/' + encodeURIComponent(rt.cfg.id) + '.png';
   texLoader.load(url, (tex) => {
     try {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 4);
+      // 透明立绘预乘 alpha 上传 + 预乘混合，避免半透明边缘采样透明像素 RGB 产生白边；alphaTest 0.06 与 Muse 清图 alpha<16 对齐
+      tex.premultiplyAlpha = true;
       const mat = new THREE.SpriteMaterial({
-        map: tex, transparent: true, alphaTest: 0.06, depthWrite: false, toneMapped: false,
+        map: tex, transparent: true, alphaTest: 0.06, depthWrite: false, toneMapped: false, premultipliedAlpha: true,
       });
       const sp = new THREE.Sprite(mat);
       sp.scale.set(SPRITE_SCALE, SPRITE_SCALE, 1);
@@ -162,12 +127,19 @@ function tryLoadAgentSprite(rt) {
       sp.renderOrder = 2;
       rt.avatar.add(sp);
       rt.sprite = sp;
-      // 隐藏程序生成的小人身体与脚下光环，保留名字标签和点击热区
+      // 保留名字标签和点击热区；隐藏程序生成的小人身体与脚下光环
       if (rt.avatar.userData.rig) rt.avatar.userData.rig.visible = false;
       if (rt.avatar.userData.ring) rt.avatar.userData.ring.visible = false;
-    } catch (e) { rt.spriteFailed = true; }
-  }, undefined, () => { rt.spriteFailed = true; });
-  rt.spriteFailed = false;
+    } catch (e) {
+      rt.spriteFailed = true;
+      if (rt.avatar.userData.rig) rt.avatar.userData.rig.visible = true;
+      if (rt.avatar.userData.ring) rt.avatar.userData.ring.visible = true;
+    }
+  }, undefined, () => {
+    rt.spriteFailed = true;
+    if (rt.avatar.userData.rig) rt.avatar.userData.rig.visible = true;
+    if (rt.avatar.userData.ring) rt.avatar.userData.ring.visible = true;
+  });
 }
 
 function addHitMesh(group, pick) {
@@ -201,7 +173,7 @@ for (const cfg of D.AGENTS) {
   addHitMesh(avatar, { kind: 'agent', id: cfg.id });
   scene.add(avatar);
   runtimes[cfg.id] = { cfg, avatar, seat, screen: world.desks[cfg.desk % world.desks.length].screen, online: false, working: false, phase: cfg.desk * 1.7 };
-  if (!tryBuildAgentModel(runtimes[cfg.id])) tryLoadAgentSprite(runtimes[cfg.id]);
+  tryLoadAgentSprite(runtimes[cfg.id]);
 }
 
 // ---------------------------------------------------------------- 审核官（你）
@@ -389,15 +361,9 @@ function getAgentAnchors() {
   for (const cfg of D.AGENTS) {
     const rt = runtimes[cfg.id];
     if (!rt || rt.unassigned || !rt.avatar) continue;
-    // 锚点 = 真实模型头顶中心：head 世界坐标 + 包围盒顶部偏移（回退 Sprite/小人时用立绘头顶高）
-    let headTopY = AGENT_ANCHOR_Y;
-    if (rt.model && rt.model.userData && rt.model.userData.head) {
-      rt.model.userData.head.getWorldPosition(anchorVec);
-      anchorVec.y += rt.headTopOffset || 0;
-      headTopY = anchorVec.y;
-    } else {
-      anchorVec.set(rt.avatar.position.x, AGENT_ANCHOR_Y, rt.avatar.position.z);
-    }
+    // 锚点 = 立绘头顶中心（Sprite 与回退小人均用 AGENT_ANCHOR_Y≈1.98，气泡贴头顶不抖动）
+    const headTopY = AGENT_ANCHOR_Y;
+    anchorVec.set(rt.avatar.position.x, headTopY, rt.avatar.position.z);
     const headWorld = anchorVec.clone();
     anchorVec.project(camera);
     const ndcX = anchorVec.x, ndcY = anchorVec.y, ndcZ = anchorVec.z;
@@ -438,7 +404,7 @@ api.getSpriteInfo = () => {
   for (const cfg of D.AGENTS) {
     const rt = runtimes[cfg.id];
     if (!rt || rt.unassigned) continue;
-    o[cfg.id] = rt.model ? 'model' : rt.sprite ? 'sprite' : rt.spriteFailed ? 'fallback' : 'loading';
+    o[cfg.id] = rt.sprite ? 'sprite' : rt.spriteFailed ? 'fallback' : 'loading';
   }
   return o;
 };
@@ -576,16 +542,7 @@ function tick(now) {
   for (const cfg of D.AGENTS) {
     const rt = runtimes[cfg.id];
     if (!rt || !rt.avatar) continue;
-    if (rt.model) {
-      // 真模型轻柔待机：呼吸起伏 + 点头 + 摆臂（不改位置/朝向，锚点跟随 head 世界坐标）
-      const u = rt.model.userData || {};
-      const base = rt.modelBase || {};
-      // 不做 body 上下浮动：head 世界坐标保持静止，气泡锚点不抖、点击目标稳定
-      if (u.head) { u.head.rotation.z = Math.sin(t * 1.1 + rt.phase) * 0.045; u.head.rotation.x = Math.sin(t * 0.9 + rt.phase) * 0.03; }
-      if (u.armL) u.armL.rotation.z = (base.armLz || 0) + Math.sin(t * 1.6 + rt.phase) * 0.07;
-      if (u.armR) u.armR.rotation.z = (base.armRz || 0) - Math.sin(t * 1.6 + rt.phase) * 0.07;
-      if (u.tail) u.tail.rotation.y = Math.sin(t * 2.2 + rt.phase) * 0.25;
-    } else if (rt.sprite) {
+    if (rt.sprite) {
       // 贴图精灵模式：轻微上下浮动 + 摇摆（保留微动效；不假装额外动作）
       rt.sprite.position.y = SPRITE_BASE_Y + Math.sin(t * 1.7 + rt.phase) * 0.035;
       rt.sprite.material.rotation = Math.sin(t * 0.8 + rt.phase) * 0.018;

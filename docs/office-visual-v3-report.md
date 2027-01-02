@@ -73,3 +73,27 @@
 - 裁切观感：统一 scale(2.17)/origin 48.9% 14.1% 下，右侧 34px 四角色脸部清楚可辨（豆包紫青马尾、WorkBuddy 蓝发女仆、Muse-1 奶白羊驼耳、Muse-2 同形象带绿色 2 徽标），无需按角色区分 origin，未做 CSS 修补。
 - 回归：五视口气泡/胶囊 overlaps 全空、无横滚、anchorsVisible 全 1111、393/360 WorkBuddy 展开 covered doubao+muse-1；api-smoke 28/28。
 - 验收截图保留本地 `~/workspace/office-diag/accept-{1440,1024,980,393,360}.png` 与 `accept-1440-right-zoom.png`。
+
+## 透明立绘 Sprite 替换低多边形模型（2027-01-02，基线 4d1a242，版本 20270107h）
+
+> 本节为四 Agent 3D 形象的当前实现；上面「3D 真模型接入」为历史记录（`office-agent-models.js` 已不再被 `office.html` 加载，文件保留未动）。
+
+- **变更**：`office3d/main.js` 删除 `tryBuildAgentModel` / `OfficeAgentModels.create` / `MODEL_SCALE` / `rt.model` 分支，四个 Agent 一律 `tryLoadAgentSprite()` 使用 `/assets/office/agents/{id}.png` 透明立绘；`office.html` 移除 `office-agent-models.js` 标签。`SPRITE_SCALE=2.544 / SPRITE_BASE_Y=0.942 / AGENT_ANCHOR_Y≈1.98` 与 `layoutBubbles` 定位不变。
+- **透明边缘**：`transparent:true, alphaTest:0.06`（与 Muse 清理 alpha<16 对齐）+ `depthWrite:false, toneMapped:false`；新增 `tex.premultiplyAlpha=true` 与 `SpriteMaterial.premultipliedAlpha=true` 预乘混合防白边；加载期间隐藏程序小人避免闪低多边形，加载失败才恢复程序小人（`getSpriteInfo()`=`fallback`，四人均失败也不白屏）。
+- **素材**：按 Muse 最新 `docs/office-agent-visuals/agents-clean-b64/*.b64.txt`（提交 `4d1a242`，净化 v2：alpha 收缩/去孤立点/去白边边缘色）解码覆盖 `assets/office/agents/*.png` 并入库；4 张均为 1024×1024 RGBA，sha256 与 `agents-clean-v2-report.md` 一致（doubao 3bfb500b…、workbuddy 6598d661…、muse-1 c9e2da8a…、muse-2 17c1e88d…），旧 `agents-png-b64/` 保留未动。
+- **构建**：已运行 `node office3d/build.mjs` 重建 `office3d.js`（570 KB）；`api-smoke`/`e2e` 资源版本断言统一为 `20270107h`（5 个资源、无 models 脚本）。
+- **五视口实际截图（`docs/office-visual-v3/`，系统 Chrome headless，`scripts/office/sprite-five-viewport-check.mjs`）**：
+  - `sprite-1440x900.png`、`sprite-1024x768.png`、`sprite-980x700.png`、`sprite-393x852.png`、`sprite-360x800.png`（四张 Q 版立绘在工位，折叠胶囊贴头顶）
+  - `sprite-1440x900-doubao-open.png`（豆包气泡展开，尾巴对准头顶；底边 368.06 vs 锚点 376.5，tailX 279 vs anchorX 278）
+  - 原始测量：`sprite-five-viewport.json`
+- **五视口锚点（`getAgentAnchors`，headY 均为 1.98，全部 visible）**：
+
+| 视口 | doubao (x,y) | workbuddy | muse-1 | muse-2 | 舞台内气泡重叠 | 横向滚动 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1440×900 | (278, 376.5) | (360.93, 391.88) | (452.28, 408.81) | (170.93, 414.51) | 无 | 1440/1440 |
+| 1024×768 | (155.2, 288.14) | (212.88, 298.79) | (275.61, 310.37) | (84.67, 315.14) | 无 | 1024/1024 |
+| 980×700 | (144.73, 255.49) | (195.88, 264.93) | (251.5, 275.2) | (82.2, 279.43) | 无 | 980/980 |
+| 393×852 | (127.45, 180.55) | (167.21, 187.92) | (211.02, 196.04) | (76.1, 198.77) | 无 | 393/393 |
+| 360×800 | (115.18, 169.47) | (152.51, 176.39) | (193.63, 184.02) | (66.99, 186.58) | 无 | 360/360 |
+
+- **走查结论**：五视口 `getSpriteInfo()` 均为 `sprite`（四人均为直立的 Q 版立绘，非低多边形小人）；`OfficeAgentModels` 未加载；各视口折叠胶囊零重叠、无横向滚动、`pageerror`/console error 0；缺 PNG 时回退程序小人且 `ready=true`、气泡显示首字占位，不白屏。

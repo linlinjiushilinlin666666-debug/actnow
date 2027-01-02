@@ -10,20 +10,22 @@
 
 ## 2. Agent 注册表（`office_agents`）
 
-| agent_id | 名称 | 角色 | 默认工位 desk_index |
-| --- | --- | --- | --- |
-| `owner` | 你 | 人工负责人 / 最终审核官 | 6（审核台） |
-| `doubao` | 豆包 | 项目总控 / 任务教练 | 0 |
-| `workbuddy` | WorkBuddy | 系统与数据 / 收益测算 | 1 |
-| `muse-1` | Muse-1 | 执行员 / 取证 | 2 |
-| `muse-2` | Muse-2 | 监控 / 质检 / 播报 | 3 |
-| （访客） | 羊毛同事 Agent | 仅公开交接包 + 自己的会话 | 访客区（休息区旁，不占工位） |
+| agent_id | 名称 | 角色 | kind | 默认工位 desk_index |
+| --- | --- | --- | --- | --- |
+| `owner` | 你 | 人工负责人 / 最终审核官 | `owner` | 6（审核台） |
+| `doubao` | 豆包 | 项目总控 / 任务教练 | `internal` | 0 |
+| `workbuddy` | WorkBuddy | 系统与数据 / 收益测算 | `internal` | 1 |
+| `muse-1` | Muse-1 | 执行员 / 取证 | `internal` | 2 |
+| `muse-2` | Muse-2 | 监控 / 质检 / 播报 | `internal` | 3 |
+| （访客） | 羊毛同事 Agent | 仅公开交接包 + 自己的会话 | — | 访客区（休息区旁，不占工位） |
 
 - 默认值写在迁移里；办公室状态接口会在缺行时补种（`ensureAgents`）。角色分派不写死在代码里：每个项目在 `roles` 字段里指定具体 Agent。
 - **心跳约定**：内部 Agent 每 ≤ 4 分钟调用一次
   `POST /api/office/action`，`Authorization: Bearer <AGENT_TASK_TOKEN>`，
   Body：`{ "action": "heartbeat", "agentId": "muse-1", "status": "working" | "idle", "currentTask": "≤160 字" }`
   服务端写 `office_agents.last_seen_at`；`last_seen_at` 超过 300 秒即判定为**离线**（`online=false, status="offline"`）。没有心跳的 Agent 一律显示离线，不放假在线。
+- **真实本机在岗客户端**：`scripts/office/local-presence.ps1`（单次执行，无常驻进程/循环）按真实进程检测 `doubao` / `workbuddy` / Chrome 主窗口标题含 Muse（同时 `muse-1` + `muse-2`），对在线 Agent 发送 `{action:"heartbeat", agentId, status:"idle", currentTask:"<角色> · 在岗待命"}`；`install-local-presence.ps1` 注册当前用户登录态计划任务（默认每 2 分钟，<300s 离线阈值，隐藏窗口、无需密码），详见 `docs/office-local-presence.md`。检测不到或应用关闭即停止心跳，300s 后自然离线。
+- **在岗面板口径**：`GET /api/office/state` 的 `agents[]` 共 5 条（1 条 `kind=owner` + 4 条 `kind=internal`）；办公室右侧「Agent 在岗」只统计/展示 `kind !== "owner"` 的 4 个内部 Agent（标题 `x / 4 在线`，全部离线 `0 / 4`，全部心跳到位 `4 / 4`），owner「你」不出现在在岗面板也不计入在线数。
 - 心跳只能由 Agent token 发起；`AGENT_TASK_TOKEN` 由环境变量配置（复用仓库存量变量）。用户 token 不能代发心跳；Agent token 不能改项目记录。
 
 ### 2.1 Agent 气泡消息（`office_agents.bubble_*`，迁移 `supabase/migrations/20270104000000_office_bubble.sql`）
