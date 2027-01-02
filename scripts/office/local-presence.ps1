@@ -8,7 +8,7 @@ param(
 )
 
 # ActNow 本地在岗心跳客户端（单次执行，无常驻进程 / 无循环 / 不打印 token）
-# 检测本机真实进程：Doubao→doubao；WorkBuddy-app/WorkBuddy→workbuddy；chrome 主窗口标题含 Muse→muse-1+muse-2。
+# 检测本机真实进程：Doubao→doubao；WorkBuddy-app/WorkBuddy→workbuddy；chrome 窗口标题或任一标签含 Muse→muse-1+muse-2（切换激活标签也不掉线）。
 # 检测不到的 Agent 不发心跳（关闭后 300 秒由服务端自然判定离线，绝不假在线）。
 $ErrorActionPreference = 'Stop'
 
@@ -52,6 +52,34 @@ $AgentRoles = @{
 }
 $Order = @('doubao', 'workbuddy', 'muse-1', 'muse-2')
 
+function Test-ChromeHasMuseTab {
+  param($ChromeProcs)
+  foreach ($p in $ChromeProcs) {
+    if ($p.MainWindowTitle -and $p.MainWindowTitle -match '(?i)muse') { return $true }
+  }
+  try {
+    Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
+    Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
+    foreach ($p in $ChromeProcs) {
+      if (-not $p.MainWindowHandle -or $p.MainWindowHandle -eq 0) { continue }
+      try {
+        $win = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+        if (-not $win) { continue }
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
+        $tabs = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        for ($i = 0; $i -lt $tabs.Count; $i++) {
+          $name = $tabs.Item($i).Current.Name
+          if ($name -and $name -match '(?i)muse') {
+            # 即使 Chrome 当前激活的是 ActNow 办公室标签，后台仍开着 Muse 标签也算真实在岗
+            return $true
+          }
+        }
+      } catch { }
+    }
+  } catch { }
+  return $false
+}
+
 function Get-OnlineAgents {
   $found = @()
   try {
@@ -60,8 +88,8 @@ function Get-OnlineAgents {
     if ($doubao.Count -gt 0) { $found += 'doubao' }
     $wb = @($procs | Where-Object { $_.ProcessName -match '(?i)^workbuddy(-app)?$' })
     if ($wb.Count -gt 0) { $found += 'workbuddy' }
-    $chrome = @($procs | Where-Object { $_.ProcessName -match '(?i)^chrome$' -and $_.MainWindowTitle -and $_.MainWindowTitle -match '(?i)muse' })
-    if ($chrome.Count -gt 0) { $found += 'muse-1'; $found += 'muse-2' }
+    $chromeProcs = @($procs | Where-Object { $_.ProcessName -match '(?i)^chrome$' })
+    if ($chromeProcs.Count -gt 0 -and (Test-ChromeHasMuseTab $chromeProcs)) { $found += 'muse-1'; $found += 'muse-2' }
   } catch { }
   $out = @()
   foreach ($id in $Order) { if ($found -contains $id) { $out += $id } }

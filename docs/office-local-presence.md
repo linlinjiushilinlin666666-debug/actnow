@@ -9,7 +9,7 @@
 本机真实进程/窗口检测（每次单次执行，无常驻进程）
         │  Doubao 进程              → doubao 在线
         │  WorkBuddy / WorkBuddy-app → workbuddy 在线
-        │  Chrome 主窗口标题含 Muse  → muse-1 + muse-2 在线
+        │  Chrome 窗口标题或标签栏含 Muse → muse-1 + muse-2 在线
         │  检测不到的 Agent          → 不发心跳（不伪造在线）
         ▼
 POST <BaseUrl>/api/office/action
@@ -22,7 +22,7 @@ GET /api/office/state 投影：last_seen_at 距服务器时间 ≤ 300 秒 = 在
 ```
 
 - **计划任务每 2 分钟运行一次**（小于 300 秒离线阈值，留出重试/抖动余量）；每次只发若干次 HTTP 心跳后退出，**不是常驻守护进程，也没有循环/轮询**。
-- 关闭 Doubao / WorkBuddy 或 Chrome 标题不再含 Muse 后，检测不到即停止发送心跳，服务端约 **300 秒**后自动判定离线；不会保留假在线。
+- 关闭 Doubao / WorkBuddy 或 Chrome 标题与标签栏都不再含 Muse 后，检测不到即停止发送心跳，服务端约 **300 秒**后自动判定离线；不会保留假在线。
 - 办公室右侧「Agent 在岗」只展示/统计 `kind !== "owner"` 的 **4 个内部 Agent**（doubao / workbuddy / muse-1 / muse-2），标题显示 `x / 4 在线`；人工负责人「你」（`kind=owner`）不计入在岗 Agent。
 - 全员心跳到位时页面显示 `4 / 4 在线`，其中 `status=working` 显示「工作中」，`status=idle` 显示「在线」。
 
@@ -32,8 +32,8 @@ GET /api/office/state 投影：last_seen_at 距服务器时间 ≤ 300 秒 = 在
 | --- | --- | --- |
 | `doubao` | 进程名匹配 `^doubao`（Doubao） | `action=heartbeat, agentId=doubao, status=idle, currentTask="项目总控 / 任务教练 · 在岗待命"` |
 | `workbuddy` | 进程名匹配 `^workbuddy(-app)?$`（WorkBuddy / WorkBuddy-app） | `agentId=workbuddy, currentTask="系统与数据 / 收益测算 · 在岗待命"` |
-| `muse-1` | `chrome` 进程存在非空 `MainWindowTitle` 且标题含 `Muse`（不区分大小写） | `agentId=muse-1, currentTask="执行员 / 取证 · 在岗待命"` |
-| `muse-2` | 同上（Chrome 主窗口标题含 Muse 时同时上线 Muse-1 与 Muse-2） | `agentId=muse-2, currentTask="监控 / 质检 / 播报 · 在岗待命"` |
+| `muse-1` | `chrome` 进程存在，且窗口标题或标签栏任一标签含 `Muse`（UIA 检查后台标签，不区分大小写） | `agentId=muse-1, currentTask="执行员 / 取证 · 在岗待命"` |
+| `muse-2` | 同上（Chrome 中打开 Muse 标签时同时上线 Muse-1 与 Muse-2） | `agentId=muse-2, currentTask="监控 / 质检 / 播报 · 在岗待命"` |
 
 ## 2. 手动运行（单次）
 
@@ -107,7 +107,7 @@ node scripts/office/presence-local-test.mjs
 ## 5. 限制与诚实边界
 
 - **PC 关机 / 锁屏 / 未登录 / 用户会话注销**：当前用户登录态计划任务不会运行（不存密码，无法在无人登录时执行），超过 300 秒后线上诚实显示离线；不伪造在线。
-- **进程检测是启发式**：只有本机真实存在对应进程/窗口标题时才心跳；应用改名、Chrome 标题不含 Muse、或跑在另一台机器上都不会在线。如需扩展可在 `local-presence.ps1` 的检测函数增补规则。
+- **进程检测是启发式**：只有本机真实存在对应进程或 Chrome 中确实开着 Muse 标签时才心跳；应用改名、Chrome 没有 Muse 标签、或跑在另一台机器上都不会在线。如需扩展可在 `local-presence.ps1` 的检测函数增补规则。
 - **`-Simulate` 仅供测试**：生产计划任务不传该参数；测试使用 mock 服务，不向生产发送假心跳。
 - **时钟与网络**：服务端以服务器时间判断 300s 阈值；本机离线/网络失败时脚本退出 1 并写日志，下一周期（2 分钟）自动重试。
 - **计划任务不保存密码**：使用当前用户交互式登录态；切换用户/未登录不会运行。安装需当前用户权限，无需管理员（如需跨用户或开机运行需另行配置）。
