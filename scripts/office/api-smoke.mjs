@@ -373,10 +373,10 @@ try {
     return '未配置 → 心跳/消息均 403 agent_token_not_configured；恢复后推送成功';
   });
 
-  await step('静态资源：office.html 资源版本统一为 20270108a（5 资源，不再加载 office-agent-models.js）；主题含折叠胶囊/磨砂玻璃；office-realtime.css 含同步/对话/模板/接入卡样式；4 张 PNG 与最新 base64 字节/sha256 一致且 1024×1024 RGBA', async () => {
+  await step('静态资源：office.html 资源版本统一为 20270108b（5 资源，不再加载 office-agent-models.js）；主题含折叠胶囊/磨砂玻璃；office-realtime.css 含同步/对话/模板/接入卡样式；4 张 PNG 与最新 base64 字节/sha256 一致且 1024×1024 RGBA', async () => {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
-      assert(html.includes(f + '?v=20270108a'), f + ' 未引用 20270108a 版本');
+      assert(html.includes(f + '?v=20270108b'), f + ' 未引用 20270108b 版本');
     }
     assert(!html.includes('office-agent-models.js'), 'office.html 不应再加载 office-agent-models.js');
     const o3src = fs.readFileSync(path.join(REPO, 'office3d/main.js'), 'utf8');
@@ -409,12 +409,12 @@ try {
       assert(png.readUInt32BE(16) === 1024 && png.readUInt32BE(20) === 1024 && png[24] === 8 && png[25] === 6, id + '.png 应为 1024×1024 8bit RGBA');
     }
     const off = await fetch(BASE + '/office.html');
-    assert(off.status === 200 && /20270108a/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
+    assert(off.status === 200 && /20270108b/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
     const hcss = fs.readFileSync(path.join(REPO, 'handoff-owner.css'), 'utf8');
     assert(hcss.includes('.ho-agent-card'), 'handoff-owner.css 缺少接入卡样式 .ho-agent-card');
     const indexHtml = fs.readFileSync(path.join(REPO, 'index.html'), 'utf8');
     assert(indexHtml.includes('/handoff-owner.css?v=20270102b') && indexHtml.includes('/handoff-owner.js?v=20270102b'), 'index.html 交接室资源应升级到 20270102b');
-    return '5 个资源版本 20270108a（无 office-agent-models.js）；office3d 纯立绘 Sprite；主题含折叠/玻璃/--tail-x；realtime.css 含同步/对话/模板/接入卡样式；handoff-owner 资源 20270102b；4 张 PNG 与 base64 解码字节及 sha256 一致（1024×1024 RGBA）';
+    return '5 个资源版本 20270108b（无 office-agent-models.js）；office3d 纯立绘 Sprite；主题含折叠/玻璃/--tail-x；realtime.css 含同步/对话/模板/接入卡样式；handoff-owner 资源 20270102b；4 张 PNG 与 base64 解码字节及 sha256 一致（1024×1024 RGBA）';
   });
 
   /* ================================================================ 第 2 块：Agent 任务闭环 + 豆包对话教练 */

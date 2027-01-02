@@ -226,5 +226,5 @@
   2. 第 1 步 `pending`、`assignee=agentId`，写一条 `assign` 进度日志，`roles.executor=agentId`；
   3. 通过 `upsertTaskForStep` 生成 `office_agent_tasks` 的 `pending` 任务并进入所选 Agent 收件箱（`GET /api/office/agent-inbox?agentId=...` 可读、可 `agent_claim`）；
   4. 若任务入队失败则回滚刚创建的项目副本，不伪装成功。重复领取返回 409 `already_recorded`；找不到来源 404 `shared_task_not_found`；若对方只记了项目名没写步骤，则自动补 1 步「查清任务规则并给出可执行步骤」再入队，不因 0 步卡住。
-- **前端**：`office.html` 新增「未做任务」筛选标签 + KPI；共享卡片 `data-of="open-shared"` 打开共享抽屉（公开步骤 + 4 个 Agent 按钮），点击 `data-of="adopt-shared"` 领取后自动刷新并打开新项目的教练面板。`office.js` / `office.css` 资源版本 `20270108a`。
+- **前端**：`office.html` 新增「未做任务」筛选标签 + KPI；共享卡片 `data-of="open-shared"` 打开共享抽屉（公开步骤 + 4 个 Agent 按钮），点击 `data-of="adopt-shared"` 领取后自动刷新并打开新项目的教练面板。`office.js` / `office.css` 资源版本 `20270108b`。
 - **测试**：`scripts/office/api-smoke.mjs`（31 项，含跨用户脱敏、领取、入队、claim、重复 409）；`scripts/office/e2e.mjs` 第 43 步「跨用户项目互通（桌面 + 393px 手机端）」；截图存 `docs/office-test/shared-*.png`。
