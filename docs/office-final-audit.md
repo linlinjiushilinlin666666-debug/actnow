@@ -20,6 +20,18 @@
 | 线上生产只读核对 | **通过** | `https://actnow-cwi.pages.dev/office.html` 返回 200，六个资源版本 `20270107f`；线上 `office-realtime.css` 含 `#office3d` 约束；`office3d.js` 含 `occludedBy/Raycaster/intersectObjects/overviewMobileTall`；`office.js` 含 `ox > 0.5 && oy > 0.5` |
 | 线上只读 Agent inbox | **200 ok（此前验证）** | 带本地 `AGENT_TASK_TOKEN` 只读请求返回 `ok:true`、任务计数 0；与生产环境变量一致，未打印 token |
 
+### 2.1 Muse 遗留「遮挡隐藏正向触发」补充复核
+
+Muse 报告遗留：射线遮挡只做过零误隐藏实测，未做「被挡住时隐藏 → 恢复后重新显示」的真实浏览器正向验证。MainAgent 已补齐：
+
+- 方法：不修改生产 `office3d.js`；测试脚本临时用 esbuild 构建仅测试用包，在真实 `scene` 中注入一个位于相机→豆包头顶视线上的不透明测试盒，触发真实 `Raycaster` / `getAgentAnchors()` / `layoutBubbles()`，再移除测试盒验证恢复；系统 Chrome 硬件渲染真实浏览器截图。
+- 结果：**5 passed / 0 failed**（`scripts/office/occlusion-positive-test.mjs`，详见 `docs/office-occlusion-positive/result.json`）。
+  - 折叠态：遮挡后 `doubao.visible=false`、`occludedBy=BoxGeometry@...`，豆包胶囊隐藏；其余 3 个 Agent 锚点和气泡保持可见，无误伤。
+  - 移除遮挡：豆包锚点恢复 `visible=true`、`occludedBy=null`，四个胶囊全部恢复显示。
+  - 展开态：遮挡后展开卡片隐藏且 `data-open=true` 保留；移除遮挡后重新显示且保持展开。
+  - 控制台 / 页面错误 0。
+- 结论：遮挡隐藏的正向触发与恢复路径已在真实浏览器验证通过，Muse 该项遗留关闭。
+
 ## 3. 仍未验证 / 需要用户手动配合
 
 - **生产站登录态已过期**：浏览器提示「登录已过期 · 自动同步已停止」，重新打开首页可见账号但办公室 token 无效；刷新/清缓存/退出均未由 MainAgent 执行。真实生产 Bearer 下的豆包真模型回复、真实 P5 模板套用、真实交接卡发布、真实 Agent 任务闭环无法手测，需要用户点击发往本人 QQ 邮箱的登录链接后恢复。

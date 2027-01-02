@@ -1,0 +1,32 @@
+{
+  "at": "2027-01-02T11:25:11.512Z",
+  "passed": 5,
+  "failed": 0,
+  "results": [
+    {
+      "name": "折叠态遮挡隐藏",
+      "pass": true,
+      "detail": "inject=[-5.83,3.59,-0.97] occludedBy=BoxGeometry@-5.37,3.79,-0.42 d=33.73/40.56；doubao 胶囊隐藏，其余 3 个保持可见"
+    },
+    {
+      "name": "折叠态恢复显示",
+      "pass": true,
+      "detail": "doubao 锚点 visible=true occludedBy=null；四个胶囊均恢复可见"
+    },
+    {
+      "name": "展开态遮挡隐藏",
+      "pass": true,
+      "detail": "occludedBy=BoxGeometry@-5.37,3.79,-0.42 d=33.73/40.56；展开卡片隐藏，open 状态保留"
+    },
+    {
+      "name": "展开态恢复显示",
+      "pass": true,
+      "detail": "doubao 展开卡片重新显示且保持展开"
+    },
+    {
+      "name": "控制台/页面错误",
+      "pass": true,
+      "detail": "0"
+    }
+  ]
+}
