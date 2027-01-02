@@ -450,6 +450,7 @@
         '<div class="of-agent-role">' + esc(a.role || "") + "</div>" +
         '<div class="of-agent-task" title="' + esc(last) + '">' + esc(task) + "</div></div></div>";
     }).join("");
+    hydrateAvatars(box);
     renderHandoffBox();
   }
 
@@ -987,6 +988,7 @@
         '<div class="of-drawer-body" id="ofDrawerBody">' + visitorsBody() + "</div>";
     }
     dr.innerHTML = html;
+    hydrateAvatars(dr);
     dr.hidden = false; dr.setAttribute("aria-hidden", "false"); mask.hidden = false;
   }
 
@@ -1013,10 +1015,56 @@
     for (var i = 0; i < st.length; i++) if (st[i].status !== "done" && st[i].status !== "skipped") return st[i];
     return null;
   }
+  var AVATAR_IDS = ["doubao", "workbuddy", "muse-1", "muse-2"];
+  function agentAvatarURL(id) { return "/assets/office/agents/" + encodeURIComponent(String(id || "")) + ".png"; }
+  // 头像不走 loading="lazy"：在岗列表/气泡/教练面板都可能在首屏外或隐藏容器里，懒加载会长时间停在 complete=false 露出首字。
+  // 页面初始化预加载 4 张头像，渲染后立即按 complete/naturalWidth 同步 is-loaded（缓存命中同步生效），失败才标 is-failed 显示首字。
+  function preloadAgentAvatars() {
+    for (var i = 0; i < AVATAR_IDS.length; i++) {
+      try { var im = new Image(); im.decoding = "async"; im.src = agentAvatarURL(AVATAR_IDS[i]); } catch (e) { /* 忽略预加载失败 */ }
+    }
+  }
+  function syncAvatarImage(img) {
+    var box = img && img.parentNode;
+    if (!box || !box.classList) return;
+    if (img.complete) {
+      if (img.naturalWidth > 0) {
+        box.classList.add("is-loaded"); box.classList.remove("is-failed");
+      } else {
+        box.classList.add("is-failed"); box.classList.remove("is-loaded");
+        img.style.display = "none";
+        var bub = img.closest ? img.closest(".of-bubble") : null;
+        if (bub) bub.classList.add("of-bubble-noimg");
+      }
+    }
+  }
+  function hydrateAvatars(root) {
+    if (!root || !root.querySelectorAll) return;
+    var imgs = root.querySelectorAll(".of-agent-ava img, .of-coach-ava img, .of-bubble-ava img");
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      if (img.getAttribute("data-av-bound") !== "1") {
+        img.setAttribute("data-av-bound", "1");
+        img.addEventListener("load", function () {
+          var box = this.parentNode;
+          if (box && box.classList) { box.classList.add("is-loaded"); box.classList.remove("is-failed"); }
+        });
+        img.addEventListener("error", function () {
+          var box = this.parentNode;
+          if (box && box.classList) { box.classList.add("is-failed"); box.classList.remove("is-loaded"); }
+          this.style.display = "none";
+          var bub = this.closest ? this.closest(".of-bubble") : null;
+          if (bub) bub.classList.add("of-bubble-noimg");
+        });
+      }
+      syncAvatarImage(img);
+    }
+  }
   function agentAvatarHTML(id, name, cls) {
     var ch = String(name || "?").slice(0, 1);
-    var img = BUBBLE_META[id] ? '<img src="/assets/office/agents/' + esc(id) + '.png" alt="" loading="lazy" onerror="this.style.display=\'none\'">' : "";
-    return '<span class="' + esc(cls || "of-ava") + '"><i aria-hidden="true">' + esc(ch) + "</i>" + img + "</span>";
+    var hasImg = !!BUBBLE_META[id];
+    var img = hasImg ? '<img src="' + agentAvatarURL(id) + '" alt="" decoding="async">' : "";
+    return '<span class="' + esc(cls || "of-ava") + (hasImg ? "" : " is-failed") + '"><i aria-hidden="true">' + esc(ch) + "</i>" + img + "</span>";
   }
   function bubbleStatusLabel(agent, isServer) {
     if (isServer) return agent && agent.online ? "实时消息" : "离线 · 上次消息";
@@ -1224,7 +1272,7 @@
 
   function bubbleExpandedHTML(agentId) {
     var v = bubbleView(agentId);
-    var img = '<img class="of-bubble-avatar" src="/assets/office/agents/' + esc(agentId) + '.png" alt="' + esc(v.name) + '" onerror="this.style.display=\'none\';this.closest(\'.of-bubble\').classList.add(\'of-bubble-noimg\');">';
+    var img = '<span class="of-bubble-ava"><img class="of-bubble-avatar" src="' + agentAvatarURL(agentId) + '" alt="' + esc(v.name) + '" decoding="async"></span>';
     var stepHTML = "";
     if (v.stepOn && (v.state === "guiding" || v.state === "blocked")) {
       stepHTML = '<div class="of-bubble-step"><span class="of-bubble-badge">' + esc(v.badge) + "</span><strong>" + esc(v.stepTitle) + '</strong><div class="of-bubble-progress"><i style="width:' + v.progress + '%"></i></div></div>';
@@ -1279,6 +1327,7 @@
     wrap.classList.toggle("of-bubbles--fallback", fb);
     if (stage) stage.classList.toggle("of-stage--fallback", fb);
     wrap.innerHTML = BUBBLE_ORDER.map(bubbleHTML).join("");
+    hydrateAvatars(wrap);
     if (!fb) layoutBubbles();
     if (keepId && S.bubbleScroll[keepId]) {
       var ne = wrap.querySelector('.of-bubble[data-agent="' + keepId + '"] .of-bubble-scroll');
@@ -2016,6 +2065,7 @@
     });
     // 智能轮询：默认 15s，隐藏暂停、切回立即补一次；输入/请求中延后 apply
     S.poll.enabled = true;
+    preloadAgentAvatars();
     renderSync();
     document.addEventListener("visibilitychange", onVisibilityChange);
     refresh({ silent: true });

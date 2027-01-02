@@ -43,13 +43,17 @@
 }
 
 /* 头像与头部 */
-#ofBubbles .of-bubble-avatar{
+#ofBubbles .of-bubble-ava{
   grid-column:1; grid-row:1;
-  width:48px; height:48px; border-radius:14px; object-fit:contain; object-position:50% 100%;
-  padding:2px; box-sizing:border-box;
+  width:48px; height:48px; border-radius:14px; overflow:hidden; position:relative; display:block;
   background:radial-gradient(120% 120% at 50% 0%,rgba(var(--of-agent-rgb),.30),rgba(9,15,32,.72) 72%);
   border:1px solid rgba(var(--of-agent-rgb),.45);
   box-shadow:0 6px 16px -8px rgba(var(--of-agent-rgb),.8);
+}
+#ofBubbles .of-bubble-avatar{
+  width:100%; height:100%; display:block; object-fit:cover; object-position:50% 50%;
+  transform:scale(2.17); transform-origin:48.9% 14.1%;
+  padding:0; border:0; border-radius:0; background:transparent; box-shadow:none;
   user-select:none; -webkit-user-drag:none;
 }
 #ofBubbles .of-bubble-head{
@@ -211,7 +215,7 @@
 
 /* 紧凑折叠态（辅助类，手机多气泡时 WorkBuddy 可加） */
 #ofBubbles .of-bubble--compact{width:196px; padding:9px 10px}
-#ofBubbles .of-bubble--compact .of-bubble-avatar{width:38px; height:38px; border-radius:11px}
+#ofBubbles .of-bubble--compact .of-bubble-ava{width:38px; height:38px; border-radius:11px}
 #ofBubbles .of-bubble--compact{grid-template-columns:38px minmax(0,1fr)}
 #ofBubbles .of-bubble--compact .of-bubble-text,
 #ofBubbles .of-bubble--compact .of-bubble-step,
@@ -226,7 +230,7 @@
     grid-template-columns:42px minmax(0,1fr);
     column-gap:8px; padding:10px 10px 9px; border-radius:14px;
   }
-  #ofBubbles .of-bubble-avatar{width:42px; height:42px; border-radius:12px}
+  #ofBubbles .of-bubble-ava{width:42px; height:42px; border-radius:12px}
   #ofBubbles .of-bubble-name{font-size:12.5px}
   #ofBubbles .of-bubble-role{font-size:11px}
   #ofBubbles .of-bubble-text{font-size:12.5px}
@@ -344,7 +348,7 @@
   #ofBubbles .of-bubble--open .of-bubble-scroll{
     grid-template-columns:42px minmax(0,1fr); column-gap:8px; row-gap:7px; padding:10px 10px 9px;
   }
-  #ofBubbles .of-bubble--open .of-bubble-avatar{width:42px; height:42px; border-radius:12px}
+  #ofBubbles .of-bubble--open .of-bubble-ava{width:42px; height:42px; border-radius:12px}
 }
 /* 展开卡片遮挡的折叠胶囊：完全隐藏不占点击（切换可点 3D 小人） */
 #ofBubbles .of-bubble.of-bubble--covered{opacity:0!important; visibility:hidden; pointer-events:none}
@@ -374,7 +378,7 @@
   #ofBubbles .of-bubble.of-bubble--collapsed .of-bubble-cap-role::after{content:attr(data-short-role); font-size:10px; line-height:1.1; letter-spacing:-.2px; white-space:nowrap}
   #ofBubbles .of-bubble.of-bubble--collapsed .of-bubble-cap-dot{width:4px; height:4px}
   #ofBubbles .of-bubble.of-bubble--open .of-bubble-scroll{grid-template-columns:24px minmax(0,1fr); column-gap:6px; row-gap:4px; padding:5px 8px 6px}
-  #ofBubbles .of-bubble--open .of-bubble-avatar{width:24px; height:24px; border-radius:7px}
+  #ofBubbles .of-bubble--open .of-bubble-ava{width:24px; height:24px; border-radius:7px}
   #ofBubbles .of-bubble--open .of-bubble-role{font-size:9.5px}
   #ofBubbles .of-bubble--open .of-bubble-status{font-size:9.5px}
   #ofBubbles .of-bubble--open .of-bubble-text{font-size:11px; line-height:1.45}

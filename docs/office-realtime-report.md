@@ -1,7 +1,7 @@
 # ActNow · AI 协作办公室 · 第 2 块验收报告（实时协作闭环 + 豆包 AI 对话教练）
 
-> 日期：2027-01-07（仓库时间；收尾实测 2027-01-02）· 基线：`origin/main` 最新提交 `ea3bf24`（含 `36a0b4b` 折叠胶囊遮挡/393/360 修复，以及 Muse「锚点射线遮挡检测 + 980 窄高舞台取景」；版本已从 `20270107e` 再升 `?v=20270107f`）
-> 本轮未改动：`office3d/`、`office3d.js`、`office-agent-models.js`、`office.css`、`office.js` 的 `layoutBubbles` 胶囊定位逻辑与 `ox>0.5 && oy>0.5` 遮挡阈值（保持 Muse 的 3D/视觉与主代理刚修的零重叠实现）。
+> 日期：2027-01-07（仓库时间；收尾实测 2027-01-02）· 基线：`7effc09`（含 `ea3bf24` 的锚点射线遮挡检测 + 980 窄高舞台取景、`36a0b4b` 折叠胶囊遮挡/393/360 修复与收尾画布尺寸修复）；本轮在此基础上修复线上头像加载/裁切，资源版本由 `20270107f` 统一升为 `?v=20270107g`
+> 本轮未改动：`office3d/`、`office3d.js`、`office-agent-models.js`、`office.js` 的 `layoutBubbles` 胶囊定位逻辑与 `ox>0.5 && oy>0.5` 遮挡阈值（保持 Muse 的 3D/视觉/取景实现）；`office.css` / `office-agent-theme.css` 仅追加头像圆角裁切与 fallback 可见性规则，不改气泡定位/尺寸/视觉主题。
 
 ## 1. 交付内容
 
@@ -35,12 +35,22 @@
 ### 1.4 状态呈现与文档
 - `office.js` / `projects.js`：`LOG_LABELS / LOG_KIND_LABELS` 增加 `agent_claim / agent_progress / agent_result`；步骤状态显示：`in_progress + assignee` → 「Agent 处理中 · Muse-1」；最近 `agent_result` 且 `verify_pending` → 「待你核验」；`self_reported` → 「Agent 已回传 · 待补证据」；用户自己 `done` 的 `verify_pending` 仍为「待核验」（不破坏旧断言）。
 - `docs/office-data-contract.md` 增补 `office_agent_tasks`、`coachChat`、新日志 kind、新事件 kind、新接口。
-- 资源版本：第 2 块初版 `?v=20270107b`；合并 Muse 3D/气泡改动后为 `20270107d`；收尾修复画布尺寸后统一升级为 `?v=20270107f`（`office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js`），`office.html` 与 `api-smoke`/`e2e` 断言同步。
+- 资源版本：第 2 块初版 `?v=20270107b`；合并 Muse 3D/气泡改动后为 `20270107d`；锚点射线/980 取景为 `20270107e`；收尾画布尺寸修复为 `20270107f`；本轮头像加载与裁切修复统一升级为 `?v=20270107g`（`office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js`），`office.html` 与 `api-smoke`/`e2e` 断言同步。
 
 ### 1.5 收尾（基线 `ea3bf24`，真实尾段跑通与修复）
 - **分段入口**：`scripts/office/e2e.mjs` 新增 `E2E_ONLY`（序号/名称子串/逗号分隔列表，如 `29,30,31` 或 `自动轮询`）与 `E2E_FROM`（从首个匹配步骤跑到结尾）；不删减任何断言，按步骤记录 PASS/FAIL 与耗时（ms）写入控制台和 `scripts/office/last-e2e-result.json`（含 `skipped`/`totalMs`/`filter`）。独立只跑 393px 气泡步时通过公开 `coach` 接口补齐与全流程一致的 `s1 done / s2 blocked+Muse-1` 前置（走真实接口落库，不写死内部数据）；分段运行不清理既有截图目录。
 - **渲染方式**：默认使用系统 Chrome 硬件渲染（不再强制 `--disable-gpu` / `--use-angle=swiftshader`）；仅在 `E2E_SOFTWARE_GL=1` 时显式回退软件渲染。
-- **真实失败修复**：系统 Chrome 硬件渲染下全量 e2e 暴露 2 处真实失败（[18] 点 3D 小人超时、[23] 1440×900 WorkBuddy 展开底边偏离头顶 58px）。根因：`office3d` 初始化 `renderer.setSize(...)` 把画布内联高度固化为初始 840px，顶栏换行/事件条后舞台实际高 782px，`.of-stage{overflow:hidden}` 仍可被程序滚动 58px，绝对定位气泡与 3D 点击坐标因此整体上移 58px。修复：仅在 `office-realtime.css` 增加 `#office3d{width:100%!important;height:100%!important}` 让画布 CSS 盒跟随舞台（绘制缓冲仍由 office3d 自身 resize 更新），不改 `office3d*`、`office.css`、`office.js` 的 `layoutBubbles`/气泡样式与遮挡阈值；资源版本统一升 `20270107f`（上游 `ea3bf24` 已用 `20270107e`，本次静态资源改动再升一版）并同步 `api-smoke`/`e2e` 断言。
+- **真实失败修复**：系统 Chrome 硬件渲染下全量 e2e 暴露 2 处真实失败（[18] 点 3D 小人超时、[23] 1440×900 WorkBuddy 展开底边偏离头顶 58px）。根因：`office3d` 初始化 `renderer.setSize(...)` 把画布内联高度固化为初始 840px，顶栏换行/事件条后舞台实际高 782px，`.of-stage{overflow:hidden}` 仍可被程序滚动 58px，绝对定位气泡与 3D 点击坐标因此整体上移 58px。修复：仅在 `office-realtime.css` 增加 `#office3d{width:100%!important;height:100%!important}` 让画布 CSS 盒跟随舞台（绘制缓冲仍由 office3d 自身 resize 更新），不改 `office3d*`、`office.css`、`office.js` 的 `layoutBubbles`/气泡样式与遮挡阈值；资源版本统一升 `20270107f` 并同步 `api-smoke`/`e2e` 断言（后续头像修复再升 `20270107g`）。
+
+### 1.6 头像加载与裁切修复（基线 `7effc09`，线上真登录态 1440 根因）
+- **线上问题**：真登录态 1440 下右侧「Agent 在岗」列表 4 个头像显示成字母 D/W/M，虚拟形象看起来没渲染；实测 DOM 中 `img` 带 `loading="lazy"`，`Muse-1/Muse-2` 的头像 `img` 长时间 `complete=false`、`naturalWidth=0`，底部回退 `<i>M</i>` 露出来。3D 舞台模型正常（`getSpriteInfo()` 4 个均为 `model`，本轮未改 `office3d*`）。
+- **根因**：`office.js` 的 `agentAvatarHTML` 给头像 `img` 加了原生懒加载 `loading="lazy"`；在岗列表/气泡/教练面板可能位于首屏外、折叠容器或隐藏抽屉内，且初始化未预加载，浏览器会长期不发起请求；未加载/失败时回退首字 `<i>` 默认可见，于是露出 D/W/M。另：4 张 PNG 是 1024×1024 全身立绘（人物主体仅位于 x≈243..781 / y≈93..891，头部约在 y≈94..400），48px/34px 容器用 `object-fit:contain` 整张缩放后脸部只有十几像素、透明留白占满画面，难以辨认。
+- **修复（`office.js` + `office.css` + `office-agent-theme.css`）**：
+  - `office.js`：移除 `loading="lazy"`；新增 `preloadAgentAvatars()` 在 `init()` 预加载 4 张 `/assets/office/agents/{doubao,workbuddy,muse-1,muse-2}.png`；`hydrateAvatars(root)` 在 `renderTeam` / `renderDrawer` / `renderBubbles` 后统一绑定 `load/error` 并按 `img.complete && naturalWidth>0` 同步加 `is-loaded`（缓存命中即刻生效，失败才 `is-failed` 并隐藏 `img`），避免重复刷新闪烁；无对应 PNG 的注册 Agent（「你」）直接带 `is-failed` 显示首字。
+  - 首字 `<i>` 默认隐藏，仅 `.is-failed` 显示；`.is-loaded` 时 `display:none!important; visibility:hidden; opacity:0` 彻底不可见；气泡缺图仍沿用 `.of-bubble-noimg` + `.of-bubble-fallback`。
+  - 不新增二进制资源：用现有 1024 PNG 做 CSS 裁切放大。`office.css` / `office-agent-theme.css` 统一 `transform:scale(2.17); transform-origin:48.9% 14.1%`（对应原图 x≈270..742 / y≈78..550 的头部与上半身窗口，四角色脸部都在窗口居中）；气泡头像外层新增 `.of-bubble-ava` 圆角容器（`overflow:hidden`）承接原边框/底色/圆角，`img` 100% 填充后放大由容器裁剪；在岗/教练头像沿用原 `.of-agent-ava` / `.of-coach-ava`（`overflow:hidden`）。响应式尺寸只改容器（≤760px 42px、≤520px 24px、紧凑 38px、在岗 34px），不撑破布局。
+  - 约束遵守：未改 `office3d/`、`office3d.js`、`office-agent-models.js`、`layoutBubbles` 定位与 `ox>0.5&&oy>0.5`；版本统一升 `20270107g`（`office.html` 6 个静态资源 + `api-smoke`/`e2e` 断言）。
+- **新增 e2e 断言（[41]）**：在岗 4 头像与 4 个 Agent 展开气泡头像加载后 `complete=true` / `naturalWidth=1024` / 可见、无 `loading=lazy`、容器 `is-loaded`、fallback 字母 `display:none/visibility:hidden/opacity:0`、容器 `overflow:hidden` 且图片实际放大 ≥1.8 倍；场景覆盖（A）1440 直载 + `refresh()` 强制重绘的缓存命中、（B）路由挂起全部 PNG 的延迟响应（加载中不露首字/不提前 is-loaded/初始化已预加载 4 张，放行后全部成功）、（C）1440×900 / 1024×768 / 980×700 / 393×852 / 360×800 五视口逐 Agent 展开可见气泡零重叠且无横向滚动。
 
 ## 2. 迁移与上线执行顺序
 
@@ -58,12 +68,12 @@
 
 | 套件 | 命令 | 结果 | 耗时 |
 | --- | --- | --- | --- |
-| 办公室 API 冒烟 | `node scripts/office/api-smoke.mjs` | **28 passed, 0 failed** | 约 24s |
-| 办公室 E2E（全量，系统 Chrome 硬件渲染） | `node scripts/office/e2e.mjs` | **41 passed, 0 failed** | 119.8s（含全部截图与等待） |
-| 交接室 E2E（回归） | `node scripts/handoff/e2e.mjs` | **23 passed, 0 failed** | 26.3s |
-| 五视口气泡定向复核（补充） | 1440/1024/980/393/360（临时脚本，未入库） | **21 passed, 0 failed** | 26.1s |
+| 办公室 API 冒烟 | `node scripts/office/api-smoke.mjs` | **28 passed, 0 failed** | 24.0s |
+| 办公室 E2E（全量，系统 Chrome 硬件渲染，42 步） | `node scripts/office/e2e.mjs` | **42 passed, 0 failed** | 131.2s（含全部截图与等待） |
+| 交接室 E2E（回归） | `node scripts/handoff/e2e.mjs` | **23 passed, 0 failed** | 25.9s |
+| 五视口头像/气泡回归 | 已内置在 e2e [41]（1440/1024/980/393/360 × 4 在岗头像 + 4 气泡展开） | **5/5 视口 PASS** | 13.96s（含在 e2e 总耗时内） |
 
-> 以上均为本地等价运行时（系统 Chrome 硬件渲染）；五视口复核确认 393/360 展开 WorkBuddy 时 `covered=doubao+muse-1`、可见气泡零重叠、`ox>0.5&&oy>0.5` 逻辑未受影响。
+> 以上均为本地等价运行时（系统 Chrome 硬件渲染）；e2e [41] 在 1440/1024/980/393/360 五视口逐 Agent 展开均确认可见气泡零重叠、无横向滚动、4 个在岗头像与气泡头像均 1024 加载成功且 fallback 字母不可见；`ox>0.5&&oy>0.5` 遮挡逻辑未受影响。
 
 ### 3.1 覆盖点
 
@@ -82,29 +92,34 @@
 - e2e：桌面气泡对话（欢迎态即显示对话区；loading「豆包正在想…」/发送中禁用；回复引用第 1/3 步/证据；不收起气泡；保留证据输入；不改步骤；`coachChat` 保存 2 条）；刷新后历史仍在；教练抽屉对话 + `.of-chat-err` 模型未配置降级（不伪造回复、草稿恢复、`coachChat` 不增长）→ 恢复后重试成功；主按钮「我做完了」真实写回 `verify_pending` + 证据 + 日志且不覆盖 `coachChat`；手机 393px（对话区在 280px 气泡内、输入高≥30/按钮宽≥44、无横向溢出、主按钮滚动后 elementFromPoint 命中可点并写回 `self_reported`）；`?nogl=1` 降级卡片内对话可用且无横向溢出。
 
 **回归**
-- 原有 30 项办公室 E2E 全部保留通过（版本断言最终统一为 `20270107f`，旧页面显式 `?poll=600000` 避免 15s 轮询干扰旧断言；版本断言覆盖 `office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js` 6 个资源）。
+- 原有 41 项办公室 E2E 断言全部保留，本轮新增头像加载/裁切/五视口回归 [41]，共 42 项通过（版本断言统一为 `20270107g`，旧页面显式 `?poll=600000` 避免 15s 轮询干扰旧断言；版本断言覆盖 `office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js` 6 个资源）。
 - 交接室 E2E 23 项回归通过（见下）。
 
 ### 3.2 截图（`docs/office-realtime-test/`）
 
 由 `scripts/office/e2e.mjs` 每次运行生成：`01-auto-poll-ping.png`、`02-poll-deferred-typing.png`、`03-agent-claimed.png`、`04-agent-submitted.png`、`05-bubble-chat.png`、`06-chat-after-reload.png`、`07-drawer-chat.png`、`08-mobile-chat.png`、`09-fallback-chat.png`。
 
-### 3.3 收尾逐项实测（最终代码 `20270107f`，系统 Chrome 硬件渲染）
+### 3.3 收尾逐项实测（最终代码 `20270107g`，系统 Chrome 硬件渲染）
 
-整包 `node scripts/office/e2e.mjs`：**41 passed, 0 failed**，总耗时 **119.8s**（结果明细含每项 `index/ms` 见 `scripts/office/last-e2e-result.json`）。目标尾段与 393px 回归均用 `E2E_ONLY` 独立分段重跑过（无跳过、均 PASS）；另用 `E2E_FROM="第 2 块文档与接入桥"` 验证从第 35 步跑到结尾 7/7 PASS（18.5s）。
+整包 `node scripts/office/e2e.mjs`：**42 passed, 0 failed**，总耗时 **131.2s**（结果明细含每项 `index/ms` 见 `scripts/office/last-e2e-result.json`）。目标尾段与 393px 回归均用 `E2E_ONLY` 独立分段重跑过（无跳过、均 PASS）；另用 `E2E_FROM="第 2 块文档与接入桥"` 验证从第 35 步跑到结尾；本轮新增 [41] 亦单独 `E2E_ONLY="头像加载与裁切"` 跑过 1/1 PASS（14101ms）。
 
-| 步骤 | 覆盖要点 | 结果 | 整包耗时（最终代码） | 独立分段实测（最终代码） |
+| 步骤 | 覆盖要点 | 结果 | 整包耗时（最终代码 g） | 独立分段实测 |
 | --- | --- | --- | --- | --- |
-| [26] 393px 手机端气泡 | 默认 4 胶囊不重叠 → 豆包展开 280 紧凑 → 引导写回 `self_reported` → 切 WorkBuddy 展开可见气泡零重叠（`covered` 隐藏 Muse-1） | PASS | 3472ms | PASS（1/1，3706ms，总 12.0s；接口补齐 s1 done/s2 blocked 前置） |
-| [29] 自动轮询① | 默认 15s / `?poll=50` 夹到 1000ms / 状态不变两轮不重绘 / 心跳+agent_message+卡住自动更新（提示点/不泄露正文/不自动展开/KPI 0→1） | PASS | 7836ms | PASS（3 项小段 7780ms，小段总 39.3s） |
-| [30] 自动轮询② | 抽屉输入与气泡证据输入聚焦时 `deferred` 不打断、不冲掉内容/焦点/滚动/展开态；失焦补应用并保留引导 | PASS | 8289ms | PASS（小段 8207ms） |
-| [31] 自动轮询③ | `document.hidden` 暂停 1900ms 0 请求→可见立即补 1 次；连续失败退避 1000→2000→4000→成功恢复 1000；401 停止轮询并提示登录过期，控制台 0 错 | PASS | 14882ms | PASS（小段 15213ms） |
-| [32] Agent 任务闭环 | 页面卡住生成 pending → `agent-client.mjs` inbox/claim → 「Agent 处理中 · Muse-1」+日志+气泡提示点 → progress → result 带证据待核验 → 用户核验 verified/事件归档；done/skip 取消任务 | PASS | 7349ms | PASS（1/1，7264ms，总 15.5s） |
-| [33] 豆包对话教练（桌面端） | 气泡对话 loading/引用第 1/3 步/不收起/保留证据/不改步骤；刷新历史仍在；教练抽屉对话+主按钮写回；模型未配置 503 清晰降级 | PASS | 8142ms | PASS（2 项小段 8544ms，小段总 21.1s） |
-| [34] 豆包对话教练（393px + `?nogl=1`） | 气泡内对话区可点、输入高≥30/按钮宽≥44、无横向溢出；发送后仍展开且证据保留；滚动后主按钮命中写回 `self_reported`；降级卡片对话可用 | PASS | 4206ms | PASS（小段 4273ms） |
-| [18]/[23] 硬件渲染真实失败回归 | 点 3D 小人展开/收起（不再受舞台隐式滚动偏移）；三视口（1440/1024/393）头顶锚点/底边上方 9px/尾巴对准/不超舞台/无横滚 | PASS | 680ms / 8401ms | PASS（16,17,18 小段 3/3 12.4s；[23] 1/1 8.9s） |
+| [26] 393px 手机端气泡 | 默认 4 胶囊不重叠 → 豆包展开 280 紧凑 → 引导写回 `self_reported` → 切 WorkBuddy 展开可见气泡零重叠（`covered` 隐藏 Muse-1） | PASS | 3450ms | PASS（1/1，3658ms，总 11.8s；接口补齐 s1 done/s2 blocked 前置） |
+| [29] 自动轮询① | 默认 15s / `?poll=50` 夹到 1000ms / 状态不变两轮不重绘 / 心跳+agent_message+卡住自动更新（提示点/不泄露正文/不自动展开/KPI 0→1） | PASS | 7731ms | PASS（3 项小段 7747ms，小段总 39.1s） |
+| [30] 自动轮询② | 抽屉输入与气泡证据输入聚焦时 `deferred` 不打断、不冲掉内容/焦点/滚动/展开态；失焦补应用并保留引导 | PASS | 8215ms | PASS（小段 8312ms） |
+| [31] 自动轮询③ | `document.hidden` 暂停 1900ms 0 请求→可见立即补 1 次；连续失败退避 1000→2000→4000→成功恢复 1000；401 停止轮询并提示登录过期，控制台 0 错 | PASS | 14889ms | PASS（小段 15030ms） |
+| [32] Agent 任务闭环 | 页面卡住生成 pending → `agent-client.mjs` inbox/claim → 「Agent 处理中 · Muse-1」+日志+气泡提示点 → progress → result 带证据待核验 → 用户核验 verified/事件归档；done/skip 取消任务 | PASS | 7052ms | PASS（1/1，7360ms，总 15.4s） |
+| [33] 豆包对话教练（桌面端） | 气泡对话 loading/引用第 1/3 步/不收起/保留证据/不改步骤；刷新历史仍在；教练抽屉对话+主按钮写回；模型未配置 503 清晰降级 | PASS | 7973ms | PASS（2 项小段 8125ms，小段总 20.6s） |
+| [34] 豆包对话教练（393px + `?nogl=1`） | 气泡内对话区可点、输入高≥30/按钮宽≥44、无横向溢出；发送后仍展开且证据保留；滚动后主按钮命中写回 `self_reported`；降级卡片对话可用 | PASS | 4221ms | PASS（小段 4436ms） |
+| [18]/[23] 硬件渲染真实失败回归 | 点 3D 小人展开/收起（不再受舞台隐式滚动偏移）；三视口（1440/1024/393）头顶锚点/底边上方 9px/尾巴对准/不超舞台/无横滚 | PASS | 651ms / 8532ms | PASS（全量内通过；g 轮全量 [18]651ms/[23]8532ms） |
+| [27] Agent 形象接入 | 真 3D 模型 model×4 + 气泡/在岗头像 1024px；缺图仍 model + noimg 首字占位；缺模型模块回退 Sprite；双缺回退程序小人 | PASS | 6499ms | 全量内通过（本轮头像改动后复跑通过） |
+| [41] 头像加载与裁切（本轮新增） | 在岗 4 头像 + 4 气泡头像 complete/naturalWidth=1024/可见；无 lazy；is-loaded；fallback 字母不可见；overflow hidden 且放大；直载 + cache 重绘 + 慢网挂起；五视口逐 Agent 展开无重叠无横滚 | PASS | 13957ms | PASS（1/1，14101ms，总 22.6s） |
 
-- 修复前全量实跑为 39 passed, 2 failed（[18] 超时 60s、[23] 1440 WorkBuddy 展开底边 351.8 vs 期望 410.4）；修复画布 CSS 盒后重跑全量 41/41（119.8s），且补充五视口 21/21、0 console/page 错误。
+- g 轮独立分段（`E2E_ONLY`，均为最终代码）：393px 气泡 1/1 PASS（3658ms）；自动轮询 3/3 PASS（7747/8312/15030ms）；Agent 任务闭环 1/1 PASS（7360ms）；豆包对话教练 2/2 PASS（8125/4436ms）；头像加载与裁切 1/1 PASS（14101ms）。
+
+- 画布修复轮（f）：修复前全量实跑为 39 passed, 2 failed（[18] 超时 60s、[23] 1440 WorkBuddy 展开底边 351.8 vs 期望 410.4）；修复画布 CSS 盒后重跑全量 41/41（119.8s），且补充五视口 21/21、0 console/page 错误。
+- 头像修复轮（g，本轮）：全量 **42 passed, 0 failed**（131.2s，新增 [41] 13957ms）；api-smoke 28/28（24.0s）；handoff e2e 23/23（25.9s）；[41] 独立分段 1/1 PASS（14101ms）；0 console/page 错误。
 - 另修正一处测试内的无效等待：第 5 步等待 `#ofEvents` 含 `Muse-1` 永远不成立（事件标题只有项目/卡在，正文才含指派），此前每次整包白等 60s；改为等待与后续断言一致的「卡在 + 项目/设置每日领取提醒」，未删减任何断言。
 - 仍未验证：真实 Supabase / Cloudflare Pages / 真实模型；真实手机设备与 Safari/Firefox；线上部署后的真实网络延迟与缓存刷新；`?nogl=1` 之外的设备 WebGL 兼容矩阵。所有结果来自本地等价运行时 + 系统 Chrome（Windows headless）硬件渲染。
 
@@ -124,8 +139,9 @@
 12. **模型桩不是真实模型**：本地测试只验证调用链、上下文白名单、截断与降级；回复质量与 400 字结构遵循度依赖线上模型（可换 `HANDOFF_MODEL` 调整）。
 13. **`agent-client.mjs` 是单次命令桥**：不常驻、不轮询；Agent 端的定时查收件箱/心跳需由各 Agent 运行时自行调用（文档已给出 curl 与脚本示例）。
 14. **本地副本与云端合并（排查中修复的真实竞态）**：`auth-gate.js` 的 `mergeProjects` 按 `updatedAt` 取新，`syncProjects` 在两边不一致时会上传本地列表。本轮因此做了两处修改：① `office.js` 的 `syncLocalProject` 不再调用 `queueSave`（1.5s 防抖的整包上传会用旧快照覆盖期间 Agent 写回的 claim/progress 日志；服务端动作本身已落库）；② `coach-chat` 保存 `coachChat` 时同时刷新 `record.updatedAt`，前端用 `syncChatLocal` 只把 `coachChat/updatedAt` 合并进本地副本（不上传整包），保证刷新后历史仍在且不覆盖并发的步骤更新。
-15. **Muse 视觉未改动（收尾补充）**：未触碰 Muse 的 `office3d/`、`office3d.js`、`office-agent-models.js`、`office.css` 视觉/移动端取景，也未改 `office.js` 的 `layoutBubbles`/气泡样式与 `ox>0.5&&oy>0.5` 遮挡阈值；仅在 `office-realtime.css` 追加 `#office3d{width:100%!important;height:100%!important}` 修正画布 CSS 盒随舞台尺寸（`office3d` 初始化写入的内联像素高度会让 `.of-stage` 隐藏溢出 58px 并被程序滚动，导致 3D 点击与气泡坐标错位）。资源版本统一 `20270107f`，`api-smoke`/`e2e` 版本断言同步；五视口 21/21 与全量 41/41 复跑通过。
-16. **测试环境边界**：本轮实测全部在本地等价运行时 + Windows 系统 Chrome headless 硬件渲染完成；真实 Supabase/PostgREST、Cloudflare Pages、真实模型、真实移动端浏览器/设备未验证。`E2E_ONLY`/`E2E_FROM` 分段入口不改变任何断言，但独立分段运行时如只跑依赖前置状态的步骤，会通过公开接口补齐前置（[26] s1 done/s2 blocked；[34] 自动带 [33]；[37] 自动带 [36]）。
+15. **Muse 视觉/定位未改动（收尾+头像轮）**：未触碰 Muse 的 `office3d/`、`office3d.js`、`office-agent-models.js`、`office.js` 的 `layoutBubbles` 与 `ox>0.5&&oy>0.5` 遮挡阈值；画布修复仅在 `office-realtime.css` 追加 `#office3d{width:100%!important;height:100%!important}`；头像轮仅在 `office.css` / `office-agent-theme.css` 追加头像圆角容器、`overflow:hidden`、`transform` 裁切放大与 fallback 可见性规则（不改气泡卡片定位/尺寸/玻璃视觉）。资源版本统一 `20270107g`，`api-smoke`/`e2e` 版本断言同步；五视口与全量 42/42 复跑通过。
+17. **测试环境边界**：本轮实测全部在本地等价运行时 + Windows 系统 Chrome headless 硬件渲染完成；真实 Supabase/PostgREST、Cloudflare Pages、真实模型、真实移动端浏览器/设备未验证。`E2E_ONLY`/`E2E_FROM` 分段入口不改变任何断言，但独立分段运行时如只跑依赖前置状态的步骤，会通过公开接口补齐前置（[26] s1 done/s2 blocked；[34] 自动带 [33]；[37] 自动带 [36]）。
+16. **头像裁切是固定 CSS 窗口**：`scale(2.17)` + `transform-origin:48.9% 14.1%` 对应现有 4 张 1024 立绘的头部/上半身窗口（原图 x≈270..742 / y≈78..550）；若后续更换立绘构图/尺寸，需要同步调整该窗口参数与新 e2e [41] 的放大阈值。悬停/点击不改变裁切窗口；`prefers-reduced-motion` 下无额外动画。
 
 ## 5. 待线上手动执行 / 配置
 
@@ -133,3 +149,4 @@
 - [ ] 确认 Cloudflare Pages 环境变量 `AGENT_TASK_TOKEN` 已配置且与各 Agent 端一致（新增 `agent-inbox` / Agent 任务动作也依赖它）。
 - [ ] 确认模型环境变量（`HANDOFF_MODEL_BASE_URL / HANDOFF_MODEL_API_KEY / HANDOFF_MODEL` 或 `AI_RELAY_*` / `DASHSCOPE_API_KEY`）已配置；未配置时教练对话会显示 503 降级，不影响按钮写回。
 - [ ] 部署后线上冒烟 `/office.html`（自动同步指示、气泡对话、卡住生成任务、inbox）。
+- [ ] 部署后重点看真登录态 1440 右侧「Agent 在岗」4 个头像：`img.complete=true`、`naturalWidth=1024`、容器 `is-loaded`、首字 D/W/M 不再出现；展开 4 个气泡头像脸部清晰可辨认（资源版本应为 `20270107g`）。

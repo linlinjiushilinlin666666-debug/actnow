@@ -1366,7 +1366,7 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(m && m[1] === '20270107f', f + ' 版本号应为 20270107f: ' + (m && m[1]));
+      assert(m && m[1] === '20270107g', f + ' 版本号应为 20270107g: ' + (m && m[1]));
     }
     for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
       const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
@@ -1377,7 +1377,7 @@ try {
       const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
       assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
     }
-    return 'docs 文档可访问；office.html 6 个资源版本 20270107f；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
+    return 'docs 文档可访问；office.html 6 个资源版本 20270107g；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
   });
 
   await bubbleCtx.close();
@@ -2233,9 +2233,9 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107f', f + ' 版本号应为 20270107f: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270107g', f + ' 版本号应为 20270107g: ' + (mm && mm[1]));
     }
-    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107f';
+    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107g';
   });
 
   /* ================================================================ 第 3 块：P5 自媒体流程模板 + 羊毛同事 Agent 接入卡 */
@@ -2585,9 +2585,9 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107f', f + ' 版本号应为 20270107f: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270107g', f + ' 版本号应为 20270107g: ' + (mm && mm[1]));
     }
-    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107f';
+    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107g';
   });
 
   /* ================================================================ 5. 收尾检查 */
@@ -2599,6 +2599,212 @@ try {
     const r = await fetch(BASE + '/docs/office-data-contract.md');
     assert(r.status === 200, '文档未随站点提供');
     return 'docs/office-data-contract.md 可访问，含注册表/字段/事件/接口';
+  });
+
+  await step('头像加载与裁切回归：4 个在岗头像与展开气泡头像 complete/naturalWidth=1024/可见、fallback 字母不显示；直载+慢网+缓存命中；1440/1024/980/393/360 零重叠无横滚', async () => {
+    const AVATAR_IDS = ['doubao', 'workbuddy', 'muse-1', 'muse-2'];
+    // 断言辅助：团队列表 4 张图 + 展开气泡图都加载成功、容器 is-loaded、fallback 不可见、CSS 已放大裁切、无横向滚动
+    const assertAvatarCtx = (vpLabel, team, bubble, label) => {
+      assert(team.length === 4, label + '：应存在 4 个带头像的在岗条目: ' + team.length);
+      const ids = team.map((a) => a.id).sort().join(',');
+      assert(ids === AVATAR_IDS.slice().sort().join(','), label + '：在岗头像 id 不全: ' + ids);
+      for (const a of team) {
+        assert(a.loading === null, label + '：在岗头像不应 loading=lazy: ' + JSON.stringify(a));
+        assert(a.complete && a.nw === 1024 && a.visible && a.loaded && !a.failed, label + '：在岗头像未加载成功/不可见: ' + JSON.stringify(a));
+        assert(a.fbDisplay === 'none' && a.fbVisibility === 'hidden' && a.fbOpacity === '0', label + '：加载成功后 fallback 字母仍可见: ' + JSON.stringify(a));
+        assert(a.overflow === 'hidden' && a.imgW >= a.boxW * 1.8 && a.imgH >= a.boxH * 1.8, label + '：头像未做圆角裁切放大: ' + JSON.stringify(a));
+      }
+      if (bubble) {
+        assert(bubble.loading === null, label + '：气泡头像不应 loading=lazy: ' + JSON.stringify(bubble));
+        assert(bubble.complete && bubble.nw === 1024 && bubble.visible && bubble.loaded && !bubble.failed, label + '：气泡头像未加载成功/不可见: ' + JSON.stringify(bubble));
+        assert(bubble.fbDisplay === 'none', label + '：气泡加载成功后 fallback 字母仍可见: ' + JSON.stringify(bubble));
+        assert(bubble.overflow === 'hidden' && bubble.imgW >= bubble.boxW * 1.8 && bubble.imgH >= bubble.boxH * 1.8, label + '：气泡头像未做圆角裁切放大: ' + JSON.stringify(bubble));
+      }
+    };
+    const probeTeam = (pg) => pg.evaluate(() => {
+      const team = Array.from(document.querySelectorAll('#ofTeamList .of-agent-ava')).map((box) => {
+        const img = box.querySelector('img');
+        if (!img) return null;
+        const m = /agents\/([a-z0-9-]+)\.png/.exec(img.getAttribute('src') || '');
+        const i = box.querySelector('i');
+        const r = img.getBoundingClientRect(), rb = box.getBoundingClientRect();
+        const cs = getComputedStyle(img), cb = getComputedStyle(box), ci = i ? getComputedStyle(i) : null;
+        return {
+          id: m ? m[1] : '', loading: img.getAttribute('loading'), complete: img.complete, nw: img.naturalWidth,
+          visible: r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden',
+          loaded: box.classList.contains('is-loaded'), failed: box.classList.contains('is-failed'),
+          fbDisplay: ci ? ci.display : null, fbVisibility: ci ? ci.visibility : null, fbOpacity: ci ? ci.opacity : null,
+          overflow: cb.overflow, imgW: r.width, imgH: r.height, boxW: rb.width, boxH: rb.height, transform: cs.transform,
+        };
+      }).filter(Boolean);
+      return { team, htmlW: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), innerW: window.innerWidth };
+    });
+    const probeBubble = (pg, id) => pg.evaluate((aid) => {
+      const sec = document.querySelector('.of-bubble[data-agent="' + aid + '"][data-open="true"]');
+      if (!sec) return null;
+      const box = sec.querySelector('.of-bubble-ava');
+      const img = sec.querySelector('img.of-bubble-avatar');
+      const fb = sec.querySelector('.of-bubble-fallback');
+      if (!box || !img || !fb) return null;
+      const r = img.getBoundingClientRect(), rb = box.getBoundingClientRect();
+      const cs = getComputedStyle(img), cb = getComputedStyle(box), cf = getComputedStyle(fb);
+      return {
+        loading: img.getAttribute('loading'), complete: img.complete, nw: img.naturalWidth,
+        visible: r.width > 0 && r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden',
+        loaded: box.classList.contains('is-loaded'), failed: box.classList.contains('is-failed') || sec.classList.contains('of-bubble-noimg'),
+        fbDisplay: cf.display, overflow: cb.overflow, imgW: r.width, imgH: r.height, boxW: rb.width, boxH: rb.height, transform: cs.transform,
+        htmlW: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), innerW: window.innerWidth,
+      };
+    }, id);
+    const waitTeam = (pg) => pg.waitForFunction(() => {
+      const imgs = Array.from(document.querySelectorAll('#ofTeamList .of-agent-ava img'));
+      return imgs.length === 4 && imgs.every((im) => im.complete && im.naturalWidth === 1024 && im.parentNode.classList.contains('is-loaded'));
+    }, null, { timeout: 60000 });
+    const waitBubble = (pg, id) => pg.waitForFunction((aid) => {
+      const sec = document.querySelector('.of-bubble[data-agent="' + aid + '"][data-open="true"]');
+      const im = sec && sec.querySelector('img.of-bubble-avatar');
+      return !!(im && im.complete && im.naturalWidth === 1024 && im.parentNode.classList.contains('is-loaded'));
+    }, id, { timeout: 60000 });
+
+    // A. 直接加载（1440）：在岗 4 张 + 每个 Agent 展开气泡头像；含缓存命中二次渲染
+    const directCtx = await newCtx({ width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
+    const directPg = await directCtx.newPage();
+    watch(directPg, 'office-avatar-direct');
+    try {
+      await directPg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
+      await waitReady(directPg);
+      await waitTeam(directPg);
+      const directTeam = await probeTeam(directPg);
+      assert(directTeam.htmlW <= directTeam.innerW, '直载 1440 横向滚动: ' + directTeam.htmlW + '>' + directTeam.innerW);
+      assertAvatarCtx('1440', directTeam.team, null, '直载 1440');
+      for (const id of AVATAR_IDS) {
+        await directPg.evaluate((aid) => window.__actnowOfficeTest.bubbleOpenAgent(aid), id);
+        await directPg.waitForSelector('.of-bubble[data-agent="' + id + '"][data-open="true"] .of-bubble-ava img.of-bubble-avatar', { timeout: 60000 });
+        await waitBubble(directPg, id);
+        await settleBubble(directPg, id);
+        const bub = await probeBubble(directPg, id);
+        assert(!!bub, '直载 1440：' + id + ' 展开后缺少气泡头像容器/图片/fallback');
+        const t2 = await probeTeam(directPg);
+        assertAvatarCtx('1440', t2.team, bub, '直载 1440 ' + id + ' 展开');
+        const inf = await inspectBubbles(directPg);
+        assert(inf.pairOverlaps.length === 0, '直载 1440 ' + id + ' 展开后可见气泡重叠: ' + inf.pairOverlaps.join(','));
+        assert(inf.scrollW <= inf.innerW, '直载 1440 ' + id + ' 展开后横向滚动: ' + inf.scrollW + '>' + inf.innerW);
+      }
+      // 缓存命中：refresh 强制重绘（在岗列表 + 当前展开气泡的 img 重新插入），缓存图应立刻/快速恢复 is-loaded 且不闪 fallback
+      const cached = await directPg.evaluate(async () => {
+        const p = window.__actnowOfficeTest.refresh();
+        if (p && typeof p.then === 'function') await p;
+        const immediate = {
+          team: Array.from(document.querySelectorAll('#ofTeamList .of-agent-ava img')).map((im) => ({ complete: im.complete, nw: im.naturalWidth, loaded: im.parentNode.classList.contains('is-loaded') })),
+          bubble: (() => { const s = document.querySelector('#ofBubbles .of-bubble[data-open="true"] .of-bubble-ava img'); return s ? { complete: s.complete, nw: s.naturalWidth, loaded: s.parentNode.classList.contains('is-loaded') } : null; })(),
+        };
+        return immediate;
+      });
+      await waitTeam(directPg);
+      await directPg.waitForFunction(() => {
+        const b = document.querySelector('#ofBubbles .of-bubble[data-open="true"] .of-bubble-ava img');
+        return !!(b && b.complete && b.naturalWidth === 1024 && b.parentNode.classList.contains('is-loaded'));
+      }, null, { timeout: 60000 });
+      const afterCache = await probeTeam(directPg);
+      assertAvatarCtx('1440', afterCache.team, await probeBubble(directPg, (await directPg.evaluate(() => { const o = document.querySelector('#ofBubbles .of-bubble[data-open="true"]'); return o ? o.getAttribute('data-agent') : ''; }))), '缓存命中重绘 1440');
+      assert(cached.team.length === 4 && afterCache.team.length === 4, '缓存命中重绘后在岗头像数不为 4');
+      assert(afterCache.htmlW <= afterCache.innerW, '缓存命中重绘后横向滚动');
+    } finally {
+      await directCtx.close();
+    }
+
+    // B. 延迟响应（慢网）：先挂起 4 张头像请求，确认加载中不露首字/不提前 is-loaded/不横向滚动且初始化已预加载 4 张；放行后全部加载成功
+    const slowCtx = await newCtx({ width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
+    let releaseGate;
+    const gate = new Promise((resolve) => { releaseGate = resolve; });
+    const reqPaths = [];
+    await slowCtx.route('**/assets/office/agents/*.png', async (route) => {
+      reqPaths.push(new URL(route.request().url()).pathname);
+      await gate;
+      try { await route.continue(); } catch (e) { /* 页面关闭时忽略 */ }
+    });
+    const slowPg = await slowCtx.newPage();
+    watch(slowPg, 'office-avatar-slow');
+    try {
+      await slowPg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
+      await waitReady(slowPg);
+      await slowPg.evaluate(() => window.__actnowOfficeTest.bubbleOpenAgent('doubao'));
+      await slowPg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-bubble-ava img.of-bubble-avatar', { timeout: 60000 });
+      const mid = await slowPg.evaluate(() => {
+        const team = Array.from(document.querySelectorAll('#ofTeamList .of-agent-ava')).map((box) => {
+          const img = box.querySelector('img');
+          if (!img) return null;
+          return { complete: img.complete, nw: img.naturalWidth, loaded: box.classList.contains('is-loaded'), fb: getComputedStyle(box.querySelector('i')).display, loading: img.getAttribute('loading') };
+        }).filter(Boolean);
+        const b = document.querySelector('.of-bubble[data-agent="doubao"][data-open="true"]');
+        const bim = b.querySelector('img.of-bubble-avatar');
+        return {
+          team,
+          bubble: { complete: bim.complete, nw: bim.naturalWidth, loaded: bim.parentNode.classList.contains('is-loaded'), fbDisplay: getComputedStyle(b.querySelector('.of-bubble-fallback')).display, fallbackTextVisible: (b.querySelector('.of-bubble-fallback').offsetWidth > 0) },
+          htmlW: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), innerW: window.innerWidth,
+        };
+      });
+      assert(mid.team.length === 4, '慢网加载中：在岗头像数不为 4');
+      assert(mid.team.every((a) => a.loading === null && !a.complete && !a.loaded && a.fb === 'none'), '慢网加载中不应懒加载/提前 is-loaded/露出首字字母: ' + JSON.stringify(mid.team));
+      assert(mid.bubble.fbDisplay === 'none' && mid.bubble.fallbackTextVisible === false && !mid.bubble.loaded && !mid.bubble.complete, '慢网加载中气泡不应露出首字占位: ' + JSON.stringify(mid.bubble));
+      assert(mid.htmlW <= mid.innerW, '慢网加载中横向滚动: ' + mid.htmlW + '>' + mid.innerW);
+      const reqIds = new Set(reqPaths.map((u) => { const m = /agents\/([a-z0-9-]+)\.png/.exec(u); return m ? m[1] : ''; }).filter(Boolean));
+      assert(AVATAR_IDS.every((id) => reqIds.has(id)), '初始化应预加载 4 张头像（不依赖气泡展开）: ' + Array.from(reqIds).join(','));
+      releaseGate();
+      await waitTeam(slowPg);
+      await waitBubble(slowPg, 'doubao');
+      const after = await slowPg.evaluate(() => {
+        const team = Array.from(document.querySelectorAll('#ofTeamList .of-agent-ava img')).map((im) => ({ nw: im.naturalWidth, complete: im.complete, loaded: im.parentNode.classList.contains('is-loaded'), fb: getComputedStyle(im.parentNode.querySelector('i')).display }));
+        const b = document.querySelector('.of-bubble[data-agent="doubao"][data-open="true"]');
+        const bim = b.querySelector('img.of-bubble-avatar');
+        return {
+          team, bubble: { nw: bim.naturalWidth, complete: bim.complete, loaded: bim.parentNode.classList.contains('is-loaded'), fbDisplay: getComputedStyle(b.querySelector('.of-bubble-fallback')).display, noimg: b.classList.contains('of-bubble-noimg') },
+          htmlW: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), innerW: window.innerWidth,
+        };
+      });
+      assert(after.team.every((a) => a.complete && a.nw === 1024 && a.loaded && a.fb === 'none'), '慢网放行后在岗头像未全部加载: ' + JSON.stringify(after.team));
+      assert(after.bubble.complete && after.bubble.nw === 1024 && after.bubble.loaded && after.bubble.fbDisplay === 'none' && !after.bubble.noimg, '慢网放行后气泡头像未加载成功: ' + JSON.stringify(after.bubble));
+      assert(after.htmlW <= after.innerW, '慢网放行后横向滚动');
+    } finally {
+      try { releaseGate(); } catch (e) { /* ignore */ }
+      await slowCtx.close();
+    }
+
+    // C. 五视口回归（1440/1024/980/393/360）：在岗 4 头像 + 每个 Agent 展开气泡头像可见且零重叠/无横滚
+    const VPS = [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 980, height: 700 }, { width: 393, height: 852 }, { width: 360, height: 800 }];
+    const vpNotes = [];
+    for (const vp of VPS) {
+      const ctx = await newCtx(vp, bubbleToken, BUBBLE_EMAIL);
+      const pg = await ctx.newPage();
+      watch(pg, 'office-avatar-vp-' + vp.width);
+      pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+      try {
+        await pg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
+        await waitReady(pg);
+        await waitTeam(pg);
+        const t = await probeTeam(pg);
+        assert(t.htmlW <= t.innerW, vp.width + ' 在岗头像横向滚动: ' + t.htmlW + '>' + t.innerW);
+        assertAvatarCtx(vp.width + '×' + vp.height, t.team, null, vp.width + '×' + vp.height + ' 在岗');
+        let openN = 0;
+        for (const id of AVATAR_IDS) {
+          await pg.evaluate((aid) => window.__actnowOfficeTest.bubbleOpenAgent(aid), id);
+          await pg.waitForSelector('.of-bubble[data-agent="' + id + '"][data-open="true"] .of-bubble-ava img.of-bubble-avatar', { timeout: 60000 });
+          await waitBubble(pg, id);
+          await settleBubble(pg, id);
+          const bub = await probeBubble(pg, id);
+          assert(!!bub, vp.width + ' ' + id + ' 展开缺少气泡头像');
+          assertAvatarCtx(vp.width + '×' + vp.height, (await probeTeam(pg)).team, bub, vp.width + '×' + vp.height + ' ' + id);
+          const inf = await inspectBubbles(pg);
+          assert(inf.pairOverlaps.length === 0, vp.width + ' ' + id + ' 展开后可见气泡重叠: ' + inf.pairOverlaps.join(','));
+          assert(inf.scrollW <= inf.innerW, vp.width + ' ' + id + ' 展开后横向滚动: ' + inf.scrollW + '>' + inf.innerW);
+          openN++;
+        }
+        vpNotes.push(vp.width + '×' + vp.height + '(4头像+' + openN + '气泡/无重叠)');
+      } finally {
+        await ctx.close();
+      }
+    }
+    return '直载/缓存命中/慢网（先挂起后放行、加载中不露字母、初始化预加载 4 张）全部通过；' + vpNotes.join('；');
   });
 
   await step('浏览器控制台无报错（办公室桌面 + 手机、项目记录页）', async () => {
