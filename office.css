@@ -456,3 +456,38 @@ button{font-family:inherit}
   #ofBubbles.of-bubbles .of-bubble--collapsed .of-bubble-cap-dot{width:4px;height:4px}
   #ofBubbles.of-bubbles .of-bubble-tail{width:10px;height:10px;bottom:-6px}
 }
+
+/* ================================================================
+ * 跨用户项目互通：共享池「未做任务」卡片 + 领取并选择 Agent 协助抽屉
+ * ================================================================ */
+.of-pj-community{border-style:dashed;border-color:rgba(90,167,255,.34);background:rgba(90,167,255,.045)}
+.of-pj-community:hover{border-color:rgba(90,167,255,.62);background:rgba(90,167,255,.085)}
+.of-pj-community.active{border-color:rgba(90,167,255,.78);border-style:solid;background:rgba(90,167,255,.12)}
+.of-shared-todo-tag{flex:0 0 auto;font-size:11px;font-weight:800;color:#ffd08a;background:rgba(255,182,72,.14);border:1px solid rgba(255,182,72,.36);border-radius:999px;padding:1px 7px;white-space:nowrap}
+.of-shared-meta{margin-top:6px !important;color:#cdd8f5 !important}
+.of-shared-tags{margin-top:8px}
+.of-shared-pre{white-space:pre-line;color:#cdd8f5 !important}
+.of-shared-steps{gap:7px}
+.of-sstep{display:flex;align-items:flex-start;gap:8px;padding:8px 9px;border-radius:10px;background:rgba(255,255,255,.028);border:1px solid rgba(255,255,255,.06);min-width:0}
+.of-sstep .of-step-n{margin-top:1px}
+.of-sstep-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.of-sstep-main .of-step-t{flex:0 0 auto;font-size:12.5px;line-height:1.55}
+.of-shared-inst{margin:0 !important;font-size:12px !important;line-height:1.6 !important;color:#b9c6e6 !important;overflow-wrap:anywhere}
+.of-shared-hint{margin:0 !important;font-size:11.5px !important;line-height:1.55 !important;color:var(--of-muted) !important;overflow-wrap:anywhere}
+.of-shared-hint b{color:#ffd98a;font-weight:700}
+.of-shared-pick{border-color:rgba(90,167,255,.34);background:rgba(90,167,255,.045)}
+.of-shared-agents{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.of-shared-agent{appearance:none;display:flex;align-items:center;gap:8px;min-width:0;width:100%;box-sizing:border-box;padding:9px 10px;border-radius:12px;border:1px solid var(--of-line2);background:rgba(8,13,28,.62);color:var(--of-text);cursor:pointer;text-align:left;font:inherit}
+.of-shared-agent:hover{border-color:rgba(255,182,72,.62);background:rgba(255,182,72,.09)}
+.of-shared-agent:disabled{opacity:.55;cursor:default}
+.of-shared-agent:focus-visible{outline:2px solid rgba(255,182,72,.7);outline-offset:1px}
+.of-shared-agent-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.of-shared-agent-main strong{font-size:12.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.of-shared-agent-main small{font-size:10.5px;line-height:1.4;color:var(--of-muted);overflow-wrap:anywhere}
+.of-shared-agent-state{flex:0 0 auto;font-size:10px;font-weight:700;color:var(--of-muted);white-space:nowrap}
+.of-shared-agent-state.online{color:#8ff0c0}
+@media (max-width:520px){
+  .of-drawer-body{padding-bottom:78px}
+  .of-shared-agents{grid-template-columns:minmax(0,1fr)}
+  .of-shared-agent{padding:8px 9px}
+}

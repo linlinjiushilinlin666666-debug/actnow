@@ -10,6 +10,7 @@ import {
   dayDiffFromToday, todayCN, officeError, OFFICE,
 } from '../_office-lib.js';
 import { templateSummaries } from '../_office-templates.js';
+import { loadCommunityCatalog } from '../_office-shared-lib.js';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -36,6 +37,13 @@ export async function onRequestGet(context) {
     const agents = agentRows.map((r) => agentView(r, now));
     const handoff = await loadHandoffAgg(env, user.id);
     const projects = enriched.map((p) => Object.assign({}, p, { handoff: handoff.byProject[p.id] || null }));
+    // 跨用户互通：脱敏聚合所有账号项目；失败时只降级共享池，不影响个人项目/在岗/会客区
+    let community;
+    try {
+      community = await loadCommunityCatalog(env, user.id, rawProjects);
+    } catch (e) {
+      community = { loaded: false, projects: [], total: 0, todoCount: 0, sharedCount: 0, mineOnlyCount: 0 };
+    }
 
     const desired = buildDesiredEvents(projects, handoff, now);
     const ev = await syncAndListEvents(env, user.id, desired);
@@ -57,6 +65,7 @@ export async function onRequestGet(context) {
       owner: { email: user.email || '' },
       agents,
       projects,
+      community,
       handoff: {
         loaded: handoff.loaded,
         spaces: handoff.spaces,
@@ -76,6 +85,8 @@ export async function onRequestGet(context) {
         blocked: blockedProjects.length,
         dueSoon: due.length,
         unreadEvents: ev.unread,
+        communityTodo: community.todoCount || 0,
+        communityShared: community.sharedCount || 0,
       },
       due,
     });

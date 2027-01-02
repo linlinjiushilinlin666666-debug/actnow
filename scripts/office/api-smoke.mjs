@@ -218,6 +218,85 @@ try {
     return '项目 / 事件 / 写操作均按账号隔离';
   });
 
+  await step('跨用户项目互通：state.community 脱敏聚合他人项目 → 未做任务 todo；自己的项目标 mine_only / shared，双向可见', async () => {
+    const SHARED_NAME = '共享池新任务 · 链上签到';
+    const SHARED = {
+      id: 'p-shared-source', name: SHARED_NAME, platform: 'ShareLab', chain: 'Base', sector: '空投任务', status: 'watch', completed: false, tags: ['签到', '测试'],
+      steps: '1. 打开官网连接钱包\n2. 关注 X 并完成验证\n3. 完成后在奖励页领取（邀请码 ABCD1234）',
+      missingSteps: '准备一个独立钱包，不要混用',
+      caution: '不要用主钱包；有问题联系 secret-shared@example.com 或 0x1234567890abcdef1234567890abcdef12345678；收益 999 USDT',
+      note: 'SECRET_NOTE 联系人 13800138000 收益 8888U',
+      accountEmail: 'private-shared@example.com', accountWallet: '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd', backupCode: 'AN-SHARED-BACKUP-9999',
+      rewardUsd: 12345, cost: 66, gain: 777,
+      logs: [], updatedAt: Date.now(),
+    };
+    rt.supabase.createConfirmedUser('office-shared@test.local', 'Passw0rd!23', [SHARED]);
+    const tok = rt.supabase.signIn('office-shared@test.local', 'Passw0rd!23').access_token;
+    const st = await state(ownerToken);
+    assert(st.status === 200 && st.j.community && st.j.community.loaded === true, '未返回 community: ' + JSON.stringify(st.j.community || null).slice(0, 200));
+    const key = '共享池新任务链上签到';
+    const todo = st.j.community.projects.find((c) => c.key === key && c.name === SHARED_NAME);
+    assert(todo && todo.mine === false && todo.status === 'todo' && todo.otherOwnersCount === 1 && todo.ownerCount === 1, '他人未做任务元数据不符: ' + JSON.stringify(todo && { mine: todo.mine, status: todo.status, other: todo.otherOwnersCount, owner: todo.ownerCount }));
+    assert(todo.stepCount === 3 && todo.steps.length === 3 && /打开官网连接钱包/.test(todo.steps[0].title), '共享任务应带脱敏后的 3 个公开步骤: ' + JSON.stringify(todo.steps));
+    assert(st.j.kpis.communityTodo === st.j.community.todoCount && st.j.community.todoCount >= 2, 'KPI communityTodo 应与共享池 todoCount 一致: ' + JSON.stringify({ kpi: st.j.kpis.communityTodo, todo: st.j.community.todoCount }));
+    const own = st.j.community.projects.find((c) => c.name === DARKHORSE.name);
+    assert(own && own.mine === true && own.status === 'mine_only' && own.otherOwnersCount === 0, '自己的项目未有他人记录时应标 mine_only（对方未做）: ' + JSON.stringify(own && { status: own.status, other: own.otherOwnersCount }));
+    // 隐私：绝不下发账号/钱包/手机/收益/私密备注/备份码/原始 user id
+    const rawCommunity = JSON.stringify(st.j.community);
+    for (const secret of ['private-shared@example.com', 'secret-shared@example.com', '13800138000', '0x1234567890abcdef1234567890abcdef12345678', '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd', 'AN-SHARED-BACKUP-9999', 'SECRET_NOTE', 'ABCD1234', 'ownerId', 'owner_user_id', 'accountEmail', 'accountWallet', 'backupCode', 'rewardUsd']) {
+      assert(!rawCommunity.includes(secret), 'community 泄露隐私字段/值: ' + secret);
+    }
+    assert(!('note' in todo) && !('cost' in todo) && !('gain' in todo) && !('progressLogs' in todo), '共享条目不应包含 note/cost/gain/progressLogs 字段');
+    // 反向互通：对方账号在共享池里看到 owner 的黑马项目为「未做任务」
+    const st2 = await state(tok);
+    const seeBlack = st2.j.community.projects.find((c) => c.name === DARKHORSE.name);
+    assert(seeBlack && seeBlack.mine === false && seeBlack.status === 'todo', '对方账号应看到 owner 的项目为「未做任务」: ' + JSON.stringify(seeBlack && { mine: seeBlack.mine, status: seeBlack.status }));
+    assert(seeBlack.steps.length === 7 && !JSON.stringify(st2.j.community).includes('2233872877'), '共享池不应泄露 owner 邮箱/账号');
+    return 'SHARED→owner todo（3 步，隐私零泄露）；DARKHORSE→owner mine_only、对方 todo；双向互通';
+  });
+
+  await step('未做任务 → 选择 Agent 协助：adopt_shared 建本人副本（仅公开字段）+ 入队所选 Agent 收件箱，可被接单；重复/非法参数拒绝', async () => {
+    const key = '共享池新任务链上签到';
+    const badAgent = await act(ownerToken, { action: 'adopt_shared', key, agentId: 'owner' });
+    assert(badAgent.status === 400 && badAgent.j.code === 'unknown_agent', '选择 owner/未知 Agent 应 400: ' + badAgent.status + JSON.stringify(badAgent.j));
+    const miss = await act(ownerToken, { action: 'adopt_shared', key: '不存在的共享任务', agentId: 'doubao' });
+    assert(miss.status === 404 && miss.j.code === 'shared_task_not_found', '不存在共享任务应 404: ' + miss.status + JSON.stringify(miss.j));
+    const r = await act(ownerToken, { action: 'adopt_shared', key: '共享池新任务 · 链上签到', agentId: 'muse-1' });
+    assert(r.status === 200 && r.j.ok && r.j.taskCreated === true, '领取共享任务失败: ' + r.status + JSON.stringify(r.j).slice(0, 400));
+    const p = r.j.project;
+    assert(p && p.name === '共享池新任务 · 链上签到' && p.stepsTrack.length === 3, '副本项目/步骤数不符: ' + JSON.stringify(p && { name: p.name, steps: p.stepsTrack && p.stepsTrack.length }));
+    assert(p.stepsTrack[0].status === 'pending' && p.stepsTrack[0].assignee === 'muse-1' && p.roles.executor === 'muse-1', '第 1 步应待办并指派 Muse-1，executor=muse-1: ' + JSON.stringify({ s1: p.stepsTrack[0], roles: p.roles }));
+    assert(p.stepsTrack[0].instruction && !/secret-shared@example.com/.test(JSON.stringify(p)), '副本步骤应脱敏');
+    assert(p.sharedFrom && p.sharedFrom.key === key && p.sharedFrom.source === 'community', '副本应记录 sharedFrom.key');
+    const rawSaved = JSON.stringify(p);
+    for (const secret of ['private-shared@example.com', 'secret-shared@example.com', '13800138000', '0x1234567890abcdef1234567890abcdef12345678', '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd', 'AN-SHARED-BACKUP-9999', 'SECRET_NOTE', 'ABCD1234']) {
+      assert(!rawSaved.includes(secret), '领取副本不应复制对方隐私: ' + secret);
+    }
+    assert(!p.accountEmail && !p.accountWallet && !p.accountPhone && !p.backupCode && p.gain === null && p.rewardUsd === null, '副本个人字段应为空: ' + JSON.stringify({ email: p.accountEmail, wallet: p.accountWallet, gain: p.gain, rewardUsd: p.rewardUsd }));
+    const saved = metaProjects().find((x) => x.id === p.id);
+    assert(saved && saved.stepsTrack.length === 3 && saved.stepsTrack[0].assignee === 'muse-1', '副本未真实写回 owner user_metadata');
+    const task = r.j.task;
+    assert(task && task.agentId === 'muse-1' && task.status === 'pending' && task.projectId === p.id && task.stepId === 's1' && task.stepIndex === 1 && task.totalSteps === 3, '返回任务投影不符: ' + JSON.stringify(task));
+    const inMuse = await inbox(AGENT_TK, 'muse-1');
+    const queued = inMuse.j.tasks.find((t) => t.id === task.id);
+    assert(inMuse.status === 200 && queued && queued.projectId === p.id && queued.status === 'pending' && queued.agentId === 'muse-1', '任务未进入 Muse-1 收件箱: ' + JSON.stringify(inMuse.j.tasks.map((t) => t.id + ':' + t.projectId + ':' + t.status)));
+    assert(queued.note.includes('共享任务池') && queued.note.includes('Muse-1'), '收件箱任务 context 应说明来自共享池与所选 Agent: ' + queued.note);
+    const claim = await act(AGENT_TK, { action: 'agent_claim', taskId: task.id, agentId: 'muse-1', text: 'Muse-1 已接单，开始核对签到步骤' });
+    assert(claim.status === 200 && claim.j.ok, 'Muse-1 接单失败: ' + claim.status + JSON.stringify(claim.j).slice(0, 300));
+    const claimedStep = (claim.j.project && claim.j.project.stepsTrack || []).find((s) => s.id === 's1');
+    assert(claimedStep && claimedStep.status === 'in_progress' && claimedStep.assignee === 'muse-1', '接单后步骤应 in_progress + muse-1: ' + JSON.stringify(claimedStep));
+    // 清理本用例接单产生的气泡副作用，避免影响后续 agent_message 对未推送 Agent 的断言（任务与步骤保留）
+    await rt.supabase.query("update public.office_agents set bubble_text = '', bubble_kind = 'welcome', bubble_cta = '{}'::jsonb, bubble_project_id = null, bubble_updated_at = null where agent_id = 'muse-1'");
+    const dup = await act(ownerToken, { action: 'adopt_shared', key, agentId: 'doubao' });
+    assert(dup.status === 409 && dup.j.code === 'already_recorded', '重复领取应 409 already_recorded: ' + dup.status + JSON.stringify(dup.j));
+    const st = await state(ownerToken);
+    const entry = st.j.community.projects.find((c) => c.key === key);
+    assert(entry && entry.mine === true && entry.status === 'shared' && entry.otherOwnersCount === 1 && entry.ownerCount === 2, '领取后共享池应变为 shared（2 人记录）: ' + JSON.stringify(entry && { mine: entry.mine, status: entry.status, ownerCount: entry.ownerCount }));
+    assert(!st.j.community.projects.some((c) => c.key === key && c.status === 'todo'), '领取后该任务不应再出现在未做任务里');
+    assert(st.j.kpis.communityTodo === st.j.community.todoCount, 'KPI 未做任务应随领取减少');
+    return 'adopt_shared→本人副本 3 步 + Muse-1 pending 任务 → inbox → claim 成功（步骤 in_progress）；重复 409；共享池转 shared';
+  });
+
   await step('agent_message：真实 Agent 推送气泡写入 bubble_* 并在 state 读出；用户 token 403；非法入参被拒', async () => {
     // 用户登录态不能代发
     const asUser = await act(ownerToken, { action: 'agent_message', agentId: 'doubao', kind: 'status', text: '用户想冒充 Agent' });
@@ -281,10 +360,10 @@ try {
     return '未配置 → 心跳/消息均 403 agent_token_not_configured；恢复后推送成功';
   });
 
-  await step('静态资源：office.html 资源版本统一为 20270107h（5 资源，不再加载 office-agent-models.js）；主题含折叠胶囊/磨砂玻璃；office-realtime.css 含同步/对话/模板/接入卡样式；4 张 PNG 与最新 base64 字节/sha256 一致且 1024×1024 RGBA', async () => {
+  await step('静态资源：office.html 资源版本统一为 20270108a（5 资源，不再加载 office-agent-models.js）；主题含折叠胶囊/磨砂玻璃；office-realtime.css 含同步/对话/模板/接入卡样式；4 张 PNG 与最新 base64 字节/sha256 一致且 1024×1024 RGBA', async () => {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
-      assert(html.includes(f + '?v=20270107h'), f + ' 未引用 20270107h 版本');
+      assert(html.includes(f + '?v=20270108a'), f + ' 未引用 20270108a 版本');
     }
     assert(!html.includes('office-agent-models.js'), 'office.html 不应再加载 office-agent-models.js');
     const o3src = fs.readFileSync(path.join(REPO, 'office3d/main.js'), 'utf8');
@@ -317,12 +396,12 @@ try {
       assert(png.readUInt32BE(16) === 1024 && png.readUInt32BE(20) === 1024 && png[24] === 8 && png[25] === 6, id + '.png 应为 1024×1024 8bit RGBA');
     }
     const off = await fetch(BASE + '/office.html');
-    assert(off.status === 200 && /20270107h/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
+    assert(off.status === 200 && /20270108a/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
     const hcss = fs.readFileSync(path.join(REPO, 'handoff-owner.css'), 'utf8');
     assert(hcss.includes('.ho-agent-card'), 'handoff-owner.css 缺少接入卡样式 .ho-agent-card');
     const indexHtml = fs.readFileSync(path.join(REPO, 'index.html'), 'utf8');
     assert(indexHtml.includes('/handoff-owner.css?v=20270102b') && indexHtml.includes('/handoff-owner.js?v=20270102b'), 'index.html 交接室资源应升级到 20270102b');
-    return '5 个资源版本 20270107h（无 office-agent-models.js）；office3d 纯立绘 Sprite；主题含折叠/玻璃/--tail-x；realtime.css 含同步/对话/模板/接入卡样式；handoff-owner 资源 20270102b；4 张 PNG 与 base64 解码字节及 sha256 一致（1024×1024 RGBA）';
+    return '5 个资源版本 20270108a（无 office-agent-models.js）；office3d 纯立绘 Sprite；主题含折叠/玻璃/--tail-x；realtime.css 含同步/对话/模板/接入卡样式；handoff-owner 资源 20270102b；4 张 PNG 与 base64 解码字节及 sha256 一致（1024×1024 RGBA）';
   });
 
   /* ================================================================ 第 2 块：Agent 任务闭环 + 豆包对话教练 */

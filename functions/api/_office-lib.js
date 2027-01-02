@@ -536,6 +536,20 @@ export async function adminGetUser(env, userId) {
   return authAdmin(env, 'GET', '/admin/users/' + enc(userId));
 }
 
+// 跨用户项目池：只读列出账号（GoTrue Admin API 分页，最多 10 页 × 200 条）
+// 项目主记录仍保存在各账号 user_metadata.actnow_projects，不另建第二事实源。
+export async function adminListUsers(env) {
+  const out = [];
+  const perPage = 200;
+  for (let page = 1; page <= 10; page++) {
+    const data = await authAdmin(env, 'GET', '/admin/users?page=' + page + '&per_page=' + perPage);
+    const list = Array.isArray(data) ? data : (data && Array.isArray(data.users) ? data.users : []);
+    out.push(...list);
+    if (list.length < perPage) break;
+  }
+  return out;
+}
+
 export async function readProjects(env, userId) {
   const u = await adminGetUser(env, userId);
   const meta = (u && u.user_metadata) || {};

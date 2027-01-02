@@ -204,10 +204,27 @@
 
 | 方法 | 路径 | 鉴权 | 说明 |
 | --- | --- | --- | --- |
-| GET | `/api/office/state` | 用户 Bearer | 办公室全量状态：`agents / projects / handoff / events / kpis / due / today / serverNow` |
-| POST | `/api/office/action` | 用户 Bearer | `coach` / `apply_template`（套用流程模板 `media-v1`，幂等合并进 `stepsTrack`） / `update_roles` / `ack_event` / `agents` |
+| GET | `/api/office/state` | 用户 Bearer | 办公室全量状态：`agents / projects / community（跨用户脱敏共享池）/ handoff / events / kpis / due / today / serverNow` |
+| POST | `/api/office/action` | 用户 Bearer | `coach` / `apply_template`（套用流程模板 `media-v1`，幂等合并进 `stepsTrack`） / `adopt_shared`（领取未做任务并指派所选 Agent） / `update_roles` / `ack_event` / `agents` |
 | POST | `/api/office/action` | `AGENT_TASK_TOKEN` | `heartbeat` / `agent_message`（真实 Agent 气泡消息，写入 `bubble_*`） / `agent_claim` / `agent_progress` / `agent_result` |
 | GET | `/api/office/agent-inbox?agentId=muse-1` | `AGENT_TASK_TOKEN` | 该 Agent 的 `pending/claimed/in_progress/submitted` 任务（不含 owner 账号/收益明细等隐私字段）；未配置 token 403 `agent_token_not_configured`；用户登录 token 403 `agent_token_required` |
 | POST | `/api/office/coach-chat` | 用户 Bearer | 豆包 AI 对话教练（只基于当前用户自己的项目 + 当前步骤；模型未配置 503 `model_not_configured`；最近 20 条保存到项目记录 `coachChat`） |
 | POST | `/api/project-handoff` 等 | 用户 / 访客 | 交接包发布、会客区回复、反馈审核（沿用既有接口，见 `docs/project-handoff-agent-api.md`）；发布成功后作者浏览器 `localStorage["actnow-handoff-share-v1"]`（键为 `spaceId`）临时保存 `{ spaceId, projectId, projectName, shareUrl, token, inviteCode, version, expiresAt, allowFeedback, savedAt }`，仅用于在「交接发布成功 / 办公室会客区」生成「交给羊毛同事 Agent」接入卡（含接入提示词与参考客户端命令）；撤销时立即删除；办公室只为当前登录用户自己且状态为 `published` 的 `spaceId` 渲染，不写入静态资源或日志 |
 | — | `scripts/handoff/wool-colleague-agent.mjs` | 环境变量 `ACTNOW_BASE / HANDOFF_TOKEN / HANDOFF_INVITE_CODE` | 外部「羊毛同事 Agent」参考客户端（不读登录态 / Supabase key）：读公开包 → 资料内提问 → 资料外/隐私问题（`needOwner`）→ 轮询作者回复 → 提交实操反馈；`--dry-package` 只读公开包；见 `docs/wool-colleague-agent-guide.md` |
+
+## 7. 跨用户项目互通（2027-01-08）
+
+- **事实源不变**：各账号的 `user_metadata.actnow_projects` 仍是唯一项目主记录；`GET /api/office/state` 只读聚合全站账号，返回脱敏的 `community.projects[]`，不建第二份项目主表、不改个人记录。
+- **匹配键**：`key = normalizeProjectKey(project.name)`（NFKC、小写、去空白与常见标点）；同名任务跨账号归为同一条共享任务。领取副本保留同名，后续自动匹配。
+- **状态口径**（当前登录用户视角）：
+  - `todo`：其他成员记录过、当前账号没有同名项目 → 前端「未做任务」卡片；`mine=false`。
+  - `shared`：当前账号有，且其他成员也记录过 → 自己的项目卡片标「已互通 · N 人记录」。
+  - `mine_only`：只有当前账号有，其他成员没有记录 → 自己的项目卡片标「对方未做」；在对方账号视角里该任务就是 `todo`。
+- **共享字段（严格白名单）**：`name / platform / chain / sector / tags / status / isCompleted / url(去 query+hash) / steps[{title,instruction,evidenceRequired,evidenceHint,prep,risks}] / missingSteps / caution`，全部经 `scrubText` 脱敏并清理邀请码与长令牌。**绝不下发**：`ownerId`、邮箱、手机、社交账号、钱包地址、备用码、密码、成本/收益/奖励、私密 `note`、进度日志、证据链接。
+- **领取并选择 Agent**：`POST /api/office/action`（用户 Bearer）`{ action:"adopt_shared", key, agentId }`；`agentId` 仅允许 `doubao / workbuddy / muse-1 / muse-2`。成功后：
+  1. 在当前用户 `actnow_projects` 创建本地项目副本（`sharedFrom.key` 标记来源，仅公开步骤/注意事项，个人敏感字段为空）；
+  2. 第 1 步 `pending`、`assignee=agentId`，写一条 `assign` 进度日志，`roles.executor=agentId`；
+  3. 通过 `upsertTaskForStep` 生成 `office_agent_tasks` 的 `pending` 任务并进入所选 Agent 收件箱（`GET /api/office/agent-inbox?agentId=...` 可读、可 `agent_claim`）；
+  4. 若任务入队失败则回滚刚创建的项目副本，不伪装成功。重复领取返回 409 `already_recorded`；找不到来源 404 `shared_task_not_found`；无步骤 400 `no_steps`。
+- **前端**：`office.html` 新增「未做任务」筛选标签 + KPI；共享卡片 `data-of="open-shared"` 打开共享抽屉（公开步骤 + 4 个 Agent 按钮），点击 `data-of="adopt-shared"` 领取后自动刷新并打开新项目的教练面板。`office.js` / `office.css` 资源版本 `20270108a`。
+- **测试**：`scripts/office/api-smoke.mjs`（31 项，含跨用户脱敏、领取、入队、claim、重复 409）；`scripts/office/e2e.mjs` 第 43 步「跨用户项目互通（桌面 + 393px 手机端）」；截图存 `docs/office-test/shared-*.png`。

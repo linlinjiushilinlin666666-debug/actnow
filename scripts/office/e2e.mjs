@@ -1343,7 +1343,7 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
       const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(m && m[1] === '20270107h', f + ' 版本号应为 20270107h: ' + (m && m[1]));
+      assert(m && m[1] === '20270108a', f + ' 版本号应为 20270108a: ' + (m && m[1]));
     }
     for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
       const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
@@ -1356,7 +1356,7 @@ try {
       const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
       assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
     }
-    return 'docs 文档可访问；office.html 5 个资源版本 20270107h；4 张 PNG 与最新 base64（agents-clean-b64 v2）字节一致且 1024×1024 RGBA';
+    return 'docs 文档可访问；office.html 5 个资源版本 20270108a；4 张 PNG 与最新 base64（agents-clean-b64 v2）字节一致且 1024×1024 RGBA';
   });
 
   await bubbleCtx.close();
@@ -2212,9 +2212,9 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107h', f + ' 版本号应为 20270107h: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270108a', f + ' 版本号应为 20270108a: ' + (mm && mm[1]));
     }
-    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 5 个资源 20270107h';
+    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 5 个资源 20270108a';
   });
 
   /* ================================================================ 第 3 块：P5 自媒体流程模板 + 羊毛同事 Agent 接入卡 */
@@ -2564,9 +2564,9 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107h', f + ' 版本号应为 20270107h: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270108a', f + ' 版本号应为 20270108a: ' + (mm && mm[1]));
     }
-    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 5 个资源 20270107h';
+    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 5 个资源 20270108a';
   });
 
   /* ================================================================ 5. 收尾检查 */
@@ -2823,6 +2823,147 @@ try {
       return '重置离线 0/4（4 行，无 owner）→ 四 Agent 真实心跳 → 4/4 在线（idle=在线 / working=工作中，currentTask 真实显示）';
     } finally {
       await presCtx.close();
+    }
+  });
+
+  await step('跨用户项目互通（桌面 + 393px 手机端）：他人项目显示「未做任务」→ 打开共享抽屉 → 选 Agent 协助 → 生成本人副本并进入 Agent 收件箱', async () => {
+    const SHARED_UI_NAME = '共享互通验收 · 链上打卡';
+    const SHARED_UI_KEY = '共享互通验收链上打卡';
+    const MOBILE_SHARED_NAME = '共享互通验收 · 手机端领取';
+    const MOBILE_SHARED_KEY = '共享互通验收手机端领取';
+    const SHARED_UI = {
+      id: 'p-shared-ui-1', name: SHARED_UI_NAME, platform: 'ShareUI', chain: 'Base', sector: '打卡任务', status: 'watch', completed: false,
+      steps: '1. 打开活动页连接钱包\n2. 完成社交任务并验证\n3. 返回活动页确认积分',
+      missingSteps: '先准备独立钱包',
+      caution: '不要用主钱包；有疑问联系 shared-ui-private@example.com 或 0x1111222233334444555566667777888899990000',
+      note: 'SECRET_UI_NOTE 联系方式 13700137000 奖励 6666U',
+      accountEmail: 'shared-ui-account@example.com', accountWallet: '0xaaaabbbbccccddddeeeeffff0000111122223333', backupCode: 'AN-UI-BACKUP-7777', rewardUsd: 6666, gain: 5555,
+      logs: [], updatedAt: Date.now(),
+    };
+    const MOBILE_SHARED = {
+      id: 'p-shared-mobile-1', name: MOBILE_SHARED_NAME, platform: 'ShareMobile', chain: 'Optimism', sector: '签到任务', status: 'watch', completed: false,
+      steps: '1. 手机打开活动页并连接钱包\n2. 每日签到并保存截图',
+      caution: '仅用测试钱包', note: 'MOBILE_SECRET_NOTE', accountEmail: 'mobile-shared-account@example.com', logs: [], updatedAt: Date.now(),
+    };
+    rt.supabase.createConfirmedUser('office-shared-ui@test.local', 'Passw0rd!23', [SHARED_UI]);
+    rt.supabase.createConfirmedUser('office-shared-mobile@test.local', 'Passw0rd!23', [MOBILE_SHARED]);
+    await agentAct({ action: 'heartbeat', agentId: 'muse-1', status: 'idle', currentTask: '共享任务验收待命' });
+
+    // 自建独立桌面上下文（前面的气泡段会释放最初的 ownerCtx，全量跑时不能复用旧 page）
+    const sctx = await newCtx({ width: 1440, height: 900 }, ownerToken, OWNER_EMAIL);
+    const page = await sctx.newPage();
+    watch(page, 'office-shared-desktop');
+    page.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    try {
+    await page.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
+    await waitReady(page);
+    await closeDrawer(page);
+    await page.click('#ofQueueTabs .of-tab[data-filter="all"]');
+    await page.click('#ofRefresh');
+    await page.waitForFunction((key) => {
+      const d = window.__actnowOfficeTest.state().data;
+      return d && d.community && d.community.projects.some((c) => c.key === key && c.status === 'todo');
+    }, SHARED_UI_KEY, { timeout: 60000 });
+    assert(Number(await kpi(page, 'communityTodo')) >= 1, 'KPI 未做任务应 ≥1: ' + await kpi(page, 'communityTodo'));
+    const ownBadges = await page.$$eval('#ofQueueList .of-pj', (els) => els.filter((e) => e.getAttribute('data-of') === 'open-project').map((e) => e.innerText));
+    assert(ownBadges.some((t) => /DarkHorse/.test(t) && /对方未做/.test(t)), '自己的项目未被他人在记录时应标「对方未做」: ' + ownBadges.join(' || ').slice(0, 240));
+    const sharedCard = '#ofQueueList .of-pj-community[data-key="' + SHARED_UI_KEY + '"]';
+    assert(await page.locator(sharedCard).count() === 1, '共享池应显示「未做任务」卡片: ' + SHARED_UI_KEY);
+    const cardText = (await page.locator(sharedCard).innerText()).replace(/\s+/g, ' ');
+    assert(/未做任务/.test(cardText) && /来自其他成员/.test(cardText) && /步骤 3/.test(cardText) && /可选 Agent 协助/.test(cardText), '共享卡片标识不完整: ' + cardText);
+    await page.locator(sharedCard).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(SHOTS, 'shared-desktop-queue.png') });
+    await page.click('#ofQueueTabs .of-tab[data-filter="todo"]');
+    await page.waitForFunction(() => /个未做任务/.test(document.getElementById('ofQueueCount').textContent));
+    const onlyOwn = await page.$$eval('#ofQueueList .of-pj', (els) => els.filter((e) => e.getAttribute('data-of') === 'open-project').length);
+    assert(onlyOwn === 0, '未做任务筛选下不应混入自己的项目卡片: ' + onlyOwn);
+    await page.click(sharedCard);
+    await page.waitForFunction(() => document.getElementById('ofDrawer') && !document.getElementById('ofDrawer').hidden && document.querySelectorAll('#ofDrawer .of-shared-agent').length === 4, null, { timeout: 30000 });
+    const drawerText = await page.locator('#ofDrawer').innerText();
+    assert(/共享任务 · 未做任务/.test(drawerText) && drawerText.includes(SHARED_UI_NAME), '共享抽屉标题不符');
+    assert(/未做任务/.test(drawerText) && /你的项目记录里还没有它/.test(drawerText) && /选择 Agent 协助完成/.test(drawerText), '共享抽屉缺少未做任务说明/Agent 选择区');
+    assert(await page.locator('#ofDrawer .of-sstep').count() === 3 && /打开活动页连接钱包/.test(drawerText) && /返回活动页确认积分/.test(drawerText), '共享抽屉应展示 3 个公开步骤');
+    const agents = await page.$$eval('#ofDrawer .of-shared-agent', (els) => els.map((e) => ({ id: e.getAttribute('data-agent'), t: e.innerText.replace(/\s+/g, ' '), disabled: e.disabled })));
+    assert(agents.map((a) => a.id).join(',') === 'doubao,workbuddy,muse-1,muse-2', 'Agent 选项应为 4 个内部 Agent: ' + agents.map((a) => a.id).join(','));
+    assert(agents.some((a) => a.id === 'muse-1' && /在线/.test(a.t)), 'Muse-1 心跳后应显示在线: ' + JSON.stringify(agents));
+    const rawDrawer = await page.locator('#ofDrawer').innerHTML();
+    for (const secret of ['shared-ui-private@example.com', 'shared-ui-account@example.com', '13700137000', '0x1111222233334444555566667777888899990000', '0xaaaabbbbccccddddeeeeffff0000111122223333', 'AN-UI-BACKUP-7777', 'SECRET_UI_NOTE']) {
+      assert(!rawDrawer.includes(secret) && !drawerText.includes(secret), '共享抽屉泄露来源用户隐私: ' + secret);
+    }
+    await page.screenshot({ path: path.join(SHOTS, 'shared-desktop-drawer.png') });
+    await page.click('#ofDrawer .of-shared-agent[data-agent="muse-1"]');
+    await page.waitForFunction((name) => {
+      const s = window.__actnowOfficeTest.state();
+      return s.data && s.data.projects.some((p) => p.name === name);
+    }, SHARED_UI_NAME, { timeout: 60000 });
+    await page.waitForFunction((name) => /已领取/.test((document.getElementById('ofToast') || {}).textContent || '') && window.__actnowOfficeTest.state().drawer && window.__actnowOfficeTest.state().drawer.type === 'project', SHARED_UI_NAME, { timeout: 60000 }).catch(() => {});
+    const toast1 = await toastText(page);
+    assert(/已领取/.test(toast1) && /Muse-1/.test(toast1), '领取成功应提示已领取并指派 Muse-1: ' + toast1);
+    const adoptedSt = await page.evaluate(() => {
+      const s = window.__actnowOfficeTest.state();
+      const p = s.data.projects.find((x) => x.name === '共享互通验收 · 链上打卡');
+      const c = s.data.community.projects.find((x) => x.key === '共享互通验收链上打卡');
+      const raw = (() => { try { return localStorage.getItem('actnow-projects-v1') || ''; } catch (e) { return ''; } })();
+      return { drawer: s.drawer, project: p && { id: p.id, name: p.name, step0: p.stepsTrack[0], roles: p.roles, sharedFrom: p.sharedFrom }, community: c && { mine: c.mine, status: c.status, ownerCount: c.ownerCount }, localHas: raw.includes('共享互通验收 · 链上打卡'), localHasSecret: /SECRET_UI_NOTE|AN-UI-BACKUP-7777|shared-ui-account@example.com/.test(raw) };
+    });
+    assert(adoptedSt.project && adoptedSt.project.step0 && adoptedSt.project.step0.status === 'pending' && adoptedSt.project.step0.assignee === 'muse-1', '领取副本第 1 步应指派 Muse-1: ' + JSON.stringify(adoptedSt.project));
+    assert(adoptedSt.project.roles && adoptedSt.project.roles.executor === 'muse-1' && adoptedSt.project.sharedFrom && adoptedSt.project.sharedFrom.key === SHARED_UI_KEY, '副本角色/来源标记不符: ' + JSON.stringify(adoptedSt.project));
+    assert(adoptedSt.community && adoptedSt.community.mine === true && adoptedSt.community.status === 'shared' && adoptedSt.community.ownerCount === 2, '领取后社区条目应变为 shared 2 人: ' + JSON.stringify(adoptedSt.community));
+    assert(adoptedSt.drawer && adoptedSt.drawer.type === 'project' && adoptedSt.drawer.projectId === adoptedSt.project.id && adoptedSt.drawer.tab === 'coach', '领取后应自动打开新项目的教练面板: ' + JSON.stringify(adoptedSt.drawer));
+    assert(adoptedSt.localHas && !adoptedSt.localHasSecret, '同步本地项目记录应包含新副本且不含他人隐私: ' + JSON.stringify({ localHas: adoptedSt.localHas, secret: adoptedSt.localHasSecret }));
+    const drawerAfter = await page.locator('#ofDrawer').innerText();
+    assert(drawerAfter.includes(SHARED_UI_NAME) && /当前第 1 步 \/ 共 3 步/.test(drawerAfter) && /待办 · Muse-1/.test(drawerAfter), '教练面板应显示新副本第 1/3 步且指派 Muse-1: ' + drawerAfter.replace(/\s+/g, ' ').slice(0, 200));
+    const inboxRes = await fetch(BASE + '/api/office/agent-inbox?agentId=muse-1', { headers: { authorization: 'Bearer ' + AGENT_TOKEN } }).then((r) => r.json());
+    const queued = (inboxRes.tasks || []).find((t) => t.projectId === adoptedSt.project.id && t.stepId === 's1');
+    assert(queued && queued.status === 'pending' && queued.agentId === 'muse-1' && /共享任务池/.test(queued.note || ''), '选择 Agent 后任务应进入 Muse-1 收件箱: ' + JSON.stringify(queued || inboxRes.tasks && inboxRes.tasks.slice(-2)));
+    await page.waitForFunction(() => /没有未做任务|目前没有未做任务/.test(document.getElementById('ofQueueList').innerText), null, { timeout: 30000 }).catch(() => {});
+    await closeDrawer(page);
+
+    // 393px 手机端：共享池卡片、抽屉 4 个 Agent 按钮、领取并可指派豆包；无横向溢出
+    const mctx = await newCtx({ width: 393, height: 852 }, ownerToken, OWNER_EMAIL);
+    const mp = await mctx.newPage();
+    watch(mp, 'office-shared-mobile');
+    try {
+      await mp.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
+      await waitReady(mp);
+      await mp.waitForFunction((key) => {
+        const d = window.__actnowOfficeTest.state().data;
+        return d && d.community && d.community.projects.some((c) => c.key === key && c.status === 'todo');
+      }, MOBILE_SHARED_KEY, { timeout: 60000 });
+      assert(Number(await kpi(mp, 'communityTodo')) >= 1, '手机端 KPI 未做任务应 ≥1');
+      await mp.click('#ofQueueTabs .of-tab[data-filter="todo"]');
+      const mCard = '#ofQueueList .of-pj-community[data-key="' + MOBILE_SHARED_KEY + '"]';
+      await mp.locator(mCard).scrollIntoViewIfNeeded();
+      assert(await mp.locator(mCard).count() === 1, '手机端应显示手机共享任务卡片');
+      const mOverflow = await mp.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+      assert(mOverflow.sw <= mOverflow.iw + 1, '手机端队列横向溢出: ' + JSON.stringify(mOverflow));
+      await mp.screenshot({ path: path.join(SHOTS, 'shared-mobile-393-queue.png') });
+      await mp.click(mCard);
+      await mp.waitForFunction(() => document.querySelectorAll('#ofDrawer .of-shared-agent').length === 4, null, { timeout: 30000 });
+      const mDrawer = await mp.evaluate(() => {
+        const box = document.getElementById('ofDrawer');
+        const body = document.getElementById('ofDrawerBody');
+        const btns = Array.from(document.querySelectorAll('#ofDrawer .of-shared-agent')).map((b) => { const r = b.getBoundingClientRect(); return { id: b.getAttribute('data-agent'), left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) }; });
+        return { docW: document.documentElement.scrollWidth, innerW: window.innerWidth, bodySW: body.scrollWidth, bodyCW: body.clientWidth, cols: getComputedStyle(document.querySelector('#ofDrawer .of-shared-agents')).gridTemplateColumns.split(' ').length, btns };
+      });
+      assert(mDrawer.docW <= mDrawer.innerW + 1 && mDrawer.bodySW <= mDrawer.bodyCW + 1, '手机端共享抽屉横向溢出: ' + JSON.stringify(mDrawer));
+      assert(mDrawer.btns.length === 4 && mDrawer.btns.every((b) => b.left >= 0 && b.right <= mDrawer.innerW + 1), '手机端 Agent 按钮应全部在视口内: ' + JSON.stringify(mDrawer.btns));
+      assert(mDrawer.cols === 1, '手机端 Agent 选项应单列排布: ' + mDrawer.cols);
+      await mp.screenshot({ path: path.join(SHOTS, 'shared-mobile-393-drawer.png') });
+      await mp.click('#ofDrawer .of-shared-agent[data-agent="doubao"]');
+      await mp.waitForFunction((name) => { const s = window.__actnowOfficeTest.state(); return s.data && s.data.projects.some((p) => p.name === name); }, MOBILE_SHARED_NAME, { timeout: 60000 });
+      const mToast = await toastText(mp);
+      assert(/已领取/.test(mToast) && /豆包/.test(mToast), '手机端选豆包领取应提示成功: ' + mToast);
+      const mInbox = await fetch(BASE + '/api/office/agent-inbox?agentId=doubao', { headers: { authorization: 'Bearer ' + AGENT_TOKEN } }).then((r) => r.json());
+      const mProj = await mp.evaluate((name) => { const p = window.__actnowOfficeTest.state().data.projects.find((x) => x.name === name); return p && { id: p.id, step0: p.stepsTrack[0] }; }, MOBILE_SHARED_NAME);
+      assert(mProj && mProj.step0.assignee === 'doubao' && (mInbox.tasks || []).some((t) => t.projectId === mProj.id && t.agentId === 'doubao' && t.status === 'pending'), '手机端领取后豆包收件箱应有待领取任务: ' + JSON.stringify(mProj));
+      await mp.screenshot({ path: path.join(SHOTS, 'shared-mobile-393-adopted.png') });
+    } finally {
+      await mctx.close();
+    }
+    return '桌面：未做任务卡片→共享抽屉（3 步/4 Agent/隐私零泄露）→选 Muse-1 领取→本人副本+教练面板+收件箱 pending；手机 393：单列 4 Agent 无溢出→选豆包领取→收件箱 pending；截图 4 张';
+    } finally {
+      await sctx.close().catch(() => {});
     }
   });
 

@@ -1,11 +1,11 @@
 // POST /api/office/action —— AI 协作办公室写操作
-// 登录用户（Bearer 用户 access token）：coach / apply_template / update_roles / ack_event / agents
+// 登录用户（Bearer 用户 access token）：coach / apply_template / adopt_shared / update_roles / ack_event / agents
 // 内部 Agent（Bearer AGENT_TASK_TOKEN）：heartbeat / agent_message / agent_claim / agent_progress / agent_result
 // 所有写入都带 agent_id（actor）；项目主记录仍是 user_metadata.actnow_projects，不另建第二事实源。
 // office_agent_tasks 只是任务队列投影（见 _office-task-lib.js）；最终核验仍归登录用户本人。
 import { json, nowIso, isSupaConfigured, currentUser, safeHttpUrl, enc, supa } from '../_handoff-lib.js';
 import {
-  OFFICE, ROLE_KEYS, ensureAgents, agentView, heartbeat, setAgentBubble, mutateProjects, enrichProject, applyDerivedToRecord,
+  OFFICE, ROLE_KEYS, ensureAgents, agentView, heartbeat, setAgentBubble, mutateProjects, readProjects, enrichProject, applyDerivedToRecord,
   currentStepOf, isKnownAgent, agentDisplayName, str, officeError, fail, readBody, bearerToken, agentTokenOk, newLogId, eventView,
 } from '../_office-lib.js';
 import {
@@ -13,6 +13,7 @@ import {
   upsertTaskForStep, closeTasksForStep, createAgentResultEvent,
 } from '../_office-task-lib.js';
 import { getTemplate, templateSummaries, mergeTemplateSteps, TEMPLATE_MODES } from '../_office-templates.js';
+import { normalizeProjectKey, findSharedSource, buildAdoptedProject } from '../_office-shared-lib.js';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -75,6 +76,7 @@ export async function onRequestPost(context) {
     switch (action) {
       case 'coach': return json(await handleCoach(env, user, body));
       case 'apply_template': return json(await handleApplyTemplate(env, user, body));
+      case 'adopt_shared': return json(await handleAdoptShared(env, user, body));
       case 'update_roles': return json(await handleUpdateRoles(env, user, body));
       case 'ack_event': return json(await handleAckEvent(env, user, body));
       case 'agents': {
@@ -317,6 +319,67 @@ async function handleApplyTemplate(env, user, body) {
     addedIds: out.addedIds, skippedIds: out.skippedIds, replacedIds: out.replacedIds,
     added: out.added, skipped: out.skipped, replaced: out.replaced,
     noChange: out.unchanged === true, log: out.log || null, actor: 'owner',
+  };
+}
+
+/* ---------------------------- 共享任务：未做任务领取并选择 Agent 协助 ---------------------------- */
+async function handleAdoptShared(env, user, body) {
+  const key = normalizeProjectKey(str(body.key || body.sharedKey, 180));
+  const agentId = str(body.agentId, 40) || 'doubao';
+  if (!key) fail(400, 'shared_key_required', '缺少共享任务标识');
+  if (!isKnownAgent(agentId) || agentId === 'owner') {
+    fail(400, 'unknown_agent', 'agentId 必须是已注册的内部 Agent（doubao / workbuddy / muse-1 / muse-2）');
+  }
+  // 任务表缺失时在写项目记录之前诚实报错，避免假成功
+  await assertTaskTable(env);
+  const ownBefore = await readProjects(env, user.id);
+  if (ownBefore.some((p) => normalizeProjectKey(p && p.name) === key)) {
+    fail(409, 'already_recorded', '你的项目记录里已经有这个任务，无需重复领取');
+  }
+  const pub = await findSharedSource(env, user.id, key);
+  if (!pub) fail(404, 'shared_task_not_found', '共享任务池里找不到这个任务（可能已被删除或更新）');
+  if (!Array.isArray(pub.steps) || !pub.steps.length) {
+    fail(400, 'no_steps', '这个共享任务还没有可执行步骤，暂时不能交给 Agent 协助');
+  }
+  const record = buildAdoptedProject(pub, agentId, Date.now());
+  const project = await mutateProjects(env, user.id, (list) => {
+    if (list.some((p) => normalizeProjectKey(p && p.name) === key)) {
+      fail(409, 'already_recorded', '你的项目记录里已经有这个任务，无需重复领取');
+    }
+    list.unshift(record);
+    return enrichProject(record);
+  });
+  const first = project.stepsTrack[0];
+  let up;
+  try {
+    up = await upsertTaskForStep(env, user.id, project.id, {
+      stepId: first.id, agentId,
+      title: first.title, instruction: first.instruction || first.title,
+      evidenceRequired: first.evidenceRequired === true,
+      context: {
+        projectName: project.name, stepTitle: first.title, stepIndex: 1, totalSteps: project.stepsTrack.length,
+        chain: project.chain || '', sector: project.sector || '',
+        note: '从共享任务池领取，由用户选择 ' + agentDisplayName(agentId) + ' 协助完成',
+        instruction: first.instruction || first.title,
+      },
+    });
+  } catch (e) {
+    // 任务入队失败：回滚刚创建的项目副本，保持「要么都成功，要么都不写」
+    try {
+      await mutateProjects(env, user.id, (list) => {
+        const i = list.findIndex((p) => p && p.id === record.id);
+        if (i >= 0) list.splice(i, 1);
+      });
+    } catch (e2) { /* 回滚失败时保留项目，交由错误返回，不伪装成功 */ }
+    throw e;
+  }
+  const task = taskView(up.task, {
+    projectName: project.name, stepTitle: first.title, stepIndex: 1,
+    totalSteps: project.stepsTrack.length, stepStatus: first.status,
+  });
+  return {
+    ok: true, project, task, taskCreated: up.created === true,
+    agentId, agentName: agentDisplayName(agentId),
   };
 }
 

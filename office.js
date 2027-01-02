@@ -174,7 +174,7 @@
   function stateSignature(d) {
     if (!d) return "";
     try {
-      return JSON.stringify({ a: d.agents || [], p: (d.projects || []).map(projectForSig), h: d.handoff || {}, e: d.events || [], k: d.kpis || {}, u: d.due || [], t: d.today || "" });
+      return JSON.stringify({ a: d.agents || [], p: (d.projects || []).map(projectForSig), c: d.community || null, h: d.handoff || {}, e: d.events || [], k: d.kpis || {}, u: d.due || [], t: d.today || "" });
     } catch (e) { return String(Date.now()); }
   }
   function captureScroll() {
@@ -205,6 +205,15 @@
       force = true;
     }
     if (S.drawer && S.drawer.type === "project" && !getProject(S.drawer.projectId)) S.drawer = null;
+    if (S.drawer && S.drawer.type === "shared") {
+      var sh = getSharedByKey(S.drawer.key);
+      if (!sh) { S.drawer = null; force = true; }
+      else if (sh.status !== "todo") {
+        var own = getProjectByKey(sh.key);
+        S.drawer = own ? { type: "project", projectId: own.id, tab: "desk", stepId: "" } : null;
+        force = true;
+      }
+    }
     if (S.drawer && S.drawer.type === "project") {
       var p1 = getProject(S.drawer.projectId);
       var st = stepsOf(p1);
@@ -325,6 +334,25 @@
   /* ---------------- 找数据 ---------------- */
   function projects() { return (S.data && S.data.projects) || []; }
   function getProject(id) { var l = projects(); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+  function normKey(name) {
+    var s = String(name == null ? "" : name);
+    try { s = s.normalize("NFKC"); } catch (e) { /* ignore */ }
+    return s.toLowerCase().replace(/[\s\u3000·•\-_—–:：,，.。!！?？'"“”‘’()（）\[\]【】\/\\|]+/g, "").slice(0, 120);
+  }
+  function community() { return (S.data && S.data.community && S.data.community.projects) || []; }
+  function todoCommunity() { return community().filter(function (c) { return c && c.status === "todo"; }); }
+  function getSharedByKey(key) {
+    var k = String(key || "");
+    var l = community();
+    for (var i = 0; i < l.length; i++) if (l[i] && l[i].key === k) return l[i];
+    return null;
+  }
+  function getProjectByKey(key) {
+    var k = String(key || "");
+    var l = projects();
+    for (var i = 0; i < l.length; i++) if (l[i] && normKey(l[i].name) === k) return l[i];
+    return null;
+  }
   function agentName(id) { return AGENT_NAMES[id] || id || ""; }
   function handoffOf(p) { return (p && p.handoff) || null; }
   function stepsOf(p) { return (p && p.stepsTrack) || []; }
@@ -366,13 +394,14 @@
     var k = (S.data && S.data.kpis) || {};
     var items = [
       { key: "active", cls: "blue", label: "进行中项目", val: k.activeProjects || 0 },
+      { key: "communityTodo", cls: "ok", label: "未做任务", val: k.communityTodo || 0 },
       { key: "pendingOwner", cls: "hot", label: "待你确认", val: k.pendingOwner || 0 },
       { key: "pendingFeedback", cls: "ok", label: "待审核反馈", val: k.pendingFeedback || 0 },
       { key: "blocked", cls: "warn", label: "阻塞项", val: k.blocked || 0 },
       { key: "due", cls: "purple", label: "即将到期", val: k.dueSoon || 0 },
     ];
     box.innerHTML = items.map(function (it) {
-      return '<button type="button" class="of-kpi ' + it.cls + '" data-of="kpi" data-key="' + it.key + '" title="' + esc(it.label) + '（来自真实项目记录 / 交接数据）"><small>' + esc(it.label) + "</small><b>" + esc(String(it.val)) + "</b></button>";
+      return '<button type="button" class="of-kpi ' + it.cls + '" data-of="kpi" data-key="' + it.key + '" title="' + esc(it.label) + '（来自真实项目记录 / 共享任务池）"><small>' + esc(it.label) + "</small><b>" + esc(String(it.val)) + "</b></button>";
     }).join("");
     var today = (S.data && S.data.today) || "";
     var tEl = $("ofToday");
@@ -395,39 +424,70 @@
     box.innerHTML = html;
   }
 
-  /* ---------------- 项目队列 ---------------- */
+  /* ---------------- 项目队列（我的任务 + 共享池未做任务） ---------------- */
+  function ownCardHTML(p) {
+    var sp = p.stepsProgress || {};
+    var h = handoffOf(p);
+    var badges = [];
+    if (isBlocked(p)) badges.push('<span class="of-b of-b-red">阻塞</span>');
+    if (h && h.pendingQuestionCount) badges.push('<span class="of-b of-b-orange">待确认 ' + h.pendingQuestionCount + "</span>");
+    if (h && h.pendingFeedbackCount) badges.push('<span class="of-b of-b-green">反馈待审 ' + h.pendingFeedbackCount + "</span>");
+    var selfN = stepsOf(p).filter(function (s) { return s.status === "self_reported" || s.status === "verify_pending"; }).length;
+    if (selfN) badges.push('<span class="of-b of-b-blue">待核验 ' + selfN + "</span>");
+    if (h && h.status === "published") badges.push('<span class="of-b of-b-dim">交接包 v' + (h.currentVersion || 0) + " 已发布</span>");
+    if (p.earnings && p.earnings.expected && p.earnings.expected.kind === "unvaluable") badges.push('<span class="of-b of-b-dim">预计收益不可估值</span>');
+    var c = getSharedByKey(normKey(p.name));
+    if (c) {
+      if (c.otherOwnersCount > 0) badges.push('<span class="of-b of-b-green">已互通 · ' + c.ownerCount + " 人记录</span>");
+      else badges.push('<span class="of-b of-b-dim">对方未做</span>');
+    }
+    var activeCls = S.drawer && S.drawer.type === "project" && S.drawer.projectId === p.id ? " active" : "";
+    return '<button type="button" class="of-pj' + activeCls + '" data-of="open-project" data-id="' + esc(p.id) + '">' +
+      '<span class="of-pj-top"><span class="of-pj-name">' + esc(p.name) + '</span><span class="' + (p.completed ? "of-pj-done" : "of-pj-todo") + '">' + (p.completed ? "✓ 已完成" : "进行中") + "</span></span>" +
+      '<span class="of-pj-meta"><span>' + esc(STATUS[p.status] || p.status) + "</span><span>步骤 " + (sp.done || 0) + "/" + (sp.total || 0) + "</span>" + (p.nextDate ? "<span>关键日 " + esc(p.nextDate) + "</span>" : "") + "</span>" +
+      '<span class="of-pj-bar"><i style="width:' + (sp.percent || 0) + '%"></i></span>' +
+      (badges.length ? '<span class="of-pj-badges">' + badges.join("") + "</span>" : "") +
+      "</button>";
+  }
+  function sharedCardHTML(c) {
+    var activeCls = S.drawer && S.drawer.type === "shared" && S.drawer.key === c.key ? " active" : "";
+    var meta = [];
+    if (c.platform) meta.push(c.platform);
+    if (c.chain) meta.push(c.chain);
+    if (c.sector) meta.push(c.sector);
+    meta.push("步骤 " + (c.stepCount || 0));
+    var badges = ['<span class="of-b of-b-orange">未做任务</span>'];
+    if (c.ownerCount > 1) badges.push('<span class="of-b of-b-blue">' + c.ownerCount + " 人记录</span>");
+    if (c.completedOwners > 0) badges.push('<span class="of-b of-b-green">有人已完成</span>');
+    badges.push('<span class="of-b of-b-dim">可选 Agent 协助</span>');
+    return '<button type="button" class="of-pj of-pj-community' + activeCls + '" data-of="open-shared" data-key="' + esc(c.key) + '">' +
+      '<span class="of-pj-top"><span class="of-pj-name">' + esc(c.name) + '</span><span class="of-shared-todo-tag">未做任务</span></span>' +
+      '<span class="of-pj-meta"><span>来自其他成员</span>' + meta.map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("") + "</span>" +
+      '<span class="of-pj-badges">' + badges.join("") + "</span>" +
+      "</button>";
+  }
   function renderQueue() {
     var listBox = $("ofQueueList");
     if (!listBox) return;
     if (S.error && !S.data) { listBox.innerHTML = '<div class="of-empty">' + esc(S.error) + "</div>"; return; }
     if (!S.data) { listBox.innerHTML = '<div class="of-empty">正在读取项目记录…</div>'; return; }
     var all = projects();
-    var list = filteredProjects();
+    var ownList = S.filter === "todo" ? [] : filteredProjects();
+    var todoList = (S.filter === "all" || S.filter === "todo") ? todoCommunity() : [];
     var count = $("ofQueueCount");
-    if (count) count.textContent = list.length + " / " + all.length + " 个项目";
-    if (!list.length) {
-      listBox.innerHTML = '<div class="of-empty">' + (all.length ? "当前筛选下没有项目。" : "还没有项目记录。到「项目记录」新增一条后，这里会实时出现。") + "</div>";
+    if (count) {
+      if (S.filter === "todo") count.textContent = todoList.length + " 个未做任务";
+      else if (S.filter === "all") count.textContent = "我的 " + ownList.length + " · 未做 " + todoList.length;
+      else count.textContent = ownList.length + " / " + all.length + " 个项目";
+    }
+    if (!ownList.length && !todoList.length) {
+      var emptyMsg = S.filter === "todo"
+        ? "目前没有未做任务：其他成员记录的项目你都已经有记录或已领取。"
+        : (all.length ? "当前筛选下没有项目。" : "还没有项目记录。到「项目记录」新增一条后，这里会实时出现。");
+      listBox.innerHTML = '<div class="of-empty">' + emptyMsg + "</div>";
       return;
     }
-    listBox.innerHTML = list.map(function (p) {
-      var sp = p.stepsProgress || {};
-      var h = handoffOf(p);
-      var badges = [];
-      if (isBlocked(p)) badges.push('<span class="of-b of-b-red">阻塞</span>');
-      if (h && h.pendingQuestionCount) badges.push('<span class="of-b of-b-orange">待确认 ' + h.pendingQuestionCount + "</span>");
-      if (h && h.pendingFeedbackCount) badges.push('<span class="of-b of-b-green">反馈待审 ' + h.pendingFeedbackCount + "</span>");
-      var selfN = stepsOf(p).filter(function (s) { return s.status === "self_reported" || s.status === "verify_pending"; }).length;
-      if (selfN) badges.push('<span class="of-b of-b-blue">待核验 ' + selfN + "</span>");
-      if (h && h.status === "published") badges.push('<span class="of-b of-b-dim">交接包 v' + (h.currentVersion || 0) + " 已发布</span>");
-      if (p.earnings && p.earnings.expected && p.earnings.expected.kind === "unvaluable") badges.push('<span class="of-b of-b-dim">预计收益不可估值</span>');
-      var activeCls = S.drawer && S.drawer.type === "project" && S.drawer.projectId === p.id ? " active" : "";
-      return '<button type="button" class="of-pj' + activeCls + '" data-of="open-project" data-id="' + esc(p.id) + '">' +
-        '<span class="of-pj-top"><span class="of-pj-name">' + esc(p.name) + '</span><span class="' + (p.completed ? "of-pj-done" : "of-pj-todo") + '">' + (p.completed ? "✓ 已完成" : "进行中") + "</span></span>" +
-        '<span class="of-pj-meta"><span>' + esc(STATUS[p.status] || p.status) + "</span><span>步骤 " + (sp.done || 0) + "/" + (sp.total || 0) + "</span>" + (p.nextDate ? "<span>关键日 " + esc(p.nextDate) + "</span>" : "") + "</span>" +
-        '<span class="of-pj-bar"><i style="width:' + (sp.percent || 0) + '%"></i></span>' +
-        (badges.length ? '<span class="of-pj-badges">' + badges.join("") + "</span>" : "") +
-        "</button>";
-    }).join("");
+    listBox.innerHTML = ownList.map(ownCardHTML).join("") + todoList.map(sharedCardHTML).join("");
   }
 
   /* ---------------- Agent 在岗 ---------------- */
@@ -968,6 +1028,56 @@
     return html;
   }
 
+  function sharedStepsHTML(steps) {
+    return '<ol class="of-steps of-shared-steps">' + (steps || []).map(function (s, i) {
+      var extra = "";
+      if (s.instruction && s.instruction !== s.title) extra += '<p class="of-shared-inst">' + esc(s.instruction) + "</p>";
+      if (s.prep) extra += '<p class="of-shared-hint"><b>准备：</b>' + esc(s.prep) + "</p>";
+      if (s.evidenceHint) extra += '<p class="of-shared-hint"><b>证据：</b>' + esc(s.evidenceHint) + "</p>";
+      if (s.risks) extra += '<p class="of-shared-hint"><b>风险：</b>' + esc(s.risks) + "</p>";
+      return '<li class="of-sstep"><span class="of-step-n">' + (i + 1) + '</span><div class="of-sstep-main"><span class="of-step-t">' + esc(s.title) + "</span>" + extra + "</div></li>";
+    }).join("") + "</ol>";
+  }
+  function sharedTitle(c) {
+    return '<div class="of-kicker">共享任务 · 未做任务</div><h2>' + esc(c.name) + "</h2>" +
+      '<div class="of-pj-badges"><span class="of-b of-b-orange">未做任务</span>' +
+      '<span class="of-b of-b-blue">' + (c.ownerCount || 1) + " 人记录</span>" +
+      (c.isCompleted ? '<span class="of-b of-b-green">已有成员完成</span>' : "") +
+      '<span class="of-b of-b-dim">步骤 ' + (c.stepCount || 0) + "</span></div>";
+  }
+  function sharedBody(c) {
+    var meta = [];
+    if (c.platform) meta.push(c.platform);
+    if (c.chain) meta.push(c.chain);
+    if (c.sector) meta.push(c.sector);
+    var busy = S.busy === ("adopt:" + c.key);
+    var html = '<div class="of-sec of-shared-intro"><h3>任务概览 <span class="of-sec-sub">你的项目记录里还没有它</span></h3>' +
+      "<p>" + (c.isCompleted ? "已有成员完成过这个任务。" : "已有成员记录了这个任务。") +
+      "你可以先看公开步骤，再选一位 Agent 协助完成；领取后会在你的项目记录里新建副本，并把第 1 步加入所选 Agent 的任务收件箱。</p>" +
+      (meta.length ? '<p class="of-shared-meta">' + esc(meta.join(" · ")) + "</p>" : "") +
+      ((c.tags && c.tags.length) ? '<div class="of-pj-badges of-shared-tags">' + c.tags.map(function (t) { return '<span class="of-b of-b-dim">' + esc(t) + "</span>"; }).join("") + "</div>" : "") +
+      (c.url ? '<p><a class="of-step-ev" href="' + esc(c.url) + '" target="_blank" rel="noopener noreferrer">打开项目链接 ↗</a></p>' : "") +
+      "</div>";
+    html += '<div class="of-sec"><h3>公开步骤 <span class="of-sec-sub">' + (c.stepCount || 0) + " 步</span></h3>" +
+      ((c.steps && c.steps.length) ? sharedStepsHTML(c.steps) : "<p>这个任务暂时没有可执行步骤。</p>") + "</div>";
+    if (c.caution) html += '<div class="of-sec"><h3>注意事项</h3><p class="of-shared-pre">' + esc(c.caution) + "</p></div>";
+    if (c.missingSteps) html += '<div class="of-sec"><h3>易漏核对</h3><p class="of-shared-pre">' + esc(c.missingSteps) + "</p></div>";
+    var agents = ["doubao", "workbuddy", "muse-1", "muse-2"];
+    var pick = agents.map(function (aid) {
+      var a = getAgent(aid) || {};
+      var m = BUBBLE_META[aid] || { name: agentName(aid), role: "" };
+      var stateTxt = a.online ? (a.status === "working" ? "工作中" : "在线") : "离线 · 上线后接单";
+      return '<button type="button" class="of-shared-agent" data-of="adopt-shared" data-key="' + esc(c.key) + '" data-agent="' + aid + '"' + (busy ? " disabled" : "") + ">" +
+        agentAvatarHTML(aid, m.name, "of-agent-ava") +
+        '<span class="of-shared-agent-main"><strong>' + esc(m.name) + "</strong><small>" + esc(m.role || "") + "</small></span>" +
+        '<span class="of-shared-agent-state' + (a.online ? " online" : "") + '">' + esc(stateTxt) + "</span></button>";
+    }).join("");
+    html += '<div class="of-sec of-shared-pick"><h3>选择 Agent 协助完成 <span class="of-sec-sub">点击即领取并生成任务</span></h3>' +
+      '<div class="of-shared-agents">' + pick + "</div>" +
+      '<p class="of-note">只复制公开任务信息（名称 / 步骤 / 注意事项），不会复制对方的账号、钱包、收益或备注。Agent 回传结果后仍需你核验。</p></div>';
+    return html;
+  }
+
   function renderDrawer() {
     var dr = $("ofDrawer"), mask = $("ofMask");
     if (!dr || !mask) return;
@@ -984,6 +1094,11 @@
         '<div class="of-drawer-tabs"><button type="button" class="of-dtab' + (tab === "desk" ? " active" : "") + '" data-of="goto-tab" data-tab="desk">作战桌</button>' +
         '<button type="button" class="of-dtab' + (tab === "coach" ? " active" : "") + '" data-of="goto-tab" data-tab="coach">教练 · ' + esc(agentName((p.roles || {}).coach || "doubao")) + "</button></div>" +
         '<div class="of-drawer-body" id="ofDrawerBody">' + (tab === "coach" ? coachBody(p) : deskBody(p)) + "</div>";
+    } else if (S.drawer.type === "shared") {
+      var c = getSharedByKey(S.drawer.key);
+      if (!c) { S.drawer = null; renderDrawer(); return; }
+      html = '<div class="of-drawer-head"><div style="min-width:0">' + sharedTitle(c) + '</div><button type="button" class="of-x" data-of="close-drawer" aria-label="关闭">✕</button></div>' +
+        '<div class="of-drawer-body" id="ofDrawerBody">' + sharedBody(c) + "</div>";
     } else {
       html = '<div class="of-drawer-head"><div><div class="of-kicker">羊毛同事会客区</div><h2>来访会话 · 待确认 · 反馈审核</h2></div><button type="button" class="of-x" data-of="close-drawer" aria-label="关闭">✕</button></div>' +
         '<div class="of-drawer-body" id="ofDrawerBody">' + visitorsBody() + "</div>";
@@ -1641,6 +1756,39 @@
     renderQueue(); renderDrawer();
     if (tab === "coach" && window.Office3D && window.Office3D.focus) window.Office3D.focus("work");
   }
+  function openShared(key) {
+    if (!getSharedByKey(key)) return toast("这个共享任务已更新，请刷新后重试", true);
+    S.drawer = { type: "shared", key: String(key || "") };
+    S.roleDraft = null; S.detail = null;
+    renderQueue(); renderDrawer();
+    var db = $("ofDrawerBody"); if (db) db.scrollTop = 0;
+  }
+  function adoptShared(key, agentId) {
+    if (S.busy) return;
+    var c = getSharedByKey(key);
+    if (!c) return toast("这个共享任务已更新，请刷新后重试", true);
+    var aid = agentId || "doubao";
+    S.busy = "adopt:" + key;
+    renderDrawer();
+    postAction({ action: "adopt_shared", key: key, agentId: aid }).then(function (d) {
+      S.busy = "";
+      if (!d.ok) {
+        if (d.code === "already_recorded") refresh({ silent: true });
+        else renderDrawer();
+        return toast(d.error || "领取共享任务失败，请稍后重试", true);
+      }
+      if (d.project) syncLocalProject(d.project);
+      var agName = agentName(aid);
+      refresh({ silent: true }).then(function () {
+        if (d.project) openProject(d.project.id, "coach");
+        toast("已领取「" + d.project.name + "」，已指派 " + agName + " 协助第 1 步；任务已进入其收件箱");
+      });
+    }, function () {
+      S.busy = "";
+      renderDrawer();
+      toast("网络异常，请检查网络后重试", true);
+    });
+  }
   function openVisitors(focus) {
     S.drawer = { type: "visitors", focus: focus || "questions" };
     renderQueue(); renderDrawer();
@@ -1885,8 +2033,8 @@
       if (act === "kpi") {
         var key = el.getAttribute("data-key");
         var h = (S.data && S.data.handoff) || {};
-        if (key === "active" || key === "blocked") {
-          S.filter = key === "active" ? "active" : "blocked";
+        if (key === "active" || key === "blocked" || key === "communityTodo") {
+          S.filter = key === "active" ? "active" : (key === "communityTodo" ? "todo" : "blocked");
           var t2 = document.querySelectorAll("#ofQueueTabs .of-tab");
           for (var j = 0; j < t2.length; j++) t2[j].classList.toggle("active", t2[j].getAttribute("data-filter") === S.filter);
           renderQueue();
@@ -1905,6 +2053,8 @@
         return;
       }
       if (act === "open-project") { openProject(el.getAttribute("data-id"), "desk"); return; }
+      if (act === "open-shared") { openShared(el.getAttribute("data-key")); return; }
+      if (act === "adopt-shared") { adoptShared(el.getAttribute("data-key"), el.getAttribute("data-agent")); return; }
       if (act === "close-drawer") { S.drawer = null; S.roleDraft = null; S.detail = null; renderQueue(); renderDrawer(); return; }
       if (act === "open-visitors") { openVisitors(el.getAttribute("data-focus") || "questions"); return; }
       if (act === "goto-tab") {
@@ -2072,7 +2222,7 @@
     refresh({ silent: true });
     window.__actnowOfficeTest = {
       state: function () { return S; },
-      refresh: refresh, openProject: openProject, openVisitors: openVisitors, on3dSelect: on3dSelect,
+      refresh: refresh, openProject: openProject, openShared: openShared, adoptShared: adoptShared, openVisitors: openVisitors, on3dSelect: on3dSelect,
       layoutBubbles: layoutBubbles, bubbleView: bubbleView, bubbleAssist: bubbleAssist, bubbleAct: bubbleAct,
       bubbleToggle: bubbleToggle, bubbleOpenAgent: bubbleOpenAgent, bubbleClose: bubbleClose,
       chatSend: chatSend,
