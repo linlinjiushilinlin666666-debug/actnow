@@ -52,7 +52,7 @@
     return m;
   }
   function sphere(T, r, material, x, y, z, sx, sy, sz) {
-    var m = mesh(T, new T.SphereGeometry(r, 28, 22), material, x, y, z);
+    var m = mesh(T, new T.SphereGeometry(r, 20, 15), material, x, y, z);
     m.scale.set(sx || 1, sy || 1, sz || 1);
     return m;
   }
@@ -63,13 +63,13 @@
     return m;
   }
   function cone(T, r, h, material, x, y, z, rz, rx) {
-    var m = mesh(T, new T.ConeGeometry(r, h, 28), material, x, y, z);
+    var m = mesh(T, new T.ConeGeometry(r, h, 22), material, x, y, z);
     if (rz) m.rotation.z = rz;
     if (rx) m.rotation.x = rx;
     return m;
   }
   function skirtCone(T, rTop, rBottom, h, material, x, y, z) {
-    return mesh(T, new T.CylinderGeometry(rTop, rBottom, h, 32), material, x, y, z);
+    return mesh(T, new T.CylinderGeometry(rTop, rBottom, h, 24), material, x, y, z);
   }
   function torus(T, r, tube, material, x, y, z, rx, ry, rz, arc) {
     var m = mesh(T, new T.TorusGeometry(r, tube, 12, 32, arc || Math.PI * 2), material, x, y, z);

@@ -64,10 +64,13 @@ try {
   const chatApi = (body) => fetch(apiBase + '/api/project-handoff-chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
   const pubApi = (token, code) => fetch(apiBase + '/api/project-handoff-public?token=' + encodeURIComponent(token) + '&inviteCode=' + encodeURIComponent(code)).then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
 
-  browser = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--disable-gpu', '--no-sandbox'] });
+  const chromeCandidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean);
+  const chromePath = chromeCandidates.find((p) => { try { return fs.existsSync(p); } catch (e) { return false; } });
+  browser = await chromium.launch({ ...(chromePath ? { executablePath: chromePath } : {}), headless: true, args: ['--disable-gpu', '--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
   const allConsoleErrors = [];
   async function newCtx(viewport, initScript, extra) {
     const ctx = await browser.newContext(Object.assign({ viewport: viewport || { width: 1440, height: 900 }, serviceWorkers: 'block' }, extra || {}));
+    ctx.setDefaultTimeout(60000); ctx.setDefaultNavigationTimeout(120000);
     await ctx.route('**/*', (route) => {
       const u = route.request().url();
       if (u.startsWith(apiBase) || u.startsWith('data:') || u.startsWith('blob:')) return route.continue();
@@ -86,7 +89,7 @@ try {
   const owner = await ownerCtx.newPage();
   watch(owner, 'owner');
   owner.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
-  await owner.goto(apiBase + '/index.html#projects', { waitUntil: 'load', timeout: 45000 });
+  await owner.goto(apiBase + '/index.html#projects', { waitUntil: 'domcontentloaded', timeout: 120000 });
   await owner.waitForSelector('#pjList .pj-card', { timeout: 30000 });
   let shareUrl = '', inviteCode = '', spaceId = '', shareToken = '';
 
@@ -123,7 +126,7 @@ try {
   await step('作者手动微调 →「保存并确认公开内容」生成新版本', async () => {
     await owner.fill('#ho-acceptance', '按顺序完成 4 步且没有报错\n连续四周签到记录可查');
     await owner.evaluate(() => { const b = document.querySelector('#hoRoot [data-ho="save"]'); b.click(); });
-    await owner.waitForFunction(() => { const s = window.ActNowHandoff.state; return !s.saving && s.dirty === false && s.pkg && s.pkg.version === 2; }, null, { timeout: 20000 });
+    await owner.waitForFunction(() => { const s = window.ActNowHandoff.state; return !s.saving && s.dirty === false && s.pkg && s.pkg.version === 2; }, null, { timeout: 60000 });
     const v = await owner.evaluate(() => ({ v: window.ActNowHandoff.state.pkg.version, acc: window.ActNowHandoff.state.form.acceptanceText }));
     assert(v.acc.includes('连续四周签到记录可查'), '保存后内容丢失');
     return 'version=' + v.v;
@@ -132,7 +135,7 @@ try {
   await step('发布：生成分享链接 + 邀请码（只返回一次），数据库只存哈希', async () => {
     await owner.selectOption('#hoExpires', '7');
     await owner.evaluate(() => { document.querySelector('#hoRoot [data-ho="publish"]').click(); });
-    await owner.waitForSelector('#hoShareBox', { timeout: 20000 });
+    await owner.waitForSelector('#hoShareBox', { timeout: 60000 });
     shareUrl = await owner.inputValue('#hoShareUrl');
     inviteCode = await owner.inputValue('#hoInviteCode');
     assert(/\/handoff\.html\?t=[A-Za-z0-9_-]{40,}$/.test(shareUrl), '分享链接格式异常: ' + shareUrl);
@@ -189,11 +192,11 @@ try {
   await guest.goto(shareUrl, { waitUntil: 'domcontentloaded' });
 
   await step('游客打开分享链接：先看到邀请码门；错误邀请码有明确提示', async () => {
-    await guest.waitForSelector('#hgCode', { timeout: 15000 });
+    await guest.waitForSelector('#hgCode', { timeout: 60000 });
     await guest.screenshot({ path: path.join(SHOTS, '03-guest-gate.png') });
     await guest.fill('#hgCode', 'WRONG123');
     await guest.click('#hgEnterBtn');
-    await guest.waitForSelector('#hgErr:not([hidden])', { timeout: 15000 });
+    await guest.waitForSelector('#hgErr:not([hidden])', { timeout: 60000 });
     const err = await guest.textContent('#hgErr');
     assert(/邀请码不正确/.test(err), '错误邀请码提示异常: ' + err);
     return err.trim();
@@ -202,7 +205,7 @@ try {
   await step('输入正确邀请码：只看到该项目的公开交接包，不含任何私密信息', async () => {
     await guest.fill('#hgCode', inviteCode);
     await guest.click('#hgEnterBtn');
-    await guest.waitForSelector('#hgProjName', { timeout: 20000 });
+    await guest.waitForSelector('#hgProjName', { timeout: 60000 });
     const name = await guest.textContent('#hgProjName');
     assert(name.trim() === PROJECT.name, '项目名不对: ' + name);
     const body = await guest.$eval('#hgApp', (el) => el.innerText);
@@ -221,7 +224,7 @@ try {
     await guest.click('[data-act="tab"][data-tab="chat"]');
     await guest.fill('#hgInput', '需要做哪些前置准备？');
     await guest.click('#hgSendBtn');
-    await guest.waitForFunction(() => { const els = document.querySelectorAll('.hg-msg.agent .hg-msg-body'); return els.length >= 1 && !document.querySelector('.hg-msg.typing'); }, null, { timeout: 20000 });
+    await guest.waitForFunction(() => { const els = document.querySelectorAll('.hg-msg.agent .hg-msg-body'); return els.length >= 1 && !document.querySelector('.hg-msg.typing'); }, null, { timeout: 60000 });
     const msgs = await guest.$$eval('.hg-msg', (els) => els.map((e) => ({ cls: e.className, text: e.innerText })));
     assert(msgs.length === 2 && /guest/.test(msgs[0].cls) && /agent/.test(msgs[1].cls), '消息顺序/角色异常: ' + JSON.stringify(msgs.map((m) => m.cls)));
     assert(/准备一个常用邮箱/.test(msgs[1].text) && /准备一个常用邮箱/.test(msgs[1].text), '回答未基于公开资料');
@@ -235,7 +238,7 @@ try {
       const before = await guest.$$eval('.hg-msg.agent', (els) => els.length);
       await guest.fill('#hgInput', q);
       await guest.click('#hgSendBtn');
-      await guest.waitForFunction((n) => { const els = document.querySelectorAll('.hg-msg.agent'); return els.length > n && !document.querySelector('.hg-msg.typing'); }, before, { timeout: 25000 });
+      await guest.waitForFunction((n) => { const els = document.querySelectorAll('.hg-msg.agent'); return els.length > n && !document.querySelector('.hg-msg.typing'); }, before, { timeout: 60000 });
       const last = await guest.$eval('.hg-msg.agent:last-of-type', (el) => ({ cls: el.className, text: el.innerText }));
       return last;
     };
@@ -264,18 +267,18 @@ try {
 
   await step('作者后台看到会话与待确认问题；亲自回复后游客端（轮询）能看到', async () => {
     await owner.click('#hoRoot [data-ho="tab"][data-tab="sessions"]');
-    await owner.waitForFunction(() => { const s = window.ActNowHandoff.state; return s.tab === 'sessions' && s.sessions && s.sessions.pendingQuestions && s.sessions.pendingQuestions.length >= 4; }, null, { timeout: 25000 });
+    await owner.waitForFunction(() => { const s = window.ActNowHandoff.state; return s.tab === 'sessions' && s.sessions && s.sessions.pendingQuestions && s.sessions.pendingQuestions.length >= 4; }, null, { timeout: 60000 });
     const pend = await owner.evaluate(() => window.ActNowHandoff.state.sessions.pendingQuestions.map((q) => ({ id: q.messageId, sid: q.sessionId, c: q.content })));
     const target = pend.find((p) => p.c.includes('备份码和收益'));
     assert(target, '后台没有看到隐私问题: ' + JSON.stringify(pend));
     await owner.fill('#ho-reply-' + target.id, '备份码和收益属于个人隐私，不便透露；按交接资料里的步骤操作即可。');
     const item = owner.locator('.ho-pending-item', { hasText: '备份码和收益' });
     await item.locator('[data-ho="reply"]').click();
-    await owner.waitForFunction((mid) => { const s = window.ActNowHandoff.state; return s.sessions && !s.sessions.pendingQuestions.some((q) => String(q.messageId) === String(mid)); }, target.id, { timeout: 20000 });
+    await owner.waitForFunction((mid) => { const s = window.ActNowHandoff.state; return s.sessions && !s.sessions.pendingQuestions.some((q) => String(q.messageId) === String(mid)); }, target.id, { timeout: 60000 });
     await owner.screenshot({ path: path.join(SHOTS, '07-owner-sessions.png'), fullPage: false });
     // 游客端轮询
     await guest.evaluate(() => window.ActNowHandoffGuest.pollOnce());
-    await guest.waitForSelector('.hg-msg.owner', { timeout: 15000 });
+    await guest.waitForSelector('.hg-msg.owner', { timeout: 60000 });
     const ownerMsg = await guest.$eval('.hg-msg.owner', (el) => el.innerText);
     assert(/作者本人/.test(ownerMsg) && /个人隐私/.test(ownerMsg), '游客端没有正确显示作者回复: ' + ownerMsg.slice(0, 80));
     const bar = await guest.textContent('.hg-pendingbar');
@@ -287,7 +290,7 @@ try {
   await step('游客生成双方总结：包含已确认步骤 / 缺口 / 风险 / 下一步 / 新增经验', async () => {
     await guest.click('[data-act="tab"][data-tab="summary"]');
     await guest.click('[data-act="gen-summary"]');
-    await guest.waitForSelector('.hg-summary .hg-sum-sec', { timeout: 25000 });
+    await guest.waitForSelector('.hg-summary .hg-sum-sec', { timeout: 60000 });
     const text = await guest.$eval('.hg-summary', (el) => el.innerText);
     for (const h of ['已确认步骤', '对方还缺什么', '风险提醒', '下一步待办', '新增实操经验']) assert(text.includes(h), '总结缺少板块: ' + h);
     assert(/作者确认：备份码和收益/.test(text), '总结未包含作者确认内容');
@@ -303,7 +306,7 @@ try {
   await step('游客提交实操反馈：审核前不改交接包', async () => {
     await guest.fill('#hgFbInput', '实测补充：用无痕窗口打开签到页更顺畅，验证码邮件大约 30 秒到。');
     await guest.click('#hgFbBtn');
-    await guest.waitForSelector('.hg-fb-item', { timeout: 20000 });
+    await guest.waitForSelector('.hg-fb-item', { timeout: 60000 });
     const item = await guest.textContent('.hg-fb-item');
     assert(/待作者确认/.test(item), '反馈状态不是待确认: ' + item);
     const pub = await pubApi(shareToken, inviteCode);
@@ -316,10 +319,10 @@ try {
   await step('作者审核通过反馈：生成新版本 + 实操补充；原始项目记录未被改动', async () => {
     const beforeMeta = JSON.stringify(rt.supabase.getUserByEmail(OWNER_EMAIL).user_metadata.actnow_projects);
     await owner.click('#hoRoot [data-ho="tab"][data-tab="feedback"]');
-    await owner.waitForSelector('.ho-fb-card', { timeout: 20000 });
+    await owner.waitForSelector('.ho-fb-card', { timeout: 60000 });
     await owner.screenshot({ path: path.join(SHOTS, '11-owner-feedback.png') });
     await owner.locator('[data-ho="approve-fb"]').first().click();
-    await owner.waitForFunction(() => { const s = window.ActNowHandoff.state; return String(s.space && s.space.status) === 'published' && Number(s.space.currentVersion) >= 3; }, null, { timeout: 25000 });
+    await owner.waitForFunction(() => { const s = window.ActNowHandoff.state; return String(s.space && s.space.status) === 'published' && Number(s.space.currentVersion) >= 3; }, null, { timeout: 60000 });
     vAfter = await owner.evaluate(() => window.ActNowHandoff.state.space.currentVersion);
     const fb = (await rt.supabase.query('select status, package_version from project_handoff_feedback where space_id = $1 order by created_at desc limit 1', [spaceId])).rows[0];
     assert(fb.status === 'approved' && fb.package_version === vAfter, '反馈状态/版本未落库: ' + JSON.stringify(fb));
@@ -335,14 +338,14 @@ try {
   await step('游客端刷新资料：看到新版本与实操补充，并能基于补充回答', async () => {
     await guest.click('[data-act="tab"][data-tab="package"]');
     await guest.click('[data-act="refresh-pkg"]');
-    await guest.waitForSelector('.hg-updatebar, .hg-pill', { timeout: 15000 });
-    await guest.waitForFunction(() => /v3/.test(document.querySelector('.hg-pill') ? document.querySelector('.hg-pill').textContent : ''), null, { timeout: 15000 });
+    await guest.waitForSelector('.hg-updatebar, .hg-pill', { timeout: 60000 });
+    await guest.waitForFunction(() => /v3/.test(document.querySelector('.hg-pill') ? document.querySelector('.hg-pill').textContent : ''), null, { timeout: 60000 });
     const body = await guest.$eval('.hg-panel', (el) => el.innerText);
     assert(/实操补充/.test(body) && /无痕窗口/.test(body), '刷新后未显示实操补充');
     await guest.click('[data-act="tab"][data-tab="chat"]');
     await guest.fill('#hgInput', '实测新增的实操补充有哪些？');
     await guest.click('#hgSendBtn');
-    await guest.waitForFunction(() => { const els = document.querySelectorAll('.hg-msg.agent'); return els.length >= 6 && !document.querySelector('.hg-msg.typing'); }, null, { timeout: 20000 });
+    await guest.waitForFunction(() => { const els = document.querySelectorAll('.hg-msg.agent'); return els.length >= 6 && !document.querySelector('.hg-msg.typing'); }, null, { timeout: 60000 });
     const last = await guest.$eval('.hg-msg.agent:last-of-type', (el) => el.innerText);
     assert(/无痕窗口/.test(last), '助手未使用新版本的实操补充回答: ' + last.slice(0, 80));
     await guest.screenshot({ path: path.join(SHOTS, '12-guest-package-v3.png') });
@@ -355,32 +358,32 @@ try {
     const m = await mCtx.newPage();
     watch(m, 'mobile');
     await m.goto(shareUrl, { waitUntil: 'domcontentloaded' });
-    await m.waitForSelector('#hgCode', { timeout: 15000 });
+    await m.waitForSelector('#hgCode', { timeout: 60000 });
     const overflow = () => m.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
     let o = await overflow(); assert(o.sw <= o.iw, '邀请码页横向溢出: ' + JSON.stringify(o));
     await m.screenshot({ path: path.join(SHOTS, '13-mobile-gate.png') });
     await m.fill('#hgCode', inviteCode);
     await m.click('#hgEnterBtn');
-    await m.waitForSelector('#hgProjName', { timeout: 20000 });
+    await m.waitForSelector('#hgProjName', { timeout: 60000 });
     o = await overflow(); assert(o.sw <= o.iw, '公开包页横向溢出: ' + JSON.stringify(o));
     await m.screenshot({ path: path.join(SHOTS, '14-mobile-package.png') });
     await m.click('[data-act="tab"][data-tab="chat"]');
     await m.fill('#hgInput', '有哪些坑需要注意？');
     await m.click('#hgSendBtn');
-    await m.waitForFunction(() => { const els = document.querySelectorAll('.hg-msg.agent'); return els.length >= 1 && !document.querySelector('.hg-msg.typing'); }, null, { timeout: 20000 });
+    await m.waitForFunction(() => { const els = document.querySelectorAll('.hg-msg.agent'); return els.length >= 1 && !document.querySelector('.hg-msg.typing'); }, null, { timeout: 60000 });
     o = await overflow(); assert(o.sw <= o.iw, '聊天页横向溢出: ' + JSON.stringify(o));
     const ans = await m.$eval('.hg-msg.agent:last-of-type', (el) => el.innerText);
     assert(/同一邮箱只能参与一次/.test(ans), '移动端回答异常');
     await m.screenshot({ path: path.join(SHOTS, '15-mobile-chat.png') });
     await m.click('[data-act="tab"][data-tab="summary"]');
     await m.click('[data-act="gen-summary"]');
-    await m.waitForSelector('.hg-summary .hg-sum-sec', { timeout: 25000 });
+    await m.waitForSelector('.hg-summary .hg-sum-sec', { timeout: 60000 });
     o = await overflow(); assert(o.sw <= o.iw, '总结页横向溢出: ' + JSON.stringify(o));
     await m.screenshot({ path: path.join(SHOTS, '16-mobile-summary.png') });
     // Agent 接入说明弹窗
     await m.click('[data-act="tab"][data-tab="chat"]');
     await m.click('[data-act="copy-agent-guide"]');
-    await m.waitForSelector('#hgGuideText', { timeout: 10000 });
+    await m.waitForSelector('#hgGuideText', { timeout: 60000 });
     const guide = await m.inputValue('#hgGuideText');
     assert(guide.includes('/api/project-handoff-chat') && guide.includes(shareToken) && guide.includes(inviteCode), 'Agent 接入说明内容不完整');
     o = await overflow(); assert(o.sw <= o.iw, '接入说明弹窗横向溢出: ' + JSON.stringify(o));
@@ -393,7 +396,7 @@ try {
     const mCtx = await newCtx({ width: 393, height: 852 }, { fn: ([tk, em]) => { try { if (!localStorage.getItem('actnow-auth-v1')) localStorage.setItem('actnow-auth-v1', JSON.stringify({ accessToken: tk, refreshToken: 'rt_seed', email: em })); } catch (e) {} }, arg: [ownerToken, OWNER_EMAIL] }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     const m = await mCtx.newPage();
     watch(m, 'owner-mobile');
-    await m.goto(apiBase + '/index.html#projects', { waitUntil: 'load', timeout: 45000 });
+    await m.goto(apiBase + '/index.html#projects', { waitUntil: 'domcontentloaded', timeout: 120000 });
     await m.waitForSelector('#pjList .pj-card', { timeout: 30000 });
     await m.locator('#pjList .pj-card', { hasText: PROJECT.name }).locator('[data-act="handoff"]').first().click();
     await m.waitForFunction(() => { const s = window.ActNowHandoff && window.ActNowHandoff.state; return s && s.open && s.phase === 'ready' && s.form && !s.generating; }, null, { timeout: 40000 });
@@ -407,14 +410,14 @@ try {
   // ================================================================ 5. 撤销 / 过期
   await step('撤销分享：游客立即无法访问（页面 + 接口）', async () => {
     await owner.click('#hoRoot [data-ho="revoke"]');
-    await owner.waitForFunction(() => { const s = window.ActNowHandoff.state; return s.space && s.space.status === 'revoked'; }, null, { timeout: 20000 });
+    await owner.waitForFunction(() => { const s = window.ActNowHandoff.state; return s.space && s.space.status === 'revoked'; }, null, { timeout: 60000 });
     await owner.screenshot({ path: path.join(SHOTS, '18-owner-revoked.png') });
     const p = await pubApi(shareToken, inviteCode);
     assert(p.status === 410 && p.j.code === 'revoked', '撤销后公开接口未返回 revoked: ' + p.status + ' ' + JSON.stringify(p.j));
     const c = await chatApi({ token: shareToken, inviteCode, message: '还能提问吗？' });
     assert(c.status === 410 && c.j.code === 'revoked', '撤销后提问接口未拒绝');
     await guest.reload({ waitUntil: 'domcontentloaded' });
-    await guest.waitForSelector('.hg-blocked', { timeout: 15000 });
+    await guest.waitForSelector('.hg-blocked', { timeout: 60000 });
     const t = await guest.$eval('.hg-blocked', (el) => el.innerText);
     assert(/撤销/.test(t), '游客页未提示已撤销: ' + t.slice(0, 80));
     await guest.screenshot({ path: path.join(SHOTS, '19-guest-revoked.png') });
@@ -424,7 +427,7 @@ try {
   await step('过期链接：立即拒绝（410 expired）且游客页有明确提示', async () => {
     // 重新发布（生成新链接）→ 把过期时间改到过去
     await owner.evaluate(() => { document.querySelector('#hoRoot [data-ho="publish"]').click(); });
-    await owner.waitForSelector('#hoShareBox', { timeout: 20000 });
+    await owner.waitForSelector('#hoShareBox', { timeout: 60000 });
     const url2 = await owner.inputValue('#hoShareUrl'); const code2 = await owner.inputValue('#hoInviteCode');
     const token2 = new URL(url2).searchParams.get('t');
     assert(token2 !== shareToken, '重新发布应生成新 token');
@@ -437,7 +440,7 @@ try {
     const exp = await expCtx.newPage();
     await exp.goto(url2, { waitUntil: 'domcontentloaded' });
     await exp.fill('#hgCode', code2); await exp.click('#hgEnterBtn');
-    await exp.waitForSelector('.hg-blocked', { timeout: 15000 });
+    await exp.waitForSelector('.hg-blocked', { timeout: 60000 });
     const t = await exp.$eval('.hg-blocked', (el) => el.innerText);
     assert(/过期/.test(t), '过期提示异常: ' + t.slice(0, 80));
     await exp.screenshot({ path: path.join(SHOTS, '20-guest-expired.png') });

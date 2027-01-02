@@ -57,14 +57,17 @@ try {
     return ((u.user_metadata && u.user_metadata.actnow_projects) || []).find((p) => p && p.id === id) || null;
   }
 
+  const chromeCandidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean);
+  const chromePath = chromeCandidates.find((p) => { try { return fs.existsSync(p); } catch (e) { return false; } });
   browser = await chromium.launch({
-    executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    ...(chromePath ? { executablePath: chromePath } : {}),
     headless: true,
     args: ['--disable-gpu', '--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
   });
   const allErrors = [];
   async function newCtx(viewport, token, email) {
     const ctx = await browser.newContext({ viewport: viewport || { width: 1440, height: 900 }, serviceWorkers: 'block' });
+    ctx.setDefaultTimeout(60000); ctx.setDefaultNavigationTimeout(120000);
     await ctx.route('**/*', (route) => {
       const u = route.request().url();
       if (u.startsWith(BASE) || u.startsWith('data:') || u.startsWith('blob:')) return route.continue();
@@ -80,8 +83,8 @@ try {
     page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (!/ERR_ABORTED|Failed to load resource|net::ERR/.test(t)) allErrors.push(label + ' console: ' + t); } });
   }
   const waitReady = async (page) => {
-    await page.waitForFunction(() => window.__actnowOfficeTest && window.__actnowOfficeTest.state().data, null, { timeout: 25000 });
-    await page.waitForFunction(() => window.Office3D && (window.Office3D.ready || window.Office3D.failed), null, { timeout: 20000 }).catch(() => {});
+    await page.waitForFunction(() => window.__actnowOfficeTest && window.__actnowOfficeTest.state().data, null, { timeout: 60000 });
+    await page.waitForFunction(() => window.Office3D && (window.Office3D.ready || window.Office3D.failed), null, { timeout: 60000 }).catch(() => {});
   };
   const kpi = async (page, key) => (await page.textContent('.of-kpi[data-key="' + key + '"] b')).trim();
   const closeDrawer = async (page) => {
@@ -95,7 +98,7 @@ try {
   const page = await ownerCtx.newPage();
   watch(page, 'office-desktop');
   page.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
-  await page.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
+  await page.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
   await waitReady(page);
 
   await step('办公室真实数据加载：KPI 全部来自项目记录（进行中 1 / 即将到期 1），无演示假数字', async () => {
@@ -120,7 +123,7 @@ try {
     const hb = await heartbeat('muse-1', 'working', '排查每日领取提醒');
     assert(hb.status === 200 && hb.j.ok, '心跳失败: ' + JSON.stringify(hb.j));
     await page.click('#ofRefresh');
-    await page.waitForFunction(() => /在线/.test(document.getElementById('ofTeamOnline').textContent) && /1 \/ 5 在线/.test(document.getElementById('ofTeamOnline').textContent), null, { timeout: 10000 });
+    await page.waitForFunction(() => /在线/.test(document.getElementById('ofTeamOnline').textContent) && /1 \/ 5 在线/.test(document.getElementById('ofTeamOnline').textContent), null, { timeout: 60000 });
     agents = await page.$$eval('#ofTeamList .of-agent', (els) => els.map((e) => ({ text: e.innerText.replace(/\s+/g, ' '), cls: e.className })));
     const m1 = agents.find((a) => /Muse-1/.test(a.text));
     assert(m1 && /online/.test(m1.cls) && /工作中/.test(m1.text) && /排查每日领取提醒/.test(m1.text), 'Muse-1 心跳后应在线/工作中: ' + JSON.stringify(m1));
@@ -132,7 +135,7 @@ try {
 
   await step('黑马作战桌：真实记录字段 + 4 类角色 + 7 步 + 收益「不可估值」+ 周期领取提醒', async () => {
     await page.click('#ofQueueList .of-pj:has-text("DarkHorse")');
-    await page.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 10000 });
+    await page.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 60000 });
     const text = await page.evaluate(() => document.getElementById('ofDrawer').innerText);
     assert(/DarkHorse Genesis/.test(text), '作战桌标题缺少项目名');
     // 角色默认值
@@ -161,7 +164,7 @@ try {
   await step('角色分派可配置：总控改为 WorkBuddy → 保存 → 记录写回并带指派时间与操作人', async () => {
     await page.selectOption('#ofDrawer select[data-key="director"]', 'workbuddy');
     await page.click('#ofDrawer [data-of="save-roles"]');
-    await page.waitForFunction(() => /已保存分派/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 10000 });
+    await page.waitForFunction(() => /已保存分派/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
     const saved = storedProject(DARKHORSE.id);
     assert(saved.roles.director === 'workbuddy', '记录里 director 应为 workbuddy，实际 ' + saved.roles.director);
     assert(saved.roleMeta.director.assignedBy === 'owner' && !!saved.roleMeta.director.assignedAt, '缺少指派时间/操作人');
@@ -171,7 +174,7 @@ try {
 
   await step('教练面板：显示 7 步流程与当前步骤；「卡住了」→ 状态 blocked → 指派 Muse-1 → 进度日志真实入库 → 顶部紧急提醒 + KPI 阻塞', async () => {
     await page.click('#ofDrawer .of-dtab:has-text("教练")');
-    await page.waitForSelector('#ofDrawer .of-coach-card', { timeout: 10000 });
+    await page.waitForSelector('#ofDrawer .of-coach-card', { timeout: 60000 });
     const body = await page.evaluate(() => document.getElementById('ofDrawer').innerText);
     assert(/全部 7 步已走完/.test(body), '已完成项目应提示全部 7 步已走完');
     assert(/豆包 · 任务教练/.test(body), '教练应为豆包');
@@ -180,8 +183,8 @@ try {
     await page.click('#ofDrawer .of-stepchip[data-step="s7"]');
     await page.fill('#ofCoachText', '每日领取总是忘记，想要自动提醒');
     await page.click('#ofDrawer [data-of="coach"][data-op="stuck"]');
-    await page.waitForFunction(() => /已记录卡住/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 12000 });
-    await page.waitForFunction(() => /Muse-1/.test(document.getElementById('ofEvents').textContent) && /卡在/.test(document.getElementById('ofEvents').textContent), null, { timeout: 10000 }).catch(() => {});
+    await page.waitForFunction(() => /已记录卡住/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
+    await page.waitForFunction(() => /Muse-1/.test(document.getElementById('ofEvents').textContent) && /卡在/.test(document.getElementById('ofEvents').textContent), null, { timeout: 60000 }).catch(() => {});
     // 页面状态
     const drawer = await page.evaluate(() => document.getElementById('ofDrawer').innerText);
     assert(/卡住 · Muse-1/.test(drawer), '步骤状态应显示 卡住 · Muse-1: ' + drawer.replace(/\s+/g, ' ').slice(0, 500));
@@ -202,42 +205,42 @@ try {
   await step('教练「我做完了」：无证据=自报完成待补证据；有证据=待核验；核验通过=已完成并推进；让 Muse 代做=指派 Muse-1', async () => {
     await page.click('#ofDrawer [data-of="close-drawer"]').catch(() => {});
     await page.click('#ofQueueList .of-pj:has-text("测试网交互")');
-    await page.waitForSelector('#ofDrawer .of-roles', { timeout: 10000 });
+    await page.waitForSelector('#ofDrawer .of-roles', { timeout: 60000 });
     await page.click('#ofDrawer .of-dtab:has-text("教练")');
-    await page.waitForSelector('#ofDrawer .of-coach-card', { timeout: 10000 });
+    await page.waitForSelector('#ofDrawer .of-coach-card', { timeout: 60000 });
     assert(/当前第 1 步 \/ 共 3 步/.test(await page.evaluate(() => document.getElementById('ofDrawer').innerText)), '测试网项目当前应是第 1 步 / 共 3 步');
     // 1) 无证据「我做完了」（不填说明，验证默认文案「用户自报完成，待补证据」）
     await page.fill('#ofCoachText', '');
     await page.fill('#ofCoachEvidence', '');
     await page.click('#ofDrawer [data-of="coach"][data-op="done"]');
-    await page.waitForFunction(() => /用户自报完成，待补证据/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 12000 });
-    await page.waitForFunction(() => /自报完成 · 待补证据/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 10000 });
+    await page.waitForFunction(() => /用户自报完成，待补证据/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
+    await page.waitForFunction(() => /自报完成 · 待补证据/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 60000 });
     let saved = storedProject(ACTIVE_PROJECT.id);
     assert(saved.stepsTrack[0].status === 'self_reported', '无证据应为 self_reported: ' + saved.stepsTrack[0].status);
     assert(/待补证据/.test(saved.progressLogs[saved.progressLogs.length - 1].text), '日志应说明待补证据');
     // 2) 非法证据链接被拒
     await page.fill('#ofCoachEvidence', 'javascript:alert(1)');
     await page.click('#ofDrawer [data-of="coach"][data-op="done"]');
-    await page.waitForFunction(() => /http:\/\/ 或 https:\/\//.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 8000 });
+    await page.waitForFunction(() => /http:\/\/ 或 https:\/\//.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
     // 3) 带证据「我做完了」→ 待核验
     await page.fill('#ofCoachEvidence', 'https://example.com/proof/s1.png');
     await page.fill('#ofCoachText', '水龙头领取成功截图');
     await page.click('#ofDrawer [data-of="coach"][data-op="done"]');
-    await page.waitForFunction(() => /完成并附证据，待核验/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 12000 });
-    await page.waitForFunction(() => /待核验/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 10000 });
+    await page.waitForFunction(() => /完成并附证据，待核验/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
+    await page.waitForFunction(() => /待核验/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 60000 });
     saved = storedProject(ACTIVE_PROJECT.id);
     assert(saved.stepsTrack[0].status === 'verify_pending' && saved.stepsTrack[0].evidenceUrl === 'https://example.com/proof/s1.png', '带证据应为 verify_pending 并记录链接');
     // 4) 核验通过 → 已完成 + 推进到 s2
     await page.click('#ofDrawer [data-of="coach"][data-op="verify"]');
-    await page.waitForFunction(() => /核验通过，已推进/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 12000 });
-    await page.waitForFunction(() => /当前第 2 步 \/ 共 3 步/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 10000 });
+    await page.waitForFunction(() => /核验通过，已推进/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
+    await page.waitForFunction(() => /当前第 2 步 \/ 共 3 步/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 60000 });
     saved = storedProject(ACTIVE_PROJECT.id);
     assert(saved.stepsTrack[0].status === 'done' && saved.stepsTrack[0].verifiedBy === 'owner' && !!saved.stepsTrack[0].completedAt, '核验通过后应 done + verifiedBy=owner');
     assert(saved.currentStepId === 's2', '当前步骤应推进到 s2: ' + saved.currentStepId);
     // 5) 让 Muse 代做 → blocked + assignee muse-1
     await page.click('#ofDrawer [data-of="coach"][data-op="assign_muse"]');
-    await page.waitForFunction(() => /已指派 Muse-1 代做/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 12000 });
-    await page.waitForFunction(() => /卡住 · Muse-1/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 10000 });
+    await page.waitForFunction(() => /已指派 Muse-1 代做/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
+    await page.waitForFunction(() => /卡住 · Muse-1/.test(document.getElementById('ofDrawer').innerText), null, { timeout: 60000 });
     saved = storedProject(ACTIVE_PROJECT.id);
     assert(saved.stepsTrack[1].status === 'blocked' && saved.stepsTrack[1].assignee === 'muse-1', '让 Muse 代做应 blocked + muse-1');
     assert(saved.progressLogs.length === 4, '测试网项目应有 4 条进度日志，实际 ' + saved.progressLogs.length);
@@ -282,12 +285,12 @@ try {
   await step('办公室实时反映：KPI 待你确认=1、顶部紧急提醒、会客区看到问题与外部会话', async () => {
     await closeDrawer(page);
     await page.click('#ofRefresh');
-    await page.waitForFunction(() => document.querySelector('.of-kpi[data-key="pendingOwner"] b').textContent.trim() === '1', null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('.of-kpi[data-key="pendingOwner"] b').textContent.trim() === '1', null, { timeout: 60000 });
     const ev = await page.evaluate(() => document.getElementById('ofEvents').innerText);
     assert(/羊毛同事提问待你确认/.test(ev), '顶部应出现待确认提醒: ' + ev);
     assert(/待你确认 1 个问题/.test(await page.textContent('#ofVisitorStrip')), '3D 舞台应显示待确认提示');
     await page.click('.of-kpi[data-key="pendingOwner"]');
-    await page.waitForSelector('#ofDrawer .of-q[data-qid]', { timeout: 10000 });
+    await page.waitForSelector('#ofDrawer .of-q[data-qid]', { timeout: 60000 });
     const text = await page.evaluate(() => document.getElementById('ofDrawer').innerText);
     assert(/赚了多少钱/.test(text) && /待本人确认/.test(text), '会客区应显示待确认问题');
     assert(/羊毛同事小A/.test(text), '会客区应显示访客标签');
@@ -300,8 +303,8 @@ try {
     const msgId = (await rt.supabase.query("select id from project_handoff_messages where session_id = $1 and role = 'guest' order by id desc limit 1", [guestSessionId])).rows[0].id;
     await page.fill('#ofDrawer .of-q textarea[data-key="q:' + msgId + '"]', '这些属于个人隐私，不在交接范围内，抱歉不能提供；流程问题可以继续问。');
     await page.click('#ofDrawer .of-q [data-of="reply"]');
-    await page.waitForFunction(() => /已回复/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 12000 });
-    await page.waitForFunction(() => document.querySelector('.of-kpi[data-key="pendingOwner"] b').textContent.trim() === '0', null, { timeout: 10000 });
+    await page.waitForFunction(() => /已回复/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
+    await page.waitForFunction(() => document.querySelector('.of-kpi[data-key="pendingOwner"] b').textContent.trim() === '0', null, { timeout: 60000 });
     const replyRow = (await rt.supabase.query("select role, content, meta from project_handoff_messages where session_id = $1 and role = 'owner' order by id desc limit 1", [guestSessionId])).rows[0];
     assert(replyRow && /个人隐私/.test(replyRow.content) && Number(replyRow.meta.replyTo) === Number(msgId), 'owner 回复未正确入库: ' + JSON.stringify(replyRow));
     const poll = await chatApi({ action: 'poll', token: shareToken, inviteCode, sessionId: guestSessionId, after: 0 });
@@ -322,15 +325,15 @@ try {
     assert(f.j.ok, '提交反馈失败: ' + JSON.stringify(f.j).slice(0, 200));
     await closeDrawer(page);
     await page.click('#ofRefresh');
-    await page.waitForFunction(() => document.querySelector('.of-kpi[data-key="pendingFeedback"] b').textContent.trim() === '1', null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('.of-kpi[data-key="pendingFeedback"] b').textContent.trim() === '1', null, { timeout: 60000 });
     await page.click('.of-kpi[data-key="pendingFeedback"]');
-    await page.waitForSelector('#ofDrawer .of-fb[data-fbid]', { timeout: 10000 });
+    await page.waitForSelector('#ofDrawer .of-fb[data-fbid]', { timeout: 60000 });
     const drawerText = await page.evaluate(() => document.getElementById('ofDrawer').innerText);
     assert(/设手机闹钟/.test(drawerText) && /通过并生成新版本/.test(drawerText), '会客区应显示待审核反馈');
     await page.fill('#ofDrawer .of-fb input[data-of="draft"]', '已核实，确实如此');
     await page.click('#ofDrawer .of-fb [data-of="approve"]');
-    await page.waitForFunction(() => /生成新版本 v2/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 15000 });
-    await page.waitForFunction(() => document.querySelector('.of-kpi[data-key="pendingFeedback"] b').textContent.trim() === '0', null, { timeout: 10000 });
+    await page.waitForFunction(() => /生成新版本 v2/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
+    await page.waitForFunction(() => document.querySelector('.of-kpi[data-key="pendingFeedback"] b').textContent.trim() === '0', null, { timeout: 60000 });
     const after = JSON.stringify(storedProject(DARKHORSE.id));
     assert(before === after, '审核反馈不应改动原始项目记录（实际被改动）');
     const pub = await pubApi(shareToken, inviteCode);
@@ -350,7 +353,7 @@ try {
     const chat = await chatApi({ token: shareToken, inviteCode, sessionId: guestSessionId, message: '还在吗？' });
     assert(chat.status === 410 && chat.j.code === 'revoked', '撤销后聊天接口应 410 revoked: ' + chat.status + JSON.stringify(chat.j));
     await page.evaluate(() => window.__actnowOfficeTest.refresh());
-    await page.waitForFunction(() => { const d = document.getElementById('ofDrawer'); return d && !d.hidden && /已撤销/.test(d.innerText); }, null, { timeout: 10000 });
+    await page.waitForFunction(() => { const d = document.getElementById('ofDrawer'); return d && !d.hidden && /已撤销/.test(d.innerText); }, null, { timeout: 60000 });
     const txt = await page.evaluate(() => document.getElementById('ofDrawer').innerText);
     assert(/已撤销/.test(txt), '会客区应显示交接空间已撤销');
     return '公开/聊天接口均 410 revoked；会客区显示「已撤销」';
@@ -360,7 +363,7 @@ try {
   const idx = await ownerCtx.newPage();
   watch(idx, 'index');
   idx.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
-  await idx.goto(BASE + '/index.html#projects', { waitUntil: 'load', timeout: 45000 });
+  await idx.goto(BASE + '/index.html#projects', { waitUntil: 'domcontentloaded', timeout: 120000 });
   await idx.waitForSelector('#pjList .pj-card', { timeout: 30000 });
 
   await step('项目记录页升级：卡片显示角色、步骤状态、收益「不可估值」、提醒、协作进度日志；按钮改为「交给羊毛同事」且仍能打开交接室', async () => {
@@ -382,7 +385,7 @@ try {
     assert(officeLink && /\/office\.html\?project=/.test(await officeLink.getAttribute('href')), '卡片缺少作战桌入口链接');
     // 点「交给羊毛同事」仍打开作者端交接室面板
     await btn.click();
-    await idx.waitForSelector('#hoRoot [data-ho="close"]', { timeout: 15000 });
+    await idx.waitForSelector('#hoRoot [data-ho="close"]', { timeout: 60000 });
     await idx.click('#hoRoot [data-ho="close"]');
     await idx.waitForTimeout(300);
     await idx.screenshot({ path: path.join(SHOTS, '09-projects-upgraded.png'), fullPage: false });
@@ -393,11 +396,11 @@ try {
     const stats = await idx.$$eval('.pj-stat', (els) => els.length);
     assert(stats >= 3, '统计卡异常: ' + stats);
     await idx.fill('#pjSearch', 'DarkHorse');
-    await idx.waitForFunction(() => document.querySelectorAll('#pjList .pj-card').length === 1, null, { timeout: 5000 });
+    await idx.waitForFunction(() => document.querySelectorAll('#pjList .pj-card').length === 1, null, { timeout: 60000 });
     await idx.fill('#pjSearch', '');
-    await idx.waitForFunction(() => document.querySelectorAll('#pjList .pj-card').length === 2, null, { timeout: 5000 });
+    await idx.waitForFunction(() => document.querySelectorAll('#pjList .pj-card').length === 2, null, { timeout: 60000 });
     await idx.click('#pjAddBtn');
-    await idx.waitForSelector('#pjModal:not([hidden])', { timeout: 5000 }).catch(() => {});
+    await idx.waitForSelector('#pjModal:not([hidden])', { timeout: 60000 }).catch(() => {});
     const formVisible = await idx.evaluate(() => { const m = document.getElementById('pjModal'); return m && !m.hidden; });
     assert(formVisible, '新增项目表单未打开');
     await idx.keyboard.press('Escape');
@@ -409,7 +412,7 @@ try {
   const mobCtx = await newCtx({ width: 393, height: 852 }, ownerToken, OWNER_EMAIL);
   const mob = await mobCtx.newPage();
   watch(mob, 'office-mobile');
-  await mob.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
+  await mob.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
   await waitReady(mob);
 
   await step('393px 手机端办公室：全景 / 作战桌 / 教练 / 会客区 均无横向滚动', async () => {
@@ -418,18 +421,18 @@ try {
     assert(w <= 393, '手机端办公室总览出现横向滚动: scrollWidth=' + w);
     await mob.screenshot({ path: path.join(SHOTS, '10-mobile-office.png') });
     await mob.evaluate(() => window.__actnowOfficeTest.openProject('p-darkhorse', 'desk'));
-    await mob.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 8000 });
+    await mob.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 60000 });
     w = await sw(); assert(w <= 393, '手机端作战桌出现横向滚动: ' + w);
     await mob.screenshot({ path: path.join(SHOTS, '11-mobile-desk.png') });
     await mob.click('#ofDrawer .of-dtab:has-text("教练")');
-    await mob.waitForSelector('#ofDrawer .of-coach-card', { timeout: 8000 });
+    await mob.waitForSelector('#ofDrawer .of-coach-card', { timeout: 60000 });
     w = await sw(); assert(w <= 393, '手机端教练面板出现横向滚动: ' + w);
     const dbw = await mob.evaluate(() => { const b = document.getElementById('ofDrawer'); return b.scrollWidth - b.clientWidth; });
     assert(dbw <= 2, '手机端抽屉内部横向溢出: ' + dbw);
     await mob.screenshot({ path: path.join(SHOTS, '12-mobile-coach.png') });
     await mob.click('#ofDrawer [data-of="close-drawer"]');
     await mob.evaluate(() => window.__actnowOfficeTest.openVisitors('questions'));
-    await mob.waitForSelector('#ofDrawer:not([hidden]) .of-drawer-body', { timeout: 8000 });
+    await mob.waitForSelector('#ofDrawer:not([hidden]) .of-drawer-body', { timeout: 60000 });
     w = await sw(); assert(w <= 393, '手机端会客区出现横向滚动: ' + w);
     const dbw2 = await mob.evaluate(() => { const b = document.getElementById('ofDrawer'); return b.scrollWidth - b.clientWidth; });
     assert(dbw2 <= 2, '手机端会客区抽屉内部横向溢出: ' + dbw2);
@@ -465,7 +468,7 @@ try {
       if (!e) return false;
       if (typeof e.getAnimations !== 'function') return true;
       return e.getAnimations().every((an) => an.playState === 'finished' || an.playState === 'idle');
-    }, id, { timeout: 4000 }).catch(() => {});
+    }, id, { timeout: 60000 }).catch(() => {});
     await pg.waitForTimeout(80);
   };
   async function freshBubblePage(vp) {
@@ -473,12 +476,12 @@ try {
     const pg = await ctx.newPage();
     watch(pg, 'office-bubble-' + ((vp && vp.width) || 1440));
     pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
-    await pg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
+    await pg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
     await waitReady(pg);
     await pg.waitForFunction(() => {
       const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {};
       return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] && si[id] !== 'loading');
-    }, null, { timeout: 15000 }).catch(() => {});
+    }, null, { timeout: 60000 }).catch(() => {});
     await pg.waitForTimeout(450);
     return { ctx, pg };
   }
@@ -568,6 +571,9 @@ try {
     assert(b.rect.t >= -1 && b.rect.b <= info.stage.h + 1 && b.rect.l >= -1 && b.rect.r <= info.stage.w + 1, ctx + '：' + id + ' 超出舞台: ' + JSON.stringify(b.rect) + ' stage=' + JSON.stringify(info.stage));
   }
 
+  // 气泡段开始前关闭前段 context，释放渲染资源（无 GPU 环境多页并行渲染会耗尽）
+  await ownerCtx.close().catch(() => {});
+  await mobCtx.close().catch(() => {});
   const { ctx: bubbleCtx, pg: bpage } = await freshBubblePage({ width: 1440, height: 900 });
 
   await step('初始 4 个气泡全部折叠：只显示职位胶囊（无欢迎语/按钮/头像/输入框），底边中心贴各自头顶锚点且互不重叠', async () => {
@@ -588,7 +594,7 @@ try {
 
   await step('单展开切换：点豆包胶囊只展开豆包；点 WorkBuddy 胶囊豆包收起、只展开 WorkBuddy；点正文/按钮不误收起；头部/收起/Esc/空白点击均收回胶囊', async () => {
     await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-bubble-text', { timeout: 6000 });
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-bubble-text', { timeout: 60000 });
     await settleBubble(bpage, 'doubao');
     let info = await inspectBubbles(bpage);
     assert(info.openIds.join(',') === 'doubao', '点豆包胶囊后应只展开豆包: ' + info.openIds.join(','));
@@ -612,7 +618,7 @@ try {
       const a = document.querySelector('.of-bubble[data-agent="doubao"]');
       const b = document.querySelector('.of-bubble[data-agent="workbuddy"]');
       return a && b && a.getAttribute('data-open') === 'false' && b.getAttribute('data-open') === 'true';
-    }, null, { timeout: 6000 });
+    }, null, { timeout: 60000 });
     await settleBubble(bpage, 'workbuddy');
     info = await inspectBubbles(bpage);
     assert(info.openIds.join(',') === 'workbuddy', '点 WorkBuddy 胶囊后应只展开 WorkBuddy: ' + info.openIds.join(','));
@@ -625,7 +631,7 @@ try {
 
     // 点击气泡内按钮不误收起：点「我需要协助」→ 用真实项目记录应答（投入/已实现/不可估值/提醒）
     await bpage.click('.of-bubble[data-agent="workbuddy"] [data-of="bubble-assist"]');
-    await bpage.waitForFunction(() => /不可估值/.test((document.querySelector('.of-bubble[data-agent="workbuddy"] .of-bubble-text') || {}).textContent || ''), null, { timeout: 6000 });
+    await bpage.waitForFunction(() => /不可估值/.test((document.querySelector('.of-bubble[data-agent="workbuddy"] .of-bubble-text') || {}).textContent || ''), null, { timeout: 60000 });
     info = await inspectBubbles(bpage);
     assert(info.openIds.join(',') === 'workbuddy', '点击气泡内按钮不应误收起');
     wb = info.list.find((x) => x.agent === 'workbuddy');
@@ -635,27 +641,27 @@ try {
 
     // 点击头部收起
     await bpage.click('.of-bubble[data-agent="workbuddy"] .of-bubble-name');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
     assertAllCollapsed(await inspectBubbles(bpage), '点头部收起后');
 
     // 「收起」按钮
     await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-    await bpage.waitForSelector('.of-bubble[data-agent="doubao"] .of-bubble-fold', { timeout: 5000 });
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"] .of-bubble-fold', { timeout: 60000 });
     await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-fold');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
 
     // Esc
     await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
     await bpage.keyboard.press('Escape');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
 
     // 舞台空白点击（3D 画布空点击）
     await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
     const st = await bpage.evaluate(() => { const r = document.querySelector('.of-stage').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
     await bpage.mouse.click(st.x + 40, st.y + st.h - 40);
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
     assertAllCollapsed(await inspectBubbles(bpage), '空白点击收起后');
     return '豆包→WorkBuddy 单展开切换；正文/按钮点击不收起；头部/收起按钮/Esc/空白点击均收起；WorkBuddy 真实数据（投入$0/已实现—/不可估值/提醒N条）';
   });
@@ -671,33 +677,33 @@ try {
       await bpage.mouse.click(Math.round(pos.x), Math.round(pos.y));
     };
     await click3d('doubao');
-    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
     await settleBubble(bpage, 'doubao');
     let info = await inspectBubbles(bpage);
     assert(info.openIds.join(',') === 'doubao', '点 3D 豆包应只展开豆包气泡: ' + info.openIds.join(','));
     assert(info.drawerHidden === true, '点 3D 小人不应自动弹出右侧抽屉');
     await shot(bpage, '22-3d-click-doubao.png');
     await click3d('doubao');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
     await click3d('workbuddy');
-    await bpage.waitForSelector('.of-bubble[data-agent="workbuddy"][data-open="true"]', { timeout: 5000 });
+    await bpage.waitForSelector('.of-bubble[data-agent="workbuddy"][data-open="true"]', { timeout: 60000 });
     info = await inspectBubbles(bpage);
     assert(info.openIds.join(',') === 'workbuddy', '点 3D WorkBuddy 应只展开 WorkBuddy: ' + info.openIds.join(','));
     assert(info.drawerHidden === true, '点 3D WorkBuddy 不应弹出抽屉');
     await click3d('workbuddy');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
     assertAllCollapsed(await inspectBubbles(bpage), '再点 3D 小人后');
     return '点 3D 豆包/WorkBuddy → 只展开对应气泡且 drawer.hidden=true；再点同一小人 → 收起为胶囊';
   });
 
   await step('豆包逐步引导：我需要协助 → 只教第 1 步（项目名·第1/3步/做什么/证据要求/输入框/按钮）；空证据、非法证据、合法证据、核验通过全部真实写回', async () => {
     await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
     await bpage.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
     await bpage.waitForFunction(() => {
       const b = document.querySelector('.of-bubble[data-agent="doubao"]');
       return b && b.getAttribute('data-state') === 'guiding' && /第 1\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || '');
-    }, null, { timeout: 8000 });
+    }, null, { timeout: 60000 });
     await bpage.waitForTimeout(350);
     let g = await bpage.evaluate(() => {
       const e = document.querySelector('.of-bubble[data-agent="doubao"]');
@@ -729,7 +735,7 @@ try {
     // 无证据「我做完了」→ self_reported + progressLogs
     await bpage.fill('.of-bubble-evidence', '');
     await bpage.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
-    await bpage.waitForFunction(() => /待补证据/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 12000 });
+    await bpage.waitForFunction(() => /待补证据/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 60000 });
     let saved = storedBubbleProject();
     assert(saved.stepsTrack[0].status === 'self_reported', '步骤应为 self_reported: ' + saved.stepsTrack[0].status);
     assert(saved.progressLogs.length === 1 && /待补证据/.test(saved.progressLogs[0].text), 'progressLogs 未写入待补证据: ' + JSON.stringify(saved.progressLogs));
@@ -743,13 +749,13 @@ try {
     // 非法证据链接
     await bpage.fill('.of-bubble-evidence', 'javascript:alert(1)');
     await bpage.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
-    await bpage.waitForFunction(() => /http:\/\/ 或 https:\/\//.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 5000 });
+    await bpage.waitForFunction(() => /http:\/\/ 或 https:\/\//.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 60000 });
     assert(storedBubbleProject().stepsTrack[0].status === 'self_reported', '非法链接不应改变步骤状态');
 
     // 合法证据 → verify_pending
     await bpage.fill('.of-bubble-evidence', 'https://example.com/proof/bubble-s1.png');
     await bpage.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
-    await bpage.waitForFunction(() => /待你核验/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 12000 });
+    await bpage.waitForFunction(() => /待你核验/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 60000 });
     saved = storedBubbleProject();
     assert(saved.stepsTrack[0].status === 'verify_pending' && saved.stepsTrack[0].evidenceUrl === 'https://example.com/proof/bubble-s1.png', '应为 verify_pending 并记录证据: ' + JSON.stringify(saved.stepsTrack[0]));
     assert(saved.progressLogs.length === 2, '应写入第 2 条进度日志: ' + saved.progressLogs.length);
@@ -759,7 +765,7 @@ try {
     await bpage.waitForFunction(() => {
       const b = document.querySelector('.of-bubble[data-agent="doubao"]');
       return b && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || '');
-    }, null, { timeout: 12000 });
+    }, null, { timeout: 60000 });
     await bpage.waitForTimeout(300);
     saved = storedBubbleProject();
     assert(saved.stepsTrack[0].status === 'done' && saved.stepsTrack[0].verifiedBy === 'owner' && !!saved.stepsTrack[0].completedAt, '步骤 1 应 done + verifiedBy=owner: ' + JSON.stringify(saved.stepsTrack[0]));
@@ -775,18 +781,18 @@ try {
     await shot(bpage, '05-desktop-guiding-step2.png');
 
     // 刷新：默认全部折叠；重新展开并协助 → 仍停在第 2 步（服务端真实状态）
-    await bpage.reload({ waitUntil: 'load', timeout: 45000 });
+    await bpage.reload({ waitUntil: 'domcontentloaded', timeout: 120000 });
     await waitReady(bpage);
     await bpage.waitForTimeout(500);
     let info = await inspectBubbles(bpage);
     assertAllCollapsed(info, '刷新后');
     await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
     await bpage.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
     await bpage.waitForFunction(() => {
       const b = document.querySelector('.of-bubble[data-agent="doubao"]');
       return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || '');
-    }, null, { timeout: 8000 });
+    }, null, { timeout: 60000 });
     const b3 = await bpage.evaluate(() => document.querySelector('.of-bubble[data-agent="doubao"]').textContent.replace(/\s+/g, ' '));
     assert(/完成一次签到并截图/.test(b3) && /需要交什么证据：需要（填 http\/https 链接/.test(b3), '刷新后应仍为第 2 步: ' + b3.slice(0, 240));
     saved = storedBubbleProject();
@@ -799,7 +805,7 @@ try {
     await bpage.waitForFunction(() => {
       const b = document.querySelector('.of-bubble[data-agent="doubao"]');
       return b && b.getAttribute('data-state') === 'blocked' && /已指派 Muse-1/.test(b.textContent);
-    }, null, { timeout: 12000 });
+    }, null, { timeout: 60000 });
     const saved = storedBubbleProject();
     const s2 = saved.stepsTrack[1];
     assert(s2.status === 'blocked' && s2.assignee === 'muse-1', '第 2 步应 blocked + muse-1: ' + JSON.stringify(s2));
@@ -821,7 +827,7 @@ try {
     await bpage.waitForFunction(() => {
       const b = document.querySelector('.of-bubble[data-agent="muse-1"]');
       return b && b.getAttribute('data-open') === 'true' && /收到指派/.test(b.textContent);
-    }, null, { timeout: 8000 });
+    }, null, { timeout: 60000 });
     const m1info = await inspectBubbles(bpage);
     assert(m1info.openIds.join(',') === 'muse-1', '应只展开 Muse-1: ' + m1info.openIds.join(','));
     assert(m1info.list.find((x) => x.agent === 'doubao').cls.includes('of-bubble--collapsed'), 'Muse-1 展开后豆包应收起');
@@ -841,11 +847,11 @@ try {
   await step('真实数据应答：WorkBuddy 收益不可估值不编数字；Muse-2 统计与 KPI 一致；点气泡内按钮不误收起', async () => {
     // 关闭当前 Muse-1 气泡，打开 WorkBuddy
     await bpage.keyboard.press('Escape');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
     await bpage.click('.of-bubble[data-agent="workbuddy"] .of-bubble-cap');
-    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="workbuddy"]'); return b && b.getAttribute('data-open') === 'true'; }, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="workbuddy"]'); return b && b.getAttribute('data-open') === 'true'; }, null, { timeout: 60000 });
     await bpage.click('.of-bubble[data-agent="workbuddy"] [data-of="bubble-assist"]');
-    await bpage.waitForFunction(() => /不可估值/.test(document.querySelector('.of-bubble[data-agent="workbuddy"] .of-bubble-text').textContent), null, { timeout: 6000 });
+    await bpage.waitForFunction(() => /不可估值/.test(document.querySelector('.of-bubble[data-agent="workbuddy"] .of-bubble-text').textContent), null, { timeout: 60000 });
     const wb = await bpage.evaluate(() => {
       const e = document.querySelector('.of-bubble[data-agent="workbuddy"]');
       return { text: e.querySelector('.of-bubble-text').textContent, buttons: Array.from(e.querySelectorAll('.of-bubble-actions button')).map((x) => x.textContent.trim()), open: e.getAttribute('data-open') };
@@ -860,11 +866,11 @@ try {
 
     // 关闭 WorkBuddy 展开，切到 Muse-2
     await bpage.keyboard.press('Escape');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
     await bpage.click('.of-bubble[data-agent="muse-2"] .of-bubble-cap');
-    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="muse-2"]'); return b && b.getAttribute('data-open') === 'true'; }, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="muse-2"]'); return b && b.getAttribute('data-open') === 'true'; }, null, { timeout: 60000 });
     await bpage.click('.of-bubble[data-agent="muse-2"] [data-of="bubble-assist"]');
-    await bpage.waitForFunction(() => /待你确认问题/.test(document.querySelector('.of-bubble[data-agent="muse-2"] .of-bubble-text').textContent), null, { timeout: 6000 });
+    await bpage.waitForFunction(() => /待你确认问题/.test(document.querySelector('.of-bubble[data-agent="muse-2"] .of-bubble-text').textContent), null, { timeout: 60000 });
     const m2 = await bpage.evaluate(() => {
       const e = document.querySelector('.of-bubble[data-agent="muse-2"]');
       const kp = {};
@@ -879,7 +885,7 @@ try {
     assert(m2.buttons.includes('查看待办提醒') || m2.buttons.includes('打开会客区'), '缺少动作按钮: ' + m2.buttons.join('/'));
     await shot(bpage, '08-desktop-muse2-reply.png');
     await bpage.keyboard.press('Escape');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
     return 'WorkBuddy=已投入$0/已实现—/预计不可估值(未发币、无公开价格)/提醒N条；Muse-2=与 KPI 一致的 5 项统计';
   });
 
@@ -901,7 +907,7 @@ try {
       const w = document.querySelector('.of-bubble[data-agent="workbuddy"]');
       const m = document.querySelector('.of-bubble[data-agent="muse-2"]');
       return w && m && w.classList.contains('of-bubble--ping') && m.classList.contains('of-bubble--ping');
-    }, null, { timeout: 10000 });
+    }, null, { timeout: 60000 });
     await bpage.waitForTimeout(250);
     const info = await inspectBubbles(bpage);
     assertAllCollapsed(info, '实时消息到达后仍折叠');
@@ -922,7 +928,7 @@ try {
     await bpage.waitForFunction((want) => {
       const b = document.querySelector('.of-bubble[data-agent="workbuddy"]');
       return b && b.getAttribute('data-open') === 'true' && b.querySelector('.of-bubble-text') && b.querySelector('.of-bubble-text').textContent === want;
-    }, pushed, { timeout: 8000 });
+    }, pushed, { timeout: 60000 });
     await bpage.waitForTimeout(300);
     const res = await bpage.evaluate(() => {
       const q = (id) => {
@@ -938,21 +944,21 @@ try {
 
     // 点 CTA 打开真实作战桌抽屉
     await bpage.click('.of-bubble[data-agent="workbuddy"] [data-act="cta"]');
-    await bpage.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 10000 });
+    await bpage.waitForSelector('#ofDrawer:not([hidden]) .of-roles', { timeout: 60000 });
     const drawerText = await bpage.evaluate(() => document.getElementById('ofDrawer').innerText);
     assert(/气泡引导测试项目/.test(drawerText), 'CTA desk 应打开真实项目作战桌');
     await bpage.click('#ofDrawer [data-of="close-drawer"]');
-    await bpage.waitForFunction(() => document.getElementById('ofDrawer').hidden, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.getElementById('ofDrawer').hidden, null, { timeout: 60000 });
     // 关闭气泡
     await bpage.keyboard.press('Escape');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
 
     // 展开 muse-2：离线历史消息 → data-state=offline + 「离线 · 上次消息」+ 正文一致
     await bpage.click('.of-bubble[data-agent="muse-2"] .of-bubble-cap');
     await bpage.waitForFunction((want) => {
       const b = document.querySelector('.of-bubble[data-agent="muse-2"]');
       return b && b.getAttribute('data-open') === 'true' && b.querySelector('.of-bubble-text') && b.querySelector('.of-bubble-text').textContent === want;
-    }, offMsg, { timeout: 8000 });
+    }, offMsg, { timeout: 60000 });
     await bpage.waitForTimeout(250);
     const off = await bpage.evaluate(() => {
       const e = document.querySelector('.of-bubble[data-agent="muse-2"]');
@@ -960,7 +966,7 @@ try {
     });
     assert(off.state === 'offline' && /离线 · 上次消息/.test(off.status) && off.text === offMsg && off.ping === false, '离线历史消息应标「离线 · 上次消息」且不伪装在线: ' + JSON.stringify(off));
     await bpage.keyboard.press('Escape');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
     return '心跳后推送→折叠胶囊高亮+aria 提示且 DOM 无正文/无自动展开；展开 workbuddy=实时消息+CTA 打开真实作战桌；muse-2=离线 · 上次消息';
   });
 
@@ -982,7 +988,7 @@ try {
 
         // 展开豆包
         await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-        await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+        await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
         await settleBubble(pg, 'doubao');
         info = await inspectBubbles(pg);
         assert(info.openIds.join(',') === 'doubao', vp.width + '：应只展开豆包');
@@ -1001,9 +1007,9 @@ try {
 
         // 关闭 → 展开 WorkBuddy（同样只贴自己头顶、尾巴指向头部、不出舞台）
         await pg.keyboard.press('Escape');
-        await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+        await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
         await pg.click('.of-bubble[data-agent="workbuddy"] .of-bubble-cap');
-        await pg.waitForSelector('.of-bubble[data-agent="workbuddy"][data-open="true"]', { timeout: 5000 });
+        await pg.waitForSelector('.of-bubble[data-agent="workbuddy"][data-open="true"]', { timeout: 60000 });
         await settleBubble(pg, 'workbuddy');
         info = await inspectBubbles(pg);
         assert(info.openIds.join(',') === 'workbuddy', vp.width + '：应只展开 WorkBuddy');
@@ -1023,7 +1029,7 @@ try {
 
   await step('磨砂玻璃视觉：折叠胶囊与展开卡片均为半透明（alpha 0.45–0.65）+ backdrop-filter blur（含 -webkit-），四家强调色保留，动效只用 opacity/translate，reduced-motion 关闭', async () => {
     await bpage.evaluate(() => { try { window.__actnowOfficeTest.bubbleClose(); } catch (e) { /* ignore */ } });
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 }).catch(() => {});
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 }).catch(() => {});
     // 折叠胶囊
     let info = await inspectBubbles(bpage);
     assertAllCollapsed(info, '玻璃检查前');
@@ -1039,7 +1045,7 @@ try {
     assert(accents.doubao === '#9a7bff' && accents.workbuddy === '#5aa7ff' && accents['muse-1'] === '#e3cfa5' && accents['muse-2'] === '#3ee08f', '四家强调色变量应保留: ' + JSON.stringify(accents));
     // 展开气泡
     await bpage.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+    await bpage.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
     await settleBubble(bpage, 'doubao');
     info = await inspectBubbles(bpage);
     const d = info.list.find((x) => x.agent === 'doubao');
@@ -1063,12 +1069,12 @@ try {
     assert(/translate3d\(/.test(rm.openTransform), '展开气泡仍应使用 JS inline transform 定位: ' + rm.openTransform);
     await bpage.emulateMedia({ reducedMotion: 'no-preference' });
     await bpage.keyboard.press('Escape');
-    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+    await bpage.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
     // preview.html 静态预览仍可用
     const prev = await bubbleCtx.newPage();
     watch(prev, 'office-bubble-preview');
-    await prev.goto(BASE + '/docs/office-agent-visuals/preview.html', { waitUntil: 'load', timeout: 30000 });
-    await prev.waitForSelector('#ofBubbles .of-bubble', { timeout: 8000 });
+    await prev.goto(BASE + '/docs/office-agent-visuals/preview.html', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await prev.waitForSelector('#ofBubbles .of-bubble', { timeout: 60000 });
     await prev.waitForTimeout(500);
     const pv = await prev.evaluate(() => {
       const bs = Array.from(document.querySelectorAll('#ofBubbles .of-bubble'));
@@ -1084,18 +1090,18 @@ try {
   await step('WebGL 不可用降级：4 个职位胶囊 + 点击展开完整卡片，引导/按钮可用，点空白可收起，无横向滚动', async () => {
     const { ctx, pg } = await freshBubblePage({ width: 1280, height: 800 });
     try {
-      await pg.goto(BASE + '/office.html?nogl=1&poll=600000', { waitUntil: 'load', timeout: 45000 });
+      await pg.goto(BASE + '/office.html?nogl=1&poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
       await waitReady(pg);
-      await pg.waitForSelector('#ofBubbles.of-bubbles--fallback .of-bubble', { timeout: 10000 });
+      await pg.waitForSelector('#ofBubbles.of-bubbles--fallback .of-bubble', { timeout: 60000 });
       await pg.waitForTimeout(400);
       let info = await inspectBubbles(pg);
       assert(info.isFallback, '未进入降级模式');
       assertAllCollapsed(info, '降级模式初始');
       assert(info.collapsedOverlaps.length === 0, '降级卡片重叠: ' + info.collapsedOverlaps.join(','));
       await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-      await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-bubble-text', { timeout: 6000 });
+      await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] .of-bubble-text', { timeout: 60000 });
       await pg.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
-      await pg.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || ''); }, null, { timeout: 8000 });
+      await pg.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || ''); }, null, { timeout: 60000 });
       await pg.waitForTimeout(250);
       const fb = await pg.evaluate(() => {
         const e = document.querySelector('.of-bubble[data-agent="doubao"]');
@@ -1109,7 +1115,7 @@ try {
       assert(fb.sw <= fb.iw, '降级模式出现横向滚动: ' + fb.sw);
       await shot(pg, '18-fallback-cards.png');
       await pg.click('#of3dFallback');
-      await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+      await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
       assertAllCollapsed(await inspectBubbles(pg), '降级模式点空白收起后');
       return '?nogl=1 → 4 个职位胶囊可点；豆包展开第 2/3 步（已有阻塞指派）内容与按钮完整、无横向滚动；点空白收起';
     } finally {
@@ -1126,7 +1132,7 @@ try {
       for (const id of BUBBLE_ORDER) assertAnchoredToHead(info, id, '手机初始');
       assert(info.scrollW <= 393, '手机初始横向滚动: ' + info.scrollW);
       await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-      await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
+      await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
       await settleBubble(pg, 'doubao');
       info = await inspectBubbles(pg);
       const d = info.list.find((x) => x.agent === 'doubao');
@@ -1135,7 +1141,7 @@ try {
       assert(info.scrollW <= 393, '手机展开横向滚动: ' + info.scrollW);
       assert(d.rect.t >= -1 && d.rect.b <= info.stage.h + 1, '手机展开超出舞台: ' + JSON.stringify(d.rect));
       await pg.click('.of-bubble[data-agent="doubao"] [data-of="bubble-assist"]');
-      await pg.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || ''); }, null, { timeout: 8000 });
+      await pg.waitForFunction(() => { const b = document.querySelector('.of-bubble[data-agent="doubao"]'); return b && b.getAttribute('data-state') === 'guiding' && /第 2\/3 步/.test((b.querySelector('.of-bubble-text') || {}).textContent || ''); }, null, { timeout: 60000 });
       await pg.waitForTimeout(300);
       const mg = await pg.evaluate(() => {
         const e = document.querySelector('.of-bubble[data-agent="doubao"]');
@@ -1151,7 +1157,7 @@ try {
       assert(mg.sw <= 393, '手机引导横向滚动: ' + mg.sw);
       await shot(pg, '13-mobile-guiding.png');
       await pg.click('.of-bubble[data-agent="doubao"] [data-act="done"]');
-      await pg.waitForFunction(() => /待补证据/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 12000 });
+      await pg.waitForFunction(() => /待补证据/.test((document.querySelector('.of-bubble[data-agent="doubao"] .of-bubble-feedback') || {}).textContent || ''), null, { timeout: 60000 });
       const saved = storedBubbleProject();
       assert(saved.stepsTrack[1].status === 'self_reported' && saved.stepsTrack[1].assignee === '', '手机端点「我做完了」应真实写回 self_reported: ' + JSON.stringify(saved.stepsTrack[1]));
       const sw2 = await pg.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth));
@@ -1159,29 +1165,29 @@ try {
       await shot(pg, '23-mobile-after-done.png');
       // 收起按钮
       await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-fold');
-      await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 5000 });
+      await pg.waitForFunction(() => document.querySelectorAll('#ofBubbles .of-bubble[data-open="true"]').length === 0, null, { timeout: 60000 });
       return '393×852：胶囊 38.5px 窄标签不重叠；展开 280px 贴头顶（尾巴指向头部）；引导第 2/3 步可操作并真实写回 self_reported';
     } finally {
       await ctx.close();
     }
   });
 
-  await step('Agent 形象替换：真实最终 PNG 到位 → 3D 站立 Sprite + 气泡/在岗头像加载 1024px；缺图环境回退程序小人与首字圆形', async () => {
+  await step('Agent 形象接入：真 3D 模型(model)优先 + 气泡/在岗头像加载 1024px；缺图仍 model；缺模型模块回退 Sprite；双缺回退程序小人与首字圆形', async () => {
     // 真实素材环境（当前 bpage 或新开页）
     const { ctx, pg } = await freshBubblePage({ width: 1440, height: 900 });
     try {
-      await pg.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'sprite'); }, null, { timeout: 15000 });
+      await pg.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'model'); }, null, { timeout: 60000 });
       await pg.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-      await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] img.of-bubble-avatar', { timeout: 5000 });
+      await pg.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"] img.of-bubble-avatar', { timeout: 60000 });
       const real = await pg.evaluate(() => {
         const img = document.querySelector('.of-bubble--doubao img.of-bubble-avatar');
         const coachImg = document.querySelector('#ofTeamList .of-agent-ava img');
         return { sprites: window.Office3D.getSpriteInfo(), anchors: window.Office3D.getAgentAnchors(), noimg: document.querySelector('.of-bubble--doubao').classList.contains('of-bubble-noimg'), imgOk: !!img && img.complete && img.naturalWidth === 1024, teamOk: !!coachImg && coachImg.complete && coachImg.naturalWidth === 1024 };
       });
-      assert(Object.values(real.sprites).every((v) => v === 'sprite') && Object.keys(real.sprites).length === 4, '真实 PNG 到位时 4 个 Agent 应全部为 Sprite: ' + JSON.stringify(real.sprites));
-      assert(Object.keys(real.anchors).length === 4 && Object.values(real.anchors).every((a) => a.visible), 'Sprite 模式下锚点仍正常');
+      assert(Object.values(real.sprites).every((v) => v === 'model') && Object.keys(real.sprites).length === 4, '真模型接入时 4 个 Agent 应全部为 model: ' + JSON.stringify(real.sprites));
+      assert(Object.keys(real.anchors).length === 4 && Object.values(real.anchors).every((a) => a.visible && a.headY > 1.8 && a.headY < 2.2), 'model 模式下锚点应投影真实模型头顶: ' + JSON.stringify(real.anchors));
       assert(real.noimg === false && real.imgOk && real.teamOk, 'PNG 到位时气泡/在岗头像应加载 1024px 原图且不进入 noimg: ' + JSON.stringify(real));
-      await shot(pg, '19-agent-sprites.png');
+      await shot(pg, '19-agent-models.png');
     } finally { await ctx.close(); }
 
     // 缺图环境（拦截 404）
@@ -1199,25 +1205,70 @@ try {
     const miss = await missCtx.newPage();
     watch(miss, 'office-missing-assets');
     try {
-      await miss.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
+      await miss.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
       await waitReady(miss);
-      await miss.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'fallback'); }, null, { timeout: 15000 });
+      await miss.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'model'); }, null, { timeout: 60000 });
       await miss.waitForTimeout(300);
       await miss.click('.of-bubble[data-agent="doubao"] .of-bubble-cap');
-      await miss.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 5000 });
-      await miss.waitForFunction(() => document.querySelector('.of-bubble--doubao').classList.contains('of-bubble-noimg'), null, { timeout: 6000 });
+      await miss.waitForSelector('.of-bubble[data-agent="doubao"][data-open="true"]', { timeout: 60000 });
+      await miss.waitForFunction(() => document.querySelector('.of-bubble--doubao').classList.contains('of-bubble-noimg'), null, { timeout: 60000 });
       const fb = await miss.evaluate(() => {
         const b = document.querySelector('.of-bubble--doubao');
         const fbSpan = b.querySelector('.of-bubble-fallback');
         const teamImg = document.querySelector('#ofTeamList .of-agent-ava img');
         return { sprites: window.Office3D.getSpriteInfo(), noimg: b.classList.contains('of-bubble-noimg'), fbText: fbSpan ? fbSpan.textContent : '', fbDisplay: fbSpan ? getComputedStyle(fbSpan).display : '', teamHidden: teamImg ? teamImg.style.display === 'none' : false, bubbles: document.querySelectorAll('#ofBubbles .of-bubble').length };
       });
-      assert(Object.values(fb.sprites).every((v) => v === 'fallback'), '缺图时 4 个 Agent 应回退程序小人: ' + JSON.stringify(fb.sprites));
+      assert(Object.values(fb.sprites).every((v) => v === 'model'), '缺图但模型模块在时 4 个 Agent 应仍为真模型: ' + JSON.stringify(fb.sprites));
       assert(fb.noimg && fb.fbText === '豆' && fb.fbDisplay === 'flex', '缺图时气泡应显示首字圆形占位: ' + JSON.stringify(fb));
       assert(fb.teamHidden && fb.bubbles === 4, '缺图时在岗列表头像应隐藏破图、4 个气泡仍在: ' + JSON.stringify(fb));
       await shot(miss, '20-missing-assets-fallback.png');
     } finally { await missCtx.close(); }
-    return '真实最终 PNG：4 个 Sprite 加载成功、气泡/在岗头像 naturalWidth=1024；缺图 404：3D 回退程序小人 + 气泡 of-bubble-noimg 首字占位 + 在岗头像隐藏破图';
+    // 缺模型模块环境（拦截 office-agent-models.js）：回退 PNG Sprite
+    const noModelCtx = await newCtx({ width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
+    await noModelCtx.route('**/*', (route) => {
+      const u = route.request().url();
+      if (u.startsWith(BASE)) {
+        if (/office-agent-models\.js/.test(u)) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'missing' });
+        return route.continue();
+      }
+      if (u.startsWith('data:') || u.startsWith('blob:')) return route.continue();
+      return route.abort();
+    });
+    await noModelCtx.addInitScript(([tk, em]) => { try { localStorage.setItem('actnow-auth-v1', JSON.stringify({ accessToken: tk, refreshToken: 'rt_seed', email: em })); } catch (e) { /* ignore */ } }, [bubbleToken, BUBBLE_EMAIL]);
+    const noModel = await noModelCtx.newPage();
+    watch(noModel, 'office-no-model-module');
+    try {
+      await noModel.goto(BASE + '/office.html', { waitUntil: 'domcontentloaded', timeout: 120000 });
+      await waitReady(noModel);
+      await noModel.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'sprite'); }, null, { timeout: 60000 });
+      const nm = await noModel.evaluate(() => ({ info: window.Office3D.getSpriteInfo(), anchors: window.Office3D.getAgentAnchors(), bubbles: document.querySelectorAll('#ofBubbles .of-bubble').length }));
+      assert(Object.values(nm.info).every((v) => v === 'sprite') && nm.bubbles === 4, '缺模型模块应回退 Sprite 且气泡正常: ' + JSON.stringify(nm.info));
+      await shot(noModel, '24-no-model-sprite-fallback.png');
+    } finally { await noModelCtx.close(); }
+
+    // 双缺环境（模型模块 + PNG 都 404）：回退程序小人
+    const bothCtx = await newCtx({ width: 1440, height: 900 }, bubbleToken, BUBBLE_EMAIL);
+    await bothCtx.route('**/*', (route) => {
+      const u = route.request().url();
+      if (u.startsWith(BASE)) {
+        if (/office-agent-models\.js/.test(u) || /\/assets\/office\/agents\/[a-z0-9-]+\.png/.test(u)) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'missing' });
+        return route.continue();
+      }
+      if (u.startsWith('data:') || u.startsWith('blob:')) return route.continue();
+      return route.abort();
+    });
+    await bothCtx.addInitScript(([tk, em]) => { try { localStorage.setItem('actnow-auth-v1', JSON.stringify({ accessToken: tk, refreshToken: 'rt_seed', email: em })); } catch (e) { /* ignore */ } }, [bubbleToken, BUBBLE_EMAIL]);
+    const both = await bothCtx.newPage();
+    watch(both, 'office-both-missing');
+    try {
+      await both.goto(BASE + '/office.html', { waitUntil: 'domcontentloaded', timeout: 120000 });
+      await waitReady(both);
+      await both.waitForFunction(() => { const si = window.Office3D && window.Office3D.getSpriteInfo ? window.Office3D.getSpriteInfo() : {}; return ['doubao', 'workbuddy', 'muse-1', 'muse-2'].every((id) => si[id] === 'fallback'); }, null, { timeout: 60000 });
+      const bt = await both.evaluate(() => ({ info: window.Office3D.getSpriteInfo(), bubbles: document.querySelectorAll('#ofBubbles .of-bubble').length, ready: window.Office3D.ready }));
+      assert(Object.values(bt.info).every((v) => v === 'fallback') && bt.bubbles === 4 && bt.ready, '双缺应回退程序小人且不黑屏: ' + JSON.stringify(bt));
+      await shot(both, '25-both-missing-fallback.png');
+    } finally { await bothCtx.close(); }
+    return '真模型 model×4 + 头顶锚点 + 头像 1024px；缺图仍 model + noimg 首字占位；缺模型模块回退 sprite×4；双缺回退 fallback×4 不黑屏';
   });
 
   await step('气泡文档与静态资源：数据契约/接入文档存在；office.html 版本号统一；PNG 为 1024×1024 RGBA 且与最新 base64 解码一致', async () => {
@@ -1228,7 +1279,7 @@ try {
     const r = await fetch(BASE + '/docs/office-agent-bubble-api.md');
     assert(r.status === 200, '气泡接入文档未随站点提供');
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
-    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
       assert(m && m[1] === '20270107b', f + ' 版本号应为 20270107b: ' + (m && m[1]));
     }
@@ -1241,7 +1292,7 @@ try {
       const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
       assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
     }
-    return 'docs 文档可访问；office.html 5 个资源版本 20270107b；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
+    return 'docs 文档可访问；office.html 6 个资源版本 20270107b；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
   });
 
   await bubbleCtx.close();

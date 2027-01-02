@@ -277,7 +277,7 @@ try {
 
   await step('静态资源：office.html 资源版本统一为 20270107b；主题含折叠胶囊/磨砂玻璃；office-realtime.css 含同步/对话样式；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA', async () => {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
-    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       assert(html.includes(f + '?v=20270107b'), f + ' 未引用 20270107b 版本');
     }
     assert(html.includes('id="ofSync"'), 'office.html 缺少自动同步指示 #ofSync');
@@ -301,7 +301,7 @@ try {
     }
     const off = await fetch(BASE + '/office.html');
     assert(off.status === 200 && /20270107b/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
-    return '5 个资源版本 20270107b；主题含折叠/玻璃/--tail-x；realtime.css 含同步与对话样式；4 张 PNG 与 base64 解码字节一致（1024×1024 RGBA）';
+    return '6 个资源版本 20270107b；主题含折叠/玻璃/--tail-x；realtime.css 含同步与对话样式；4 张 PNG 与 base64 解码字节一致（1024×1024 RGBA）';
   });
 
   /* ================================================================ 第 2 块：Agent 任务闭环 + 豆包对话教练 */

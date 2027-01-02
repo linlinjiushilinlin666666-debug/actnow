@@ -1,0 +1,123 @@
+{
+  "393": {
+    "stage": [
+      393,
+      375
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 137.46,
+        "y": 110.39,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 176.34,
+        "y": 118.86,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 219.57,
+        "y": 130.25,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": 81.94,
+        "y": 129.71,
+        "visible": true,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "scrollW": 393,
+    "innerW": 393
+  },
+  "1440": {
+    "stage": [
+      844,
+      781
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 290.38,
+        "y": 246.11,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 377.05,
+        "y": 264.99,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 473.43,
+        "y": 290.37,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": 166.61,
+        "y": 289.16,
+        "visible": true,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "scrollW": 1440,
+    "innerW": 1440
+  },
+  "1440-doubao-open": {
+    "stage": [
+      844,
+      781
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 290.38,
+        "y": 246.11,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 377.05,
+        "y": 264.99,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 473.43,
+        "y": 290.37,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": 166.61,
+        "y": 289.16,
+        "visible": true,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "scrollW": 1440,
+    "innerW": 1440
+  },
+  "errors": []
+}

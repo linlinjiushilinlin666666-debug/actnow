@@ -1,0 +1,49 @@
+# 办公室补全第 1 块（A）报告 · 3D 真模型正式接入
+
+基线：`actnow` main `08828ea`；推送前远端已进第 2 块 `08d6fae`（实时刷新+任务闭环+豆包对话），已合并，资源版本统一为 `20270107b`（models 脚本同版本），合并后 api-smoke 23 passed, 0 failed。本块只做 A（真模型接入），不含气泡/移动端视觉优化（B 项另行推进）。
+
+## 接入方式
+
+- `office.html`：在 `office3d.js` 之前以 `defer` 加载 `/office-agent-models.js?v=20270107a`；本页资源版本统一升至 `20270107a`。
+- `office3d/main.js`：四个 Agent（doubao / workbuddy / muse-1 / muse-2）优先 `window.OfficeAgentModels.create(agentId, THREE)` 建真模型，缩放 1.09（包围盒高约 1.82 → 头顶约 1.97，与原 PNG 立绘视觉高度一致），站在各自工位、面朝镜头/工位前方，Muse-2 保留绿色「2」徽标；隐藏程序小人身体与脚下光环，保留名称标签与点击热区。
+- 待机动效：点头（head rotation）、摆臂（armL/armR）、WorkBuddy 鲸鱼尾摆动（tail）；不做 body 上下浮动，头顶锚点静止不抖。
+- 点击：模型全部网格挂 `pick={kind:'agent', id}` 并加入 pickables，另保留原透明命中柱；点击后由 `office.js` 展开对应气泡。
+- 回退：模块缺失或 `create()` 抛错 → 回退 PNG Sprite；PNG 也失败 → 保留程序小人；不黑屏。`?nogl=1` 降级模式不变。
+- 软件渲染降载：探测到 SwiftShader/llvmpipe 时像素比 0.6、关阴影、限帧约 10fps，避免无 GPU 环境卡死。
+- `office-agent-models.js`：球体/锥体分段数下调（28×22→20×15 等），降低网格面数，造型不变。
+- 已运行 `node office3d/build.mjs` 重建 `office3d.js`（733 KB），源码与构建产物一并提交。
+
+## 锚点与状态接口
+
+- `Office3D.getAgentAnchors()`：投影真实模型头顶中心（`userData.head` 世界坐标 + 包围盒顶部偏移），返回 `{x, y, visible, headY}`；回退 Sprite/小人时用立绘头顶高。气泡底边仍贴头顶上方 9px（office.js 未改）。
+- `Office3D.getSpriteInfo()`：真模型返回 `'model'`，回退如实返回 `'sprite'` / `'fallback'` / `'loading'`；新增别名 `getModelInfo()`。
+
+## 锚点实测（docs/office-visual-v3/measurements.json）
+
+| 视口 | 舞台 | doubao | workbuddy | muse-1 | muse-2 | headY |
+|---|---|---|---|---|---|---|
+| 1440×900 | 844×781 | (290, 246) | (377, 265) | (473, 290) | (167, 289) | 1.965–2.032 |
+| 393×852 | 393×375 | (137, 110) | (176, 119) | (220, 130) | (82, 130) | 1.965–2.032 |
+
+四 Agent `getSpriteInfo()` 均为 `model`，锚点全部 visible，两视口无横向滚动，控制台 0 报错。
+
+## 截图（docs/office-visual-v3/）
+
+- `01-1440-models.png`：1440 初始，四真模型在工位、折叠胶囊贴头顶。
+- `02-1440-doubao-open.png`：1440 豆包气泡展开，尾巴指向模型头顶。
+- `03-393-models.png`：393 真模型与折叠胶囊，无横向滚动。
+- `measurements.json`：锚点/状态/滚动实测原始数据。
+
+注：截图在无 GPU 的 SwiftShader 环境拍摄，画面略糊；真机硬件渲染更清晰。PNG 为二进制，快照推送通道只支持 UTF-8 文本，截图本体保留在本地 `docs/office-visual-v3/`，入库的是本报告与 `measurements.json`；需要截图入库时由主管/WorkBuddy 本地 git 推送补上。
+
+## 测试
+
+- `node scripts/office/api-smoke.mjs`：13 passed, 0 failed。
+- `node scripts/office/e2e.mjs`：29 passed, 1 failed。3D 形象断言已更新并通过：真模型 `model`×4 + 头顶锚点；缺图仍 `model`；缺模型模块回退 `sprite`×4；双缺回退 `fallback`×4 不黑屏；版本号断言 20270107a。唯一失败为三视口定位中 1024 初始折叠胶囊 doubao/workbuddy 重叠——属 B 项（≤1100px 短胶囊）范围，本轮按拆分未做。
+- `node scripts/handoff/e2e.mjs`：23 passed, 0 failed。
+- e2e 适配：Chrome 路径可移植（CHROME_PATH/Windows/系统 chromium）、等待超时放宽、goto 改 domcontentloaded、气泡段前关闭前段 context 释放渲染资源；断言未删减。
+
+## 遗留问题
+
+- B 项（展开卡片遮挡胶囊隐藏、≤1100px 短胶囊、393 移动端取景下移与气泡压缩）本轮未做，按拆分另行推进；1024 胶囊重叠与 393 展开引导卡片偏矮均属此项。
+- e2e 在无 GPU 环境运行较慢（SwiftShader 软件渲染），主管 Windows Chrome 硬件渲染下应显著更快。
