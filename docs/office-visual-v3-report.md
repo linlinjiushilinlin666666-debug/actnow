@@ -65,3 +65,11 @@
 - 附带修 980 窄高舞台（宽高比 0.74）Muse-2 锚点 x=-1.27 出画：宽高比 <0.85 时用 `overviewMobileTall` 拉远相机，四锚点全部入画。
 - 五视口回归（1440/1024/980/393/360）：折叠/豆包展开/豆包引导/WorkBuddy 展开气泡均可见、overlaps 全空、无横滚、console 0 错；射线遮挡零误隐藏（anchorsVisible 全 1111、occludedBy 全空）；393/360 展开 WorkBuddy covered doubao+muse-1。
 - api-smoke 28/28。截图 PNG 由主代理本机验收补入。
+
+## 头像修复验收（WorkBuddy 2e02e6a，版本 20270107g，2027-01-02）
+
+- 线上 office.html 已部署 20270107g（6 处）。
+- 五视口（1440/1024/980/393/360）本地 fixture 实测：domcontentloaded+600ms 四头像 `loading` 属性为空、complete=true、naturalWidth=1024、容器 is-loaded、字母 i 不可见（1440 该时刻数据未到、头像未渲染，渲染后采样同左）；强制重渲染后连续 10 帧采样字母闪现 0 次；console 0 错。
+- 裁切观感：统一 scale(2.17)/origin 48.9% 14.1% 下，右侧 34px 四角色脸部清楚可辨（豆包紫青马尾、WorkBuddy 蓝发女仆、Muse-1 奶白羊驼耳、Muse-2 同形象带绿色 2 徽标），无需按角色区分 origin，未做 CSS 修补。
+- 回归：五视口气泡/胶囊 overlaps 全空、无横滚、anchorsVisible 全 1111、393/360 WorkBuddy 展开 covered doubao+muse-1；api-smoke 28/28。
+- 验收截图保留本地 `~/workspace/office-diag/accept-{1440,1024,980,393,360}.png` 与 `accept-1440-right-zoom.png`。
