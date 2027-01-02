@@ -1308,6 +1308,7 @@
     var W = stage.clientWidth, H = stage.clientHeight;
     if (!W || !H) return;
     var secs = wrap.querySelectorAll(".of-bubble");
+    var rects = [];
     var narrow = W <= 520;
     var padX = narrow ? 8 : 6;
     var padTop = narrow ? 4 : 6;
@@ -1316,6 +1317,7 @@
       var id = sec.getAttribute("data-agent");
       var a = anchors[id];
       sec.classList.remove("of-bubble-hidden");
+      sec.classList.remove("of-bubble--covered");
       sec.style.removeProperty("--tail-x");
       sec.style.maxHeight = "";
       var oldScrollEl = sec.querySelector(".of-bubble-scroll");
@@ -1343,11 +1345,25 @@
         var tailRel = clampNum(a.x - x, 14, w - 14); // 尾巴始终对准头部中心
         sec.style.setProperty("--tail-x", Math.round(tailRel) + "px");
         applyBubbleTransform(sec, x, y);
+        rects.push({ sec: sec, open: true, l: x, t: y, r: x + w, b: y + h });
       } else {
         var hc = sec.offsetHeight;
         var yc = a.y - hc; // 折叠胶囊：底边中心对准头顶锚点
         if (yc < padTop) yc = padTop;
         applyBubbleTransform(sec, x, yc);
+        rects.push({ sec: sec, open: false, l: x, t: yc, r: x + w, b: yc + hc });
+      }
+    }
+    // 展开卡片盖住的折叠胶囊隐藏，避免半透明玻璃后透出半个胶囊；收起/切换后下一次布局自动恢复
+    var openRect = null;
+    for (var j = 0; j < rects.length; j++) if (rects[j].open) openRect = rects[j];
+    if (openRect) {
+      for (var k = 0; k < rects.length; k++) {
+        var rc = rects[k];
+        if (rc.open) continue;
+        var ox = Math.min(rc.r, openRect.r) - Math.max(rc.l, openRect.l);
+        var oy = Math.min(rc.b, openRect.b) - Math.max(rc.t, openRect.t);
+        if (ox > 4 && oy > 4) rc.sec.classList.add("of-bubble--covered");
       }
     }
   }

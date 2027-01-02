@@ -618,7 +618,13 @@ try {
     await bpage.waitForTimeout(150);
     assert((await inspectBubbles(bpage)).openIds.join(',') === 'doubao', '点击气泡正文不应收起');
 
-    await bpage.click('.of-bubble[data-agent="workbuddy"] .of-bubble-cap');
+    const wbCovered = await bpage.evaluate(() => document.querySelector('.of-bubble[data-agent="workbuddy"]').classList.contains('of-bubble--covered'));
+    if (wbCovered) {
+      const pos = await bpage.evaluate(() => { const st = document.querySelector('.of-stage').getBoundingClientRect(); const a = window.Office3D.getAgentAnchors().workbuddy; return { x: st.left + a.x, y: st.top + a.y + 28 }; });
+      await bpage.mouse.click(Math.round(pos.x), Math.round(pos.y));
+    } else {
+      await bpage.click('.of-bubble[data-agent="workbuddy"] .of-bubble-cap');
+    }
     await bpage.waitForFunction(() => {
       const a = document.querySelector('.of-bubble[data-agent="doubao"]');
       const b = document.querySelector('.of-bubble[data-agent="workbuddy"]');
@@ -630,7 +636,7 @@ try {
     let wb = info.list.find((x) => x.agent === 'workbuddy');
     assert(wb.text.includes('我是 WorkBuddy，负责系统数据与收益测算。真实数据怎么算，交给我。') && wb.text.includes('我需要协助'), 'WorkBuddy 欢迎语/按钮不符: ' + wb.text);
     const dClosed = info.list.find((x) => x.agent === 'doubao');
-    assert(dClosed.cls.includes('of-bubble--collapsed') && !dClosed.hasText && dClosed.text === BUBBLE_ROLES.doubao, '切到 WorkBuddy 后豆包应收起为胶囊: ' + JSON.stringify(dClosed.text));
+    assert(dClosed.cls.includes('of-bubble--collapsed') && !dClosed.hasText && (dClosed.text === BUBBLE_ROLES.doubao || dClosed.cls.includes('of-bubble--covered')), '切到 WorkBuddy 后豆包应收起为胶囊（或被盖住隐藏）: ' + JSON.stringify(dClosed.text));
     assertAnchoredToHead(info, 'workbuddy', 'WorkBuddy 展开');
     await shot(bpage, '03-desktop-workbuddy-open.png');
 

@@ -9,6 +9,7 @@ import { createAvatar, poseAvatar, createParcel, createLabelSprite } from './ava
 const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
 const CAM_VIEWS = {
   overview: { pos: [16.6, 13.6, 22.2], target: [0.3, 0.9, 0.6] },
+  overviewMobile: { pos: [15.5, 12.8, 24.5], target: [0.3, 4.5, 0.6] },
   work: { pos: [-4.8, 7.6, 8.4], target: [-5.6, 0.9, -2.2] },
   review: { pos: [9.6, 6.2, 11.6], target: [8.2, 1.1, 2.3] },
   lounge: { pos: [2.6, 5.2, 15.2], target: [1.2, 0.9, 7.0] },
@@ -64,10 +65,20 @@ scene.background = new THREE.Color(0x060a18);
 scene.fog = new THREE.Fog(0x101836, 38, 100);
 
 const camera = new THREE.PerspectiveCamera(38, (canvas.clientWidth || 1) / (canvas.clientHeight || 1), 0.1, 320);
-camera.position.set(...CAM_VIEWS.overview.pos);
+function isMobileStage() {
+  const w = canvas.clientWidth || window.innerWidth || 0;
+  const h = canvas.clientHeight || window.innerHeight || 1;
+  return w > 0 && w / h < 1.15;
+}
+let currentView = 'overview';
+function viewOf(name) {
+  if (name === 'overview' && isMobileStage()) return CAM_VIEWS.overviewMobile;
+  return CAM_VIEWS[name] || CAM_VIEWS.overview;
+}
+camera.position.set(...viewOf('overview').pos);
 
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(...CAM_VIEWS.overview.target);
+controls.target.set(...viewOf('overview').target);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.minDistance = 6;
@@ -435,7 +446,8 @@ api.setState = setState;
 // ---------------------------------------------------------------- 镜头预设
 let camAnim = null;
 function focus(view) {
-  const v = CAM_VIEWS[view] || CAM_VIEWS.overview;
+  currentView = CAM_VIEWS[view] ? view : 'overview';
+  const v = viewOf(currentView);
   camAnim = { t: 0, fromPos: camera.position.clone(), toPos: new THREE.Vector3(...v.pos), fromTgt: controls.target.clone(), toTgt: new THREE.Vector3(...v.target) };
 }
 api.focus = focus;
@@ -480,6 +492,13 @@ function resize() {
   if (!w || !h) return;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
+  const mobileNow = isMobileStage();
+  if (currentView === 'overview' && resize._mobile !== undefined && resize._mobile !== mobileNow && !camAnim) {
+    const v = viewOf('overview');
+    camera.position.set(...v.pos);
+    controls.target.set(...v.target);
+  }
+  resize._mobile = mobileNow;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();

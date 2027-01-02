@@ -271,7 +271,7 @@
 #ofBubbles .of-bubble-cap{
   appearance:none; -webkit-appearance:none; margin:0; border:0; background:transparent;
   display:inline-flex; align-items:center; gap:4px;
-  height:15px; padding:0 8px 0 7px; border-radius:999px;
+  height:12px; padding:0 8px 0 7px; border-radius:999px;
   color:rgba(233,238,251,.96); font:inherit; font-size:10px; font-weight:700; line-height:1;
   letter-spacing:.01em; white-space:nowrap; cursor:pointer;
 }
@@ -346,13 +346,28 @@
   }
   #ofBubbles .of-bubble--open .of-bubble-avatar{width:42px; height:42px; border-radius:12px}
 }
+/* 展开卡片遮挡的折叠胶囊：完全隐藏不占点击（切换可点 3D 小人） */
+#ofBubbles .of-bubble.of-bubble--covered{opacity:0!important; visibility:hidden; pointer-events:none}
+#ofBubbles .of-bubble.of-bubble--collapsed{transition:opacity .18s ease, visibility .18s ease}
+/* ≤1100px：折叠胶囊改两字职位缩写，避免 1024/980 下全称胶囊互相重叠 */
+@media (max-width:1100px){
+  #ofBubbles .of-bubble.of-bubble--collapsed{width:35px; max-width:35px; border-radius:12px}
+  #ofBubbles .of-bubble.of-bubble--collapsed .of-bubble-cap{
+    display:flex; flex-direction:row; align-items:center; justify-content:center; gap:2px;
+    width:100%; height:auto; min-height:15px; padding:3px 0; border-radius:12px;
+    font-size:10px; line-height:1.1; white-space:nowrap; overflow:hidden; text-align:center;
+  }
+  #ofBubbles .of-bubble.of-bubble--collapsed .of-bubble-cap-role{display:inline-block; font-size:0; line-height:1; overflow:hidden}
+  #ofBubbles .of-bubble.of-bubble--collapsed .of-bubble-cap-role::after{content:attr(data-short-role); font-size:10px; line-height:1.1; letter-spacing:-.2px; white-space:nowrap}
+  #ofBubbles .of-bubble.of-bubble--collapsed .of-bubble-cap-dot{width:4px; height:4px}
+}
 @media (max-width:520px){
   #ofBubbles .of-bubble.of-bubble--open{width:min(280px,calc(100vw - 24px));}
   /* 手机端头部间距小：折叠胶囊固定 38.5px，视觉上显示两字职位缩写（单行），完整职位保留在 aria-label / innerText */
-  #ofBubbles .of-bubble.of-bubble--collapsed{width:38.5px; max-width:38.5px; border-radius:12px}
+  #ofBubbles .of-bubble.of-bubble--collapsed{width:35px; max-width:35px; border-radius:12px}
   #ofBubbles .of-bubble.of-bubble--collapsed .of-bubble-cap{
     display:flex; flex-direction:row; align-items:center; justify-content:center; gap:2px;
-    width:100%; height:auto; min-height:16px; padding:4px 1px; border-radius:12px;
+    width:100%; height:auto; min-height:15px; padding:3px 0; border-radius:12px;
     font-size:10px; line-height:1.1; white-space:nowrap; word-break:keep-all; overflow:hidden; text-align:center;
   }
   #ofBubbles .of-bubble.of-bubble--collapsed .of-bubble-cap-role{display:inline-block; font-size:0; line-height:1; overflow:hidden}
@@ -364,7 +379,12 @@
   #ofBubbles .of-bubble--open .of-bubble-status{font-size:9.5px}
   #ofBubbles .of-bubble--open .of-bubble-text{font-size:11px; line-height:1.45}
   #ofBubbles .of-bubble--open .of-bubble-fold{font-size:9px; padding:0 5px}
-  #ofBubbles .of-bubble--open .of-bubble-btn{min-height:28px; font-size:11px; padding:3px 8px}
+  #ofBubbles .of-bubble--open .of-bubble-btn{min-height:32px; font-size:11.5px; padding:3px 8px}
+  #ofBubbles .of-bubble--open .of-bubble-actions{order:5}
+  #ofBubbles .of-bubble--open .of-bubble-evidence{order:6}
+  #ofBubbles .of-bubble--open .of-chat{order:7}
+  #ofBubbles .of-bubble--open[data-state="guiding"] .of-bubble-text{display:none}
+  #ofBubbles .of-bubble--open .of-bubble-detail{font-size:11px; line-height:1.45}
 }
 
 /* 动效：只动 opacity + 独立的 translate，不覆盖 JS 的 inline transform；prefers-reduced-motion 全部关闭 */

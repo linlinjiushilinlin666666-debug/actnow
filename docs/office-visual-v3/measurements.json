@@ -1,31 +1,31 @@
 {
-  "393": {
+  "360": {
     "stage": [
-      393,
-      375
+      360,
+      352
     ],
     "anchors": {
       "doubao": {
-        "x": 137.46,
-        "y": 110.39,
+        "x": 115.19,
+        "y": 169.65,
         "visible": true,
         "headY": 1.965
       },
       "workbuddy": {
-        "x": 176.34,
-        "y": 118.86,
+        "x": 152.5,
+        "y": 175.73,
         "visible": true,
         "headY": 2.032
       },
       "muse-1": {
-        "x": 219.57,
-        "y": 130.25,
+        "x": 193.63,
+        "y": 184.22,
         "visible": true,
         "headY": 1.965
       },
       "muse-2": {
-        "x": 81.94,
-        "y": 129.71,
+        "x": 67,
+        "y": 186.78,
         "visible": true,
         "headY": 1.965
       }
@@ -36,8 +36,336 @@
       "muse-1": "model",
       "muse-2": "model"
     },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 98,
+          "t": 150,
+          "r": 133,
+          "b": 170
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 135,
+          "t": 156,
+          "r": 170,
+          "b": 176
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 176,
+          "t": 164,
+          "r": 211,
+          "b": 184
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 50,
+          "t": 167,
+          "r": 85,
+          "b": 187
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [],
+    "scrollW": 360,
+    "innerW": 360
+  },
+  "393": {
+    "stage": [
+      393,
+      375
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 127.45,
+        "y": 180.74,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 167.2,
+        "y": 187.21,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 211.02,
+        "y": 196.25,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": 76.12,
+        "y": 198.99,
+        "visible": true,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 110,
+          "t": 161,
+          "r": 145,
+          "b": 181
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 150,
+          "t": 167,
+          "r": 185,
+          "b": 187
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 194,
+          "t": 176,
+          "r": 229,
+          "b": 196
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 59,
+          "t": 179,
+          "r": 94,
+          "b": 199
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [],
     "scrollW": 393,
     "innerW": 393
+  },
+  "980": {
+    "stage": [
+      470,
+      631
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 99.48,
+        "y": 354.73,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 177.5,
+        "y": 367.44,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 263.49,
+        "y": 385.18,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": -1.27,
+        "y": 390.54,
+        "visible": false,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 82,
+          "t": 335,
+          "r": 117,
+          "b": 355
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 160,
+          "t": 347,
+          "r": 195,
+          "b": 367
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 246,
+          "t": 365,
+          "r": 281,
+          "b": 385
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": false,
+        "rect": {
+          "l": 0,
+          "t": 0,
+          "r": 35,
+          "b": 20
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [],
+    "scrollW": 980,
+    "innerW": 980
+  },
+  "1024": {
+    "stage": [
+      514,
+      599
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 127.37,
+        "y": 339.31,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 202,
+        "y": 351.46,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 284.25,
+        "y": 368.43,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": 31,
+        "y": 373.56,
+        "visible": true,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 110,
+          "t": 319,
+          "r": 145,
+          "b": 339
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 185,
+          "t": 331,
+          "r": 220,
+          "b": 351
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 267,
+          "t": 348,
+          "r": 302,
+          "b": 368
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 14,
+          "t": 354,
+          "r": 49,
+          "b": 374
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [],
+    "scrollW": 1024,
+    "innerW": 1024
   },
   "1440": {
     "stage": [
@@ -46,26 +374,26 @@
     ],
     "anchors": {
       "doubao": {
-        "x": 290.38,
-        "y": 246.11,
+        "x": 268.07,
+        "y": 402.93,
         "visible": true,
         "headY": 1.965
       },
       "workbuddy": {
-        "x": 377.05,
-        "y": 264.99,
+        "x": 356.69,
+        "y": 417.36,
         "visible": true,
         "headY": 2.032
       },
       "muse-1": {
-        "x": 473.43,
-        "y": 290.37,
+        "x": 454.37,
+        "y": 437.51,
         "visible": true,
         "headY": 1.965
       },
       "muse-2": {
-        "x": 166.61,
-        "y": 289.16,
+        "x": 153.62,
+        "y": 443.61,
         "visible": true,
         "headY": 1.965
       }
@@ -76,6 +404,58 @@
       "muse-1": "model",
       "muse-2": "model"
     },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 220,
+          "t": 389,
+          "r": 316,
+          "b": 403
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 293,
+          "t": 403,
+          "r": 420,
+          "b": 417
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 411,
+          "t": 424,
+          "r": 497,
+          "b": 438
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 101,
+          "t": 430,
+          "r": 207,
+          "b": 444
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [],
     "scrollW": 1440,
     "innerW": 1440
   },
@@ -86,26 +466,26 @@
     ],
     "anchors": {
       "doubao": {
-        "x": 290.38,
-        "y": 246.11,
+        "x": 268.07,
+        "y": 402.93,
         "visible": true,
         "headY": 1.965
       },
       "workbuddy": {
-        "x": 377.05,
-        "y": 264.99,
+        "x": 356.69,
+        "y": 417.36,
         "visible": true,
         "headY": 2.032
       },
       "muse-1": {
-        "x": 473.43,
-        "y": 290.37,
+        "x": 454.37,
+        "y": 437.51,
         "visible": true,
         "headY": 1.965
       },
       "muse-2": {
-        "x": 166.61,
-        "y": 289.16,
+        "x": 153.62,
+        "y": 443.61,
         "visible": true,
         "headY": 1.965
       }
@@ -116,8 +496,468 @@
       "muse-1": "model",
       "muse-2": "model"
     },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": true,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 136,
+          "t": 135,
+          "r": 400,
+          "b": 394
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 293,
+          "t": 403,
+          "r": 420,
+          "b": 417
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 411,
+          "t": 424,
+          "r": 497,
+          "b": 438
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 101,
+          "t": 430,
+          "r": 207,
+          "b": 444
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [
+      {
+        "text": "我需要协助",
+        "top": 233,
+        "bottom": 265
+      }
+    ],
     "scrollW": 1440,
     "innerW": 1440
+  },
+  "1440-workbuddy-open": {
+    "stage": [
+      844,
+      781
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 268.07,
+        "y": 402.93,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 356.69,
+        "y": 417.36,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 454.37,
+        "y": 437.51,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": 153.62,
+        "y": 443.61,
+        "visible": true,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": false,
+        "covered": true,
+        "visible": false,
+        "rect": {
+          "l": 220,
+          "t": 389,
+          "r": 316,
+          "b": 403
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": true,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 225,
+          "t": 238,
+          "r": 489,
+          "b": 408
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 411,
+          "t": 424,
+          "r": 497,
+          "b": 438
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 101,
+          "t": 430,
+          "r": 207,
+          "b": 444
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [
+      {
+        "text": "我需要协助",
+        "top": 364,
+        "bottom": 396
+      }
+    ],
+    "scrollW": 1440,
+    "innerW": 1440
+  },
+  "1024-doubao-open": {
+    "stage": [
+      514,
+      599
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 127.37,
+        "y": 339.31,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 202,
+        "y": 351.46,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 284.25,
+        "y": 368.43,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": 31,
+        "y": 373.56,
+        "visible": true,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": true,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 8,
+          "t": 71,
+          "r": 272,
+          "b": 330
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 185,
+          "t": 331,
+          "r": 220,
+          "b": 351
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 267,
+          "t": 348,
+          "r": 302,
+          "b": 368
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 14,
+          "t": 354,
+          "r": 49,
+          "b": 374
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [
+      {
+        "text": "我需要协助",
+        "top": 169,
+        "bottom": 201
+      }
+    ],
+    "scrollW": 1024,
+    "innerW": 1024
+  },
+  "393-doubao-open": {
+    "stage": [
+      393,
+      375
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 127.45,
+        "y": 180.74,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 167.2,
+        "y": 187.21,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 211.02,
+        "y": 196.25,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": 76.12,
+        "y": 198.99,
+        "visible": true,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": true,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 8,
+          "t": 5,
+          "r": 288,
+          "b": 172
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": false,
+        "covered": true,
+        "visible": false,
+        "rect": {
+          "l": 150,
+          "t": 167,
+          "r": 185,
+          "b": 187
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 194,
+          "t": 176,
+          "r": 229,
+          "b": 196
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 59,
+          "t": 179,
+          "r": 94,
+          "b": 199
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [
+      {
+        "text": "我需要协助",
+        "top": 61,
+        "bottom": 89
+      }
+    ],
+    "scrollW": 393,
+    "innerW": 393
+  },
+  "393-doubao-guiding": {
+    "stage": [
+      393,
+      375
+    ],
+    "anchors": {
+      "doubao": {
+        "x": 127.45,
+        "y": 180.74,
+        "visible": true,
+        "headY": 1.965
+      },
+      "workbuddy": {
+        "x": 167.2,
+        "y": 187.21,
+        "visible": true,
+        "headY": 2.032
+      },
+      "muse-1": {
+        "x": 211.02,
+        "y": 196.25,
+        "visible": true,
+        "headY": 1.965
+      },
+      "muse-2": {
+        "x": 76.12,
+        "y": 198.99,
+        "visible": true,
+        "headY": 1.965
+      }
+    },
+    "info": {
+      "doubao": "model",
+      "workbuddy": "model",
+      "muse-1": "model",
+      "muse-2": "model"
+    },
+    "list": [
+      {
+        "agent": "doubao",
+        "open": true,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 8,
+          "t": 5,
+          "r": 288,
+          "b": 172
+        }
+      },
+      {
+        "agent": "workbuddy",
+        "open": false,
+        "covered": true,
+        "visible": false,
+        "rect": {
+          "l": 150,
+          "t": 167,
+          "r": 185,
+          "b": 187
+        }
+      },
+      {
+        "agent": "muse-1",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 194,
+          "t": 176,
+          "r": 229,
+          "b": 196
+        }
+      },
+      {
+        "agent": "muse-2",
+        "open": false,
+        "covered": false,
+        "visible": true,
+        "rect": {
+          "l": 59,
+          "t": 179,
+          "r": 94,
+          "b": 199
+        }
+      }
+    ],
+    "overlaps": [],
+    "btns": [
+      {
+        "text": "我做完了",
+        "top": 142,
+        "bottom": 170
+      },
+      {
+        "text": "卡住了",
+        "top": 142,
+        "bottom": 170
+      },
+      {
+        "text": "打开完整面板",
+        "top": 176,
+        "bottom": 204
+      }
+    ],
+    "scrollW": 393,
+    "innerW": 393
   },
   "errors": []
 }
