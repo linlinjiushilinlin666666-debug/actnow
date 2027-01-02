@@ -2,6 +2,12 @@
  * 引入顺序：office.css → office-agent-theme.css → office-realtime.css
  * 不改 Muse 的视觉/移动端取景与气泡定位；本文件只追加新组件样式。 */
 
+/* 画布尺寸跟随舞台：office3d 初始化时 renderer.setSize 会写入内联像素宽高，
+   顶栏换行/事件条出现让舞台变矮后旧内联高度会超出舞台，使 .of-stage 产生隐藏滚动
+   （绝对定位的气泡与 3D 点击坐标随之错位）。只约束画布的 CSS 盒为舞台 100%，
+   不改变 Muse 的 3D 取景/锚点/气泡定位逻辑；绘制缓冲区仍由 office3d 的 resize 更新。 */
+#office3d{width:100%!important;height:100%!important}
+
 /* ---------- 顶栏：自动同步状态（低调指示，保留「刷新」按钮） ---------- */
 .of-sync{
   display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:270px;

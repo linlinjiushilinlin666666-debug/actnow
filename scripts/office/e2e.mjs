@@ -17,18 +17,54 @@ const OWNER_EMAIL = 'office-e2e@test.local';
 const OWNER_PASSWORD = 'Passw0rd!23';
 const AGENT_TOKEN = 'local-agent-task-token';
 
+// 分段执行入口（不删减任何断言）：
+//   E2E_ONLY=<序号|名称子串|逗号分隔列表>  只跑匹配的步骤（如 E2E_ONLY=29,30,31 或 E2E_ONLY=自动轮询）
+//   E2E_FROM=<序号|名称子串>               从第一个匹配步骤起一直跑到结尾（如 E2E_FROM=29 / E2E_FROM=自动轮询）
+//   E2E_SOFTWARE_GL=1                      显式回退软件渲染；默认使用系统 Chrome 硬件渲染（不强制 --disable-gpu / swiftshader）
+// 例：E2E_ONLY="393px 手机端：默认折叠" node scripts/office/e2e.mjs
+const E2E_ONLY_RAW = String(process.env.E2E_ONLY || '').trim();
+const E2E_FROM_RAW = String(process.env.E2E_FROM || '').trim();
+const E2E_ONLY_TOKENS = E2E_ONLY_RAW ? E2E_ONLY_RAW.split(',').map((x) => x.trim()).filter(Boolean) : [];
+const E2E_FILTERING = !!(E2E_ONLY_RAW || E2E_FROM_RAW);
+let stepSeq = 0;
+let fromMatched = !E2E_FROM_RAW;
+const skipped = [];
+const runStartedAt = Date.now();
+const forcedStepIdx = new Set();
+function tokenMatchesStep(token, idx, name) {
+  if (/^\d+$/.test(token)) return Number(token) === idx;
+  const m = /^(\d+)-(\d+)$/.exec(token);
+  if (m) return idx >= Number(m[1]) && idx <= Number(m[2]);
+  return name.includes(token);
+}
+// 豆包手机段依赖桌面段写出的对话/步骤状态；P5 手机段依赖桌面段创建的用户。独立只跑后者时自动带上前置步骤。
+if (E2E_ONLY_TOKENS.some((t) => tokenMatchesStep(t, 34, '豆包对话教练（393px 手机 + ?nogl=1 降级）：输入框/发送按钮可点、无横向溢出、主按钮可达可点；降级卡片内对话可用'))) forcedStepIdx.add(33);
+if (E2E_ONLY_TOKENS.some((t) => tokenMatchesStep(t, 37, 'P5 自媒体流程模板（393px 手机端）：套用按钮与确认框可点不溢出 → 套用后 8 步无横向滚动 → 教练面板显示第 1/8 步与证据提示'))) forcedStepIdx.add(36);
+function shouldRunStep(idx, name) {
+  if (!E2E_FILTERING) return true;
+  if (forcedStepIdx.has(idx)) return true;
+  const onlyHit = E2E_ONLY_TOKENS.some((t) => tokenMatchesStep(t, idx, name));
+  if (E2E_FROM_RAW && !fromMatched && tokenMatchesStep(E2E_FROM_RAW, idx, name)) fromMatched = true;
+  return onlyHit || (E2E_FROM_RAW && fromMatched);
+}
+
 const results = [];
 function log(...a) { console.log(...a); }
 async function step(name, fn) {
+  const idx = ++stepSeq;
+  if (!shouldRunStep(idx, name)) { skipped.push({ index: idx, name }); return null; }
+  const t0 = Date.now();
   try {
     const detail = await fn();
-    results.push({ name, pass: true, detail: detail || '' });
-    log('PASS | ' + name + (detail ? ' | ' + detail : ''));
+    const ms = Date.now() - t0;
+    results.push({ index: idx, name, pass: true, detail: detail || '', ms });
+    log('PASS | [' + idx + '] ' + name + (detail ? ' | ' + detail : '') + ' | ' + ms + 'ms');
     return true;
   } catch (e) {
+    const ms = Date.now() - t0;
     const msg = String((e && e.message) || e).split('\n')[0].slice(0, 300);
-    results.push({ name, pass: false, detail: msg });
-    log('FAIL | ' + name + ' | ' + msg);
+    results.push({ index: idx, name, pass: false, detail: msg, ms });
+    log('FAIL | [' + idx + '] ' + name + ' | ' + msg + ' | ' + ms + 'ms');
     if (process.env.E2E_DEBUG) log('DEBUG STACK | ' + name + ' | ' + String((e && e.stack) || e).replace(/\n/g, ' <= ').slice(0, 900));
     return false;
   }
@@ -57,13 +93,17 @@ try {
     return ((u.user_metadata && u.user_metadata.actnow_projects) || []).find((p) => p && p.id === id) || null;
   }
 
-  const chromeCandidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean);
+  const chromeCandidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].filter(Boolean);
   const chromePath = chromeCandidates.find((p) => { try { return fs.existsSync(p); } catch (e) { return false; } });
+  const softwareGl = process.env.E2E_SOFTWARE_GL === '1';
+  const launchArgs = ['--no-sandbox'];
+  if (softwareGl) launchArgs.push('--disable-gpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader');
   browser = await chromium.launch({
     ...(chromePath ? { executablePath: chromePath } : {}),
     headless: true,
-    args: ['--disable-gpu', '--no-sandbox', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+    args: launchArgs,
   });
+  log('浏览器：' + (chromePath || 'Playwright 内置 Chromium') + ' · ' + (softwareGl ? '软件渲染回退（E2E_SOFTWARE_GL=1）' : '系统 Chrome 硬件渲染（默认）') + (E2E_FILTERING ? ' · 分段 E2E_ONLY=' + E2E_ONLY_RAW + ' E2E_FROM=' + E2E_FROM_RAW : ''));
   const allErrors = [];
   async function newCtx(viewport, token, email) {
     const ctx = await browser.newContext({ viewport: viewport || { width: 1440, height: 900 }, serviceWorkers: 'block' });
@@ -184,7 +224,7 @@ try {
     await page.fill('#ofCoachText', '每日领取总是忘记，想要自动提醒');
     await page.click('#ofDrawer [data-of="coach"][data-op="stuck"]');
     await page.waitForFunction(() => /已记录卡住/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 60000 });
-    await page.waitForFunction(() => /Muse-1/.test(document.getElementById('ofEvents').textContent) && /卡在/.test(document.getElementById('ofEvents').textContent), null, { timeout: 60000 }).catch(() => {});
+    await page.waitForFunction(() => /卡在/.test(document.getElementById('ofEvents').textContent) && /DarkHorse|设置每日领取提醒/.test(document.getElementById('ofEvents').textContent), null, { timeout: 60000 });
     // 页面状态
     const drawer = await page.evaluate(() => document.getElementById('ofDrawer').innerText);
     assert(/卡住 · Muse-1/.test(drawer), '步骤状态应显示 卡住 · Muse-1: ' + drawer.replace(/\s+/g, ' ').slice(0, 500));
@@ -443,7 +483,7 @@ try {
   /* ================================================================ 5. Agent 气泡（默认折叠 / 单展开 / 各自头顶 / 磨砂玻璃） */
   const BUBBLE_SHOTS = path.join(REPO, 'docs', 'office-bubble-test');
   fs.mkdirSync(BUBBLE_SHOTS, { recursive: true });
-  for (const f of fs.readdirSync(BUBBLE_SHOTS)) { if (/\.png$/i.test(f)) fs.unlinkSync(path.join(BUBBLE_SHOTS, f)); }
+  if (!E2E_FILTERING) for (const f of fs.readdirSync(BUBBLE_SHOTS)) { if (/\.png$/i.test(f)) fs.unlinkSync(path.join(BUBBLE_SHOTS, f)); }
   const BUBBLE_EMAIL = 'office-bubble@test.local';
   rt.supabase.createConfirmedUser(BUBBLE_EMAIL, OWNER_PASSWORD, [BUBBLE_PROJECT]);
   const bubbleToken = rt.supabase.signIn(BUBBLE_EMAIL, OWNER_PASSWORD).access_token;
@@ -453,6 +493,32 @@ try {
   function storedBubbleProject() {
     const u = rt.supabase.getUserByEmail(BUBBLE_EMAIL);
     return ((u.user_metadata && u.user_metadata.actnow_projects) || []).find((p) => p && p.id === BUBBLE_PROJECT.id) || null;
+  }
+  // 分段独立运行 393px 气泡回归时，通过公开 action 接口补齐与完整流程一致的前置进度（s1 已完成、s2 卡住并指派 Muse-1）；
+  // 完整运行到该步时状态已就绪，本函数为无操作。不写死内部数据，仍走真实接口与真实落库。
+  async function ensureBubbleProgressForIsolatedRun() {
+    const okState = (p) => !!(p && p.currentStepId === 's2' && p.stepsTrack && p.stepsTrack[0] && p.stepsTrack[0].status === 'done'
+      && p.stepsTrack[1] && p.stepsTrack[1].status === 'blocked' && p.stepsTrack[1].assignee === 'muse-1');
+    if (okState(storedBubbleProject())) return false;
+    const call = async (body) => {
+      const r = await fetch(BASE + '/api/office/action', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + bubbleToken }, body: JSON.stringify(body),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error('分段前置进度写入失败: ' + JSON.stringify(j).slice(0, 240));
+      return j;
+    };
+    let cur = storedBubbleProject();
+    if (!(cur && cur.stepsTrack && cur.stepsTrack[0] && cur.stepsTrack[0].status === 'done')) {
+      await call({ action: 'coach', projectId: BUBBLE_PROJECT.id, stepId: 's1', op: 'done', text: '分段前置：完成第 1 步', evidenceUrl: 'https://example.com/proof/bubble-s1.png' });
+      await call({ action: 'coach', projectId: BUBBLE_PROJECT.id, stepId: 's1', op: 'verify', text: '分段前置：核验通过' });
+    }
+    cur = storedBubbleProject();
+    if (!(cur && cur.stepsTrack && cur.stepsTrack[1] && cur.stepsTrack[1].status === 'blocked')) {
+      await call({ action: 'coach', projectId: BUBBLE_PROJECT.id, stepId: 's2', op: 'stuck', text: '分段前置：第 2 步卡住，指派 Muse-1' });
+    }
+    if (!okState(storedBubbleProject())) throw new Error('分段前置进度未达到 s1=done / s2=blocked+Muse-1: ' + JSON.stringify(storedBubbleProject() && storedBubbleProject().stepsTrack));
+    return true;
   }
   function rgbaAlpha(s) {
     const m = /rgba?\(([^)]+)\)/.exec(String(s || ''));
@@ -1135,6 +1201,7 @@ try {
   });
 
   await step('393px 手机端：默认折叠 4 个窄胶囊不重叠；点豆包展开（宽 280）紧凑完整；「我需要协助」→ 引导 → 点按钮真实落库', async () => {
+    const seededForIsolatedRun = await ensureBubbleProgressForIsolatedRun();
     const { ctx, pg } = await freshBubblePage({ width: 393, height: 852 });
     try {
       let info = await inspectBubbles(pg);
@@ -1184,7 +1251,7 @@ try {
       await settleBubble(pg, 'workbuddy');
       const infoW = await inspectBubbles(pg);
       assert(infoW.pairOverlaps.length === 0, '手机 WorkBuddy 展开后可见气泡仍重叠: ' + infoW.pairOverlaps.join(',') + ' covered=' + infoW.list.filter((x) => /of-bubble--covered/.test(x.cls)).map((x) => x.agent).join(','));
-      return '393×852：胶囊 38.5px 窄标签不重叠；展开 280px 贴头顶（尾巴指向头部）；引导第 2/3 步可操作并真实写回 self_reported；豆包/WorkBuddy 展开可见气泡零重叠';
+      return '393×852：胶囊 38.5px 窄标签不重叠；展开 280px 贴头顶（尾巴指向头部）；引导第 2/3 步可操作并真实写回 self_reported；豆包/WorkBuddy 展开可见气泡零重叠' + (seededForIsolatedRun ? '（独立分段运行：已通过接口补齐 s1 done / s2 blocked 前置）' : '');
     } finally {
       await ctx.close();
     }
@@ -1299,7 +1366,7 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(m && m[1] === '20270107e', f + ' 版本号应为 20270107e: ' + (m && m[1]));
+      assert(m && m[1] === '20270107f', f + ' 版本号应为 20270107f: ' + (m && m[1]));
     }
     for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
       const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
@@ -1310,7 +1377,7 @@ try {
       const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
       assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
     }
-    return 'docs 文档可访问；office.html 6 个资源版本 20270107e；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
+    return 'docs 文档可访问；office.html 6 个资源版本 20270107f；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
   });
 
   await bubbleCtx.close();
@@ -1319,7 +1386,7 @@ try {
   /* ================================================================ 第 2 块：实时自动刷新 + Agent 任务闭环 + 豆包 AI 对话教练 */
   const RT_SHOTS = path.join(REPO, 'docs', 'office-realtime-test');
   fs.mkdirSync(RT_SHOTS, { recursive: true });
-  for (const f of fs.readdirSync(RT_SHOTS)) { if (/\.png$/i.test(f)) fs.unlinkSync(path.join(RT_SHOTS, f)); }
+  if (!E2E_FILTERING) for (const f of fs.readdirSync(RT_SHOTS)) { if (/\.png$/i.test(f)) fs.unlinkSync(path.join(RT_SHOTS, f)); }
   const rtShot = (pg, name) => pg.screenshot({ path: path.join(RT_SHOTS, name) });
   const actApi = (tk, body) => fetch(BASE + '/api/office/action', {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tk }, body: JSON.stringify(body),
@@ -2009,6 +2076,7 @@ try {
 
   await step('豆包对话教练（393px 手机 + ?nogl=1 降级）：输入框/发送按钮可点、无横向溢出、主按钮可达可点；降级卡片内对话可用', async () => {
     const CHAT_EMAIL = 'office-chat@test.local';
+    if (!rt.supabase.getUserByEmail(CHAT_EMAIL)) rt.supabase.createConfirmedUser(CHAT_EMAIL, OWNER_PASSWORD, [CHAT_PROJECT]);
     const chatToken = rt.supabase.signIn(CHAT_EMAIL, OWNER_PASSWORD).access_token;
     const ctx = await newCtx({ width: 393, height: 852 }, chatToken, CHAT_EMAIL);
     const pg = await ctx.newPage();
@@ -2165,15 +2233,15 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107e', f + ' 版本号应为 20270107e: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270107f', f + ' 版本号应为 20270107f: ' + (mm && mm[1]));
     }
-    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107e';
+    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107f';
   });
 
   /* ================================================================ 第 3 块：P5 自媒体流程模板 + 羊毛同事 Agent 接入卡 */
   const P5_SHOTS = path.join(REPO, 'docs', 'office-p5-test');
   fs.mkdirSync(P5_SHOTS, { recursive: true });
-  for (const f of fs.readdirSync(P5_SHOTS)) { if (/\.png$/i.test(f)) fs.unlinkSync(path.join(P5_SHOTS, f)); }
+  if (!E2E_FILTERING) for (const f of fs.readdirSync(P5_SHOTS)) { if (/\.png$/i.test(f)) fs.unlinkSync(path.join(P5_SHOTS, f)); }
   const p5Shot = (pg, name) => pg.screenshot({ path: path.join(P5_SHOTS, name) });
 
   await step('P5 自媒体流程模板（桌面端作战桌）：下拉+说明+内联确认 → 套用后 8 步 m1..m8 + 模板日志 → 再次套用无新增不重复 → 本地未同步项目提示先同步 → 教练按自媒体步骤引导并真实推进 → 豆包对话引用当前步', async () => {
@@ -2281,6 +2349,7 @@ try {
   });
 
   await step('P5 自媒体流程模板（393px 手机端）：套用按钮与确认框可点不溢出 → 套用后 8 步无横向滚动 → 教练面板显示第 1/8 步与证据提示', async () => {
+    if (!rt.supabase.getUserByEmail('office-p5-e2e@test.local')) rt.supabase.createConfirmedUser('office-p5-e2e@test.local', OWNER_PASSWORD, [P5_PROJECT, P5_MOBILE_PROJECT]);
     const p5Token = rt.supabase.signIn('office-p5-e2e@test.local', OWNER_PASSWORD).access_token;
     const ctx = await newCtx({ width: 393, height: 852 }, p5Token, 'office-p5-e2e@test.local');
     const pg = await ctx.newPage();
@@ -2497,7 +2566,7 @@ try {
       assert(tplDoc.includes(k), 'P5 模板文档缺少: ' + k);
     }
     const report = fs.readFileSync(path.join(REPO, 'docs/office-p5-wool-report.md'), 'utf8');
-    for (const k of ['wool-colleague-agent.mjs', 'media-v1', 'apply_template', '20270108000000_office_agent_tasks.sql', 'api-smoke', 'e2e', 'AGENT_TASK_TOKEN', 'HANDOFF_TOKEN', '20270107e', 'office-p5-test']) {
+    for (const k of ['wool-colleague-agent.mjs', 'media-v1', 'apply_template', '20270108000000_office_agent_tasks.sql', 'api-smoke', 'e2e', 'AGENT_TASK_TOKEN', 'HANDOFF_TOKEN', '20270107f', 'office-p5-test']) {
       assert(report.includes(k), 'P5-羊毛报告缺少: ' + k);
     }
     const contract = fs.readFileSync(path.join(REPO, 'docs/office-data-contract.md'), 'utf8');
@@ -2516,9 +2585,9 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107e', f + ' 版本号应为 20270107e: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270107f', f + ' 版本号应为 20270107f: ' + (mm && mm[1]));
     }
-    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107e';
+    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107f';
   });
 
   /* ================================================================ 5. 收尾检查 */
@@ -2546,6 +2615,9 @@ try {
 
 const passed = results.filter((r) => r.pass).length;
 const failed = results.length - passed;
-console.log('\n==== OFFICE E2E SUMMARY: ' + passed + ' passed, ' + failed + ' failed ====');
-fs.writeFileSync(path.join(__dirname, 'last-e2e-result.json'), JSON.stringify({ at: new Date().toISOString(), passed, failed, results }, null, 2));
-process.exit(failed ? 1 : 0);
+const noMatchedStep = E2E_FILTERING && results.length === 0;
+if (noMatchedStep) console.error('分段过滤没有匹配到任何步骤：E2E_ONLY=' + E2E_ONLY_RAW + ' E2E_FROM=' + E2E_FROM_RAW);
+const totalMs = Date.now() - runStartedAt;
+console.log('\n==== OFFICE E2E SUMMARY: ' + passed + ' passed, ' + failed + ' failed' + (skipped.length ? ', ' + skipped.length + ' skipped' : '') + ' (' + totalMs + 'ms) ====');
+fs.writeFileSync(path.join(__dirname, 'last-e2e-result.json'), JSON.stringify({ at: new Date().toISOString(), passed, failed, skipped: skipped.length, totalMs, filter: { only: E2E_ONLY_RAW, from: E2E_FROM_RAW }, results, skippedSteps: skipped }, null, 2));
+process.exit(failed || noMatchedStep ? 1 : 0);

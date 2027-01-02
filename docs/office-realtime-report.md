@@ -1,7 +1,7 @@
 # ActNow · AI 协作办公室 · 第 2 块验收报告（实时协作闭环 + 豆包 AI 对话教练）
 
-> 日期：2027-01-07（仓库时间）· 基线：`origin/main` 最新提交（含 Muse 3D 模型/视觉与折叠胶囊单行缩写）
-> 本轮未改动：`office3d/`、`office3d.js`、`office-agent-models.js`、`office.html` 脚本加载结构、`office.css` 视觉/移动端取景、`office.js` 的 `layoutBubbles` 胶囊定位逻辑（保持 Muse 的 3D/视觉与气泡定位实现）。
+> 日期：2027-01-07（仓库时间；收尾实测 2027-01-02）· 基线：`origin/main` 最新提交 `ea3bf24`（含 `36a0b4b` 折叠胶囊遮挡/393/360 修复，以及 Muse「锚点射线遮挡检测 + 980 窄高舞台取景」；版本已从 `20270107e` 再升 `?v=20270107f`）
+> 本轮未改动：`office3d/`、`office3d.js`、`office-agent-models.js`、`office.css`、`office.js` 的 `layoutBubbles` 胶囊定位逻辑与 `ox>0.5 && oy>0.5` 遮挡阈值（保持 Muse 的 3D/视觉与主代理刚修的零重叠实现）。
 
 ## 1. 交付内容
 
@@ -35,7 +35,12 @@
 ### 1.4 状态呈现与文档
 - `office.js` / `projects.js`：`LOG_LABELS / LOG_KIND_LABELS` 增加 `agent_claim / agent_progress / agent_result`；步骤状态显示：`in_progress + assignee` → 「Agent 处理中 · Muse-1」；最近 `agent_result` 且 `verify_pending` → 「待你核验」；`self_reported` → 「Agent 已回传 · 待补证据」；用户自己 `done` 的 `verify_pending` 仍为「待核验」（不破坏旧断言）。
 - `docs/office-data-contract.md` 增补 `office_agent_tasks`、`coachChat`、新日志 kind、新事件 kind、新接口。
-- 版本统一升级为 `?v=20270107b`（`office.css / office-agent-theme.css / office-realtime.css / office3d.js / office.js`）。
+- 资源版本：第 2 块初版 `?v=20270107b`；合并 Muse 3D/气泡改动后为 `20270107d`；收尾修复画布尺寸后统一升级为 `?v=20270107f`（`office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js`），`office.html` 与 `api-smoke`/`e2e` 断言同步。
+
+### 1.5 收尾（基线 `ea3bf24`，真实尾段跑通与修复）
+- **分段入口**：`scripts/office/e2e.mjs` 新增 `E2E_ONLY`（序号/名称子串/逗号分隔列表，如 `29,30,31` 或 `自动轮询`）与 `E2E_FROM`（从首个匹配步骤跑到结尾）；不删减任何断言，按步骤记录 PASS/FAIL 与耗时（ms）写入控制台和 `scripts/office/last-e2e-result.json`（含 `skipped`/`totalMs`/`filter`）。独立只跑 393px 气泡步时通过公开 `coach` 接口补齐与全流程一致的 `s1 done / s2 blocked+Muse-1` 前置（走真实接口落库，不写死内部数据）；分段运行不清理既有截图目录。
+- **渲染方式**：默认使用系统 Chrome 硬件渲染（不再强制 `--disable-gpu` / `--use-angle=swiftshader`）；仅在 `E2E_SOFTWARE_GL=1` 时显式回退软件渲染。
+- **真实失败修复**：系统 Chrome 硬件渲染下全量 e2e 暴露 2 处真实失败（[18] 点 3D 小人超时、[23] 1440×900 WorkBuddy 展开底边偏离头顶 58px）。根因：`office3d` 初始化 `renderer.setSize(...)` 把画布内联高度固化为初始 840px，顶栏换行/事件条后舞台实际高 782px，`.of-stage{overflow:hidden}` 仍可被程序滚动 58px，绝对定位气泡与 3D 点击坐标因此整体上移 58px。修复：仅在 `office-realtime.css` 增加 `#office3d{width:100%!important;height:100%!important}` 让画布 CSS 盒跟随舞台（绘制缓冲仍由 office3d 自身 resize 更新），不改 `office3d*`、`office.css`、`office.js` 的 `layoutBubbles`/气泡样式与遮挡阈值；资源版本统一升 `20270107f`（上游 `ea3bf24` 已用 `20270107e`，本次静态资源改动再升一版）并同步 `api-smoke`/`e2e` 断言。
 
 ## 2. 迁移与上线执行顺序
 
@@ -51,11 +56,14 @@
 
 > 全部在本地等价运行时执行：真实 Pages Functions（`scripts/handoff/local-pages.mjs` HTTP 路由）+ 真 Postgres 引擎 PGlite 执行全部迁移 + 协议兼容 Supabase Auth/PostgREST（`local-supabase.mjs`）+ OpenAI 兼容模型桩（`local-model-stub.mjs`，新增 coach 任务分支）+ 系统 Chrome headless（Playwright-core）。**未在真实 Supabase / Cloudflare / 真实模型上验证**。
 
-| 套件 | 命令 | 结果 |
-| --- | --- | --- |
-| 办公室 API 冒烟 | `node scripts/office/api-smoke.mjs` | **23 passed, 0 failed** |
-| 办公室 E2E | `node scripts/office/e2e.mjs` | **37 passed, 0 failed** |
-| 交接室 E2E（回归） | `node scripts/handoff/e2e.mjs` | **23 passed, 0 failed** |
+| 套件 | 命令 | 结果 | 耗时 |
+| --- | --- | --- | --- |
+| 办公室 API 冒烟 | `node scripts/office/api-smoke.mjs` | **28 passed, 0 failed** | 约 24s |
+| 办公室 E2E（全量，系统 Chrome 硬件渲染） | `node scripts/office/e2e.mjs` | **41 passed, 0 failed** | 119.8s（含全部截图与等待） |
+| 交接室 E2E（回归） | `node scripts/handoff/e2e.mjs` | **23 passed, 0 failed** | 26.3s |
+| 五视口气泡定向复核（补充） | 1440/1024/980/393/360（临时脚本，未入库） | **21 passed, 0 failed** | 26.1s |
+
+> 以上均为本地等价运行时（系统 Chrome 硬件渲染）；五视口复核确认 393/360 展开 WorkBuddy 时 `covered=doubao+muse-1`、可见气泡零重叠、`ox>0.5&&oy>0.5` 逻辑未受影响。
 
 ### 3.1 覆盖点
 
@@ -74,12 +82,31 @@
 - e2e：桌面气泡对话（欢迎态即显示对话区；loading「豆包正在想…」/发送中禁用；回复引用第 1/3 步/证据；不收起气泡；保留证据输入；不改步骤；`coachChat` 保存 2 条）；刷新后历史仍在；教练抽屉对话 + `.of-chat-err` 模型未配置降级（不伪造回复、草稿恢复、`coachChat` 不增长）→ 恢复后重试成功；主按钮「我做完了」真实写回 `verify_pending` + 证据 + 日志且不覆盖 `coachChat`；手机 393px（对话区在 280px 气泡内、输入高≥30/按钮宽≥44、无横向溢出、主按钮滚动后 elementFromPoint 命中可点并写回 `self_reported`）；`?nogl=1` 降级卡片内对话可用且无横向溢出。
 
 **回归**
-- 原有 30 项办公室 E2E 全部保留通过（仅把版本断言改为 `20270107b`，旧页面显式 `?poll=600000` 避免 15s 轮询干扰旧断言；版本断言新增 `office-realtime.css`）。
+- 原有 30 项办公室 E2E 全部保留通过（版本断言最终统一为 `20270107f`，旧页面显式 `?poll=600000` 避免 15s 轮询干扰旧断言；版本断言覆盖 `office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js` 6 个资源）。
 - 交接室 E2E 23 项回归通过（见下）。
 
 ### 3.2 截图（`docs/office-realtime-test/`）
 
 由 `scripts/office/e2e.mjs` 每次运行生成：`01-auto-poll-ping.png`、`02-poll-deferred-typing.png`、`03-agent-claimed.png`、`04-agent-submitted.png`、`05-bubble-chat.png`、`06-chat-after-reload.png`、`07-drawer-chat.png`、`08-mobile-chat.png`、`09-fallback-chat.png`。
+
+### 3.3 收尾逐项实测（最终代码 `20270107f`，系统 Chrome 硬件渲染）
+
+整包 `node scripts/office/e2e.mjs`：**41 passed, 0 failed**，总耗时 **119.8s**（结果明细含每项 `index/ms` 见 `scripts/office/last-e2e-result.json`）。目标尾段与 393px 回归均用 `E2E_ONLY` 独立分段重跑过（无跳过、均 PASS）；另用 `E2E_FROM="第 2 块文档与接入桥"` 验证从第 35 步跑到结尾 7/7 PASS（18.5s）。
+
+| 步骤 | 覆盖要点 | 结果 | 整包耗时（最终代码） | 独立分段实测（最终代码） |
+| --- | --- | --- | --- | --- |
+| [26] 393px 手机端气泡 | 默认 4 胶囊不重叠 → 豆包展开 280 紧凑 → 引导写回 `self_reported` → 切 WorkBuddy 展开可见气泡零重叠（`covered` 隐藏 Muse-1） | PASS | 3472ms | PASS（1/1，3706ms，总 12.0s；接口补齐 s1 done/s2 blocked 前置） |
+| [29] 自动轮询① | 默认 15s / `?poll=50` 夹到 1000ms / 状态不变两轮不重绘 / 心跳+agent_message+卡住自动更新（提示点/不泄露正文/不自动展开/KPI 0→1） | PASS | 7836ms | PASS（3 项小段 7780ms，小段总 39.3s） |
+| [30] 自动轮询② | 抽屉输入与气泡证据输入聚焦时 `deferred` 不打断、不冲掉内容/焦点/滚动/展开态；失焦补应用并保留引导 | PASS | 8289ms | PASS（小段 8207ms） |
+| [31] 自动轮询③ | `document.hidden` 暂停 1900ms 0 请求→可见立即补 1 次；连续失败退避 1000→2000→4000→成功恢复 1000；401 停止轮询并提示登录过期，控制台 0 错 | PASS | 14882ms | PASS（小段 15213ms） |
+| [32] Agent 任务闭环 | 页面卡住生成 pending → `agent-client.mjs` inbox/claim → 「Agent 处理中 · Muse-1」+日志+气泡提示点 → progress → result 带证据待核验 → 用户核验 verified/事件归档；done/skip 取消任务 | PASS | 7349ms | PASS（1/1，7264ms，总 15.5s） |
+| [33] 豆包对话教练（桌面端） | 气泡对话 loading/引用第 1/3 步/不收起/保留证据/不改步骤；刷新历史仍在；教练抽屉对话+主按钮写回；模型未配置 503 清晰降级 | PASS | 8142ms | PASS（2 项小段 8544ms，小段总 21.1s） |
+| [34] 豆包对话教练（393px + `?nogl=1`） | 气泡内对话区可点、输入高≥30/按钮宽≥44、无横向溢出；发送后仍展开且证据保留；滚动后主按钮命中写回 `self_reported`；降级卡片对话可用 | PASS | 4206ms | PASS（小段 4273ms） |
+| [18]/[23] 硬件渲染真实失败回归 | 点 3D 小人展开/收起（不再受舞台隐式滚动偏移）；三视口（1440/1024/393）头顶锚点/底边上方 9px/尾巴对准/不超舞台/无横滚 | PASS | 680ms / 8401ms | PASS（16,17,18 小段 3/3 12.4s；[23] 1/1 8.9s） |
+
+- 修复前全量实跑为 39 passed, 2 failed（[18] 超时 60s、[23] 1440 WorkBuddy 展开底边 351.8 vs 期望 410.4）；修复画布 CSS 盒后重跑全量 41/41（119.8s），且补充五视口 21/21、0 console/page 错误。
+- 另修正一处测试内的无效等待：第 5 步等待 `#ofEvents` 含 `Muse-1` 永远不成立（事件标题只有项目/卡在，正文才含指派），此前每次整包白等 60s；改为等待与后续断言一致的「卡在 + 项目/设置每日领取提醒」，未删减任何断言。
+- 仍未验证：真实 Supabase / Cloudflare Pages / 真实模型；真实手机设备与 Safari/Firefox；线上部署后的真实网络延迟与缓存刷新；`?nogl=1` 之外的设备 WebGL 兼容矩阵。所有结果来自本地等价运行时 + 系统 Chrome（Windows headless）硬件渲染。
 
 ## 4. 已知边界与取舍
 
@@ -97,7 +124,8 @@
 12. **模型桩不是真实模型**：本地测试只验证调用链、上下文白名单、截断与降级；回复质量与 400 字结构遵循度依赖线上模型（可换 `HANDOFF_MODEL` 调整）。
 13. **`agent-client.mjs` 是单次命令桥**：不常驻、不轮询；Agent 端的定时查收件箱/心跳需由各 Agent 运行时自行调用（文档已给出 curl 与脚本示例）。
 14. **本地副本与云端合并（排查中修复的真实竞态）**：`auth-gate.js` 的 `mergeProjects` 按 `updatedAt` 取新，`syncProjects` 在两边不一致时会上传本地列表。本轮因此做了两处修改：① `office.js` 的 `syncLocalProject` 不再调用 `queueSave`（1.5s 防抖的整包上传会用旧快照覆盖期间 Agent 写回的 claim/progress 日志；服务端动作本身已落库）；② `coach-chat` 保存 `coachChat` 时同时刷新 `record.updatedAt`，前端用 `syncChatLocal` 只把 `coachChat/updatedAt` 合并进本地副本（不上传整包），保证刷新后历史仍在且不覆盖并发的步骤更新。
-15. **Muse 视觉未改动**：本轮未触碰 Muse 的 `office3d/`、`office-agent-models.js`、`office.css` 视觉/移动端取景与 `layoutBubbles` 胶囊定位；仅新增 `office-realtime.css` 并在 `office.html` 追加样式链接、`#ofSync` 指示与版本号。若 Muse 后续再推送冲突，需在 rebase 后复跑 `api-smoke` / `e2e` 确认。
+15. **Muse 视觉未改动（收尾补充）**：未触碰 Muse 的 `office3d/`、`office3d.js`、`office-agent-models.js`、`office.css` 视觉/移动端取景，也未改 `office.js` 的 `layoutBubbles`/气泡样式与 `ox>0.5&&oy>0.5` 遮挡阈值；仅在 `office-realtime.css` 追加 `#office3d{width:100%!important;height:100%!important}` 修正画布 CSS 盒随舞台尺寸（`office3d` 初始化写入的内联像素高度会让 `.of-stage` 隐藏溢出 58px 并被程序滚动，导致 3D 点击与气泡坐标错位）。资源版本统一 `20270107f`，`api-smoke`/`e2e` 版本断言同步；五视口 21/21 与全量 41/41 复跑通过。
+16. **测试环境边界**：本轮实测全部在本地等价运行时 + Windows 系统 Chrome headless 硬件渲染完成；真实 Supabase/PostgREST、Cloudflare Pages、真实模型、真实移动端浏览器/设备未验证。`E2E_ONLY`/`E2E_FROM` 分段入口不改变任何断言，但独立分段运行时如只跑依赖前置状态的步骤，会通过公开接口补齐前置（[26] s1 done/s2 blocked；[34] 自动带 [33]；[37] 自动带 [36]）。
 
 ## 5. 待线上手动执行 / 配置
 
