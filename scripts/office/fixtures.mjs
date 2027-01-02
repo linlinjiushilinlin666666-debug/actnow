@@ -194,3 +194,66 @@ export const TASK_B = Object.assign({}, LOOP_PROJECT, {
   accountEmail: 'task-b-secret@example.com', accountWallet: '0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
   accountX: '@task_b_secret', accountPhone: '13900139000', backupCode: 'AN-BBBB-CCCC-DDDD-EEEE-FFFF',
 });
+
+// P5 自媒体模板验收用：空步骤项目（首次套用应合并出 8 步）
+export const P5_PROJECT = {
+  id: 'p-p5-media',
+  name: '自媒体 P5 模板测试项目',
+  platform: 'ContentStudio',
+  chain: '',
+  sector: '自媒体',
+  status: 'watch',
+  completed: false,
+  priority: 'B',
+  cost: 0,
+  wear: null,
+  gain: null,
+  rewardUsd: null,
+  rewardText: '内容生产项目（无现金收益口径）',
+  nextDate: '',
+  event: '',
+  url: '',
+  tags: ['自媒体'],
+  note: '用于 P5 自媒体流程模板套用与幂等验收。',
+  steps: '',
+  missingSteps: '',
+  caution: '',
+  logs: [],
+  createdAt: Date.now() - 86400000,
+  updatedAt: Date.now() - 300000,
+};
+
+// P5 模板手机端验收用：独立项目，避免与桌面端套用结果互相影响
+export const P5_MOBILE_PROJECT = Object.assign({}, P5_PROJECT, {
+  id: 'p-p5-mobile',
+  name: '自媒体 P5 手机端测试项目',
+  updatedAt: Date.now() - 310000,
+});
+
+// 羊毛同事参考客户端验收用：简单公开交接资料（4 步）
+export const WOOL_PROJECT = {
+  id: 'p-wool-agent',
+  name: '羊毛同事接入测试项目',
+  platform: 'WoolLab',
+  chain: 'WoolChain',
+  sector: '测试',
+  status: 'watch',
+  completed: false,
+  priority: 'B',
+  cost: 0,
+  wear: null,
+  gain: null,
+  rewardUsd: null,
+  rewardText: '测试积分（未发币，无公开价格）',
+  nextDate: '',
+  event: '',
+  url: 'https://example.com/wool',
+  tags: ['测试'],
+  note: '用于羊毛同事 Agent 真实外部流程验收。',
+  steps: ['打开官网注册账号', '绑定邮箱并完成验证', '每周签到一次，连续四周', '在奖励页领取积分'].map((t, i) => (i + 1) + '. ' + t).join('\n'),
+  missingSteps: '准备一个常用邮箱\n准备好接收验证码的手机',
+  caution: '同一邮箱只能参与一次\n不要用临时邮箱，容易收不到验证码',
+  logs: [],
+  createdAt: Date.now() - 86400000,
+  updatedAt: Date.now() - 280000,
+};

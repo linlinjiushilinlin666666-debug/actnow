@@ -1,5 +1,5 @@
 // POST /api/office/action —— AI 协作办公室写操作
-// 登录用户（Bearer 用户 access token）：coach / update_roles / ack_event / agents
+// 登录用户（Bearer 用户 access token）：coach / apply_template / update_roles / ack_event / agents
 // 内部 Agent（Bearer AGENT_TASK_TOKEN）：heartbeat / agent_message / agent_claim / agent_progress / agent_result
 // 所有写入都带 agent_id（actor）；项目主记录仍是 user_metadata.actnow_projects，不另建第二事实源。
 // office_agent_tasks 只是任务队列投影（见 _office-task-lib.js）；最终核验仍归登录用户本人。
@@ -12,6 +12,7 @@ import {
   AGENT_TASK_TEXT_MAX, assertTaskTable, requireInternalAgent, requireTaskText, getTask, ensureTaskOwned, taskView,
   upsertTaskForStep, closeTasksForStep, createAgentResultEvent,
 } from '../_office-task-lib.js';
+import { getTemplate, templateSummaries, mergeTemplateSteps, TEMPLATE_MODES } from '../_office-templates.js';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -73,6 +74,7 @@ export async function onRequestPost(context) {
     if (isAgent) fail(403, 'owner_only', '该操作只允许登录用户本人执行');
     switch (action) {
       case 'coach': return json(await handleCoach(env, user, body));
+      case 'apply_template': return json(await handleApplyTemplate(env, user, body));
       case 'update_roles': return json(await handleUpdateRoles(env, user, body));
       case 'ack_event': return json(await handleAckEvent(env, user, body));
       case 'agents': {
@@ -251,6 +253,71 @@ async function handleCoach(env, user, body) {
     result.closedTasks = await closeTasksForStep(env, user.id, out.project.id, out.log.stepId, op, { optional: true });
   }
   return result;
+}
+
+/* ---------------------------- 流程模板：幂等套用（只合并，不覆盖已完成/已有证据/日志） ---------------------------- */
+async function handleApplyTemplate(env, user, body) {
+  const projectId = str(body.projectId, 80);
+  const templateId = str(body.templateId, 60);
+  const mode = str(body.mode, 24) || 'append';
+  if (!projectId) fail(400, 'project_required', '缺少 projectId');
+  if (!templateId) fail(400, 'template_required', '缺少 templateId');
+  const tpl = getTemplate(templateId);
+  if (!tpl) fail(400, 'unknown_template', '未知的流程模板：' + templateId + '（可用：' + templateSummaries().map((t) => t.id).join('、') + '）');
+  if (TEMPLATE_MODES.indexOf(mode) < 0) fail(400, 'bad_mode', 'mode 只支持 append 或 replace_pending');
+
+  const out = await mutateProjects(env, user.id, (list) => {
+    const idx = findRecord(list, projectId);
+    const record = applyDerivedToRecord(list[idx], enrichProject(list[idx]));
+    const view = enrichProject(record);
+    const merged = mergeTemplateSteps(view.stepsTrack, tpl, mode); // 结构非法时在这里抛错，尚未改任何记录
+    const added = merged.addedIds.length;
+    const skipped = merged.skippedIds.length;
+    const replaced = merged.replacedIds.length;
+    const template = { id: tpl.id, name: tpl.name, shortName: tpl.shortName || tpl.name, stepCount: tpl.steps.length };
+    if (!added && !replaced) {
+      // 幂等：重复套用不产生重复步骤，不改步骤 / 日志 / updatedAt（保持「已完成步骤与日志」原样）
+      return {
+        project: view, unchanged: true, template,
+        addedIds: [], skippedIds: merged.skippedIds, replacedIds: [], added: 0, skipped, replaced: 0,
+      };
+    }
+    const now = nowIso();
+    const steps = merged.steps;
+    const nextCur = currentStepOf(steps);
+    const parts = [];
+    if (added) parts.push('新增 ' + added + ' 步');
+    if (skipped) parts.push('保留 ' + skipped + ' 步');
+    if (replaced) parts.push('刷新 ' + replaced + ' 个待办步骤');
+    const logName = tpl.logName || String(tpl.name || tpl.id).replace(' · ', '模板 ');
+    const log = {
+      id: newLogId(), at: now, stepId: '', stepTitle: '',
+      actor: 'owner', actorName: agentDisplayName('owner'), kind: 'template',
+      text: '套用' + logName + '，' + parts.join('，'),
+      evidence: '',
+      next: nextCur ? ('第 ' + (steps.indexOf(nextCur) + 1) + ' 步：' + nextCur.title) : '全部步骤已走完；如有周期领取，按提醒日期继续打卡。',
+      assignee: '', status: 'done',
+    };
+    record.stepsTrack = steps;
+    record.progressLogs = (record.progressLogs || []).concat([log]).slice(-OFFICE.MAX_PROGRESS_LOGS);
+    record.currentStepId = nextCur ? nextCur.id : '';
+    record.updatedAt = Date.now();
+    // 不修改 completed 与任何已完成 / 已有证据的步骤；只补缺失（或 replace_pending 刷新纯待办步骤）
+    list[idx] = record;
+    const enriched = enrichProject(record);
+    return {
+      project: enriched, unchanged: false, log, template,
+      addedIds: merged.addedIds, skippedIds: merged.skippedIds, replacedIds: merged.replacedIds,
+      added, skipped, replaced, currentStepId: enriched.currentStepId,
+    };
+  });
+
+  return {
+    ok: true, project: out.project, template: out.template,
+    addedIds: out.addedIds, skippedIds: out.skippedIds, replacedIds: out.replacedIds,
+    added: out.added, skipped: out.skipped, replaced: out.replaced,
+    noChange: out.unchanged === true, log: out.log || null, actor: 'owner',
+  };
 }
 
 /* ---------------------------- Agent 任务动作（仅内部 Agent token） ---------------------------- */

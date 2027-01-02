@@ -152,8 +152,10 @@ export function stubCoach(system, user) {
   const st = ctx.currentStep || {};
   const idx = st.index || 1, total = st.total || (ctx.steps || []).length || 1;
   const title = st.title || '当前步骤';
-  const evRule = st.evidenceRule || (st.evidenceRequired ? '需要证据：填 http/https 链接' : '证据可选：不交会记为「自报完成 · 待补证据」');
-  const caution = ((ctx.notes && ctx.notes.caution) || '').split('\n').filter(Boolean)[0] || '按官方页面提示操作，不要用主钱包';
+  const evRule = st.evidenceHint
+    ? ('证据要求：' + st.evidenceHint)
+    : (st.evidenceRule || (st.evidenceRequired ? '需要证据：填 http/https 链接' : '证据可选：不交会记为「自报完成 · 待补证据」'));
+  const caution = (st.risks || ((ctx.notes && ctx.notes.caution) || '').split('\n').filter(Boolean)[0] || '按官方页面提示操作，不要用主钱包');
   const head = '当前第 ' + idx + '/' + total + ' 步「' + title + '」。';
   const evLine = (ctx.earnings && ctx.earnings.valuable === false) ? '收益口径：不可估值（' + (ctx.earnings.reason || '无公开价格') + '），不要按金额估算。' : '收益口径：记录里的估算金额需以人工核验为准。';
   if (msg.includes('[LONG]')) {

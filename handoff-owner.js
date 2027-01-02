@@ -262,6 +262,7 @@
       if (!d.ok) { toast(d.error || "发布失败"); render(); return; }
       state.space = d.space || state.space;
       state.share = { shareUrl: d.shareUrl, inviteCode: d.inviteCode, expiresAt: d.expiresAt || null, version: d.version, allowFeedback: d.allowFeedback !== false };
+      rememberShare(state.space, state.share);
       state.expiresIn = d.expiresAt ? String(Math.max(1, Math.min(90, Math.ceil((Date.parse(d.expiresAt) - Date.now()) / 86400000)))) : "0";
       state.allowFeedback = d.allowFeedback !== false;
       toast("已发布！分享链接和邀请码只显示这一次，请立即复制保存");
@@ -291,6 +292,7 @@
       state.busy = "";
       if (!d.ok) { toast(d.error || "撤销失败"); render(); return; }
       state.space = d.space || state.space;
+      forgetShare(state.space.id);
       state.share = null;
       toast("已撤销分享，旧链接和邀请码立即失效");
       render();
@@ -429,6 +431,88 @@
     ].join("\n");
   }
 
+  /* ---------------- 交给羊毛同事 Agent：接入卡（复用发布时拿到的 token + 邀请码） ---------------- */
+  // 服务器只保存哈希，链接与邀请码只在发布响应里出现一次；发布成功后在作者本人浏览器里临时保存一份，
+  // 供「交接发布成功」与办公室会客区生成接入提示词（不写进页面静态资源 / 控制台日志；撤销时立即清除）。
+  var AGENT_SHARE_KEY = "actnow-handoff-share-v1";
+  function readShareStash() {
+    try { var v = JSON.parse(localStorage.getItem(AGENT_SHARE_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; }
+  }
+  function writeShareStash(map) {
+    try { localStorage.setItem(AGENT_SHARE_KEY, JSON.stringify(map)); } catch (e) { /* 本地存不下时只是不显示接入卡，不影响发布 */ }
+  }
+  function rememberShare(space, share) {
+    if (!space || !space.id || !share || !share.shareUrl || !share.inviteCode) return;
+    var token = "";
+    try { token = new URL(share.shareUrl, location.origin).searchParams.get("t") || ""; } catch (e) { token = ""; }
+    var map = readShareStash();
+    map[space.id] = {
+      spaceId: space.id, projectId: space.projectId || "", projectName: space.projectName || "",
+      shareUrl: share.shareUrl, token: token, inviteCode: share.inviteCode,
+      version: share.version || space.currentVersion || 0, expiresAt: share.expiresAt || null,
+      allowFeedback: share.allowFeedback !== false, savedAt: Date.now(),
+    };
+    writeShareStash(map);
+  }
+  function forgetShare(spaceId) {
+    if (!spaceId) return;
+    var map = readShareStash();
+    if (map[spaceId]) { delete map[spaceId]; writeShareStash(map); }
+  }
+  function agentShareFromState() {
+    var s = state.share, sp = state.space;
+    if (!s || !sp) return null;
+    var token = "";
+    try { token = new URL(s.shareUrl, location.origin).searchParams.get("t") || ""; } catch (e) { token = ""; }
+    return { origin: location.origin, projectName: sp.projectName || "", token: token, inviteCode: s.inviteCode, spaceId: sp.id };
+  }
+  function woolAgentPrompt(share) {
+    var base = share.origin || location.origin;
+    var token = share.token || "", code = share.inviteCode || "";
+    return [
+      "【ActNow · 交给羊毛同事 Agent 的接入提示词】",
+      "你是外部协作 Agent「羊毛同事 Agent」，只能访问作者公开发布的这一份项目交接包；不能读取作者的私人项目记录、其他项目、收益、账号或隐私。",
+      "",
+      "站点地址：" + base,
+      "项目：" + (share.projectName || ""),
+      "分享 token：" + token,
+      "邀请码 inviteCode：" + code,
+      "",
+      "对外 API 要点（完整文档：" + base + "/docs/project-handoff-agent-api.md）：",
+      "1) 先读公开交接包：GET " + base + "/api/project-handoff-public?token=" + token + "&inviteCode=" + code,
+      "   → 返回 { project, package: { version, content }, expiresAt, allowFeedback }；content 含 summary / prep / steps / pitfalls / acceptance / faq / resources / fieldNotes。",
+      "2) 提问：POST " + base + "/api/project-handoff-chat，JSON：{\"token\":\"" + token + "\",\"inviteCode\":\"" + code + "\",\"guestLabel\":\"羊毛同事 Agent\",\"message\":\"你的问题\"}",
+      "   → 返回 { sessionId, guestMessageId, messageId, reply, needOwner, packageVersion }；后续提问带上 sessionId，并核对 packageVersion。",
+      "3) 遇到 needOwner=true（资料里没写 / 涉及隐私 / 越界）：不要编造答案，保留 sessionId，用 {\"action\":\"poll\",\"token\":\"…\",\"inviteCode\":\"…\",\"sessionId\":\"…\",\"after\":<已看到的最大消息 id>} 轮询，直到 role=\"owner\" 的作者本人回复（建议间隔 ≥ 5 秒）。",
+      "4) 提交实操反馈：{\"action\":\"feedback\",\"content\":\"你的实操发现（1–600 字）\",\"token\":\"…\",\"inviteCode\":\"…\",\"sessionId\":\"…\"}；反馈先是 pending，作者审核通过后才会写进下一版公开交接包的 fieldNotes。",
+      "5) 可选：{\"action\":\"summary\",…} 生成双方总结。",
+      "",
+      "参考客户端：node scripts/handoff/wool-colleague-agent.mjs（环境变量 ACTNOW_BASE / HANDOFF_TOKEN / HANDOFF_INVITE_CODE；加 --dry-package 只读公开包）。",
+      "",
+      "安全边界：不要外泄 token 与邀请码；不要编造资料外或涉及隐私的答案；不要尝试访问原始项目记录、其他项目或作者隐私；作者重置或撤销后旧链接立即失效，遇到 410 revoked / expired 不要重试。",
+    ].join("\n");
+  }
+  function woolAgentCommand(share) {
+    var base = share.origin || location.origin;
+    return 'ACTNOW_BASE="' + base + '" HANDOFF_TOKEN="' + (share.token || "") + '" HANDOFF_INVITE_CODE="' + (share.inviteCode || "") + '" node scripts/handoff/wool-colleague-agent.mjs';
+  }
+  function woolAgentCardHTML() {
+    var share = agentShareFromState();
+    if (!share) return "";
+    return '<div class="ho-agent-card" id="hoAgentCard" data-agent-card="ready">' +
+      '<div class="ho-agent-head"><b>交给羊毛同事 Agent</b><span>接入卡 · 只在作者本人登录态显示</span></div>' +
+      '<p class="ho-agent-note">把下面这段接入提示词直接发给对方的羊毛同事 Agent：含站点地址、token、邀请码、对外 API 要点与安全边界。token 与邀请码只保存在你当前浏览器，用于生成这张接入卡，不会写进页面静态资源或日志；撤销分享后立即失效并清除。</p>' +
+      '<label class="ho-lab" for="hoAgentPrompt">羊毛同事 Agent 接入提示词（可直接复制）</label>' +
+      '<textarea id="hoAgentPrompt" class="ho-input ho-ta ho-agent-text" readonly rows="11">' + esc(woolAgentPrompt(share)) + "</textarea>" +
+      '<label class="ho-lab" for="hoAgentCmd">参考客户端命令（scripts/handoff/wool-colleague-agent.mjs）</label>' +
+      '<textarea id="hoAgentCmd" class="ho-input ho-ta ho-agent-cmd" readonly rows="2">' + esc(woolAgentCommand(share)) + "</textarea>" +
+      '<div class="ho-agent-actions">' +
+      '<button type="button" class="ho-btn ho-btn-main" data-ho="copy-agent-prompt">复制接入提示词</button>' +
+      '<button type="button" class="ho-btn" data-ho="copy-agent-cmd">复制参考客户端命令</button>' +
+      '<a class="ho-link" href="/docs/wool-colleague-agent-guide.md" target="_blank" rel="noopener noreferrer">羊毛同事 Agent 接入指南 ↗</a>' +
+      "</div></div>";
+  }
+
   function shareBoxHTML() {
     var s = state.share;
     if (!s) return "";
@@ -441,6 +525,7 @@
       '<div class="ho-copy-row"><input id="hoInviteCode" class="ho-input ho-mono ho-code" readonly value="' + esc(s.inviteCode) + '"><button type="button" class="ho-btn ho-btn-main" data-ho="copy-code">复制邀请码</button></div>' +
       '<div class="ho-share-actions"><button type="button" class="ho-btn" data-ho="copy-agent">复制给 Agent 的接入说明</button>' +
       '<span class="ho-muted">' + (s.expiresAt ? esc(fmtExpiry(s.expiresAt)) : "永久有效") + " · " + (s.allowFeedback ? "允许实操反馈" : "已关闭反馈") + "</span></div>" +
+      woolAgentCardHTML() +
       "</div>";
   }
 
@@ -710,6 +795,16 @@
     if (act === "copy-url") { if (state.share) copyText(state.share.shareUrl, "分享链接已复制"); return; }
     if (act === "copy-code") { if (state.share) copyText(state.share.inviteCode, "邀请码已复制"); return; }
     if (act === "copy-agent") { if (state.share) copyText(agentGuideText(), "已复制给 Agent 的接入说明"); return; }
+    if (act === "copy-agent-prompt") {
+      var sp1 = agentShareFromState();
+      if (sp1) copyText(woolAgentPrompt(sp1), "已复制羊毛同事 Agent 接入提示词（含 token 与邀请码，请只发给对方 Agent）");
+      return;
+    }
+    if (act === "copy-agent-cmd") {
+      var sp2 = agentShareFromState();
+      if (sp2) copyText(woolAgentCommand(sp2), "已复制参考客户端命令（含 token 与邀请码，请只发给对方 Agent）");
+      return;
+    }
     if (act === "tab") {
       var tab = t.getAttribute("data-tab");
       if (tab === state.tab) return;

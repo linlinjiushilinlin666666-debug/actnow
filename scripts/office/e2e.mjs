@@ -6,7 +6,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { startRuntime } from '../handoff/runtime.mjs';
-import { DARKHORSE, ACTIVE_PROJECT, BUBBLE_PROJECT, LIVE_PROJECT, LOOP_PROJECT, CHAT_PROJECT } from './fixtures.mjs';
+import { DARKHORSE, ACTIVE_PROJECT, BUBBLE_PROJECT, LIVE_PROJECT, LOOP_PROJECT, CHAT_PROJECT, P5_PROJECT, P5_MOBILE_PROJECT } from './fixtures.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '../..');
@@ -1281,7 +1281,7 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(m && m[1] === '20270107b', f + ' 版本号应为 20270107b: ' + (m && m[1]));
+      assert(m && m[1] === '20270107c', f + ' 版本号应为 20270107c: ' + (m && m[1]));
     }
     for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
       const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
@@ -1292,7 +1292,7 @@ try {
       const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
       assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
     }
-    return 'docs 文档可访问；office.html 6 个资源版本 20270107b；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
+    return 'docs 文档可访问；office.html 6 个资源版本 20270107c；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
   });
 
   await bubbleCtx.close();
@@ -2145,11 +2145,349 @@ try {
     const help = execFileSync(process.execPath, [path.join(REPO, 'scripts/office/agent-client.mjs'), '--help'], { env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 15000 });
     for (const k of ['heartbeat', 'message', 'inbox', 'claim', 'progress', 'result', 'ACTNOW_BASE', 'AGENT_TASK_TOKEN', 'AGENT_ID', '不常驻', '不轮询']) assert(help.includes(k), 'agent-client --help 缺少: ' + k);
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
-    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office3d.js', 'office.js']) {
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107b', f + ' 版本号应为 20270107b: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270107c', f + ' 版本号应为 20270107c: ' + (mm && mm[1]));
     }
-    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 5 个资源 20270107b';
+    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107c';
+  });
+
+  /* ================================================================ 第 3 块：P5 自媒体流程模板 + 羊毛同事 Agent 接入卡 */
+  const P5_SHOTS = path.join(REPO, 'docs', 'office-p5-test');
+  fs.mkdirSync(P5_SHOTS, { recursive: true });
+  for (const f of fs.readdirSync(P5_SHOTS)) { if (/\.png$/i.test(f)) fs.unlinkSync(path.join(P5_SHOTS, f)); }
+  const p5Shot = (pg, name) => pg.screenshot({ path: path.join(P5_SHOTS, name) });
+
+  await step('P5 自媒体流程模板（桌面端作战桌）：下拉+说明+内联确认 → 套用后 8 步 m1..m8 + 模板日志 → 再次套用无新增不重复 → 本地未同步项目提示先同步 → 教练按自媒体步骤引导并真实推进 → 豆包对话引用当前步', async () => {
+    const P5_EMAIL = 'office-p5-e2e@test.local';
+    rt.supabase.createConfirmedUser(P5_EMAIL, OWNER_PASSWORD, [P5_PROJECT, P5_MOBILE_PROJECT]);
+    const p5Token = rt.supabase.signIn(P5_EMAIL, OWNER_PASSWORD).access_token;
+    const ctx = await newCtx({ width: 1440, height: 900 }, p5Token, P5_EMAIL);
+    const pg = await ctx.newPage();
+    watch(pg, 'office-p5-desktop');
+    pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    await pg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pg);
+
+    await pg.click('#ofQueueList .of-pj:has-text("自媒体 P5 模板测试项目")');
+    await pg.waitForSelector('#ofDrawer:not([hidden]) #ofTplCard', { timeout: 10000 });
+    const entry = await pg.evaluate(() => {
+      const card = document.getElementById('ofTplCard');
+      const sel = card.querySelector('#ofTplSelect');
+      const btn = card.querySelector('[data-of="apply-template"]');
+      const desc = card.querySelector('#ofTplDesc');
+      return {
+        opts: sel ? Array.from(sel.options).map((o) => o.value) : [],
+        selText: sel ? sel.options[sel.selectedIndex].textContent : '',
+        btn: btn ? btn.textContent.trim() : '', desc: desc ? desc.textContent : '',
+        confirm: !!card.querySelector('#ofTplConfirm'),
+      };
+    });
+    assert(entry.opts.length === 1 && entry.opts[0] === 'media-v1' && /自媒体内容生产 · P5/.test(entry.selText) && /8 步/.test(entry.selText), '模板下拉不符: ' + JSON.stringify(entry));
+    assert(/套用 P5 自媒体模板/.test(entry.btn) && /选题与热点核实/.test(entry.desc) && /\$BTC/.test(entry.desc), '模板说明/按钮文案不符: ' + JSON.stringify(entry));
+    assert(entry.confirm === false, '未点按钮前不应出现确认框');
+    await p5Shot(pg, '01-p5-template-entry.png');
+
+    // 未同步到云端的本地项目：明确提示先同步云端，不假装成功
+    await pg.evaluate(() => {
+      const k = 'actnow-projects-v1'; let l = [];
+      try { l = JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { l = []; }
+      if (!l.some((x) => x && x.id === 'p-local-only-e2e')) l.push({ id: 'p-local-only-e2e', name: '只在本地没同步的项目', updatedAt: Date.now() });
+      localStorage.setItem(k, JSON.stringify(l));
+    });
+    await pg.evaluate(() => window.__actnowOfficeTest.applyTemplate('p-local-only-e2e', 'media-v1'));
+    await pg.waitForFunction(() => /还没有同步到云端/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 5000 });
+    const localToast = await toastText(pg);
+    assert(/请先到项目记录页等待云同步完成或点「立即备份」/.test(localToast), '本地未同步项目应提示先同步云端: ' + localToast);
+
+    // 点按钮 → 内联确认（不直接写库）→ 确认套用
+    await pg.click('#ofTplCard [data-of="apply-template"]');
+    await pg.waitForSelector('#ofTplConfirm', { timeout: 5000 });
+    const confTxt = await pg.textContent('#ofTplConfirm');
+    assert(/确认套用/.test(confTxt) && /已有步骤保留/.test(confTxt) && /已完成步骤/.test(confTxt), '确认框文案不符: ' + confTxt.slice(0, 200));
+    let stored = storedOf(P5_EMAIL, P5_PROJECT.id);
+    assert(!stored.stepsTrack || stored.stepsTrack.length === 0, '确认前不应写库');
+    await p5Shot(pg, '02-p5-template-confirm.png');
+    await pg.click('#ofTplConfirm [data-of="apply-template-confirm"]');
+    await pg.waitForFunction(() => /已套用「自媒体内容生产 · P5」：新增 8 步/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 15000 });
+    await pg.waitForFunction(() => document.querySelectorAll('#ofDrawer .of-steps .of-step').length === 8, null, { timeout: 8000 });
+    const stepsInfo = await pg.evaluate(() => Array.from(document.querySelectorAll('#ofDrawer .of-steps .of-step')).map((li) => ({ t: li.querySelector('.of-step-t').textContent.trim(), st: li.querySelector('.of-step-st').textContent.trim() })));
+    assert(stepsInfo.length === 8 && stepsInfo[0].t === '选题与热点核实' && stepsInfo[5].t === '标题与封面定稿' && stepsInfo[7].t === '数据复盘', '作战桌 8 步列表不符: ' + JSON.stringify(stepsInfo.map((x) => x.t)));
+    assert(stepsInfo.every((x) => /待办/.test(x.st)), '新套用步骤应显示待办: ' + JSON.stringify(stepsInfo.map((x) => x.st)));
+    stored = storedOf(P5_EMAIL, P5_PROJECT.id);
+    assert(stored.stepsTrack.length === 8 && stored.stepsTrack[0].id === 'm1' && stored.stepsTrack[0].evidenceHint && stored.stepsTrack[0].prep && stored.stepsTrack[0].risks && stored.progressLogs.length === 1 && stored.progressLogs[0].kind === 'template' && stored.currentStepId === 'm1', '套用结果未写回主记录: ' + JSON.stringify({ n: stored.stepsTrack.length, l: stored.progressLogs.length, c: stored.currentStepId }));
+    assert(/^套用自媒体内容生产模板 P5，新增 8 步/.test(stored.progressLogs[0].text), '模板日志不符: ' + stored.progressLogs[0].text);
+    const logTextUi = await pg.evaluate(() => document.getElementById('ofDrawer').innerText);
+    assert(/套用模板/.test(logTextUi) && /新增 8 步/.test(logTextUi), '作战桌日志应显示模板套用');
+    await p5Shot(pg, '03-p5-template-applied.png');
+
+    // 再次套用：提示无新增、不产生重复步骤/日志
+    await pg.click('#ofTplCard [data-of="apply-template"]');
+    await pg.waitForSelector('#ofTplConfirm', { timeout: 5000 });
+    await pg.click('#ofTplConfirm [data-of="apply-template-confirm"]');
+    await pg.waitForFunction(() => /没有新增步骤/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 15000 });
+    const againToast = await toastText(pg);
+    assert(/没有新增步骤/.test(againToast) && /保留 8 步/.test(againToast), '重复套用提示不符: ' + againToast);
+    stored = storedOf(P5_EMAIL, P5_PROJECT.id);
+    assert(stored.stepsTrack.length === 8 && stored.progressLogs.length === 1, '重复套用不应产生重复步骤/日志: ' + JSON.stringify({ n: stored.stepsTrack.length, l: stored.progressLogs.length }));
+
+    // 教练：读取合并后的步骤并展示自媒体专属证据提示/准备/风险；带证据完成 → 核验 → 推进 m2
+    await pg.click('#ofDrawer .of-dtab:has-text("教练")');
+    await pg.waitForSelector('#ofDrawer .of-coach-card', { timeout: 8000 });
+    const coachTxt = await pg.evaluate(() => document.querySelector('#ofDrawer .of-coach-card').innerText);
+    assert(/当前第 1 步 \/ 共 8 步/.test(await pg.evaluate(() => document.getElementById('ofDrawer').innerText)), '教练应显示当前第 1 步/共 8 步');
+    assert(/选题与热点核实/.test(coachTxt) && /2 个可核查信源链接/.test(coachTxt) && /旧闻当热点/.test(coachTxt) && /2–3 条热点线索/.test(coachTxt), '教练未按自媒体第 1 步引导: ' + coachTxt.slice(0, 500));
+    await pg.fill('#ofCoachEvidence', 'https://example.com/p5/e2e-source.png');
+    await pg.fill('#ofCoachText', '已核实 2 个可核查信源');
+    await pg.click('#ofDrawer [data-of="coach"][data-op="done"]');
+    await pg.waitForFunction(() => /待核验/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 12000 });
+    await pg.waitForSelector('#ofDrawer [data-of="coach"][data-op="verify"]', { timeout: 12000 });
+    await pg.click('#ofDrawer [data-of="coach"][data-op="verify"]');
+    await pg.waitForFunction(() => /核验通过/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 12000 });
+    await pg.waitForFunction(() => document.querySelector('#ofDrawer .of-coach-card h4') && /素材与事实核对/.test(document.querySelector('#ofDrawer .of-coach-card h4').textContent || ''), null, { timeout: 10000 });
+    stored = storedOf(P5_EMAIL, P5_PROJECT.id);
+    assert(stored.stepsTrack[0].status === 'done' && stored.stepsTrack[0].evidenceUrl === 'https://example.com/p5/e2e-source.png' && stored.currentStepId === 'm2', '教练写回未推进到 m2: ' + JSON.stringify({ s: stored.stepsTrack[0].status, c: stored.currentStepId }));
+    // 豆包对话教练引用自媒体当前步（m2：事实核对 + UTC 时间/来源 + 风险）
+    await pg.fill('.of-chat-input[data-scope="coach"]', '这一步怎么做？');
+    await pg.click('.of-chat-send[data-scope="coach"]');
+    await pg.waitForFunction(() => {
+      const log = document.querySelector('.of-chat[data-chat-scope="coach"] .of-chat-log');
+      if (!log) return false;
+      const bots = log.querySelectorAll('.of-chat-msg--bot span');
+      const last = bots.length ? bots[bots.length - 1].textContent : '';
+      return /第 2\/8 步/.test(last) && /素材与事实核对/.test(last) && /UTC/.test(last) && /证据|清单/.test(last);
+    }, null, { timeout: 15000 });
+    await p5Shot(pg, '04-p5-coach-m2-chat.png');
+    await ctx.close();
+    return '入口下拉 media-v1（8 步）+ 说明含 $BTC；内联确认不写库；套用→8 步 m1..m8 + 模板日志 + currentStepId=m1；再次套用无新增/不重复；本地未同步项目提示先同步；教练展示证据提示/准备/风险并在核验后推进到 m2；豆包对话引用自媒体第 2 步';
+  });
+
+  await step('P5 自媒体流程模板（393px 手机端）：套用按钮与确认框可点不溢出 → 套用后 8 步无横向滚动 → 教练面板显示第 1/8 步与证据提示', async () => {
+    const p5Token = rt.supabase.signIn('office-p5-e2e@test.local', OWNER_PASSWORD).access_token;
+    const ctx = await newCtx({ width: 393, height: 852 }, p5Token, 'office-p5-e2e@test.local');
+    const pg = await ctx.newPage();
+    watch(pg, 'office-p5-mobile');
+    pg.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    await pg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(pg);
+    await pg.click('#ofQueueList .of-pj:has-text("自媒体 P5 手机端测试项目")');
+    await pg.waitForSelector('#ofDrawer:not([hidden]) #ofTplCard', { timeout: 10000 });
+    const info = await pg.evaluate(() => {
+      const card = document.getElementById('ofTplCard');
+      const btn = card.querySelector('[data-of="apply-template"]');
+      const r = btn.getBoundingClientRect(); const cr = card.getBoundingClientRect();
+      return { sw: document.documentElement.scrollWidth, bodySw: document.body.scrollWidth, btnW: r.width, btnH: r.height, inside: r.left >= cr.left - 1 && r.right <= cr.right + 1, cardOverflow: card.scrollWidth - card.clientWidth };
+    });
+    assert(info.sw <= 393 && info.bodySw <= 393 && info.btnW >= 80 && info.btnH >= 32 && info.inside && info.cardOverflow <= 1, '手机端模板按钮溢出或不可点: ' + JSON.stringify(info));
+    await p5Shot(pg, '05-p5-mobile-entry.png');
+    await pg.click('#ofTplCard [data-of="apply-template"]');
+    await pg.waitForSelector('#ofTplConfirm', { timeout: 5000 });
+    const r2 = await pg.evaluate(() => {
+      const c = document.getElementById('ofTplConfirm'); c.scrollIntoView({ block: 'center' });
+      const cr = c.getBoundingClientRect(); const b = c.querySelector('[data-of="apply-template-confirm"]'); const br = b.getBoundingClientRect();
+      return { sw: document.documentElement.scrollWidth, cw: c.scrollWidth - c.clientWidth, inside: br.left >= cr.left - 1 && br.right <= cr.right + 1 && br.top >= cr.top - 1 && br.bottom <= cr.bottom + 1, btnW: br.width, btnH: br.height, vh: window.innerHeight, top: br.top };
+    });
+    assert(r2.sw <= 393 && r2.cw <= 1 && r2.inside && r2.btnW >= 60 && r2.btnH >= 32 && r2.top > 0 && r2.top < r2.vh, '手机端确认框溢出或按钮不可点: ' + JSON.stringify(r2));
+    await p5Shot(pg, '06-p5-mobile-confirm.png');
+    const hit = await pg.evaluate(() => {
+      const b = document.querySelector('#ofTplConfirm [data-of="apply-template-confirm"]');
+      const r = b.getBoundingClientRect(); const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return el === b || b.contains(el);
+    });
+    assert(hit, '手机端「确认套用」按钮应位于最上层可点');
+    await pg.click('#ofTplConfirm [data-of="apply-template-confirm"]');
+    await pg.waitForFunction(() => /已套用「自媒体内容生产 · P5」：新增 8 步/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 15000 });
+    await pg.waitForFunction(() => document.querySelectorAll('#ofDrawer .of-steps .of-step').length === 8, null, { timeout: 8000 });
+    const mobInfo = await pg.evaluate(() => ({
+      sw: document.documentElement.scrollWidth, bodySw: document.body.scrollWidth,
+      drw: (() => { const d = document.getElementById('ofDrawerBody'); return d.scrollWidth - d.clientWidth; })(),
+      steps: Array.from(document.querySelectorAll('#ofDrawer .of-steps .of-step')).map((li) => li.querySelector('.of-step-t').textContent.trim()),
+    }));
+    assert(mobInfo.steps.length === 8 && mobInfo.steps[0] === '选题与热点核实' && mobInfo.steps[7] === '数据复盘', '手机端套用后步骤不符: ' + JSON.stringify(mobInfo.steps));
+    assert(mobInfo.sw <= 393 && mobInfo.bodySw <= 393 && mobInfo.drw <= 1, '手机端套用后出现横向滚动: ' + JSON.stringify({ sw: mobInfo.sw, body: mobInfo.bodySw, drw: mobInfo.drw }));
+    const storedM = storedOf('office-p5-e2e@test.local', P5_MOBILE_PROJECT.id);
+    assert(storedM.stepsTrack.length === 8 && storedM.currentStepId === 'm1' && storedM.progressLogs.length === 1, '手机端套用未写回主记录: ' + JSON.stringify({ n: storedM.stepsTrack.length, c: storedM.currentStepId, l: storedM.progressLogs.length }));
+    // 手机端再次套用：提示无新增（不重复建步骤）
+    await pg.click('#ofTplCard [data-of="apply-template"]');
+    await pg.waitForSelector('#ofTplConfirm', { timeout: 5000 });
+    await pg.click('#ofTplConfirm [data-of="apply-template-confirm"]');
+    await pg.waitForFunction(() => /没有新增步骤/.test((document.getElementById('ofToast') || {}).textContent || ''), null, { timeout: 15000 });
+    await p5Shot(pg, '07-p5-mobile-applied.png');
+    // 手机端教练：显示第 1/8 步、证据提示与风险；主按钮可点
+    await pg.click('#ofDrawer .of-dtab:has-text("教练")');
+    await pg.waitForSelector('#ofDrawer .of-coach-card', { timeout: 8000 });
+    const coachMobile = await pg.evaluate(() => ({
+      drawer: document.getElementById('ofDrawer').innerText,
+      card: document.querySelector('#ofDrawer .of-coach-card').innerText,
+      btn: (() => { const b = document.querySelector('#ofDrawer [data-of="coach"][data-op="done"]'); const r = b.getBoundingClientRect(); return { w: r.width, h: r.height }; })(),
+      sw: document.documentElement.scrollWidth, drw: (() => { const d = document.getElementById('ofDrawerBody'); return d.scrollWidth - d.clientWidth; })(),
+    }));
+    assert(/当前第 1 步 \/ 共 8 步/.test(coachMobile.drawer) && /选题与热点核实/.test(coachMobile.card) && /2 个可核查信源链接/.test(coachMobile.card) && /旧闻当热点/.test(coachMobile.card), '手机端教练未按自媒体步骤显示: ' + coachMobile.card.slice(0, 300));
+    assert(coachMobile.sw <= 393 && coachMobile.drw <= 1 && coachMobile.btn.w >= 60 && coachMobile.btn.h >= 30, '手机端教练面板溢出或按钮不可点: ' + JSON.stringify({ sw: coachMobile.sw, drw: coachMobile.drw, btn: coachMobile.btn }));
+    await p5Shot(pg, '08-p5-mobile-coach.png');
+    await ctx.close();
+    return '393×852：模板按钮/确认框可点且不溢出；套用 8 步无横向滚动；再次套用提示无新增；教练显示当前第 1/8 步、证据提示与风险';
+  });
+
+  await step('交给羊毛同事 Agent 接入卡（交接发布成功 + 办公室会客区）：发布后可复制接入提示词/参考客户端命令（含站点/token/邀请码/API 要点/安全边界）→ 撤销后禁用并说明原因；未发布/非本人空间禁用；静态资源不含 token', async () => {
+    await ownerCtx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE }).catch(() => {});
+    const tryCopy = async (pg, btnSel, textSel, toastId, okRe, mustHave, label) => {
+      await pg.bringToFront();
+      const visible = await pg.inputValue(textSel);
+      for (const k of mustHave) assert(visible.includes(k), label + ' 可见文本缺少: ' + k);
+      await pg.click(btnSel);
+      await pg.waitForFunction(([id, src]) => new RegExp(src).test((document.getElementById(id) || {}).textContent || ''), [toastId, okRe.source], { timeout: 6000 });
+      const t = await pg.evaluate((id) => (document.getElementById(id) || {}).textContent || '', toastId);
+      assert(okRe.test(t), label + ' 提示应成功或明确失败: ' + t);
+      if (/已复制/.test(t)) {
+        const norm = (x) => String(x == null ? '' : x).replace(/\r\n/g, '\n').trimEnd();
+        let clip = null;
+        for (let i = 0; i < 6; i++) {
+          try { clip = await pg.evaluate(() => navigator.clipboard.readText()); } catch (e) { clip = null; break; }
+          if (clip != null && norm(clip) === norm(visible)) break;
+          await pg.waitForTimeout(120);
+        }
+        if (clip != null) assert(norm(clip) === norm(visible), label + ' 剪贴板内容应与可见文本一致（长度 ' + norm(clip).length + ' vs ' + norm(visible).length + '）');
+        return label + '：已复制' + (clip != null ? '（剪贴板一致）' : '（提示成功）');
+      }
+      assert(/复制失败/.test(t), label + ' 应提示失败并保留可见文本');
+      return label + '：剪贴板不可用 → 以可见文本校验通过';
+    };
+
+    // 1) 项目记录页：重新发布已撤销的交接空间 → 「交接发布成功」出现接入卡
+    await idx.bringToFront();
+    await idx.evaluate(() => {
+      const cards = Array.from(document.querySelectorAll('#pjList .pj-card'));
+      const c = cards.find((x) => /DarkHorse/.test(x.textContent || ''));
+      const b = c && c.querySelector('.pj-btn-handoff');
+      if (b) b.click();
+    });
+    await idx.waitForSelector('#hoRoot [data-ho="close"]', { timeout: 15000 });
+    await idx.waitForSelector('#hoRoot [data-ho="publish"]', { timeout: 15000 });
+    await idx.evaluate(() => { document.querySelector('#hoRoot [data-ho="publish"]').click(); });
+    await idx.waitForSelector('#hoShareBox', { timeout: 20000 });
+    await idx.waitForSelector('#hoAgentCard[data-agent-card="ready"]', { timeout: 10000 });
+    const shareInfo = await idx.evaluate(() => ({
+      shareUrl: (document.getElementById('hoShareUrl') || {}).value || '',
+      invite: (document.getElementById('hoInviteCode') || {}).value || '',
+      prompt: (document.getElementById('hoAgentPrompt') || {}).value || '',
+      cmd: (document.getElementById('hoAgentCmd') || {}).value || '',
+      head: (document.querySelector('#hoAgentCard .ho-agent-head') || {}).textContent || '',
+      btn1: (document.querySelector('#hoAgentCard [data-ho="copy-agent-prompt"]') || {}).textContent || '',
+      btn2: (document.querySelector('#hoAgentCard [data-ho="copy-agent-cmd"]') || {}).textContent || '',
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    }));
+    const token2 = new URL(shareInfo.shareUrl).searchParams.get('t') || '';
+    const invite2 = shareInfo.invite;
+    assert(token2.length >= 40 && /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(invite2), '重新发布应拿到新 token/邀请码: ' + JSON.stringify({ len: token2.length, invite2 }));
+    assert(/交给羊毛同事 Agent/.test(shareInfo.head) && /复制接入提示词/.test(shareInfo.btn1) && /复制参考客户端命令/.test(shareInfo.btn2), '交接发布成功接入卡按钮文案不符: ' + JSON.stringify({ head: shareInfo.head, b1: shareInfo.btn1, b2: shareInfo.btn2 }));
+    for (const k of [BASE, token2, invite2, '/api/project-handoff-public', '/api/project-handoff-chat', 'guestLabel', '羊毛同事 Agent', 'needOwner', 'poll', 'feedback', '不要外泄 token 与邀请码', '不要编造']) {
+      assert(shareInfo.prompt.includes(k), '交接室接入提示词缺少: ' + k);
+    }
+    for (const k of ['ACTNOW_BASE="' + BASE + '"', 'HANDOFF_TOKEN="' + token2 + '"', 'HANDOFF_INVITE_CODE="' + invite2 + '"', 'scripts/handoff/wool-colleague-agent.mjs']) {
+      assert(shareInfo.cmd.includes(k), '参考客户端命令缺少: ' + k);
+    }
+    // token / 邀请码不写进页面静态资源（静态文件里绝对不能出现本次生成的动态值）
+    for (const rel of ['office.js', 'office.html', 'office-realtime.css', 'handoff-owner.js', 'handoff-owner.css', 'scripts/handoff/wool-colleague-agent.mjs']) {
+      const src = fs.readFileSync(path.join(REPO, rel), 'utf8');
+      assert(!src.includes(token2) && !src.includes(invite2), '页面静态资源不应包含动态 token/邀请码: ' + rel);
+    }
+    await p5Shot(idx, '09-wool-card-publish-success.png');
+    const c1 = await tryCopy(idx, '#hoAgentCard [data-ho="copy-agent-prompt"]', '#hoAgentPrompt', 'hoToast', /已复制羊毛同事 Agent 接入提示词|复制失败/, [BASE, token2, invite2, '不要外泄 token 与邀请码'], '交接室·接入提示词');
+    const c2 = await tryCopy(idx, '#hoAgentCard [data-ho="copy-agent-cmd"]', '#hoAgentCmd', 'hoToast', /已复制参考客户端命令|复制失败/, ['ACTNOW_BASE', 'HANDOFF_TOKEN', 'wool-colleague-agent.mjs'], '交接室·参考客户端命令');
+
+    // 2) 办公室会客区：同一浏览器 localStorage 里的分享信息生成接入卡（只在作者本人登录态可见）
+    await page.bringToFront();
+    await page.evaluate(() => window.__actnowOfficeTest.refresh());
+    await page.evaluate(() => window.__actnowOfficeTest.openVisitors('questions'));
+    await page.waitForSelector('#ofDrawer #ofAgentCard[data-agent-card="ready"]', { timeout: 10000 });
+    const officeCard = await page.evaluate(() => ({
+      prompt: (document.getElementById('ofAgentPrompt') || {}).value || '',
+      cmd: (document.getElementById('ofAgentCmd') || {}).value || '',
+      space: (document.getElementById('ofAgentCard') || {}).getAttribute('data-space'),
+      buttons: Array.from(document.querySelectorAll('#ofAgentCard .of-agent-actions button')).map((b) => ({ t: b.textContent.trim(), d: b.disabled })),
+      drawerOverflow: (() => { const d = document.getElementById('ofDrawerBody'); return d.scrollWidth - d.clientWidth; })(),
+    }));
+    assert(officeCard.buttons.length === 2 && /复制接入提示词/.test(officeCard.buttons[0].t) && officeCard.buttons[0].d === false && /复制参考客户端命令/.test(officeCard.buttons[1].t) && officeCard.buttons[1].d === false, '办公室接入卡按钮应可用: ' + JSON.stringify(officeCard.buttons));
+    for (const k of [BASE, token2, invite2, '/api/project-handoff-public', '/api/project-handoff-chat', 'guestLabel', '羊毛同事 Agent', 'needOwner', '不要外泄 token 与邀请码']) assert(officeCard.prompt.includes(k), '办公室接入提示词缺少: ' + k);
+    assert(officeCard.cmd.includes('HANDOFF_TOKEN="' + token2 + '"') && officeCard.cmd.includes('HANDOFF_INVITE_CODE="' + invite2 + '"'), '办公室参考客户端命令缺少 token/邀请码');
+    assert(officeCard.drawerOverflow <= 1, '办公室会客区抽屉不应横向溢出: ' + officeCard.drawerOverflow);
+    await p5Shot(page, '10-wool-card-office.png');
+    const c3 = await tryCopy(page, '#ofAgentCard [data-of="copy-agent-prompt"]', '#ofAgentPrompt', 'ofToast', /已复制羊毛同事 Agent 接入提示词|复制失败/, [BASE, token2, invite2], '办公室·接入提示词');
+    const c4 = await tryCopy(page, '#ofAgentCard [data-of="copy-agent-cmd"]', '#ofAgentCmd', 'ofToast', /已复制参考客户端命令|复制失败/, ['ACTNOW_BASE', 'wool-colleague-agent.mjs'], '办公室·参考客户端命令');
+
+    // 3) 撤销分享：localStorage 保存的分享信息即时清除，办公室接入卡变禁用并说明原因
+    await idx.bringToFront();
+    await idx.evaluate(() => { document.querySelector('#hoRoot [data-ho="revoke"]').click(); });
+    await idx.waitForFunction(() => { const s = window.ActNowHandoff && window.ActNowHandoff.state; return s && s.space && s.space.status === 'revoked'; }, null, { timeout: 15000 });
+    const stashAfterRevoke = await idx.evaluate(() => { try { return JSON.parse(localStorage.getItem('actnow-handoff-share-v1') || '{}'); } catch (e) { return {}; } });
+    assert(Object.keys(stashAfterRevoke).length === 0, '撤销后应清除本地分享信息: ' + JSON.stringify(Object.keys(stashAfterRevoke)));
+    await idx.click('#hoRoot [data-ho="close"]');
+    await page.bringToFront();
+    await page.evaluate(() => window.__actnowOfficeTest.refresh());
+    await page.evaluate(() => window.__actnowOfficeTest.openVisitors('questions'));
+    await page.waitForSelector('#ofDrawer #ofAgentCard[data-agent-card="disabled"]', { timeout: 10000 });
+    const offCard = await page.evaluate(() => ({
+      text: document.getElementById('ofAgentCard').innerText,
+      disabled: Array.from(document.querySelectorAll('#ofAgentCard .of-agent-actions button')).map((b) => b.disabled),
+    }));
+    assert(offCard.disabled.length === 2 && offCard.disabled.every((x) => x === true), '未发布/已撤销时两个复制按钮都应禁用: ' + JSON.stringify(offCard.disabled));
+    assert(/还没有可用的已发布交接包/.test(offCard.text) && /交给羊毛同事/.test(offCard.text), '禁用时应说明原因: ' + offCard.text.slice(0, 200));
+    await p5Shot(page, '11-wool-card-office-disabled.png');
+
+    // 4) 未发布过交接包的其他账号（新浏览器上下文）：同样禁用；即使本地塞入别人的空间也不会显示 token
+    const freshToken = rt.supabase.signIn('office-p5-e2e@test.local', OWNER_PASSWORD).access_token;
+    const freshCtx = await newCtx({ width: 1280, height: 800 }, freshToken, 'office-p5-e2e@test.local');
+    const fpg = await freshCtx.newPage();
+    watch(fpg, 'office-wool-fresh');
+    await fpg.addInitScript(() => {
+      try { localStorage.setItem('actnow-handoff-share-v1', JSON.stringify({ 'fake-other-space': { spaceId: 'fake-other-space', token: 'FAKE_TOKEN_SHOULD_NOT_SHOW', inviteCode: 'AAAA-BBBB', projectName: '别人的项目', savedAt: Date.now() } })); } catch (e) { /* ignore */ }
+    });
+    await fpg.goto(BASE + '/office.html?poll=600000', { waitUntil: 'load', timeout: 45000 });
+    await waitReady(fpg);
+    await fpg.evaluate(() => window.__actnowOfficeTest.openVisitors('questions'));
+    await fpg.waitForSelector('#ofDrawer #ofAgentCard[data-agent-card="disabled"]', { timeout: 10000 });
+    const freshText = await fpg.evaluate(() => document.getElementById('ofDrawer').innerText);
+    assert(!freshText.includes('FAKE_TOKEN_SHOULD_NOT_SHOW') && !freshText.includes('AAAA-BBBB'), '非本人空间/伪造缓存不应出现在页面');
+    const freshDisabled = await fpg.evaluate(() => Array.from(document.querySelectorAll('#ofAgentCard .of-agent-actions button')).every((b) => b.disabled));
+    assert(freshDisabled, '未发布交接包时按钮应禁用');
+    await freshCtx.close();
+    await p5Shot(page, '12-wool-card-fresh-disabled.png');
+    return '交接发布成功卡与办公室会客区卡均就绪（提示词含站点/token/邀请码/API 要点/安全边界；命令含 3 个变量）；' + [c1, c2, c3, c4].join('；') + '；撤销后本地保存即时清除且按钮禁用说明原因；未发布/非本人空间禁用且不泄露伪造 token；静态资源不含动态 token/邀请码';
+  });
+
+  await step('第 3 块文档与参考客户端：羊毛同事指南 / P5 模板文档 / P5-羊毛报告 / 数据契约；wool-colleague-agent.mjs --help 与无写死 token', async () => {
+    const guide = fs.readFileSync(path.join(REPO, 'docs/wool-colleague-agent-guide.md'), 'utf8');
+    for (const k of ['{{BASE_URL}}', '{{TOKEN}}', '{{INVITE_CODE}}', '羊毛同事 Agent', '能做什么', '不能做什么', 'guestLabel', 'needOwner', 'poll', 'feedback', 'wool-colleague-agent.mjs', 'HANDOFF_TOKEN', 'HANDOFF_INVITE_CODE', '不要外泄', 'fieldNotes']) {
+      assert(guide.includes(k), '羊毛同事指南缺少: ' + k);
+    }
+    const tplDoc = fs.readFileSync(path.join(REPO, 'docs/office-selfmedia-template.md'), 'utf8');
+    for (const k of ['media-v1', '自媒体内容生产', '选题与热点核实', '素材与事实核对', '脚本与分镜', '配音与字幕', '剪辑与包装', '标题与封面定稿', '发布与归档', '数据复盘', 'apply_template', 'append', 'replace_pending', 'addedIds', 'skippedIds', '$BTC', '9:16', 'UTC', 'curl', 'currentStepId', '幂等']) {
+      assert(tplDoc.includes(k), 'P5 模板文档缺少: ' + k);
+    }
+    const report = fs.readFileSync(path.join(REPO, 'docs/office-p5-wool-report.md'), 'utf8');
+    for (const k of ['wool-colleague-agent.mjs', 'media-v1', 'apply_template', '20270108000000_office_agent_tasks.sql', 'api-smoke', 'e2e', 'AGENT_TASK_TOKEN', 'HANDOFF_TOKEN', '20270107c', 'office-p5-test']) {
+      assert(report.includes(k), 'P5-羊毛报告缺少: ' + k);
+    }
+    const contract = fs.readFileSync(path.join(REPO, 'docs/office-data-contract.md'), 'utf8');
+    for (const k of ['media-v1', 'apply_template', 'template', 'evidenceHint', 'wool-colleague-agent.mjs', 'actnow-handoff-share-v1']) {
+      assert(contract.includes(k), '数据契约缺少第 3 块内容: ' + k);
+    }
+    for (const p of ['/docs/wool-colleague-agent-guide.md', '/docs/office-selfmedia-template.md', '/docs/office-p5-wool-report.md']) {
+      const r = await fetch(BASE + p);
+      assert(r.status === 200, '文档未随站点提供: ' + p);
+    }
+    const woolSrc = fs.readFileSync(path.join(REPO, 'scripts/handoff/wool-colleague-agent.mjs'), 'utf8');
+    assert(!woolSrc.includes('local-agent-task-token') && !woolSrc.includes('SUPABASE') && !woolSrc.includes('actnow-auth-v1'), '参考客户端不应写死 token 或读取登录态 / Supabase');
+    assert(woolSrc.includes('ACTNOW_BASE') && woolSrc.includes('HANDOFF_TOKEN') && woolSrc.includes('HANDOFF_INVITE_CODE'), '参考客户端应只依赖 3 个环境变量');
+    const help = execFileSync(process.execPath, [path.join(REPO, 'scripts/handoff/wool-colleague-agent.mjs'), '--help'], { env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 15000 });
+    for (const k of ['ACTNOW_BASE', 'HANDOFF_TOKEN', 'HANDOFF_INVITE_CODE', '--dry-package', '羊毛同事 Agent']) assert(help.includes(k), 'wool-colleague-agent --help 缺少: ' + k);
+    const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
+    for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
+      const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
+      assert(mm && mm[1] === '20270107c', f + ' 版本号应为 20270107c: ' + (mm && mm[1]));
+    }
+    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107c';
   });
 
   /* ================================================================ 5. 收尾检查 */

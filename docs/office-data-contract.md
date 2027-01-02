@@ -1,6 +1,6 @@
 # ActNow · AI 协作办公室 · 数据契约（P0）
 
-> 版本：2027-01-07（第 2 块补全）· 对应迁移 `20270103000000_office.sql`、`20270104000000_office_bubble.sql`、`20270108000000_office_agent_tasks.sql`
+> 版本：2027-01-07（第 3 块补全：P5 自媒体流程模板 + 羊毛同事 Agent 接入）· 对应迁移 `20270103000000_office.sql`、`20270104000000_office_bubble.sql`、`20270108000000_office_agent_tasks.sql`
 > 单一事实源：项目主记录仍在账号 `user_metadata.actnow_projects`（客户端 `localStorage` 键 `actnow-projects-v1` 自动同步）。
 > 本契约新增的都是**派生视图**或**协作表**：`office_agents`（注册表/心跳/气泡）、`office_events`（事件收件箱）、`office_agent_tasks`（Agent 任务队列投影，见 §5.2）。
 
@@ -121,11 +121,11 @@
 | 字段 | 说明 |
 | --- | --- |
 | `roles` | 7 个角色 → `agent_id`。缺省按默认值班表；只能指派 `office_agents` 里已注册的 Agent。`update_roles` 会写 `roleMeta[k] = { assignedAt, assignedBy }`。 |
-| `stepsTrack[]` | 步骤执行轨迹。旧记录没有该字段时由 `steps` 文本（`1. 2. 3.`）派生；项目 `completed=true` 时派生为全部 `done`。`instruction` 供教练面板「为什么做 / 点哪里 / 需要准备什么」。 |
+| `stepsTrack[]` | 步骤执行轨迹。旧记录没有该字段时由 `steps` 文本（`1. 2. 3.`）派生；项目 `completed=true` 时派生为全部 `done`。`instruction` 供教练面板「为什么做 / 点哪里 / 需要准备什么」。流程模板步骤（`id` 如 `m1..m8`）另带可选附加字段 `evidenceHint`（交什么证据）/ `prep`（需要准备）/ `risks`（易漏点），仅非空时保留，旧步骤不受影响。 |
 | `stepsTrack[].status` | `pending` 待办 · `in_progress` 进行中 · `self_reported` 自报完成·待补证据 · `verify_pending` 待核验 · `done` 已完成 · `blocked` 卡住 · `skipped` 已跳过 |
 | `evidenceRequired / evidenceUrl` | 需要交什么证据 / 已提交的证据链接（只接受 http/https） |
 | `verifiedBy` | 核验人 `agent_id`（如 `doubao`、`owner`）；未核验为空 |
-| `progressLogs[]` | 进度日志（时间、步骤、上报人 actor/actorName、类型 kind、文字、证据、下一步 next、指派 assignee、状态 open/done）。`kind`: `done / stuck / skip / evidence / verify / assign / note / agent_claim / agent_progress / agent_result`（后三者由 Agent 任务动作写入，actor=agent_id） |
+| `progressLogs[]` | 进度日志（时间、步骤、上报人 actor/actorName、类型 kind、文字、证据、下一步 next、指派 assignee、状态 open/done）。`kind`: `done / stuck / skip / evidence / verify / assign / note / agent_claim / agent_progress / agent_result / template`（`agent_*` 由 Agent 任务动作写入，actor=agent_id；`template` 由 `apply_template` 写入） |
 | `earnings.invested / realized` | 已投入 / 已实现现金（`null` 显示「—」，不编造） |
 | `earnings.items[].kind` | `claimed` 已领取未变现 · `pending` 待发放 · `recurring` 周期产出 · `info` 其他 |
 | `earnings.expected.kind` | `estimated`（有公开价格/来源才允许，带 amount/confidence/formula/sources）或 `unvaluable`（**不可估值**，amount 恒为 `null`，必须写 reason） |
@@ -154,6 +154,16 @@
 | `skip` | → `skipped`；未关闭任务 `cancelled` | kind=`skip` | 若原为 blocked 则自动归档事件；`agent_result` 事件同步归档 |
 
 所有写入：`actor`（agent_id）= 操作者，`updatedAt=Date.now()`，写回账号 `user_metadata.actnow_projects`（同时更新 `actnow_projects_updated_at`）。旧步骤/角色/收益/日志字段在写入前先派生补齐，不会丢失原有记录字段。
+
+### 4.1 套用流程模板（`apply_template`，模板定义在 `functions/api/_office-templates.js`）
+
+- 同一份模板定义由前后端共用：`GET /api/office/state` 返回 `templates` 摘要（`id / name / shortName / description / stepCount`）；`POST /api/office/action { action:'apply_template', projectId, templateId:'media-v1', mode? }` 执行合并。
+- 已上线模板：`media-v1`「自媒体内容生产 · P5」8 步（`m1..m8`：选题与热点核实 → 素材与事实核对 → 脚本与分镜 → 配音与字幕 → 剪辑与包装 → 标题与封面定稿 → 发布与归档 → 数据复盘），每步含 `title / instruction / evidenceRequired / evidenceHint / prep / risks`。
+- 幂等规则：默认 `mode=append` 只补缺失（已存在同 `id` 的步骤不覆盖，保护已完成 / 已有证据 / 进度日志）；`mode=replace_pending` 只刷新仍为纯待办（`status=pending` 且无证据/无完成时间/无指派）的步骤文案，不重置状态；已存在且已完成/有证据的步骤始终跳过。
+- 有新增或刷新时：`currentStepId = 当前未完成步骤`（追加到空项目时为 `m1`），追加一条 `progressLogs`：`{ kind:'template', actor:'owner', text:'套用自媒体内容生产模板 P5，新增 N 步，保留 M 步…', next:'第 X 步：…' }`，`updatedAt=Date.now()`；不修改 `completed` 与其它项目。
+- 无新增且无刷新（重复套用）：不改步骤 / 日志 / `updatedAt`，返回 `noChange:true`、`addedIds:[]`、`skippedIds:[...]`、`log:null`。
+- 返回：`{ ok:true, project, template, addedIds, skippedIds, replacedIds, added, skipped, replaced, noChange, log }`。错误：401 `unauthorized`、400 `project_required / template_required / unknown_template / bad_mode`、404 `project_not_found`（他人或不存在项目）。
+- 前端入口：办公室作战桌「套用流程模板」下拉 + 内联确认；本地未同步到云端的项目会提示先同步云端再套用（`project_not_found` 同样映射为同步提示）。详见 `docs/office-selfmedia-template.md`。
 
 ## 5. 事件收件箱（`office_events`）
 
@@ -193,8 +203,9 @@
 | 方法 | 路径 | 鉴权 | 说明 |
 | --- | --- | --- | --- |
 | GET | `/api/office/state` | 用户 Bearer | 办公室全量状态：`agents / projects / handoff / events / kpis / due / today / serverNow` |
-| POST | `/api/office/action` | 用户 Bearer | `coach` / `update_roles` / `ack_event` / `agents` |
+| POST | `/api/office/action` | 用户 Bearer | `coach` / `apply_template`（套用流程模板 `media-v1`，幂等合并进 `stepsTrack`） / `update_roles` / `ack_event` / `agents` |
 | POST | `/api/office/action` | `AGENT_TASK_TOKEN` | `heartbeat` / `agent_message`（真实 Agent 气泡消息，写入 `bubble_*`） / `agent_claim` / `agent_progress` / `agent_result` |
 | GET | `/api/office/agent-inbox?agentId=muse-1` | `AGENT_TASK_TOKEN` | 该 Agent 的 `pending/claimed/in_progress/submitted` 任务（不含 owner 账号/收益明细等隐私字段）；未配置 token 403 `agent_token_not_configured`；用户登录 token 403 `agent_token_required` |
 | POST | `/api/office/coach-chat` | 用户 Bearer | 豆包 AI 对话教练（只基于当前用户自己的项目 + 当前步骤；模型未配置 503 `model_not_configured`；最近 20 条保存到项目记录 `coachChat`） |
-| POST | `/api/project-handoff` 等 | 用户 / 访客 | 交接包发布、会客区回复、反馈审核（沿用既有接口，见 `docs/project-handoff-agent-api.md`） |
+| POST | `/api/project-handoff` 等 | 用户 / 访客 | 交接包发布、会客区回复、反馈审核（沿用既有接口，见 `docs/project-handoff-agent-api.md`）；发布成功后作者浏览器 `localStorage["actnow-handoff-share-v1"]`（键为 `spaceId`）临时保存 `{ spaceId, projectId, projectName, shareUrl, token, inviteCode, version, expiresAt, allowFeedback, savedAt }`，仅用于在「交接发布成功 / 办公室会客区」生成「交给羊毛同事 Agent」接入卡（含接入提示词与参考客户端命令）；撤销时立即删除；办公室只为当前登录用户自己且状态为 `published` 的 `spaceId` 渲染，不写入静态资源或日志 |
+| — | `scripts/handoff/wool-colleague-agent.mjs` | 环境变量 `ACTNOW_BASE / HANDOFF_TOKEN / HANDOFF_INVITE_CODE` | 外部「羊毛同事 Agent」参考客户端（不读登录态 / Supabase key）：读公开包 → 资料内提问 → 资料外/隐私问题（`needOwner`）→ 轮询作者回复 → 提交实操反馈；`--dry-package` 只读公开包；见 `docs/wool-colleague-agent-guide.md` |

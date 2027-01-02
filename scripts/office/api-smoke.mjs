@@ -2,9 +2,11 @@
 // 运行：node scripts/office/api-smoke.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startRuntime } from '../handoff/runtime.mjs';
-import { DARKHORSE, ACTIVE_PROJECT, TASK_A, TASK_B, CHAT_PROJECT } from './fixtures.mjs';
+import { DARKHORSE, ACTIVE_PROJECT, TASK_A, TASK_B, CHAT_PROJECT, P5_PROJECT, P5_MOBILE_PROJECT, WOOL_PROJECT } from './fixtures.mjs';
+import { mergeTemplateSteps, buildTemplateSteps, getTemplate } from '../../functions/api/_office-templates.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -275,14 +277,14 @@ try {
     return '未配置 → 心跳/消息均 403 agent_token_not_configured；恢复后推送成功';
   });
 
-  await step('静态资源：office.html 资源版本统一为 20270107b；主题含折叠胶囊/磨砂玻璃；office-realtime.css 含同步/对话样式；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA', async () => {
+  await step('静态资源：office.html 资源版本统一为 20270107c；主题含折叠胶囊/磨砂玻璃；office-realtime.css 含同步/对话/模板/接入卡样式；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA', async () => {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
-      assert(html.includes(f + '?v=20270107b'), f + ' 未引用 20270107b 版本');
+      assert(html.includes(f + '?v=20270107c'), f + ' 未引用 20270107c 版本');
     }
     assert(html.includes('id="ofSync"'), 'office.html 缺少自动同步指示 #ofSync');
     const rtcss = fs.readFileSync(path.join(REPO, 'office-realtime.css'), 'utf8');
-    for (const k of ['.of-sync', '.of-sync-upd', '.of-chat', '.of-chat-input', '.of-chat-send', '.of-chat-msg--bot', '.of-chat-err']) {
+    for (const k of ['.of-sync', '.of-sync-upd', '.of-chat', '.of-chat-input', '.of-chat-send', '.of-chat-msg--bot', '.of-chat-err', '.of-tpl-card', '.of-tpl-confirm', '.of-agent-card', '.of-agent-text']) {
       assert(rtcss.includes(k), 'office-realtime.css 缺少样式: ' + k);
     }
     const css = fs.readFileSync(path.join(REPO, 'office-agent-theme.css'), 'utf8');
@@ -300,8 +302,12 @@ try {
       assert(png.readUInt32BE(16) === 1024 && png.readUInt32BE(20) === 1024 && png[24] === 8 && png[25] === 6, id + '.png 应为 1024×1024 8bit RGBA');
     }
     const off = await fetch(BASE + '/office.html');
-    assert(off.status === 200 && /20270107b/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
-    return '6 个资源版本 20270107b；主题含折叠/玻璃/--tail-x；realtime.css 含同步与对话样式；4 张 PNG 与 base64 解码字节一致（1024×1024 RGBA）';
+    assert(off.status === 200 && /20270107c/.test(await off.text()), '本地站点 office.html 未返回新版本资源');
+    const hcss = fs.readFileSync(path.join(REPO, 'handoff-owner.css'), 'utf8');
+    assert(hcss.includes('.ho-agent-card'), 'handoff-owner.css 缺少接入卡样式 .ho-agent-card');
+    const indexHtml = fs.readFileSync(path.join(REPO, 'index.html'), 'utf8');
+    assert(indexHtml.includes('/handoff-owner.css?v=20270102b') && indexHtml.includes('/handoff-owner.js?v=20270102b'), 'index.html 交接室资源应升级到 20270102b');
+    return '6 个资源版本 20270107c；主题含折叠/玻璃/--tail-x；realtime.css 含同步/对话/模板/接入卡样式；handoff-owner 资源 20270102b；4 张 PNG 与 base64 解码字节一致（1024×1024 RGBA）';
   });
 
   /* ================================================================ 第 2 块：Agent 任务闭环 + 豆包对话教练 */
@@ -679,6 +685,273 @@ try {
     assert(over.status === 429 && over.j.code === 'rate_limited', '第 21 次应 429 rate_limited: ' + over.status + JSON.stringify(over.j));
     assert(Number(over.j.retryAfter) >= 1 && Number(over.retryAfter) >= 1, '429 应带 retryAfter/retry-after: ' + JSON.stringify({ a: over.j.retryAfter, h: over.retryAfter }));
     return '20 次成功 → 第 21 次 429 rate_limited（retryAfter=' + over.j.retryAfter + '）';
+  });
+
+  /* ================================================================ 第 3 块：P5 自媒体流程模板 + 羊毛同事参考客户端 */
+  const P5_EMAIL = 'office-p5@test.local';
+  const P5_OTHER = 'office-p5-other@test.local';
+  rt.supabase.createConfirmedUser(P5_EMAIL, 'Passw0rd!23', [P5_PROJECT, P5_MOBILE_PROJECT]);
+  rt.supabase.createConfirmedUser(P5_OTHER, 'Passw0rd!23', [ACTIVE_PROJECT]);
+  const p5Tok = rt.supabase.signIn(P5_EMAIL, 'Passw0rd!23').access_token;
+  const p5OtherTok = rt.supabase.signIn(P5_OTHER, 'Passw0rd!23').access_token;
+  const p5Stored = (id) => projOf(P5_EMAIL, id);
+
+  await step('apply_template 鉴权与参数校验：401 / 缺参 400 / 未知模板 400 / 非法 mode 400 / 越权或不存在 404，失败不改记录', async () => {
+    const before = JSON.stringify(p5Stored(P5_PROJECT.id));
+    const unauth = await act('', { action: 'apply_template', projectId: P5_PROJECT.id, templateId: 'media-v1' });
+    assert(unauth.status === 401 && unauth.j.code === 'unauthorized', '未登录应 401: ' + unauth.status + JSON.stringify(unauth.j));
+    const noProj = await act(p5Tok, { action: 'apply_template', templateId: 'media-v1' });
+    assert(noProj.status === 400 && noProj.j.code === 'project_required', '缺 projectId 应 400: ' + noProj.status + JSON.stringify(noProj.j));
+    const noTpl = await act(p5Tok, { action: 'apply_template', projectId: P5_PROJECT.id });
+    assert(noTpl.status === 400 && noTpl.j.code === 'template_required', '缺 templateId 应 400: ' + noTpl.status + JSON.stringify(noTpl.j));
+    const badTpl = await act(p5Tok, { action: 'apply_template', projectId: P5_PROJECT.id, templateId: 'hacker-v9' });
+    assert(badTpl.status === 400 && badTpl.j.code === 'unknown_template', '未知模板应 400 unknown_template: ' + badTpl.status + JSON.stringify(badTpl.j));
+    const badMode = await act(p5Tok, { action: 'apply_template', projectId: P5_PROJECT.id, templateId: 'media-v1', mode: 'overwrite' });
+    assert(badMode.status === 400 && badMode.j.code === 'bad_mode', '非法 mode 应 400 bad_mode: ' + badMode.status + JSON.stringify(badMode.j));
+    const cross = await act(p5OtherTok, { action: 'apply_template', projectId: P5_PROJECT.id, templateId: 'media-v1' });
+    assert(cross.status === 404 && cross.j.code === 'project_not_found', '越权项目应 404 project_not_found: ' + cross.status + JSON.stringify(cross.j));
+    const missing = await act(p5Tok, { action: 'apply_template', projectId: 'p-not-exist', templateId: 'media-v1' });
+    assert(missing.status === 404 && missing.j.code === 'project_not_found', '不存在项目应 404: ' + missing.status + JSON.stringify(missing.j));
+    assert(JSON.stringify(p5Stored(P5_PROJECT.id)) === before, '失败请求不应修改主记录');
+    const st = await state(p5Tok);
+    assert(st.status === 200 && Array.isArray(st.j.templates) && st.j.templates.length === 1, 'state 应返回同一份模板摘要: ' + JSON.stringify(st.j.templates));
+    const tpl = st.j.templates[0];
+    assert(tpl.id === 'media-v1' && tpl.name === '自媒体内容生产 · P5' && tpl.stepCount === 8 && /选题/.test(tpl.description) && /\$BTC/.test(tpl.description), '模板摘要不符: ' + JSON.stringify(tpl));
+    const emptyP = st.j.projects.find((p) => p.id === P5_PROJECT.id);
+    assert(emptyP && emptyP.stepsTrack.length === 0, '前置：模板测试项目应无步骤: ' + JSON.stringify(emptyP && emptyP.stepsTrack));
+    return '401 / 400 project_required / 400 template_required / 400 unknown_template / 400 bad_mode / 404 越权与不存在；state.templates 返回 media-v1（8 步）';
+  });
+
+  await step('首次套用 media-v1：合并 8 步（m1..m8，含说明/证据提示/准备/风险）→ currentStepId=m1 + 模板日志；不改其它项目', async () => {
+    const otherBefore = JSON.stringify(p5Stored(P5_MOBILE_PROJECT.id));
+    const r = await act(p5Tok, { action: 'apply_template', projectId: P5_PROJECT.id, templateId: 'media-v1' });
+    assert(r.status === 200 && r.j.ok, '首次套用失败: ' + r.status + JSON.stringify(r.j).slice(0, 300));
+    assert(r.j.noChange === false && r.j.added === 8 && r.j.skipped === 0 && r.j.replaced === 0, '首次套用计数不符: ' + JSON.stringify({ a: r.j.added, s: r.j.skipped, r: r.j.replaced, n: r.j.noChange }));
+    assert(JSON.stringify(r.j.addedIds) === JSON.stringify(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']), 'addedIds 应顺序为 m1..m8: ' + JSON.stringify(r.j.addedIds));
+    assert(Array.isArray(r.j.skippedIds) && r.j.skippedIds.length === 0 && Array.isArray(r.j.replacedIds) && r.j.replacedIds.length === 0, 'skippedIds/replacedIds 应为空');
+    const p = r.j.project;
+    assert(p.stepsTrack.length === 8 && p.stepsTrack.every((s, i) => s.id === 'm' + (i + 1) && s.status === 'pending' && s.title && s.instruction && s.evidenceRequired === true && s.evidenceHint && s.prep && s.risks), '步骤结构不完整: ' + JSON.stringify(p.stepsTrack[0]));
+    assert(p.stepsTrack[0].title === '选题与热点核实' && /信源/.test(p.stepsTrack[0].instruction) && /信源链接/.test(p.stepsTrack[0].evidenceHint), '第 1 步内容不符: ' + JSON.stringify(p.stepsTrack[0]));
+    assert(p.stepsTrack[1].title === '素材与事实核对' && /UTC/.test(p.stepsTrack[1].instruction), '第 2 步应要求 UTC 时间与来源');
+    assert(p.stepsTrack[2].title === '脚本与分镜' && p.stepsTrack[3].title === '配音与字幕' && p.stepsTrack[4].title === '剪辑与包装', '第 3/4/5 步标题不符');
+    assert(p.stepsTrack[4].instruction.includes('9:16') && p.stepsTrack[4].instruction.includes('1080'), '第 5 步应写清竖屏比例');
+    assert(p.stepsTrack[5].title === '标题与封面定稿' && p.stepsTrack[5].instruction.includes('$BTC') && p.stepsTrack[5].instruction.includes('币安广场') && p.stepsTrack[5].instruction.includes('不臆造'), '第 6 步应含 $BTC 标签与不臆造交易对');
+    assert(p.stepsTrack[6].title === '发布与归档' && p.stepsTrack[7].title === '数据复盘' && /24h/.test(p.stepsTrack[7].instruction) && /72h/.test(p.stepsTrack[7].instruction), '第 7/8 步内容不符');
+    assert(p.currentStepId === 'm1' && r.j.log && r.j.log.kind === 'template', 'currentStepId 应为 m1 且写模板日志: ' + p.currentStepId + ' ' + JSON.stringify(r.j.log));
+    assert(/^套用自媒体内容生产模板 P5，新增 8 步/.test(r.j.log.text) && r.j.log.actor === 'owner' && /第 1 步：选题与热点核实/.test(r.j.log.next), '模板日志文案不符: ' + JSON.stringify(r.j.log));
+    const saved = p5Stored(P5_PROJECT.id);
+    assert(saved.stepsTrack.length === 8 && saved.progressLogs.length === 1 && saved.progressLogs[0].kind === 'template' && saved.currentStepId === 'm1', '主记录未持久化 8 步 / 模板日志');
+    assert(JSON.stringify(p5Stored(P5_MOBILE_PROJECT.id)) === otherBefore, '套用不应改动其它项目');
+    const st = await state(p5Tok);
+    const view = st.j.projects.find((x) => x.id === P5_PROJECT.id);
+    assert(view.stepsProgress.total === 8 && view.stepsProgress.pending === 8 && view.stepsTrack[0].evidenceHint, 'state 应反映合并后的步骤与附加说明');
+    return '新增 8 步 m1..m8（含 evidenceHint/prep/risks）；currentStepId=m1；日志「' + r.j.log.text + '」；其它项目零改动';
+  });
+
+  await step('重复套用幂等：0 新增、保留已完成步骤/证据/日志/currentStepId；replace_pending 只刷新纯待办步骤', async () => {
+    // 先用教练把 m1 推进到已完成（带证据）
+    const done = await act(p5Tok, { action: 'coach', projectId: P5_PROJECT.id, stepId: 'm1', op: 'done', evidenceUrl: 'https://example.com/p5/source-1.png', text: '已附 2 个信源链接' });
+    assert(done.status === 200 && done.j.ok && done.j.project.stepsTrack[0].status === 'verify_pending', 'm1 应 verify_pending: ' + JSON.stringify(done.j).slice(0, 200));
+    const ver = await act(p5Tok, { action: 'coach', projectId: P5_PROJECT.id, stepId: 'm1', op: 'verify' });
+    assert(ver.status === 200 && ver.j.ok && ver.j.project.stepsTrack[0].status === 'done' && ver.j.project.currentStepId === 'm2', 'm1 应 done 且推进 m2: ' + JSON.stringify({ s: ver.j.project.stepsTrack[0].status, c: ver.j.project.currentStepId }));
+    const before = JSON.stringify(p5Stored(P5_PROJECT.id));
+    const beforeLogs = p5Stored(P5_PROJECT.id).progressLogs.length;
+    assert(beforeLogs === 3, '前置：应有 1 条模板日志 + done + verify 共 3 条: ' + beforeLogs);
+    const again = await act(p5Tok, { action: 'apply_template', projectId: P5_PROJECT.id, templateId: 'media-v1' });
+    assert(again.status === 200 && again.j.ok, '重复套用应 200: ' + again.status + JSON.stringify(again.j).slice(0, 200));
+    assert(again.j.noChange === true && again.j.added === 0 && again.j.skipped === 8 && again.j.replaced === 0 && again.j.log === null, '重复套用应无新增无日志: ' + JSON.stringify({ n: again.j.noChange, a: again.j.added, s: again.j.skipped, r: again.j.replaced, log: again.j.log && again.j.log.kind }));
+    assert(JSON.stringify(again.j.addedIds) === '[]' && JSON.stringify(again.j.skippedIds) === JSON.stringify(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']), 'skippedIds 应为 m1..m8');
+    assert(JSON.stringify(p5Stored(P5_PROJECT.id)) === before, '重复套用不得改动主记录（步骤/证据/日志/updatedAt 全部保留）');
+    const m1 = again.j.project.stepsTrack.find((s) => s.id === 'm1');
+    assert(m1.status === 'done' && m1.evidenceUrl === 'https://example.com/p5/source-1.png' && m1.completedAt && again.j.project.currentStepId === 'm2', '已完成步骤/证据/currentStepId 应保留: ' + JSON.stringify({ s: m1.status, e: m1.evidenceUrl, c: again.j.project.currentStepId }));
+    assert(again.j.project.stepsTrack.length === 8 && again.j.project.progressLogs.length === beforeLogs, '重复套用不应产生重复步骤或新日志');
+
+    // replace_pending：只刷新仍为纯待办（无证据/未完成/无指派）的步骤；已完成 m1 保持原样
+    const rep = await act(p5Tok, { action: 'apply_template', projectId: P5_PROJECT.id, templateId: 'media-v1', mode: 'replace_pending' });
+    assert(rep.status === 200 && rep.j.ok && rep.j.noChange === false, 'replace_pending 应成功: ' + rep.status + JSON.stringify(rep.j).slice(0, 240));
+    assert(rep.j.added === 0 && rep.j.skipped === 1 && rep.j.replaced === 7, 'replace_pending 计数应为 0/1/7: ' + JSON.stringify({ a: rep.j.added, s: rep.j.skipped, r: rep.j.replaced }));
+    assert(JSON.stringify(rep.j.skippedIds) === '["m1"]' && JSON.stringify(rep.j.replacedIds) === JSON.stringify(['m2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']), 'replace_pending ids 不符: ' + JSON.stringify({ s: rep.j.skippedIds, r: rep.j.replacedIds }));
+    const m1b = rep.j.project.stepsTrack.find((s) => s.id === 'm1');
+    assert(m1b.status === 'done' && m1b.evidenceUrl === 'https://example.com/p5/source-1.png', 'replace_pending 不得重置已完成步骤/证据');
+    assert(rep.j.project.stepsTrack.filter((s) => s.id !== 'm1').every((s) => s.status === 'pending' && s.evidenceUrl === ''), '其余步骤应保持待办');
+    assert(rep.j.log && rep.j.log.kind === 'template' && /保留 1 步/.test(rep.j.log.text) && /刷新 7 个待办步骤/.test(rep.j.log.text), 'replace_pending 日志文案不符: ' + JSON.stringify(rep.j.log));
+    assert(rep.j.project.progressLogs.length === beforeLogs + 1 && rep.j.project.stepsTrack.length === 8, 'replace_pending 应追加 1 条模板日志且不产生重复步骤');
+    assert((p5Stored(P5_PROJECT.id).progressLogs || []).length === beforeLogs + 1 && p5Stored(P5_PROJECT.id).progressLogs[3].kind === 'template', '主记录应保留旧日志并追加 1 条模板日志');
+    return '重复 append：0 新增 / 0 新日志 / 主记录逐字节不变 / m1 仍 done 带证据；replace_pending：跳过 m1，仅刷新 m2..m8（7 步）并追加 1 条日志';
+  });
+
+  await step('已完成项目套用模板：只补缺失 m1..m8、不重置已完成步骤与 completed；非法模板结构在写入前抛错（不写坏主记录）', async () => {
+    const DONE_EMAIL = 'office-p5-done@test.local';
+    const DONE_PROJECT = {
+      id: 'p-p5-done', name: '已完成旧项目', platform: 'ContentStudio', chain: '', sector: '自媒体', status: 'claimed',
+      completed: true, priority: 'B', cost: 0, wear: null, gain: null, rewardUsd: null, rewardText: '内容项目（无现金口径）',
+      nextDate: '', event: '', url: '', tags: ['自媒体'], note: '已完成项目套用模板验收', steps: '1. 完成旧步骤一\n2. 完成旧步骤二',
+      missingSteps: '', caution: '', logs: [], createdAt: Date.now() - 5 * 86400000, updatedAt: Date.now() - 500000,
+    };
+    rt.supabase.createConfirmedUser(DONE_EMAIL, 'Passw0rd!23', [DONE_PROJECT]);
+    const doneTok = rt.supabase.signIn(DONE_EMAIL, 'Passw0rd!23').access_token;
+    const before = JSON.stringify(projOf(DONE_EMAIL, DONE_PROJECT.id));
+    const r = await act(doneTok, { action: 'apply_template', projectId: DONE_PROJECT.id, templateId: 'media-v1' });
+    assert(r.status === 200 && r.j.ok, '已完成项目套用应成功: ' + r.status + JSON.stringify(r.j).slice(0, 240));
+    assert(r.j.added === 8 && r.j.skipped === 0 && JSON.stringify(r.j.addedIds) === JSON.stringify(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']), '已完成项目应追加缺失的 m1..m8: ' + JSON.stringify({ a: r.j.added, ids: r.j.addedIds }));
+    const p = r.j.project;
+    assert(p.completed === true, '套用不得把已完成项目重置为未完成');
+    assert(p.stepsTrack.length === 10, '应保留原 2 步 + 追加 8 步: ' + p.stepsTrack.length);
+    const old = p.stepsTrack.filter((s) => /^s\d+$/.test(s.id));
+    assert(old.length === 2 && old.every((s) => s.status === 'done' && s.completedAt), '原有已完成步骤应保持 done 与完成时间: ' + JSON.stringify(old.map((s) => ({ id: s.id, st: s.status }))));
+    assert(p.stepsTrack.slice(2).every((s, i) => s.id === 'm' + (i + 1) && s.status === 'pending'), '模板步骤应按顺序追加且保持待办');
+    assert(p.currentStepId === 'm1', 'currentStepId 应指向第一个未完成的 m1: ' + p.currentStepId);
+    assert(r.j.log && r.j.log.kind === 'template' && /新增 8 步/.test(r.j.log.text) && /保留 0 步|新增 8 步/.test(r.j.log.text), '日志应记录新增 8 步: ' + JSON.stringify(r.j.log && r.j.log.text));
+    const saved = projOf(DONE_EMAIL, DONE_PROJECT.id);
+    assert(saved.completed === true && saved.stepsTrack.filter((s) => /^s\d+$/.test(s.id)).every((s) => s.status === 'done') && saved.progressLogs.length === 1, '主记录应保留完成状态与旧步骤');
+
+    // 非法模板结构：在写入前抛 invalid_template，不产生任何写入
+    const prevDone = JSON.stringify(projOf(DONE_EMAIL, DONE_PROJECT.id));
+    const tpl = getTemplate('media-v1');
+    assert(tpl && tpl.steps.length === 8, 'media-v1 应存在且 8 步');
+    const badTpls = [
+      { id: 'bad-empty', steps: [] },
+      { id: 'bad-title', steps: [{ id: 'm1', title: '', instruction: 'x' }] },
+      { id: 'bad-id', steps: [{ id: 'BAD ID!', title: 'x', instruction: 'y' }] },
+      null,
+    ];
+    for (const bt of badTpls) {
+      let threw = null;
+      try { mergeTemplateSteps(p.stepsTrack, bt, 'append'); } catch (e) { threw = e; }
+      assert(threw && threw.code === 'invalid_template', '非法模板结构应抛 invalid_template: ' + JSON.stringify(bt && bt.id) + ' → ' + (threw && threw.code));
+    }
+    let threw2 = null;
+    try { buildTemplateSteps({ id: 'x', steps: [{ id: 'm1', title: 'ok', instruction: 'a' }, { id: 'm1', title: '重复 id', instruction: 'b' }] }); } catch (e) { threw2 = e; }
+    assert(threw2 && threw2.code === 'invalid_template', '重复步骤 id 应抛 invalid_template');
+    assert(JSON.stringify(projOf(DONE_EMAIL, DONE_PROJECT.id)) === prevDone, '非法模板结构校验不应改动主记录');
+    return 'completed=true 项目：保留原 2 个 done 步骤 + 追加 m1..m8（pending），completed 不变、currentStepId=m1、写 1 条模板日志；空模板/缺标题/非法 id/null 均在写入前抛 invalid_template，主记录不变';
+  });
+
+  /* ---------- 羊毛同事 Agent 参考客户端（真实外部流程） ---------- */
+  const WOOL_SCRIPT = path.join(REPO, 'scripts/handoff/wool-colleague-agent.mjs');
+  async function handoffApi(tk, action, body) {
+    const r = await fetch(BASE + '/api/project-handoff', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tk },
+      body: JSON.stringify(Object.assign({ action }, body || {})),
+    });
+    return { status: r.status, j: await r.json().catch(() => ({})) };
+  }
+  const pubGet = (token, code) => fetch(BASE + '/api/project-handoff-public?token=' + encodeURIComponent(token) + '&inviteCode=' + encodeURIComponent(code))
+    .then(async (r) => ({ status: r.status, j: await r.json().catch(() => ({})) }));
+  function woolEnv(extra) {
+    // 只给参考客户端 3 个约定变量（+ PATH 运行 node），不提供任何登录态 / Supabase key
+    return Object.assign({ PATH: process.env.PATH || '', ACTNOW_BASE: BASE }, extra || {});
+  }
+  function spawnWool(args, env) {
+    const child = spawn(process.execPath, [WOOL_SCRIPT].concat(args), { env: woolEnv(env) });
+    let stdout = '', stderr = '';
+    const waiters = [];
+    const check = () => {
+      const all = stdout + '\n' + stderr;
+      for (let i = waiters.length - 1; i >= 0; i--) {
+        if (all.includes(waiters[i].needle)) { const w = waiters.splice(i, 1)[0]; clearTimeout(w.t); w.resolve(true); }
+      }
+    };
+    child.stdout.on('data', (d) => { stdout += d.toString(); check(); });
+    child.stderr.on('data', (d) => { stderr += d.toString(); check(); });
+    const done = new Promise((resolve) => {
+      child.on('close', (code) => resolve({ code, stdout, stderr }));
+      child.on('error', (e) => resolve({ code: -1, stdout, stderr: stderr + String(e) }));
+    });
+    return {
+      done,
+      waitFor(needle, timeoutMs) {
+        return new Promise((resolve, reject) => {
+          if ((stdout + '\n' + stderr).includes(needle)) return resolve(true);
+          const t = setTimeout(() => reject(new Error('等待参考客户端输出超时：' + needle + ' | stdout=' + stdout.slice(0, 300) + ' | stderr=' + stderr.slice(0, 200))), timeoutMs || 8000);
+          waiters.push({ needle, resolve, t });
+        });
+      },
+    };
+  }
+
+  await step('羊毛同事参考客户端（无登录态）：读包 → 资料内提问 → 资料外 needOwner → 轮询拿到作者回复 → 提交反馈 pending → 作者通过生成 v2；错邀请码 403 / 未知 token 404', async () => {
+    const src = fs.readFileSync(WOOL_SCRIPT, 'utf8');
+    for (const k of ['ACTNOW_BASE', 'HANDOFF_TOKEN', 'HANDOFF_INVITE_CODE', 'guestLabel', 'needOwner', '--dry-package', 'feedback', 'poll']) assert(src.includes(k), '参考客户端缺少关键片段: ' + k);
+    for (const bad of ['local-agent-task-token', 'SUPABASE', 'actnow-auth-v1', 'document.cookie', 'localStorage']) assert(!src.includes(bad), '参考客户端不应依赖/写死: ' + bad);
+    const help = execFileSync(process.execPath, [WOOL_SCRIPT, '--help'], { env: { PATH: process.env.PATH || '' }, encoding: 'utf8', timeout: 15000 });
+    for (const k of ['ACTNOW_BASE', 'HANDOFF_TOKEN', 'HANDOFF_INVITE_CODE', '--dry-package', '退出码']) assert(help.includes(k), '--help 缺少: ' + k);
+    const miss = spawnSync(process.execPath, [WOOL_SCRIPT], { env: { PATH: process.env.PATH || '' }, encoding: 'utf8', timeout: 15000 });
+    assert(miss.status === 2 && /缺少环境变量/.test(miss.stderr) && /ACTNOW_BASE/.test(miss.stderr), '缺少环境变量应退出码 2 且中文提示: ' + miss.status + ' ' + miss.stderr);
+
+    const WOOL_EMAIL = 'wool-agent@test.local';
+    rt.supabase.createConfirmedUser(WOOL_EMAIL, 'Passw0rd!23', [WOOL_PROJECT]);
+    const woolTok = rt.supabase.signIn(WOOL_EMAIL, 'Passw0rd!23').access_token;
+    let r = await handoffApi(woolTok, 'create_draft', { projectId: WOOL_PROJECT.id });
+    assert(r.j.ok, 'create_draft 失败: ' + JSON.stringify(r.j).slice(0, 200));
+    const spaceId = r.j.space.id;
+    r = await handoffApi(woolTok, 'generate_package', { spaceId });
+    assert(r.j.ok, 'generate_package 失败: ' + JSON.stringify(r.j).slice(0, 200));
+    r = await handoffApi(woolTok, 'publish', { spaceId, expiresInDays: 7, allowFeedback: true });
+    assert(r.j.ok && r.j.shareUrl && r.j.inviteCode, 'publish 失败: ' + JSON.stringify(r.j).slice(0, 200));
+    const shareToken = new URL(r.j.shareUrl).searchParams.get('t');
+    const inviteCode = r.j.inviteCode;
+
+    // dry-package：只读公开包，不创建会话
+    const dry = spawnWool(['--dry-package'], { HANDOFF_TOKEN: shareToken, HANDOFF_INVITE_CODE: inviteCode });
+    const dryRes = await dry.done;
+    assert(dryRes.code === 0, 'dry-package 应退出 0: ' + dryRes.code + ' ' + dryRes.stderr.slice(0, 200));
+    assert(/\[dry-package\]/.test(dryRes.stdout) && /羊毛同事接入测试项目/.test(dryRes.stdout) && /公开包 v1/.test(dryRes.stdout) && /步骤 4 条/.test(dryRes.stdout), 'dry-package 输出不符: ' + dryRes.stdout.slice(0, 400));
+    assert(!dryRes.stdout.includes(shareToken) && !dryRes.stdout.includes(inviteCode) && !dryRes.stderr.includes(shareToken) && !dryRes.stderr.includes(inviteCode), '参考客户端不得打印 token / 邀请码');
+    let sessCount = (await rt.supabase.query('select count(*)::int as c from project_handoff_sessions where space_id = $1', [spaceId])).rows[0].c;
+    assert(sessCount === 0, 'dry-package 不应创建会话: ' + sessCount);
+
+    // 全流程：子进程轮询等待作者回复，测试在收到「等待作者本人回复」标记后由作者回复
+    const FB_TEXT = '实测发现：验证码邮件可能延迟几分钟，建议在准备清单里加一句提醒，并附一张领取成功页截图。';
+    const full = spawnWool(['--poll-ms', '120', '--max-wait-ms', '20000', '--feedback', FB_TEXT], { HANDOFF_TOKEN: shareToken, HANDOFF_INVITE_CODE: inviteCode });
+    await full.waitFor('等待作者本人回复', 8000);
+    const pend = (await rt.supabase.query(
+      "select m.id, m.session_id from project_handoff_messages m join project_handoff_sessions s on s.id = m.session_id where s.space_id = $1 and m.role = 'guest' and m.need_owner = true order by m.id desc limit 1", [spaceId]
+    )).rows[0];
+    assert(pend, '应有一条 need_owner=true 的访客提问');
+    const OWNER_REPLY = '这些属于个人隐私，不在交接范围内，抱歉不能提供；流程问题可以继续问。';
+    const rp = await handoffApi(woolTok, 'reply_pending', { spaceId, sessionId: pend.session_id, messageId: pend.id, content: OWNER_REPLY });
+    assert(rp.j.ok, '作者回复失败: ' + JSON.stringify(rp.j).slice(0, 200));
+    const fullRes = await Promise.race([full.done, new Promise((_, rej) => setTimeout(() => rej(new Error('参考客户端全流程超时')), 20000))]);
+    assert(fullRes.code === 0, '全流程应退出 0: ' + fullRes.code + ' | stderr=' + fullRes.stderr.slice(0, 300) + ' | stdout=' + fullRes.stdout.slice(-400));
+    const so = fullRes.stdout;
+    for (const k of ['读取公开交接包', '公开包 v1', '提问资料内问题', 'needOwner=false', '提问资料外 / 隐私问题', 'needOwner=true', '收到作者本人回复', '个人隐私', '提交一条实操反馈', 'pending', '完成：真实外部流程全部跑通']) {
+      assert(so.includes(k), '全流程输出缺少: ' + k + ' | stdout=' + so.slice(0, 500));
+    }
+    assert(so.includes('以 guestLabel「羊毛同事 Agent」') || so.includes('羊毛同事 Agent'), '应使用 guestLabel 羊毛同事 Agent');
+    for (const secret of [shareToken, inviteCode]) {
+      assert(!so.includes(secret) && !fullRes.stderr.includes(secret), '参考客户端输出/日志不得出现 token 或邀请码');
+    }
+    // 数据库核对：会话 guestLabel、两条访客消息（资料内 need_owner=false，资料外 need_owner=true）、作者回复、反馈 pending
+    const sess = (await rt.supabase.query('select id, guest_label from project_handoff_sessions where space_id = $1 order by created_at desc limit 1', [spaceId])).rows[0];
+    assert(sess && sess.guest_label === '羊毛同事 Agent', '会话 guestLabel 应为 羊毛同事 Agent: ' + JSON.stringify(sess));
+    const guestMsgs = (await rt.supabase.query("select id, content, need_owner from project_handoff_messages where session_id = $1 and role = 'guest' order by id asc", [sess.id])).rows;
+    assert(guestMsgs.length === 2 && guestMsgs[0].need_owner === false && guestMsgs[1].need_owner === true, '应恰好两条访客消息且第二条 need_owner=true: ' + JSON.stringify(guestMsgs.map((m) => m.need_owner)));
+    const ownerMsg = (await rt.supabase.query("select content from project_handoff_messages where session_id = $1 and role = 'owner' order by id desc limit 1", [sess.id])).rows[0];
+    assert(ownerMsg && ownerMsg.content === OWNER_REPLY, '作者回复应入库');
+    let fbRow = (await rt.supabase.query('select id, status, content from project_handoff_feedback where space_id = $1 order by created_at desc limit 1', [spaceId])).rows[0];
+    assert(fbRow && fbRow.status === 'pending' && fbRow.content.includes('验证码邮件可能延迟几分钟'), '反馈应为 pending 且内容一致: ' + JSON.stringify(fbRow));
+    // 作者审核通过 → 公开包 v2 的 fieldNotes 更新；原始项目记录不动
+    const woolBefore = JSON.stringify(rt.supabase.getUserByEmail(WOOL_EMAIL).user_metadata.actnow_projects);
+    const ap = await handoffApi(woolTok, 'approve_feedback', { spaceId, feedbackId: fbRow.id, note: '已核实' });
+    assert(ap.j.ok && ap.j.version === 2 && ap.j.package && ap.j.package.content.fieldNotes.some((x) => /验证码邮件可能延迟几分钟/.test(x) && /作者已确认/.test(x)), '审核通过后 v2 应写入实操补充: ' + JSON.stringify(ap.j).slice(0, 300));
+    const pub2 = await pubGet(shareToken, inviteCode);
+    assert(pub2.status === 200 && pub2.j.package.version === 2 && JSON.stringify(pub2.j.package.content.fieldNotes).includes('验证码邮件可能延迟几分钟'), '公开包 v2 fieldNotes 未更新');
+    assert(JSON.stringify(rt.supabase.getUserByEmail(WOOL_EMAIL).user_metadata.actnow_projects) === woolBefore, '反馈审核不得改动原始项目记录');
+
+    // 错误分支：错邀请码 403 invalid_invite；未知 token 404 invalid_link
+    const badInv = spawnWool([], { HANDOFF_TOKEN: shareToken, HANDOFF_INVITE_CODE: 'ZZZZ-9999' });
+    const badInvRes = await badInv.done;
+    assert(badInvRes.code === 1 && /invalid_invite/.test(badInvRes.stderr) && /403/.test(badInvRes.stderr) && /邀请码不正确/.test(badInvRes.stderr), '错邀请码应 403 invalid_invite: code=' + badInvRes.code + ' stderr=' + badInvRes.stderr.slice(0, 300));
+    assert(!badInvRes.stdout.includes(shareToken) && !badInvRes.stderr.includes(shareToken) && !badInvRes.stderr.includes(inviteCode), '错误输出也不得泄露 token / 邀请码');
+    const badTok = spawnWool([], { HANDOFF_TOKEN: 'A'.repeat(43), HANDOFF_INVITE_CODE: inviteCode });
+    const badTokRes = await badTok.done;
+    assert(badTokRes.code === 1 && /invalid_link/.test(badTokRes.stderr) && /404/.test(badTokRes.stderr), '未知 token 应 404 invalid_link: code=' + badTokRes.code + ' stderr=' + badTokRes.stderr.slice(0, 300));
+    const directBadInv = await pubGet(shareToken, 'ZZZZ-9999');
+    assert(directBadInv.status === 403 && directBadInv.j.code === 'invalid_invite', '公开接口错邀请码应 403 invalid_invite');
+    const directBadTok = await pubGet('A'.repeat(43), inviteCode);
+    assert(directBadTok.status === 404 && directBadTok.j.code === 'invalid_link', '公开接口未知 token 应 404 invalid_link');
+    return '无登录态全流程 PASS（4 条消息 + 反馈 pending → 作者通过 v2 fieldNotes 更新，原项目记录零改动）；dry-package 不建会话；错邀请码 403 / 未知 token 404；token/邀请码未出现在输出或错误日志';
   });
 
   function blockedEvIdFromDb() { return '1'; }

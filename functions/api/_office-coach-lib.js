@@ -66,6 +66,27 @@ export function buildCoachContext(project, step) {
   const cur = step || steps[steps.length - 1] || null;
   const curIdx = cur ? steps.indexOf(cur) : -1;
   const remainingStep = curIdx >= 0 ? steps.slice(curIdx + 1).filter((s) => s.status !== 'done' && s.status !== 'skipped').length : 0;
+  const curStepCtx = cur ? {
+    id: cur.id,
+    index: curIdx + 1,
+    total: steps.length,
+    title: plain(cur.title, 120),
+    instruction: safeText(cur.instruction || cur.title, 400),
+    evidenceRequired: cur.evidenceRequired === true,
+    evidenceRule: cur.evidenceRequired
+      ? '需要证据：截图 / 链接 / 交易哈希 / 状态页（填 http/https 链接）'
+      : '证据可选：有证据更便于核验；不交证据会记为「自报完成 · 待补证据」',
+    hasEvidence: !!cur.evidenceUrl,
+    status: cur.status,
+    statusLabel: STEP_LABEL[cur.status] || cur.status,
+    assignee: cur.assignee ? (cur.assignee === 'muse-1' ? 'Muse-1' : cur.assignee === 'workbuddy' ? 'WorkBuddy' : cur.assignee === 'doubao' ? '豆包' : cur.assignee === 'muse-2' ? 'Muse-2' : '') : '',
+  } : null;
+  // 流程模板步骤（如 P5 自媒体）的附加说明：仅非空时带上，旧步骤不受影响
+  if (curStepCtx) {
+    if (cur.evidenceHint) curStepCtx.evidenceHint = safeText(cur.evidenceHint, 300);
+    if (cur.prep) curStepCtx.prep = safeText(cur.prep, 300);
+    if (cur.risks) curStepCtx.risks = safeText(cur.risks, 400);
+  }
   const ctx = {
     project: {
       name: plain(project.name, 80),
@@ -75,21 +96,7 @@ export function buildCoachContext(project, step) {
       status: STATUS_LABEL[project.status] || plain(project.status, 20),
       completed: project.completed === true,
     },
-    currentStep: cur ? {
-      id: cur.id,
-      index: curIdx + 1,
-      total: steps.length,
-      title: plain(cur.title, 120),
-      instruction: safeText(cur.instruction || cur.title, 400),
-      evidenceRequired: cur.evidenceRequired === true,
-      evidenceRule: cur.evidenceRequired
-        ? '需要证据：截图 / 链接 / 交易哈希 / 状态页（填 http/https 链接）'
-        : '证据可选：有证据更便于核验；不交证据会记为「自报完成 · 待补证据」',
-      hasEvidence: !!cur.evidenceUrl,
-      status: cur.status,
-      statusLabel: STEP_LABEL[cur.status] || cur.status,
-      assignee: cur.assignee ? (cur.assignee === 'muse-1' ? 'Muse-1' : cur.assignee === 'workbuddy' ? 'WorkBuddy' : cur.assignee === 'doubao' ? '豆包' : cur.assignee === 'muse-2' ? 'Muse-2' : '') : '',
-    } : null,
+    currentStep: curStepCtx,
     steps: steps.map((s, i) => ({
       index: i + 1, title: plain(s.title, 120), status: s.status, evidenceRequired: s.evidenceRequired === true,
     })),

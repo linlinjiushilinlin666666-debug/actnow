@@ -121,3 +121,33 @@
 @media (prefers-reduced-motion:reduce){
   .of-sync::before{animation:none}
 }
+
+/* ---------- 项目作战桌：套用流程模板（P5 自媒体，幂等合并） ---------- */
+.of-tpl-card{padding:10px 11px;border-radius:12px;background:rgba(90,167,255,.06);border:1px solid rgba(90,167,255,.24);display:flex;flex-direction:column;gap:6px;min-width:0;box-sizing:border-box}
+.of-tpl-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.of-tpl-lab{font-size:11px;font-weight:700;color:var(--of-muted);flex:0 0 auto}
+.of-tpl-select{flex:1 1 150px;min-width:0;width:auto;height:34px;padding:4px 8px;border-radius:9px;font-size:12px;box-sizing:border-box;color-scheme:dark}
+.of-tpl-card .of-btn{flex:0 0 auto}
+.of-tpl-desc{margin:0;font-size:11px;line-height:1.6;color:var(--of-muted);overflow-wrap:anywhere}
+.of-tpl-confirm{padding:8px 9px;border-radius:10px;background:rgba(255,182,72,.10);border:1px solid rgba(255,182,72,.35);display:flex;flex-direction:column;gap:6px;min-width:0}
+.of-tpl-confirm p{margin:0;font-size:11.5px;line-height:1.6;color:#ffe6c2;overflow-wrap:anywhere}
+.of-tpl-confirm-actions{display:flex;gap:6px;flex-wrap:wrap}
+
+/* ---------- 羊毛同事会客区：交给羊毛同事 Agent 接入卡 ---------- */
+.of-agent-card{padding:11px 12px;border-radius:12px;background:rgba(90,167,255,.06);border:1px solid rgba(90,167,255,.28);display:flex;flex-direction:column;gap:6px;min-width:0;box-sizing:border-box}
+.of-agent-card--off{background:rgba(255,255,255,.03);border-color:var(--of-line)}
+.of-agent-card .of-lab{font-size:11px;font-weight:700;color:var(--of-muted)}
+.of-agent-card textarea.of-agent-text,.of-agent-card textarea.of-agent-cmd{width:100%;max-width:100%;min-width:0;box-sizing:border-box;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10.5px;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap;resize:vertical}
+.of-agent-card #ofAgentPrompt{min-height:150px}
+.of-agent-card #ofAgentCmd{min-height:52px}
+.of-agent-note{margin:0;font-size:11.5px;line-height:1.6;color:var(--of-muted);overflow-wrap:anywhere}
+.of-agent-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.of-agent-actions .of-btn:disabled{opacity:.5;cursor:not-allowed}
+
+@media (max-width:520px){
+  .of-tpl-row .of-tpl-select{flex:1 1 100%}
+  .of-tpl-row .of-btn{flex:1 1 100%;min-height:36px}
+  .of-tpl-confirm-actions .of-btn{flex:1 1 46%;min-height:36px}
+  .of-agent-actions .of-btn{flex:1 1 100%;min-height:36px}
+  .of-agent-actions .of-link{width:100%;overflow-wrap:anywhere}
+}

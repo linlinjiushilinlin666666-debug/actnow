@@ -11,7 +11,7 @@
   var ROLE_AGENTS = ["doubao", "workbuddy", "muse-1", "muse-2"];
   var STATUS = { watch: "观望", interact: "已交互", farm: "持续交互", snapshot: "已快照", tge: "已发币", claimed: "已领取", ended: "已了结", dropped: "已放弃" };
   var STEP_LABELS = { pending: "待办", in_progress: "进行中", self_reported: "自报完成 · 待补证据", verify_pending: "待核验", done: "已完成", blocked: "卡住", skipped: "已跳过" };
-  var LOG_LABELS = { done: "上报完成", stuck: "上报卡住", skip: "跳过", evidence: "补充证据", verify: "核验通过", assign: "指派", note: "备注", agent_claim: "Agent 接单", agent_progress: "Agent 进度", agent_result: "Agent 回传" };
+  var LOG_LABELS = { done: "上报完成", stuck: "上报卡住", skip: "跳过", evidence: "补充证据", verify: "核验通过", assign: "指派", note: "备注", agent_claim: "Agent 接单", agent_progress: "Agent 进度", agent_result: "Agent 回传", template: "套用模板" };
   var ITEM_LABELS = { claimed: "已领取", pending: "待发放", recurring: "周期产出", info: "其他权益" };
   var AGENT_STATUS = { working: "工作中", idle: "在线", offline: "离线" };
 
@@ -44,6 +44,9 @@
     poll: { timer: 0, enabled: false, stopped: false, failures: 0, lastOkAt: 0, lastSig: "", state: "idle", deferred: null },
     /* 豆包自由对话（bubble=气泡内，coach=教练抽屉）：草稿/等待/错误分 scope 保存，轮询重绘不丢输入 */
     chat: { draft: { bubble: "", coach: "" }, pending: { bubble: null, coach: null }, busy: { bubble: false, coach: false }, error: { bubble: "", coach: "" } },
+    /* 流程模板：下拉选择与内联确认（避免原生 confirm 在手机上被拦） */
+    tplSel: { projectId: "", templateId: "" },
+    tplConfirm: { projectId: "", templateId: "" },
   };
   var CHAT_PLACEHOLDER = "告诉豆包：我做到哪了 / 卡在哪…";
   var chatSeq = 0;
@@ -707,6 +710,36 @@
     });
   }
 
+  /* ---------------- 流程模板（P5 自媒体，可复用；定义在 functions/api/_office-templates.js，前端只读 state.templates） ---------------- */
+  function templateCardHTML(p) {
+    var templates = (S.data && S.data.templates) || [];
+    if (!templates.length) {
+      return '<div class="of-sec of-tpl-card" id="ofTplCard"><h3>套用流程模板 <span class="of-sec-sub">暂无可套用模板</span></h3><p class="of-note">服务端尚未提供流程模板（请确认已部署最新版本）；不影响其它功能。</p></div>';
+    }
+    var selId = (S.tplSel && S.tplSel.projectId === p.id && S.tplSel.templateId) || templates[0].id;
+    var curTpl = null;
+    for (var i = 0; i < templates.length; i++) if (templates[i].id === selId) curTpl = templates[i];
+    if (!curTpl) curTpl = templates[0];
+    var confirming = S.tplConfirm && S.tplConfirm.projectId === p.id && S.tplConfirm.templateId === curTpl.id;
+    var busy = S.busy === "apply_template";
+    var opts = templates.map(function (t) {
+      return '<option value="' + esc(t.id) + '"' + (t.id === curTpl.id ? " selected" : "") + ">" + esc(t.name) + "（" + (t.stepCount || 0) + " 步）</option>";
+    }).join("");
+    return '<div class="of-sec of-tpl-card" id="ofTplCard">' +
+      '<h3>套用流程模板 <span class="of-sec-sub">幂等合并 · 不覆盖已有步骤 / 证据 / 日志</span></h3>' +
+      '<p class="of-note">把可复用流程模板合并进这个项目的步骤：已存在同 id 的步骤保留，缺失的按顺序追加；已完成步骤不会被重置。需要先把项目同步到云端。</p>' +
+      '<div class="of-tpl-row">' +
+      '<label class="of-tpl-lab" for="ofTplSelect">流程模板</label>' +
+      '<select id="ofTplSelect" class="of-input of-tpl-select" data-of="tpl-pick" data-id="' + esc(p.id) + '" aria-label="选择流程模板">' + opts + "</select>" +
+      '<button type="button" class="of-btn of-btn-sm of-btn-primary" data-of="apply-template" data-id="' + esc(p.id) + '"' + (busy ? " disabled" : "") + ">套用 P5 自媒体模板</button>" +
+      "</div>" +
+      '<p class="of-tpl-desc" id="ofTplDesc">' + esc(curTpl.description || "") + "</p>" +
+      (confirming ? '<div class="of-tpl-confirm" id="ofTplConfirm" role="group" aria-label="确认套用模板"><p><b>确认套用「' + esc(curTpl.name) + '」？</b>已有步骤保留，缺失步骤按顺序追加；已完成步骤、已有证据与进度日志都不会改动。</p>' +
+        '<div class="of-tpl-confirm-actions"><button type="button" class="of-btn of-btn-sm of-btn-primary" data-of="apply-template-confirm" data-id="' + esc(p.id) + '" data-tpl="' + esc(curTpl.id) + '"' + (busy ? " disabled" : "") + ">" + (busy ? "套用中…" : "确认套用") + "</button>" +
+        '<button type="button" class="of-btn of-btn-sm" data-of="apply-template-cancel" data-id="' + esc(p.id) + '"' + (busy ? " disabled" : "") + ">取消</button></div></div>" : "") +
+      "</div>";
+  }
+
   function deskBody(p) {
     var roles = p.roles || {};
     var meta = p.roleMeta || {};
@@ -725,6 +758,7 @@
       '<div class="of-sec"><h3>步骤进度 <span class="of-sec-sub">' + (p.stepsProgress.done || 0) + " / " + (p.stepsProgress.total || 0) + " 已完成</span></h3>" +
       '<div class="of-progress"><i style="width:' + (p.stepsProgress.percent || 0) + '%"></i></div>' +
       (stepsOf(p).length ? stepsListHTML(p, true) : '<p>这个项目还没有标准步骤（到项目记录里补全后会自动派生）。</p>') + "</div>" +
+      templateCardHTML(p) +
       subBenefitsHTML(p) + earningsHTML(p) + remindersHTML(p) + logsHTML(p, 8) +
       '<div class="of-sec"><h3>快捷入口</h3><div class="of-coach-actions">' +
       '<button type="button" class="of-btn of-btn-sm of-btn-primary" data-of="goto-tab" data-tab="coach">和 ' + esc(agentName(roles.coach || "doubao")) + " 教练一步步做</button>" +
@@ -749,9 +783,14 @@
       : "全部 " + st.length + " 步已走完 · 正在看第 " + (idx + 1) + " 步（可回看或继续打卡周期领取）";
     var evidenceBlock = step.evidenceUrl ? '<p class="of-coach-line"><b>已提交证据：</b><a class="of-link" href="' + esc(step.evidenceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(step.evidenceUrl) + " ↗</a></p>" : "";
     var prep = [];
-    (p.missingSteps ? String(p.missingSteps).split(/\r?\n/) : []).forEach(function (t) { t = t.trim(); if (t && prep.length < 3) prep.push(t); });
+    if (step.prep) prep.push(step.prep);
+    else (p.missingSteps ? String(p.missingSteps).split(/\r?\n/) : []).forEach(function (t) { t = t.trim(); if (t && prep.length < 3) prep.push(t); });
     var risks = [];
-    (p.caution ? String(p.caution).split(/\r?\n/) : []).forEach(function (t) { t = t.trim(); if (t && risks.length < 3) risks.push(t); });
+    if (step.risks) risks.push(step.risks);
+    else (p.caution ? String(p.caution).split(/\r?\n/) : []).forEach(function (t) { t = t.trim(); if (t && risks.length < 3) risks.push(t); });
+    var evidenceText = step.evidenceHint
+      ? step.evidenceHint + "（" + (step.evidenceRequired ? "必须交：填 http/https 链接" : "可选：填 http/https 链接") + "）"
+      : (step.evidenceRequired ? "需要：截图 / 链接 / 交易哈希 / 状态页（填 http/https 链接）" : "可选：有证据更便于核验；不交证据会记为「自报完成 · 待补证据」");
     var busy = S.busy === "coach";
     var canVerify = step.status === "verify_pending" || step.status === "self_reported";
     return '<div class="of-sec"><div class="of-coach-head">' + agentAvatarHTML(coachId, coach, "of-coach-ava") + '<div><b>' + esc(coach) + ' · 任务教练</b><small>一步一教：做什么 · 为什么 · 交什么证据 · 易漏点</small></div></div>' +
@@ -762,7 +801,7 @@
       '<p class="of-coach-line"><b>为什么做：</b>完成这一步才能通过验收并推进到下一步' + (cur && cur.id === step.id ? "；现在正卡在这一步。" : "。") + "</p>" +
       (prep.length ? '<p class="of-coach-line"><b>需要准备：</b>' + prep.map(esc).join("；") + "</p>" : "") +
       (risks.length ? '<p class="of-coach-line"><b>易漏点 / 风险：</b>' + risks.map(esc).join("；") + "</p>" : "") +
-      '<p class="of-coach-line"><b>需要交什么证据：</b>' + (step.evidenceRequired ? "需要：截图 / 链接 / 交易哈希 / 状态页（填 http/https 链接）" : "可选：有证据更便于核验；不交证据会记为「自报完成 · 待补证据」") + "</p>" +
+      '<p class="of-coach-line"><b>需要交什么证据：</b>' + esc(evidenceText) + "</p>" +
       evidenceBlock +
       '<div class="of-field"><label for="ofCoachEvidence">证据链接（http/https，可选）</label><input id="ofCoachEvidence" class="of-input" type="url" inputmode="url" placeholder="https://…（截图 / 交易哈希 / 状态页链接）" value="' + esc(S.coachEvidence) + '" maxlength="400"></div>' +
       '<div class="of-field"><label for="ofCoachText">补充说明（可选：结果 / 卡在哪里）</label><textarea id="ofCoachText" class="of-textarea" maxlength="500" placeholder="比如：水龙头领取成功，但跨链一直 pending">' + esc(S.coachText) + "</textarea></div>" +
@@ -778,6 +817,94 @@
       logsHTML(p, 12);
   }
 
+  /* ---------------- 交给羊毛同事 Agent：接入卡（复用交接室发布时拿到的 token + 邀请码） ---------------- */
+  // 服务器只存哈希；发布成功时 handoff-owner.js 会在作者本人浏览器里临时保存一份分享信息（actnow-handoff-share-v1），
+  // 办公室只读它来生成接入提示词与参考客户端命令；不写进静态资源 / 控制台日志；撤销或过期后自动不可用。
+  var AGENT_SHARE_KEY = "actnow-handoff-share-v1";
+  function readShareStash() {
+    try { var v = JSON.parse(localStorage.getItem(AGENT_SHARE_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; }
+  }
+  function agentShareForCurrentUser() {
+    var h = (S.data && S.data.handoff) || {};
+    if (h.loaded === false) return null;
+    var spaces = h.spaces || [];
+    var byId = {};
+    spaces.forEach(function (s) { if (s && s.spaceId) byId[s.spaceId] = s; });
+    var map = readShareStash();
+    var now = Date.now();
+    var out = [];
+    Object.keys(map).forEach(function (k) {
+      var x = map[k];
+      if (!x || !x.spaceId || !x.token || !x.inviteCode) return;
+      var sp = byId[x.spaceId];
+      if (!sp || sp.status !== "published") return;
+      if (x.expiresAt && Date.parse(x.expiresAt) <= now) return;
+      out.push(x);
+    });
+    out.sort(function (a, b) { return (b.savedAt || 0) - (a.savedAt || 0); });
+    if (!out.length) return null;
+    var hit = out[0];
+    return {
+      origin: location.origin, projectName: hit.projectName || ((byId[hit.spaceId] || {}).projectName || ""),
+      token: hit.token, inviteCode: hit.inviteCode, spaceId: hit.spaceId, version: hit.version || 0,
+    };
+  }
+  function woolAgentPrompt(share) {
+    var base = share.origin || location.origin;
+    var token = share.token || "", code = share.inviteCode || "";
+    return [
+      "【ActNow · 交给羊毛同事 Agent 的接入提示词】",
+      "你是外部协作 Agent「羊毛同事 Agent」，只能访问作者公开发布的这一份项目交接包；不能读取作者的私人项目记录、其他项目、收益、账号或隐私。",
+      "",
+      "站点地址：" + base,
+      "项目：" + (share.projectName || ""),
+      "分享 token：" + token,
+      "邀请码 inviteCode：" + code,
+      "",
+      "对外 API 要点（完整文档：" + base + "/docs/project-handoff-agent-api.md）：",
+      "1) 先读公开交接包：GET " + base + "/api/project-handoff-public?token=" + token + "&inviteCode=" + code,
+      "   → 返回 { project, package: { version, content }, expiresAt, allowFeedback }；content 含 summary / prep / steps / pitfalls / acceptance / faq / resources / fieldNotes。",
+      "2) 提问：POST " + base + "/api/project-handoff-chat，JSON：{\"token\":\"" + token + "\",\"inviteCode\":\"" + code + "\",\"guestLabel\":\"羊毛同事 Agent\",\"message\":\"你的问题\"}",
+      "   → 返回 { sessionId, guestMessageId, messageId, reply, needOwner, packageVersion }；后续提问带上 sessionId，并核对 packageVersion。",
+      "3) 遇到 needOwner=true（资料里没写 / 涉及隐私 / 越界）：不要编造答案，保留 sessionId，用 {\"action\":\"poll\",\"token\":\"…\",\"inviteCode\":\"…\",\"sessionId\":\"…\",\"after\":<已看到的最大消息 id>} 轮询，直到 role=\"owner\" 的作者本人回复（建议间隔 ≥ 5 秒）。",
+      "4) 提交实操反馈：{\"action\":\"feedback\",\"content\":\"你的实操发现（1–600 字）\",\"token\":\"…\",\"inviteCode\":\"…\",\"sessionId\":\"…\"}；反馈先是 pending，作者审核通过后才会写进下一版公开交接包的 fieldNotes。",
+      "5) 可选：{\"action\":\"summary\",…} 生成双方总结。",
+      "",
+      "参考客户端：node scripts/handoff/wool-colleague-agent.mjs（环境变量 ACTNOW_BASE / HANDOFF_TOKEN / HANDOFF_INVITE_CODE；加 --dry-package 只读公开包）。",
+      "",
+      "安全边界：不要外泄 token 与邀请码；不要编造资料外或涉及隐私的答案；不要尝试访问原始项目记录、其他项目或作者隐私；作者重置或撤销后旧链接立即失效，遇到 410 revoked / expired 不要重试。",
+    ].join("\n");
+  }
+  function woolAgentCommand(share) {
+    var base = share.origin || location.origin;
+    return 'ACTNOW_BASE="' + base + '" HANDOFF_TOKEN="' + (share.token || "") + '" HANDOFF_INVITE_CODE="' + (share.inviteCode || "") + '" node scripts/handoff/wool-colleague-agent.mjs';
+  }
+  function woolAgentCardHTML() {
+    var share = agentShareForCurrentUser();
+    if (!share) {
+      return '<div class="of-sec of-agent-card of-agent-card--off" id="ofAgentCard" data-agent-card="disabled">' +
+        '<h3>交给羊毛同事 Agent <span class="of-sec-sub">接入卡</span></h3>' +
+        '<p class="of-agent-note">还没有可用的已发布交接包：请先到项目记录卡片 →「交给羊毛同事」发布（或重置）交接包。链接与邀请码只在发布时显示一次，发布成功后本浏览器会临时保存用来自动生成接入提示词；若这里仍不可用，请重新发布/重置链接，或换回发布时的浏览器。</p>' +
+        '<div class="of-agent-actions">' +
+        '<button type="button" class="of-btn of-btn-sm" data-of="copy-agent-prompt" disabled title="需要先发布交接包">复制接入提示词（未发布，暂不可用）</button>' +
+        '<button type="button" class="of-btn of-btn-sm" data-of="copy-agent-cmd" disabled title="需要先发布交接包">复制参考客户端命令（未发布，暂不可用）</button>' +
+        '<a class="of-link" href="/docs/wool-colleague-agent-guide.md" target="_blank" rel="noopener noreferrer" style="font-size:12px">羊毛同事 Agent 接入指南 ↗</a>' +
+        "</div></div>";
+    }
+    return '<div class="of-sec of-agent-card" id="ofAgentCard" data-agent-card="ready" data-space="' + esc(share.spaceId) + '">' +
+      '<h3>交给羊毛同事 Agent <span class="of-sec-sub">接入卡 · ' + esc(share.projectName || "") + " v" + esc(String(share.version || 0)) + "</span></h3>" +
+      '<p class="of-agent-note">把下面这段接入提示词发给对方的羊毛同事 Agent（含站点地址、token、邀请码、对外 API 要点与安全边界）。token 与邀请码只保存在你当前浏览器，用于生成接入卡，不会写进页面静态资源或日志；撤销分享后立即失效。</p>' +
+      '<label class="of-lab" for="ofAgentPrompt">羊毛同事 Agent 接入提示词</label>' +
+      '<textarea id="ofAgentPrompt" class="of-textarea of-agent-text" readonly rows="11">' + esc(woolAgentPrompt(share)) + "</textarea>" +
+      '<label class="of-lab" for="ofAgentCmd">参考客户端命令（scripts/handoff/wool-colleague-agent.mjs）</label>' +
+      '<textarea id="ofAgentCmd" class="of-textarea of-agent-cmd" readonly rows="2">' + esc(woolAgentCommand(share)) + "</textarea>" +
+      '<div class="of-agent-actions">' +
+      '<button type="button" class="of-btn of-btn-sm of-btn-primary" data-of="copy-agent-prompt">复制接入提示词</button>' +
+      '<button type="button" class="of-btn of-btn-sm" data-of="copy-agent-cmd">复制参考客户端命令</button>' +
+      '<a class="of-link" href="/docs/wool-colleague-agent-guide.md" target="_blank" rel="noopener noreferrer" style="font-size:12px">羊毛同事 Agent 接入指南 ↗</a>' +
+      "</div></div>";
+  }
+
   function visitorsBody() {
     var h = (S.data && S.data.handoff) || {};
     var qs = h.pendingQuestions || [];
@@ -786,9 +913,11 @@
     var sessions = h.sessions || [];
     var html = '<div class="of-sec"><h3>羊毛同事会客区 <span class="of-sec-sub">外部 Agent 只能看到公开交接包</span></h3>' +
       '<p>访客提问只交给「对外助教」作答（只加载公开交接包）；越界 / 隐私 / 原始记录问题统一转成「待你确认」，由你亲自回复。发布 / 重置 / 撤销交接包请到 <a class="of-link" href="/index.html#projects">项目记录 → 交给羊毛同事</a>。</p>' +
-      '<div class="of-role-actions"><button type="button" class="of-btn of-btn-sm" data-of="copy-guide">复制给羊毛同事 Agent 的接入说明</button>' +
+      '<div class="of-role-actions">' +
       '<a class="of-link" href="/docs/project-handoff-agent-api.md" target="_blank" rel="noopener noreferrer" style="font-size:12px">外部 Agent 接入文档 ↗</a>' +
       '<a class="of-link" href="/handoff.html" target="_blank" rel="noopener noreferrer" style="font-size:12px">游客页 /handoff.html ↗</a></div></div>';
+
+    html += woolAgentCardHTML();
 
     html += '<div class="of-sec" id="ofSecQuestions"><h3>待你确认的问题 <span class="of-sec-sub">' + qs.length + " 个</span></h3>" +
       (qs.length ? qs.map(function (q) {
@@ -933,9 +1062,11 @@
       v.progress = Math.round(((idx + 1) / total) * 100);
       var lines = [];
       lines.push("做什么：" + (step.instruction || step.title));
-      lines.push(step.evidenceRequired
-        ? "需要交什么证据：需要（填 http/https 链接：截图 / 交易哈希 / 状态页）"
-        : "需要交什么证据：可选（填 http/https 链接；不交会记为「自报完成 · 待补证据」）");
+      lines.push(step.evidenceHint
+        ? "需要交什么证据：" + step.evidenceHint + "（" + (step.evidenceRequired ? "需要" : "可选") + "，填 http/https 链接）"
+        : (step.evidenceRequired
+          ? "需要交什么证据：需要（填 http/https 链接：截图 / 交易哈希 / 状态页）"
+          : "需要交什么证据：可选（填 http/https 链接；不交会记为「自报完成 · 待补证据」）"));
       if (step.status !== "pending") {
         if (step.status === "blocked") lines.push("当前步骤状态：" + (STEP_LABELS.blocked || "卡住") + (step.assignee ? " · 已指派 " + agentName(step.assignee) : ""));
         else lines.push("当前步骤状态：" + stepStatusText(p, step));
@@ -1437,6 +1568,7 @@
   function openProject(id, tab, stepId) {
     S.drawer = { type: "project", projectId: id, tab: tab === "coach" ? "coach" : "desk", stepId: stepId || "" };
     S.roleDraft = null;
+    S.tplConfirm = { projectId: "", templateId: "" };
     S.coachText = ""; S.coachEvidence = "";
     S.chat.draft.coach = ""; S.chat.error.coach = "";
     S.detail = null;
@@ -1508,6 +1640,51 @@
   }
 
   /* ---------------- 动作 ---------------- */
+  function applyTemplate(projectId, templateId) {
+    if (S.busy) return;
+    var p = getProject(projectId);
+    if (!p) {
+      // 本地有、云端没有的项目：明确提示先同步云端，不假装成功
+      var localHit = false;
+      try {
+        var lp = JSON.parse(localStorage.getItem("actnow-projects-v1") || "[]");
+        localHit = Array.isArray(lp) && lp.some(function (x) { return x && x.id === projectId; });
+      } catch (e) { localHit = false; }
+      toast(localHit ? "这个项目还没有同步到云端：请先到项目记录页等待云同步完成或点「立即备份」，再回来套用模板。" : "项目不存在，请刷新页面后重试", true);
+      return;
+    }
+    var templates = (S.data && S.data.templates) || [];
+    var tid = templateId || (S.tplSel && S.tplSel.projectId === p.id && S.tplSel.templateId) || (templates[0] && templates[0].id) || "";
+    if (!tid) return toast("当前没有可用的流程模板", true);
+    var tplMeta = null;
+    for (var i = 0; i < templates.length; i++) if (templates[i].id === tid) tplMeta = templates[i];
+    S.busy = "apply_template";
+    S.tplConfirm = { projectId: "", templateId: "" };
+    var db = $("ofDrawerBody"); var sc = db ? db.scrollTop : 0;
+    renderDrawer();
+    var db2 = $("ofDrawerBody"); if (db2) db2.scrollTop = sc;
+    postAction({ action: "apply_template", projectId: p.id, templateId: tid }).then(function (d) {
+      S.busy = "";
+      if (!d.ok) {
+        var msg = d.error || "套用模板失败，请稍后重试";
+        if (d.code === "project_not_found") msg = "这个项目还没有同步到云端：请先到项目记录页等待云同步完成或点「立即备份」，再回来套用模板。";
+        else if (d.code === "unknown_template") msg = "未知的流程模板，请刷新页面后重试。";
+        var db3 = $("ofDrawerBody"); var sc3 = db3 ? db3.scrollTop : 0;
+        renderDrawer();
+        var db4 = $("ofDrawerBody"); if (db4) db4.scrollTop = sc3;
+        return toast(msg, true);
+      }
+      if (d.project) syncLocalProject(d.project);
+      var added = Number(d.added) || 0, skipped = Number(d.skipped) || 0, replaced = Number(d.replaced) || 0;
+      var tplName = (d.template && d.template.name) || (tplMeta && tplMeta.name) || "流程模板";
+      var okMsg = (d.noChange || (!added && !replaced))
+        ? "没有新增步骤：「" + tplName + "」已在项目里（保留 " + skipped + " 步，未改动已完成步骤与日志）"
+        : "已套用「" + tplName + "」：新增 " + added + " 步" + (skipped ? "，保留 " + skipped + " 步" : "") + (replaced ? "，刷新 " + replaced + " 个待办步骤" : "");
+      S.tplSel = { projectId: p.id, templateId: tid };
+      refresh({ silent: true }).then(function () { toast(okMsg); });
+    });
+  }
+
   function coachDo(op) {
     if (S.busy) return;
     var p = S.drawer && S.drawer.type === "project" ? getProject(S.drawer.projectId) : null;
@@ -1620,23 +1797,6 @@
       return ok;
     } catch (e) { return false; }
   }
-  function agentGuideText() {
-    var origin = location.origin;
-    return [
-      "【ActNow · 羊毛同事 Agent 接入说明】",
-      "你是外部协作 Agent（羊毛同事），只能访问作者公开发布的交接包，不能读取作者的私人项目记录。",
-      "1) 读取公开交接包：GET " + origin + "/api/project-handoff-public?token=<分享令牌>&inviteCode=<邀请码>",
-      "   → 返回 { project, package: { version, content }, expiresAt, allowFeedback }",
-      "2) 提问（每轮必须带 packageVersion）：POST " + origin + "/api/project-handoff-chat",
-      '   {"token":"<分享令牌>","inviteCode":"<邀请码>","sessionId":"<可选>","message":"你的问题"}',
-      "   → 返回 { sessionId, reply, needOwner, packageVersion }；needOwner=true 表示问题超出公开资料或涉及隐私，已转给作者本人，需等待作者回复（用 action=poll 轮询）。",
-      "3) 轮询作者回复：POST /api/project-handoff-chat {\"action\":\"poll\",\"token\":...,\"inviteCode\":...,\"sessionId\":...,\"after\":<最后消息 id>}",
-      "4) 会话总结：{\"action\":\"summary\",...}；提交实操新坑：{\"action\":\"feedback\",\"content\":\"...\"}（作者审核通过后才会进入新版本）",
-      "5) 分享链接与邀请码请向作者本人索取；作者重置或撤销后旧链接立即失效。",
-      "接口文档：" + origin + "/docs/project-handoff-agent-api.md",
-    ].join("\n");
-  }
-
   /* ---------------- 事件绑定 ---------------- */
   function bind() {
     document.addEventListener("click", function (ev) {
@@ -1684,6 +1844,7 @@
       if (act === "goto-tab") {
         if (!S.drawer || S.drawer.type !== "project") return;
         S.drawer.tab = el.getAttribute("data-tab") === "coach" ? "coach" : "desk";
+        if (S.drawer.tab !== "desk") S.tplConfirm = { projectId: "", templateId: "" };
         renderDrawer();
         var body = $("ofDrawerBody"); if (body) body.scrollTop = 0;
         return;
@@ -1713,7 +1874,45 @@
       if (act === "open-session") { openSession(el.getAttribute("data-space"), el.getAttribute("data-session")); return; }
       if (act === "close-session") { S.detail = null; renderDrawer(); return; }
       if (act === "copy-guide") {
-        copyText(agentGuideText()).then(function (ok) { toast(ok ? "已复制接入说明（含两个接口与参数）" : "复制失败，请手动选择文本复制", !ok); });
+        // 兼容旧入口：复制完整接入提示词（需要已发布交接包）
+        var gs = agentShareForCurrentUser();
+        if (!gs) { toast("还没有已发布的交接包：请先到项目记录 →「交给羊毛同事」发布", true); return; }
+        copyText(woolAgentPrompt(gs)).then(function (ok) { toast(ok ? "已复制羊毛同事 Agent 接入提示词" : "复制失败，请手动选择文本复制", !ok); });
+        return;
+      }
+      if (act === "copy-agent-prompt") {
+        var s1 = agentShareForCurrentUser();
+        if (!s1) { toast("还没有已发布且在有效期内的交接包；请先到项目记录 →「交给羊毛同事」发布或重置链接", true); return; }
+        copyText(woolAgentPrompt(s1)).then(function (ok) { toast(ok ? "已复制羊毛同事 Agent 接入提示词（含 token 与邀请码，请只发给对方 Agent）" : "复制失败，请手动选择文本框内容复制", !ok); });
+        return;
+      }
+      if (act === "copy-agent-cmd") {
+        var s2 = agentShareForCurrentUser();
+        if (!s2) { toast("还没有已发布且在有效期内的交接包；请先到项目记录 →「交给羊毛同事」发布或重置链接", true); return; }
+        copyText(woolAgentCommand(s2)).then(function (ok) { toast(ok ? "已复制参考客户端命令（含 token 与邀请码，请只发给对方 Agent）" : "复制失败，请手动选择文本框内容复制", !ok); });
+        return;
+      }
+      if (act === "apply-template") {
+        if (!S.drawer || S.drawer.type !== "project") return;
+        var apid = el.getAttribute("data-id") || S.drawer.projectId;
+        var tpls = (S.data && S.data.templates) || [];
+        var curSel = (S.tplSel && S.tplSel.projectId === apid && S.tplSel.templateId) || (tpls[0] && tpls[0].id) || "";
+        if (!curSel) return toast("当前没有可用的流程模板", true);
+        S.tplConfirm = { projectId: apid, templateId: curSel };
+        var tdb = $("ofDrawerBody"); var tsc = tdb ? tdb.scrollTop : 0;
+        renderDrawer();
+        var tdb2 = $("ofDrawerBody"); if (tdb2) tdb2.scrollTop = tsc;
+        return;
+      }
+      if (act === "apply-template-cancel") {
+        S.tplConfirm = { projectId: "", templateId: "" };
+        var cdb = $("ofDrawerBody"); var csc = cdb ? cdb.scrollTop : 0;
+        renderDrawer();
+        var cdb2 = $("ofDrawerBody"); if (cdb2) cdb2.scrollTop = csc;
+        return;
+      }
+      if (act === "apply-template-confirm") {
+        applyTemplate(el.getAttribute("data-id"), el.getAttribute("data-tpl"));
         return;
       }
       if (act === "cam") {
@@ -1739,6 +1938,14 @@
     document.addEventListener("change", function (ev) {
       var el = ev.target;
       if (!el || !el.getAttribute) return;
+      if (el.getAttribute("data-of") === "tpl-pick") {
+        S.tplSel = { projectId: el.getAttribute("data-id") || "", templateId: el.value || "" };
+        S.tplConfirm = { projectId: "", templateId: "" };
+        var db = $("ofDrawerBody"); var sc = db ? db.scrollTop : 0;
+        renderDrawer();
+        var db2 = $("ofDrawerBody"); if (db2) db2.scrollTop = sc;
+        return;
+      }
       if (el.getAttribute("data-of") === "role-pick") {
         if (!S.drawer || S.drawer.type !== "project") return;
         var p = getProject(S.drawer.projectId);
@@ -1802,6 +2009,7 @@
       layoutBubbles: layoutBubbles, bubbleView: bubbleView, bubbleAssist: bubbleAssist, bubbleAct: bubbleAct,
       bubbleToggle: bubbleToggle, bubbleOpenAgent: bubbleOpenAgent, bubbleClose: bubbleClose,
       chatSend: chatSend,
+      applyTemplate: applyTemplate,
       pollInfo: function () {
         return {
           intervalMs: pollBaseMs(), nextDelayMs: pollDelayMs(), failures: S.poll.failures || 0,

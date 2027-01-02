@@ -54,10 +54,10 @@ export const STEP_STATUS_LABELS = {
   done: '已完成', blocked: '卡住', skipped: '已跳过',
 };
 
-export const LOG_KINDS = ['done', 'stuck', 'skip', 'evidence', 'verify', 'assign', 'note', 'agent_claim', 'agent_progress', 'agent_result'];
+export const LOG_KINDS = ['done', 'stuck', 'skip', 'evidence', 'verify', 'assign', 'note', 'agent_claim', 'agent_progress', 'agent_result', 'template'];
 export const LOG_KIND_LABELS = {
   done: '上报完成', stuck: '上报卡住', skip: '跳过', evidence: '补充证据', verify: '核验通过', assign: '指派', note: '备注',
-  agent_claim: 'Agent 接单', agent_progress: 'Agent 进度', agent_result: 'Agent 回传',
+  agent_claim: 'Agent 接单', agent_progress: 'Agent 进度', agent_result: 'Agent 回传', template: '套用模板',
 };
 
 export class OfficeError extends Error {
@@ -270,7 +270,7 @@ export function normalizeSteps(raw, p) {
       if (!s || typeof s !== 'object') return;
       const title = str(s.title, 200);
       if (!title) return;
-      out.push({
+      const step = {
         id: str(s.id, 24) || ('s' + (i + 1)),
         title,
         instruction: str(s.instruction, 600) || title,
@@ -282,7 +282,15 @@ export function normalizeSteps(raw, p) {
         verifiedBy: isKnownAgent(str(s.verifiedBy, 40)) ? str(s.verifiedBy, 40) : str(s.verifiedBy, 40),
         assignee: isKnownAgent(str(s.assignee, 40)) ? str(s.assignee, 40) : '',
         updatedAt: isoOrNull(s.updatedAt),
-      });
+      };
+      // 流程模板步骤的附加说明（证据提示 / 准备 / 风险）：仅非空时保留，兼容旧步骤结构
+      const hint = str(s.evidenceHint, 300);
+      const prep = str(s.prep, 300);
+      const risks = str(s.risks, 400);
+      if (hint) step.evidenceHint = hint;
+      if (prep) step.prep = prep;
+      if (risks) step.risks = risks;
+      out.push(step);
     });
     if (out.length) return out;
   }

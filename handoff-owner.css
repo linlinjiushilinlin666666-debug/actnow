@@ -176,3 +176,20 @@ body.ho-open{overflow:hidden}
   .ho-faq-row .ho-mini-del{grid-column:1/2;grid-row:auto;justify-self:end}
   .ho-status-row{align-items:flex-start}
 }
+
+/* ---------- 交给羊毛同事 Agent：发布成功接入卡 ---------- */
+.ho-agent-card{margin-top:10px;padding:11px 12px;border-radius:12px;border:1px solid rgba(90,167,255,.42);background:linear-gradient(170deg,rgba(90,167,255,.14),rgba(90,167,255,.04));display:flex;flex-direction:column;gap:6px;box-sizing:border-box;min-width:0;max-width:100%}
+.ho-agent-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ho-agent-head b{font-size:13.5px;font-weight:800;color:#cfe3ff}
+.ho-agent-head span{font-size:11px;color:#8fb8f0}
+.ho-agent-note{margin:0;font-size:12px;line-height:1.6;color:#b9c8cd;overflow-wrap:anywhere}
+.ho-agent-text,.ho-agent-cmd{width:100%;min-width:0;max-width:100%;box-sizing:border-box;font-family:ui-monospace,SFMono-Regular,Consolas,monospace!important;font-size:11px!important;line-height:1.55;resize:vertical;overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap}
+.ho-agent-text{min-height:150px}
+.ho-agent-cmd{min-height:56px}
+.ho-agent-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
+.ho-link{color:#9cc4ff;font-size:12px;text-decoration:none;border-bottom:1px dashed rgba(156,196,255,.5)}
+.ho-link:hover{color:#fff}
+@media (max-width:720px){
+  .ho-agent-actions .ho-btn{width:100%}
+  .ho-agent-actions .ho-link{width:100%}
+}

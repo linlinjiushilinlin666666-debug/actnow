@@ -9,6 +9,7 @@ import {
   readProjects, enrichProject, ensureAgents, agentView, loadHandoffAgg, buildDesiredEvents, syncAndListEvents,
   dayDiffFromToday, todayCN, officeError, OFFICE,
 } from '../_office-lib.js';
+import { templateSummaries } from '../_office-templates.js';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -66,6 +67,7 @@ export async function onRequestGet(context) {
       },
       events: ev.events,
       eventsLoaded: ev.loaded,
+      templates: templateSummaries(),
       kpis: {
         activeProjects: activeProjects.length,
         totalProjects: projects.length,

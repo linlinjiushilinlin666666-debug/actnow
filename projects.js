@@ -19,7 +19,7 @@
   var DEFAULT_ROLES = { recorder: "doubao", director: "doubao", notifier: "muse-2", estimator: "workbuddy", executor: "muse-1", coach: "doubao", reviewer: "muse-2" };
   var AGENT_NAMES = { owner: "你", doubao: "豆包", workbuddy: "WorkBuddy", "muse-1": "Muse-1", "muse-2": "Muse-2" };
   var STEP_LABELS = { pending: "待办", in_progress: "进行中", self_reported: "自报完成 · 待补证据", verify_pending: "待核验", done: "已完成", blocked: "卡住", skipped: "已跳过" };
-  var LOG_KIND_LABELS = { done: "上报完成", stuck: "上报卡住", skip: "跳过", evidence: "补充证据", verify: "核验通过", assign: "指派", note: "备注", agent_claim: "Agent 接单", agent_progress: "Agent 进度", agent_result: "Agent 回传" };
+  var LOG_KIND_LABELS = { done: "上报完成", stuck: "上报卡住", skip: "跳过", evidence: "补充证据", verify: "核验通过", assign: "指派", note: "备注", agent_claim: "Agent 接单", agent_progress: "Agent 进度", agent_result: "Agent 回传", template: "套用模板" };
   var ITEM_KIND_LABELS = { claimed: "已领取", pending: "待发放", recurring: "周期产出", info: "其他权益" };
 
   var projects = [];
@@ -157,7 +157,7 @@
       if (!s || typeof s !== "object") continue;
       var title = String(s.title || "").trim().slice(0, 200);
       if (!title) continue;
-      out.push({
+      var step = {
         id: String(s.id || ("s" + (i + 1))).slice(0, 24),
         title: title,
         instruction: String(s.instruction || title).trim().slice(0, 600),
@@ -169,7 +169,12 @@
         verifiedBy: String(s.verifiedBy || "").slice(0, 40),
         assignee: String(s.assignee || "").slice(0, 40),
         updatedAt: typeof s.updatedAt === "string" ? s.updatedAt : null
-      });
+      };
+      // 流程模板步骤的附加说明（证据提示 / 准备 / 风险）：仅非空时保留，避免刷新整包时丢失
+      if (s.evidenceHint) step.evidenceHint = String(s.evidenceHint).slice(0, 300);
+      if (s.prep) step.prep = String(s.prep).slice(0, 300);
+      if (s.risks) step.risks = String(s.risks).slice(0, 400);
+      out.push(step);
     }
     return out;
   }
