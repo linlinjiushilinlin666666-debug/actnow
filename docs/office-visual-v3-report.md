@@ -57,3 +57,11 @@
 - 测试：api-smoke 28/28；office e2e 第一步 31 通过/0 真实失败（后 6 项因 25 分钟超时被杀未跑完，含自动轮询/Agent 闭环/豆包教练，属第 2/3 块范围）；五视口视觉走查 overlaps 全空、console 0 错。版本统一 20270107d。
 - 遗留：可选锚点射线遮挡检测未做；e2e 后 6 项待硬件渲染环境补跑；截图 PNG 待本地 git 推送入库。
 - 主管线上等价复核补充（2027-01-02，提交基线 `b9dc82e`）：发现 393×852 与 360×800 展开 WorkBuddy 时，其卡片底边 178 与 Muse-1 胶囊顶边 176 有 2px 重叠，但 `layoutBubbles()` 的覆盖阈值原为 `>4px`，未给 Muse-1 加 `of-bubble--covered`，导致「执行」胶囊顶边从卡片下透出。已将阈值收紧为 `ox > 0.5 && oy > 0.5`，并在 393px e2e 中增加「豆包/WorkBuddy 展开后可见气泡零重叠（含 covered 隐藏）」回归断言；静态资源版本统一升到 `20270107d` 以避开旧缓存。复核：api-smoke 28/28；主管独立五视口（1440/1024/980/393/360）定向实测 21/21 通过，0 console/page 错误；workbuddy 展开时 393/360 的 covered 现为 doubao+muse-1，可见气泡零重叠。
+- 主管线上等价复核补充（2027-01-02，提交基线 `b9dc82e`）：发现 393×852 与 360×800 展开 WorkBuddy 时，其卡片底边 178 与 Muse-1 胶囊顶边 176 有 2px 重叠，但 `layoutBubbles()` 的覆盖阈值原为 `>4px`，未给 Muse-1 加 `of-bubble--covered`，导致「执行」胶囊顶边从卡片下透出。已将阈值收紧为 `ox > 0.5 && oy > 0.5`，并在 393px e2e 中增加「豆包/WorkBuddy 展开后可见气泡零重叠（含 covered 隐藏）」回归断言；静态资源版本统一升到 `20270107d` 以避开旧缓存。复核：api-smoke 28/28；主管独立五视口（1440/1024/980/393/360）定向实测 21/21 通过，0 console/page 错误；workbuddy 展开时 393/360 的 covered 现为 doubao+muse-1，可见气泡零重叠。
+
+## 最后遗留：锚点射线遮挡检测（2027-01-02，基线 36a0b4b，版本 20270107e）
+
+- `office3d/main.js` 新增节流 raycast（200ms 缓存）：相机到头顶锚点视线被不透明场景物体挡住时 `visible=false` 隐藏气泡，恢复后重新显示。排除 Agent 自身/老板/访客模型、包裹层、透明材质（玻璃/命中盒）、地面类大平面与背景平面；头顶前 0.35 内命中不算遮挡。锚点附 `occludedBy` 调试字段。未改 layoutBubbles 定位逻辑与 office.css。
+- 附带修 980 窄高舞台（宽高比 0.74）Muse-2 锚点 x=-1.27 出画：宽高比 <0.85 时用 `overviewMobileTall` 拉远相机，四锚点全部入画。
+- 五视口回归（1440/1024/980/393/360）：折叠/豆包展开/豆包引导/WorkBuddy 展开气泡均可见、overlaps 全空、无横滚、console 0 错；射线遮挡零误隐藏（anchorsVisible 全 1111、occludedBy 全空）；393/360 展开 WorkBuddy covered doubao+muse-1。
+- api-smoke 28/28。截图 PNG 由主代理本机验收补入。

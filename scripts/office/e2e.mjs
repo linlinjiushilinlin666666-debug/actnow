@@ -1299,7 +1299,7 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const m = new RegExp(f.replace('.', '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(m && m[1] === '20270107d', f + ' 版本号应为 20270107d: ' + (m && m[1]));
+      assert(m && m[1] === '20270107e', f + ' 版本号应为 20270107e: ' + (m && m[1]));
     }
     for (const id of ['doubao', 'workbuddy', 'muse-1', 'muse-2']) {
       const png = fs.readFileSync(path.join(REPO, 'assets/office/agents', id + '.png'));
@@ -1310,7 +1310,7 @@ try {
       const w = png.readUInt32BE(16), h = png.readUInt32BE(20), bd = png[24], ct = png[25];
       assert(w === 1024 && h === 1024 && bd === 8 && ct === 6, id + '.png 应为 1024×1024 8bit RGBA: ' + JSON.stringify({ w, h, bd, ct }));
     }
-    return 'docs 文档可访问；office.html 6 个资源版本 20270107d；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
+    return 'docs 文档可访问；office.html 6 个资源版本 20270107e；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA';
   });
 
   await bubbleCtx.close();
@@ -2165,9 +2165,9 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107d', f + ' 版本号应为 20270107d: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270107e', f + ' 版本号应为 20270107e: ' + (mm && mm[1]));
     }
-    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107d';
+    return '4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107e';
   });
 
   /* ================================================================ 第 3 块：P5 自媒体流程模板 + 羊毛同事 Agent 接入卡 */
@@ -2497,7 +2497,7 @@ try {
       assert(tplDoc.includes(k), 'P5 模板文档缺少: ' + k);
     }
     const report = fs.readFileSync(path.join(REPO, 'docs/office-p5-wool-report.md'), 'utf8');
-    for (const k of ['wool-colleague-agent.mjs', 'media-v1', 'apply_template', '20270108000000_office_agent_tasks.sql', 'api-smoke', 'e2e', 'AGENT_TASK_TOKEN', 'HANDOFF_TOKEN', '20270107d', 'office-p5-test']) {
+    for (const k of ['wool-colleague-agent.mjs', 'media-v1', 'apply_template', '20270108000000_office_agent_tasks.sql', 'api-smoke', 'e2e', 'AGENT_TASK_TOKEN', 'HANDOFF_TOKEN', '20270107e', 'office-p5-test']) {
       assert(report.includes(k), 'P5-羊毛报告缺少: ' + k);
     }
     const contract = fs.readFileSync(path.join(REPO, 'docs/office-data-contract.md'), 'utf8');
@@ -2516,9 +2516,9 @@ try {
     const html = fs.readFileSync(path.join(REPO, 'office.html'), 'utf8');
     for (const f of ['office.css', 'office-agent-theme.css', 'office-realtime.css', 'office-agent-models.js', 'office3d.js', 'office.js']) {
       const mm = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([0-9a-z]+)').exec(html);
-      assert(mm && mm[1] === '20270107d', f + ' 版本号应为 20270107d: ' + (mm && mm[1]));
+      assert(mm && mm[1] === '20270107e', f + ' 版本号应为 20270107e: ' + (mm && mm[1]));
     }
-    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107d';
+    return '3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107e';
   });
 
   /* ================================================================ 5. 收尾检查 */

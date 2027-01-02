@@ -10,6 +10,7 @@ const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
 const CAM_VIEWS = {
   overview: { pos: [16.6, 13.6, 22.2], target: [0.3, 0.9, 0.6] },
   overviewMobile: { pos: [15.5, 12.8, 24.5], target: [0.3, 4.5, 0.6] },
+  overviewMobileTall: { pos: [17.5, 14.5, 28.5], target: [0.3, 4.5, 0.6] },
   work: { pos: [-4.8, 7.6, 8.4], target: [-5.6, 0.9, -2.2] },
   review: { pos: [9.6, 6.2, 11.6], target: [8.2, 1.1, 2.3] },
   lounge: { pos: [2.6, 5.2, 15.2], target: [1.2, 0.9, 7.0] },
@@ -72,7 +73,10 @@ function isMobileStage() {
 }
 let currentView = 'overview';
 function viewOf(name) {
-  if (name === 'overview' && isMobileStage()) return CAM_VIEWS.overviewMobile;
+  if (name === 'overview' && isMobileStage()) {
+    const w = canvas.clientWidth || 1, h = canvas.clientHeight || 1;
+    return w / h < 0.85 ? CAM_VIEWS.overviewMobileTall : CAM_VIEWS.overviewMobile;
+  }
   return CAM_VIEWS[name] || CAM_VIEWS.overview;
 }
 camera.position.set(...viewOf('overview').pos);
@@ -335,6 +339,48 @@ function paintBoard(state) {
 
 // ---------------------------------------------------------------- 气泡锚点投影（相对 #office3d 画布 CSS 像素）
 const anchorVec = new THREE.Vector3();
+// 锚点射线遮挡：相机->头顶视线被不透明场景物体挡住时隐藏气泡，恢复后重新显示。
+// 排除：Agent 自身/老板/访客模型、包裹层、透明材质（玻璃/命中盒/光晕）、地面类大平面、Sprite/线条。
+let occluders = null;
+function collectOccluders() {
+  const skipRoots = new Set();
+  for (const id in runtimes) if (runtimes[id].avatar) skipRoots.add(runtimes[id].avatar);
+  if (typeof bossAvatar !== 'undefined') skipRoots.add(bossAvatar);
+  if (typeof visitors !== 'undefined') for (const v of visitors) skipRoots.add(v);
+  if (typeof parcelLayer !== 'undefined') skipRoots.add(parcelLayer);
+  const list = [];
+  scene.traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    let p = o;
+    while (p) { if (skipRoots.has(p)) return; p = p.parent; }
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    if (mats.some((m) => !m || m.transparent || (m.opacity !== undefined && m.opacity < 0.9))) return;
+    const bb = new THREE.Box3().setFromObject(o);
+    const size = bb.getSize(new THREE.Vector3());
+    if (bb.max.y < 0.35) return; // 地面/地毯/底座不算遮挡
+    if (size.x > 18 && size.z > 12) return; // 背景大平面
+    list.push(o);
+  });
+  return list;
+}
+const occRay = new THREE.Raycaster();
+const occDir = new THREE.Vector3();
+let occCache = { at: 0, map: {} };
+function anchorOccluded(id, headWorld) {
+  const now = Date.now();
+  if (now - occCache.at > 200) occCache = { at: now, map: {} };
+  if (id in occCache.map) return occCache.map[id];
+  if (!occluders) occluders = collectOccluders();
+  occDir.copy(headWorld).sub(camera.position);
+  const dist = occDir.length();
+  occRay.set(camera.position, occDir.normalize());
+  occRay.far = dist - 0.35; // 头顶前 0.35 内的命中（自身桌面边缘等）不算遮挡
+  const hits = occRay.intersectObjects(occluders, false);
+  const occluded = hits.length > 0;
+  if (occluded) { const h = hits[0]; occCache.map[id + ':by'] = h.object.geometry.type + '@' + h.point.x.toFixed(2) + ',' + h.point.y.toFixed(2) + ',' + h.point.z.toFixed(2) + ' d=' + h.distance.toFixed(2) + '/' + dist.toFixed(2); }
+  occCache.map[id] = occluded;
+  return occluded;
+}
 function getAgentAnchors() {
   if (!renderer || !canvas) return {};
   const w = canvas.clientWidth || 0, h = canvas.clientHeight || 0;
@@ -352,13 +398,15 @@ function getAgentAnchors() {
     } else {
       anchorVec.set(rt.avatar.position.x, AGENT_ANCHOR_Y, rt.avatar.position.z);
     }
+    const headWorld = anchorVec.clone();
     anchorVec.project(camera);
     const ndcX = anchorVec.x, ndcY = anchorVec.y, ndcZ = anchorVec.z;
     const x = (ndcX * 0.5 + 0.5) * w;
     const y = (-ndcY * 0.5 + 0.5) * h;
     // 锚点在相机视锥外（被裁掉/在身后）时标记不可见：前端据此隐藏气泡，而不是把它挪到屏幕底部
-    const visible = isFinite(x) && isFinite(y) && ndcZ >= -1 && ndcZ <= 1 && ndcX >= -1 && ndcX <= 1 && ndcY >= -1 && ndcY <= 1;
-    out[cfg.id] = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, visible, headY: Math.round(headTopY * 1000) / 1000 };
+    const inFrustum = isFinite(x) && isFinite(y) && ndcZ >= -1 && ndcZ <= 1 && ndcX >= -1 && ndcX <= 1 && ndcY >= -1 && ndcY <= 1;
+    const visible = inFrustum && !anchorOccluded(cfg.id, headWorld);
+    out[cfg.id] = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, visible, headY: Math.round(headTopY * 1000) / 1000, occludedBy: occCache.map[cfg.id + ':by'] || null };
   }
   return out;
 }
