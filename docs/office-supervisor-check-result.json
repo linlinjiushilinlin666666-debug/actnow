@@ -1,0 +1,113 @@
+{
+  "commit": "fix-d",
+  "at": "2027-01-02T09:19:27.086Z",
+  "passed": 21,
+  "failed": 0,
+  "results": [
+    {
+      "name": "1440x900 初始折叠",
+      "pass": true,
+      "detail": "4 胶囊仅职位、贴头、无重叠、无横滚; 锚点 y=405/419/440/446; stage=844x782"
+    },
+    {
+      "name": "1440x900 豆包展开",
+      "pass": true,
+      "detail": "单展开、covered=无、可见气泡零重叠; 「我需要协助」y=353-385 完整可见"
+    },
+    {
+      "name": "1440x900 豆包引导态",
+      "pass": true,
+      "detail": "步骤标题/正文/「我做完了」「卡住了」首屏可见; 按钮 y=387-419, 387-419; covered=无"
+    },
+    {
+      "name": "1440x900 收起与切换",
+      "pass": true,
+      "detail": "Esc 后 covered 清零、四胶囊恢复; 展开 WorkBuddy covered=doubao、可见气泡零重叠"
+    },
+    {
+      "name": "1024x768 初始折叠",
+      "pass": true,
+      "detail": "4 胶囊仅职位、贴头、无重叠、无横滚; 锚点 y=341/353/371/376; stage=514x600"
+    },
+    {
+      "name": "1024x768 豆包展开",
+      "pass": true,
+      "detail": "单展开、covered=无、可见气泡零重叠; 「我需要协助」y=339-371 完整可见"
+    },
+    {
+      "name": "1024x768 豆包引导态",
+      "pass": true,
+      "detail": "步骤标题/正文/「我做完了」「卡住了」首屏可见; 按钮 y=434-466, 434-466; covered=无"
+    },
+    {
+      "name": "1024x768 收起与切换",
+      "pass": true,
+      "detail": "Esc 后 covered 清零、四胶囊恢复; 展开 WorkBuddy covered=doubao、可见气泡零重叠"
+    },
+    {
+      "name": "980x700 初始折叠",
+      "pass": true,
+      "detail": "4 胶囊仅职位、贴头、无重叠、无横滚; 锚点 y=308/320/335/340; stage=470x532"
+    },
+    {
+      "name": "980x700 豆包展开",
+      "pass": true,
+      "detail": "单展开、covered=无、可见气泡零重叠; 「我需要协助」y=306-338 完整可见"
+    },
+    {
+      "name": "980x700 豆包引导态",
+      "pass": true,
+      "detail": "步骤标题/正文/「我做完了」「卡住了」首屏可见; 按钮 y=434-466, 434-466; covered=无"
+    },
+    {
+      "name": "980x700 收起与切换",
+      "pass": true,
+      "detail": "Esc 后 covered 清零、四胶囊恢复; 展开 WorkBuddy covered=doubao、可见气泡零重叠"
+    },
+    {
+      "name": "393x852 初始折叠",
+      "pass": true,
+      "detail": "4 胶囊仅职位、贴头、无重叠、无横滚; 锚点 y=181/187/196/199; stage=393x375"
+    },
+    {
+      "name": "393x852 豆包展开",
+      "pass": true,
+      "detail": "单展开、covered=workbuddy、可见气泡零重叠; 「我需要协助」y=379-407 完整可见"
+    },
+    {
+      "name": "393x852 豆包引导态",
+      "pass": true,
+      "detail": "步骤标题/正文/「我做完了」「卡住了」首屏可见; 按钮 y=459-487, 459-487; covered=workbuddy"
+    },
+    {
+      "name": "393x852 收起与切换",
+      "pass": true,
+      "detail": "Esc 后 covered 清零、四胶囊恢复; 展开 WorkBuddy covered=doubao+muse-1、可见气泡零重叠"
+    },
+    {
+      "name": "360x800 初始折叠",
+      "pass": true,
+      "detail": "4 胶囊仅职位、贴头、无重叠、无横滚; 锚点 y=170/176/184/187; stage=360x352"
+    },
+    {
+      "name": "360x800 豆包展开",
+      "pass": true,
+      "detail": "单展开、covered=workbuddy、可见气泡零重叠; 「我需要协助」y=379-407 完整可见"
+    },
+    {
+      "name": "360x800 豆包引导态",
+      "pass": true,
+      "detail": "步骤标题/正文/「我做完了」「卡住了」首屏可见; 按钮 y=459-487, 459-487; covered=workbuddy"
+    },
+    {
+      "name": "360x800 收起与切换",
+      "pass": true,
+      "detail": "Esc 后 covered 清零、四胶囊恢复; 展开 WorkBuddy covered=doubao+muse-1、可见气泡零重叠"
+    },
+    {
+      "name": "console/page errors",
+      "pass": true,
+      "detail": "0"
+    }
+  ]
+}
