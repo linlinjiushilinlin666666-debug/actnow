@@ -517,6 +517,54 @@ try {
     return '邀请码错误 8 次后第 9 次 429（带 retry-after，按 IP 隔离）；超长/空消息 400；反馈关闭 403；CORS 预检 204';
   });
 
+  await step('新设备空本地数据保护：云端 3 条 + localStorage 为空 → syncNow/点「交给羊毛同事」不覆盖云端且不报 project_not_found', async () => {
+    const email = 'newdevice-sync@test.local';
+    const seeds = [0, 1, 2].map((i) => Object.assign({}, PROJECT, {
+      id: 'p-newdev-' + i, name: '新设备保护项目 ' + (i + 1), logs: [], spaceId: undefined,
+      updatedAt: Date.now() - i * 1000,
+    }));
+    rt.supabase.createConfirmedUser(email, OWNER_PASSWORD, seeds);
+    const tk = rt.supabase.signIn(email, OWNER_PASSWORD).access_token;
+    const ctx = await newCtx({ width: 1280, height: 800 }, {
+      fn: ([token, em]) => { try { localStorage.setItem('actnow-auth-v1', JSON.stringify({ accessToken: token, refreshToken: 'rt_seed', email: em })); localStorage.removeItem('actnow-projects-v1'); } catch (e) { /* ignore */ } },
+      arg: [tk, email],
+    });
+    const pg = await ctx.newPage();
+    watch(pg, 'newdevice-sync');
+    const saves = [];
+    pg.on('request', (req) => {
+      if (!/\/api\/auth/.test(req.url())) return;
+      try {
+        const b = JSON.parse(req.postData() || '{}');
+        if (b.action === 'projects-save') saves.push(Array.isArray(b.projects) ? b.projects.length : -1);
+      } catch (e) { /* ignore */ }
+    });
+    try {
+      await pg.goto(apiBase + '/index.html#projects', { waitUntil: 'domcontentloaded', timeout: 120000 });
+      await pg.waitForFunction(() => window.ActNowAuth && window.ActNowHandoff && window.ActNowAuth.isLoggedIn(), null, { timeout: 30000 });
+      await pg.waitForFunction(() => { try { return JSON.parse(localStorage.getItem('actnow-projects-v1') || '[]').length === 3; } catch (e) { return false; } }, null, { timeout: 30000 });
+      // 模拟新设备/清缓存：本地项目列表清空，立即点击「交给羊毛同事」
+      await pg.evaluate(() => localStorage.setItem('actnow-projects-v1', '[]'));
+      saves.length = 0;
+      await pg.evaluate(([pid, name]) => { window.ActNowHandoff.open(pid, name); }, [seeds[0].id, seeds[0].name]);
+      await pg.waitForFunction(() => { const s = window.ActNowHandoff.state; return s.phase === 'ready' || s.phase === 'error'; }, null, { timeout: 60000 });
+      const st = await pg.evaluate(() => ({ phase: window.ActNowHandoff.state.phase, error: window.ActNowHandoff.state.error, errorCode: window.ActNowHandoff.state.errorCode }));
+      assert(st.phase === 'ready', '空本地打开交接面板应成功（不能 project_not_found）: ' + JSON.stringify(st));
+      assert(!st.errorCode, '交接面板不应有错误码: ' + JSON.stringify(st));
+      const r = await fetch(apiBase + '/api/auth', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tk }, body: JSON.stringify({ action: 'projects-get' }) });
+      const j = await r.json();
+      const cloudNames = (j.projects || []).map((p) => p.name).sort();
+      assert(j.ok && j.projects.length === 3, '云端 3 条不应被空本地覆盖: ' + JSON.stringify({ ok: j.ok, count: j.projects && j.projects.length, names: cloudNames }));
+      assert(!cloudNames.includes('') && seeds.every((sd) => cloudNames.includes(sd.name)), '云端项目内容丢失: ' + cloudNames.join('|'));
+      assert(!saves.some((n) => n === 0), '空本地时不应上传 projects-save []: ' + JSON.stringify(saves));
+      const localLen = await pg.evaluate(() => { try { return JSON.parse(localStorage.getItem('actnow-projects-v1') || '[]').length; } catch (e) { return -1; } });
+      assert(localLen === 3, 'syncNow 后本地应回填云端 3 条: ' + localLen);
+      return '空本地点击交接 → syncNow 先 GET 合并（SAVE=' + saves.length + '，无空数组上传）→ 云端仍 3 条且内容完整 → create_draft 成功 phase=ready，本地回填 3 条；cloud=' + cloudNames.join('/');
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await step('附件接口文档存在且包含请求/响应示例', async () => {
     const doc = fs.readFileSync(path.join(REPO, 'docs/project-handoff-agent-api.md'), 'utf8');
     for (const k of ['/api/project-handoff-public', '/api/project-handoff-chat', 'inviteCode', 'needOwner', 'action', 'poll', 'summary', 'feedback', 'revoked', 'expired']) assert(doc.includes(k), '文档缺少: ' + k);

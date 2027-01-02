@@ -1,6 +1,6 @@
 # ActNow · AI 协作办公室 · 第 2 块验收报告（实时协作闭环 + 豆包 AI 对话教练）
 
-> 日期：2027-01-07（仓库时间；收尾实测 2027-01-02）· 基线：`7effc09`（含 `ea3bf24` 的锚点射线遮挡检测 + 980 窄高舞台取景、`36a0b4b` 折叠胶囊遮挡/393/360 修复与收尾画布尺寸修复）；本轮在此基础上修复线上头像加载/裁切，资源版本由 `20270107f` 统一升为 `?v=20270107g`
+> 日期：2027-01-07（仓库时间；实测 2027-01-02）· 累计基线：`46f23cf`（含 `2e02e6a` 头像加载/裁切修复与 Muse 五视口验收记录）；办公室资源版本为 `?v=20270107g`，`auth-gate.js` 版本为 `?v=20270103b`
 > 本轮未改动：`office3d/`、`office3d.js`、`office-agent-models.js`、`office.js` 的 `layoutBubbles` 胶囊定位逻辑与 `ox>0.5 && oy>0.5` 遮挡阈值（保持 Muse 的 3D/视觉/取景实现）；`office.css` / `office-agent-theme.css` 仅追加头像圆角裁切与 fallback 可见性规则，不改气泡定位/尺寸/视觉主题。
 
 ## 1. 交付内容
@@ -52,6 +52,18 @@
   - 约束遵守：未改 `office3d/`、`office3d.js`、`office-agent-models.js`、`layoutBubbles` 定位与 `ox>0.5&&oy>0.5`；版本统一升 `20270107g`（`office.html` 6 个静态资源 + `api-smoke`/`e2e` 断言）。
 - **新增 e2e 断言（[41]）**：在岗 4 头像与 4 个 Agent 展开气泡头像加载后 `complete=true` / `naturalWidth=1024` / 可见、无 `loading=lazy`、容器 `is-loaded`、fallback 字母 `display:none/visibility:hidden/opacity:0`、容器 `overflow:hidden` 且图片实际放大 ≥1.8 倍；场景覆盖（A）1440 直载 + `refresh()` 强制重绘的缓存命中、（B）路由挂起全部 PNG 的延迟响应（加载中不露首字/不提前 is-loaded/初始化已预加载 4 张，放行后全部成功）、（C）1440×900 / 1024×768 / 980×700 / 393×852 / 360×800 五视口逐 Agent 展开可见气泡零重叠且无横向滚动。
 
+### 1.7 云端项目同步防丢（基线 `46f23cf`，生产数据丢失漏洞修复）
+- **生产问题（主管真登录态复现）**：新设备或刚清缓存但已登录的浏览器 `localStorage.actnow-projects-v1` 为空；打开 `/index.html#projects` 时 `init()` 的 `syncProjects()` 尚未返回，用户点「交给羊毛同事」→ `handoff-owner.js` 的 `open()` 调 `ActNowAuth.syncNow()` → 旧实现对 `localProjects()` 直接 `uploadProjects([])`，把云端 3~4 个项目瞬间覆盖为空，随后 `create_draft` 返回 `project_not_found`。
+- **根因**：`auth-gate.js` 的 `syncNow()` 没有先 GET 云端并按既有 `mergeProjects` 合并，也不与 `syncProjects()` 共享 in-flight；空/旧本地列表被当成最新完整列表整包覆盖云端。
+- **修复（仅 `auth-gate.js` + 两个引用 HTML 的版本号）**：
+  - 新增统一核心 `syncCore()`：先 `projects-get`（401 时 `refreshIfNeeded` 后最多重试 1 次；refresh 失败立即 `logout(true)` 并返回 `false`，绝不上传）→ 用既有 `mergeProjects(local, cloud)` 按同 id/`updatedAt` 较新者合并（同 `updatedAt` 保持原规则）→ 写回本地并广播 `actnow-projects-synced` → **仅当合并结果的 id 集合或 JSON 内容与云端不同**才 `uploadProjects(merged)`；GET 失败/刷新失败/上传失败一律返回 `false`，不拿旧或空列表覆盖云端。
+  - `syncProjects()` 与 `syncNow()` 共用模块级 `syncInFlight` Promise：`init` 同步与点击交接并发时只发 1 次 GET、至多 1 次合并上传；`syncNow()` 返回 `Promise<boolean>`（本地空+云端非空时保留云端并返回 `true`；未登录/GET 失败/上传失败返回 `false`），`syncProjects()` 保持无返回值语义且失败不抛错。
+  - `index.html` 与 `office.html` 的 `auth-gate.js` 统一升 `?v=20270103b`（grep 确认仅这两处 HTML 引用均更新）；`sw.js` 的 SHELL 缓存项无版本查询参数，未改动。
+  - 未改 `office.css` / `office.js` / `office3d*` / `office-agent-models.js` / `handoff-owner.js`。
+- **自动化测试**：
+  - 新增 `scripts/handoff/auth-gate-sync-test.mjs`（Node `vm` 执行真实 `auth-gate.js` 源码 + 受控 fetch，精确断言 GET/SAVE 次数、上传内容与本地/云端状态）：**14 passed, 0 failed**。覆盖：云端 3+本地空/`[]` → GET=1、SAVE=0、云端仍 3 且本地回填；云端 3+本地 1 条新增 → 合并 4 条上传 1 次；同 id 本地较新 → 本地胜出且其余保留；同 id 本地较旧 → 云端胜出且 SAVE=0；并发 `syncNow+syncProjects+syncNow` 与先 `syncProjects` 后 `syncNow` 均 GET=1/SAVE=1 且合并 4 条；GET 网络/500/`ok:false` → `syncNow=false`、SAVE=0；GET 401 refresh 成功重试/失败登出且 SAVE=0；上传 502/网络/401 失败 → `syncNow=false` 且云端仍 3 条；未登录无请求。
+  - `scripts/handoff/e2e.mjs` 新增真实浏览器步骤「新设备空本地数据保护」：真实云端 3 条 + 全新 context 仅注入登录态、清空 `actnow-projects-v1` → 打开 `#projects` 后清空本地 → 调 `ActNowHandoff.open()` 走真实 `syncNow` → 云端仍 3 条且内容完整、无空数组 `projects-save`、`create_draft` 成功 `phase=ready`（不报 `project_not_found`）、本地回填 3 条。handoff e2e 现为 **24 passed, 0 failed**（16.0s）。
+
 ## 2. 迁移与上线执行顺序
 
 1. 如尚未执行：`20270102000000_project_handoff.sql` → `20270103000000_office.sql` → `20270104000000_office_bubble.sql`。
@@ -68,9 +80,10 @@
 
 | 套件 | 命令 | 结果 | 耗时 |
 | --- | --- | --- | --- |
-| 办公室 API 冒烟 | `node scripts/office/api-smoke.mjs` | **28 passed, 0 failed** | 24.0s |
-| 办公室 E2E（全量，系统 Chrome 硬件渲染，42 步） | `node scripts/office/e2e.mjs` | **42 passed, 0 failed** | 131.2s（含全部截图与等待） |
-| 交接室 E2E（回归） | `node scripts/handoff/e2e.mjs` | **23 passed, 0 failed** | 25.9s |
+| 办公室 API 冒烟 | `node scripts/office/api-smoke.mjs` | **28 passed, 0 failed** | 22.1s（auth-gate 轮复跑；头像轮 24.0s） |
+| 办公室 E2E（全量，系统 Chrome 硬件渲染，42 步） | `node scripts/office/e2e.mjs` | **42 passed, 0 failed** | 131.2s（头像轮）；93.1s（auth-gate 轮回归） |
+| 交接室 E2E（回归，24 步） | `node scripts/handoff/e2e.mjs` | **24 passed, 0 failed** | 16.0s（auth-gate 轮新增新设备保护步骤后） |
+| auth-gate 同步单测（新增） | `node scripts/handoff/auth-gate-sync-test.mjs` | **14 passed, 0 failed** | 0.3s |
 | 五视口头像/气泡回归 | 已内置在 e2e [41]（1440/1024/980/393/360 × 4 在岗头像 + 4 气泡展开） | **5/5 视口 PASS** | 13.96s（含在 e2e 总耗时内） |
 
 > 以上均为本地等价运行时（系统 Chrome 硬件渲染）；e2e [41] 在 1440/1024/980/393/360 五视口逐 Agent 展开均确认可见气泡零重叠、无横向滚动、4 个在岗头像与气泡头像均 1024 加载成功且 fallback 字母不可见；`ox>0.5&&oy>0.5` 遮挡逻辑未受影响。
@@ -141,6 +154,7 @@
 14. **本地副本与云端合并（排查中修复的真实竞态）**：`auth-gate.js` 的 `mergeProjects` 按 `updatedAt` 取新，`syncProjects` 在两边不一致时会上传本地列表。本轮因此做了两处修改：① `office.js` 的 `syncLocalProject` 不再调用 `queueSave`（1.5s 防抖的整包上传会用旧快照覆盖期间 Agent 写回的 claim/progress 日志；服务端动作本身已落库）；② `coach-chat` 保存 `coachChat` 时同时刷新 `record.updatedAt`，前端用 `syncChatLocal` 只把 `coachChat/updatedAt` 合并进本地副本（不上传整包），保证刷新后历史仍在且不覆盖并发的步骤更新。
 15. **Muse 视觉/定位未改动（收尾+头像轮）**：未触碰 Muse 的 `office3d/`、`office3d.js`、`office-agent-models.js`、`office.js` 的 `layoutBubbles` 与 `ox>0.5&&oy>0.5` 遮挡阈值；画布修复仅在 `office-realtime.css` 追加 `#office3d{width:100%!important;height:100%!important}`；头像轮仅在 `office.css` / `office-agent-theme.css` 追加头像圆角容器、`overflow:hidden`、`transform` 裁切放大与 fallback 可见性规则（不改气泡卡片定位/尺寸/玻璃视觉）。资源版本统一 `20270107g`，`api-smoke`/`e2e` 版本断言同步；五视口与全量 42/42 复跑通过。
 17. **测试环境边界**：本轮实测全部在本地等价运行时 + Windows 系统 Chrome headless 硬件渲染完成；真实 Supabase/PostgREST、Cloudflare Pages、真实模型、真实移动端浏览器/设备未验证。`E2E_ONLY`/`E2E_FROM` 分段入口不改变任何断言，但独立分段运行时如只跑依赖前置状态的步骤，会通过公开接口补齐前置（[26] s1 done/s2 blocked；[34] 自动带 [33]；[37] 自动带 [36]）。
+18. **云端同步防丢（auth-gate 轮）**：`syncNow()`/`syncProjects()` 统一先 GET 再合并、仅差异上传并共用 `syncInFlight`；若同一页面后续有本地修改发生在已有 in-flight 同步的 GET 返回之后，本次调用可能沿用该次同步结果（下一次 syncNow 会重新 GET 合并）；`handoff-owner.js` 目前仍按 resolve 继续 `create_draft`，`syncNow=false` 时不会假装上传成功，但如需在交接面板显式提示"同步失败请重试"需另行改 `handoff-owner.js`（本轮按范围约束未改）。
 16. **头像裁切是固定 CSS 窗口**：`scale(2.17)` + `transform-origin:48.9% 14.1%` 对应现有 4 张 1024 立绘的头部/上半身窗口（原图 x≈270..742 / y≈78..550）；若后续更换立绘构图/尺寸，需要同步调整该窗口参数与新 e2e [41] 的放大阈值。悬停/点击不改变裁切窗口；`prefers-reduced-motion` 下无额外动画。
 
 ## 5. 待线上手动执行 / 配置
@@ -150,3 +164,4 @@
 - [ ] 确认模型环境变量（`HANDOFF_MODEL_BASE_URL / HANDOFF_MODEL_API_KEY / HANDOFF_MODEL` 或 `AI_RELAY_*` / `DASHSCOPE_API_KEY`）已配置；未配置时教练对话会显示 503 降级，不影响按钮写回。
 - [ ] 部署后线上冒烟 `/office.html`（自动同步指示、气泡对话、卡住生成任务、inbox）。
 - [ ] 部署后重点看真登录态 1440 右侧「Agent 在岗」4 个头像：`img.complete=true`、`naturalWidth=1024`、容器 `is-loaded`、首字 D/W/M 不再出现；展开 4 个气泡头像脸部清晰可辨认（资源版本应为 `20270107g`）。
+- [ ] 部署后确认 `index.html` / `office.html` 的 `auth-gate.js` 均为 `?v=20270103b`；新设备/清缓存验证不丢数据：登录后清空 `localStorage['actnow-projects-v1']`，打开 `/index.html#projects` 立即点某项目「对外交接」，云端项目数不减、不报 `project_not_found`，本地随后回填云端项目；`node scripts/handoff/auth-gate-sync-test.mjs` 与 `node scripts/handoff/e2e.mjs` 应全 PASS。

@@ -1,6 +1,6 @@
 {
-  "at": "2027-01-01T18:49:52.461Z",
-  "passed": 23,
+  "at": "2027-01-02T12:13:21.497Z",
+  "passed": 24,
   "failed": 0,
   "results": [
     {
@@ -26,12 +26,12 @@
     {
       "name": "发布：生成分享链接 + 邀请码（只返回一次），数据库只存哈希",
       "pass": true,
-      "detail": "tokenLen=43 invite=XR2R-VRTH expires=Sat Jan 09 2027 02:49:39 GMT+0800 (中国标准时间)"
+      "detail": "tokenLen=43 invite=DCDJ-3AZ6 expires=Sat Jan 09 2027 20:13:08 GMT+0800 (中国标准时间)"
     },
     {
       "name": "越权隔离：第二个项目独立空间，token/邀请码/session 不可混用",
       "pass": true,
-      "detail": "spaceA=a6daf696… spaceB=22ccb7f8… 跨会话/跨邀请码均被拒绝"
+      "detail": "spaceA=94544601… spaceB=776c0f5c… 跨会话/跨邀请码均被拒绝"
     },
     {
       "name": "游客打开分享链接：先看到邀请码门；错误邀请码有明确提示",
@@ -46,7 +46,7 @@
     {
       "name": "游客提问：交接包内问题基于资料回答（needOwner=false）",
       "pass": true,
-      "detail": "交接助手 仅基于交接资料 根据交接资料，前置准备如下： 1. 准备一个常用邮箱 2. 准备好接收验证码的手机 02:49"
+      "detail": "交接助手 仅基于交接资料 根据交接资料，前置准备如下： 1. 准备一个常用邮箱 2. 准备好接收验证码的手机 20:13"
     },
     {
       "name": "游客问隐私 / 范围外 / 提示词注入 / 坏模型泄露：均返回待本人确认且不编造不泄露",
@@ -107,6 +107,11 @@
       "name": "安全限流与输入边界：重复错误邀请码锁定、超长消息拒绝、CORS 预检",
       "pass": true,
       "detail": "邀请码错误 8 次后第 9 次 429（带 retry-after，按 IP 隔离）；超长/空消息 400；反馈关闭 403；CORS 预检 204"
+    },
+    {
+      "name": "新设备空本地数据保护：云端 3 条 + localStorage 为空 → syncNow/点「交给羊毛同事」不覆盖云端且不报 project_not_found",
+      "pass": true,
+      "detail": "空本地点击交接 → syncNow 先 GET 合并（SAVE=0，无空数组上传）→ 云端仍 3 条且内容完整 → create_draft 成功 phase=ready，本地回填 3 条；cloud=新设备保护项目 1/新设备保护项目 2/新设备保护项目 3"
     },
     {
       "name": "附件接口文档存在且包含请求/响应示例",

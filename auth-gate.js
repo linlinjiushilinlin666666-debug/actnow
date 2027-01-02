@@ -11,6 +11,7 @@
   var mode = "login";
   var saveTimer = null;
   var pendingList = null;
+  var syncInFlight = null;
 
   function loadAuth() {
     try { return JSON.parse(localStorage.getItem(AUTH_KEY) || "null"); } catch (e) { return null; }
@@ -80,23 +81,53 @@
       return d;
     });
   }
+  // 核心同步：先 GET 云端 → 按 id/updatedAt 合并本地与云端 → 仅当合并结果与云端不同时才上传。
+  // 本地为空时 merged === cloud，不会触发上传（避免新设备/清缓存后把云端项目清空）；
+  // GET/刷新/上传任一失败都返回 false，且绝不拿旧/空本地列表盲传。
+  function syncCore() {
+    function fetchCloud(retried) {
+      return api("projects-get", {}, true).then(function (d) {
+        if (d && d._status === 401) {
+          if (retried) { logout(true); return false; }
+          return refreshIfNeeded().then(function (ok) {
+            if (!ok) { logout(true); return false; }
+            return fetchCloud(true);
+          });
+        }
+        if (!d || !d.ok) return false;
+        var cloud = Array.isArray(d.projects) ? d.projects : [];
+        var local = localProjects();
+        var merged = mergeProjects(local, cloud);
+        try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(merged)); } catch (e) { /* 本地写失败不阻断云端 */ }
+        window.dispatchEvent(new CustomEvent("actnow-projects-synced", { detail: { count: merged.length } }));
+        var cloudIds = cloud.map(function (p) { return p && p.id; }).sort().join(",");
+        var mergedIds = merged.map(function (p) { return p.id; }).sort().join(",");
+        if (cloudIds === mergedIds && JSON.stringify(merged) === JSON.stringify(cloud)) return true;
+        return uploadProjects(merged).then(function (u) {
+          return !!(u && u.ok);
+        }).catch(function () { return false; });
+      }).catch(function () { return false; });
+    }
+    return fetchCloud(false);
+  }
+  // syncProjects / syncNow 共用的 in-flight Promise：init 同步与点击交接并发时只跑一次 GET + 至多一次合并上传。
+  function runSync() {
+    if (!isLoggedIn()) return Promise.resolve(false);
+    if (syncInFlight) return syncInFlight;
+    var p = syncCore();
+    var tracked = p.then(function (ok) {
+      if (syncInFlight === tracked) syncInFlight = null;
+      return ok === true;
+    }, function () {
+      if (syncInFlight === tracked) syncInFlight = null;
+      return false;
+    });
+    syncInFlight = tracked;
+    return tracked;
+  }
   function syncProjects() {
     if (!isLoggedIn()) return Promise.resolve();
-    return api("projects-get", {}, true).then(function (d) {
-      if (d._status === 401) {
-        return refreshIfNeeded().then(function (ok) { return ok ? syncProjects() : logout(true); });
-      }
-      if (!d.ok) return;
-      var local = localProjects();
-      var merged = mergeProjects(local, d.projects || []);
-      try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(merged)); } catch (e) { /* 本地写失败不阻断云端 */ }
-      window.dispatchEvent(new CustomEvent("actnow-projects-synced", { detail: { count: merged.length } }));
-      var cloudIds = (d.projects || []).map(function (p) { return p && p.id; }).sort().join(",");
-      var mergedIds = merged.map(function (p) { return p.id; }).sort().join(",");
-      if (cloudIds !== mergedIds || JSON.stringify(merged) !== JSON.stringify(d.projects || [])) {
-        return uploadProjects(merged);
-      }
-    }).catch(function () { /* 离线时本地照常使用，下次登录再同步 */ });
+    return runSync().then(function () { /* 保持原调用方无返回值语义；失败不抛出 */ });
   }
   function queueSave(list) {
     if (!isLoggedIn()) return;
@@ -440,10 +471,10 @@
     }
   }
 
-  // 立即把本机项目记录上传到账号云端（对外交接前调用，确保服务端读到的项目记录是最新的）
+  // 对外交接前调用：先拉云端并合并本地，再按需上传合并结果；本地为空时保留云端并返回 true，失败返回 false。
   function syncNow() {
     if (!isLoggedIn()) return Promise.resolve(false);
-    return uploadProjects(localProjects()).then(function (d) { return !!(d && d.ok); }).catch(function () { return false; });
+    return runSync();
   }
   window.ActNowAuth = { queueSave: queueSave, syncProjects: syncProjects, isLoggedIn: isLoggedIn, syncNow: syncNow };
 

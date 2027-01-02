@@ -2,7 +2,7 @@
 
 - 仓库：`linlinjiushilinlin666666-debug/actnow`（分支 `main`）
 - 日期：2027-01-02
-- 结论：**端到端自动化验收 23 / 23 全部 PASS**（本地运行时：真实 Pages Functions 代码 + 真实 PostgreSQL 引擎 + 无头 Chrome）。真实 Supabase / Cloudflare / 真实模型密钥不在本机环境内，**上线前需按第 5 节在你的账号里执行迁移与部署**，文末列出需你本人确认的边界。
+- 结论：**端到端自动化验收 24 / 24 全部 PASS**（本地运行时：真实 Pages Functions 代码 + 真实 PostgreSQL 引擎 + 无头 Chrome；2027-01-02 二次加固新增「新设备空本地数据保护」步骤，详见 `docs/office-realtime-report.md` §1.7）。真实 Supabase / Cloudflare / 真实模型密钥不在本机环境内，**上线前需按第 5 节在你的账号里执行迁移与部署**，文末列出需你本人确认的边界。
 
 ---
 
@@ -31,8 +31,8 @@
 | 文件 | 改动 |
 | --- | --- |
 | `projects.js` | 卡片操作区新增「对外交接」按钮（1 行） |
-| `auth-gate.js` | 新增并导出 `ActNowAuth.syncNow()`：打开交接面板前把本机项目记录立即上传到 `user_metadata.actnow_projects` |
-| `index.html` | 引入 `handoff-owner.css` / `handoff-owner.js`，更新 `projects.js` / `auth-gate.js` 版本参数 |
+| `auth-gate.js` | 新增并导出 `ActNowAuth.syncNow()`；二次加固后与 `syncProjects()` 共用同一 in-flight：先 GET 云端按 `updatedAt` 合并本地，仅合并结果与云端不同才上传，空本地保留云端并返回 true，GET/上传失败返回 false（不拿空/旧列表覆盖云端）；`syncProjects` 401/失败分支同样不上传 |
+| `index.html` | 引入 `handoff-owner.css` / `handoff-owner.js`，更新 `projects.js` / `auth-gate.js` 版本参数（二次加固后 `auth-gate.js?v=20270103b`） |
 | `sw.js` | 采用远端最新 `actnow-shell-v11` 缓存策略（变基时保留上游改动，未额外改缓存版本号） |
 | `app.js` | 修复一个**既有 bug**：`fetchRecords()` 的 `catch` 块引用了 `try` 内 `const rows`，行情接口失败时会抛 `ReferenceError: rows is not defined`（改动 4 行：`let rows = []` 提到函数作用域）。与本功能无关，但会让页面出现未捕获报错，测试中发现后顺手修复 |
 
@@ -125,7 +125,7 @@
 - 测试时拦截了页面对外部行情域名的请求（离线环境），因此 `app.js` 里既有 bug `rows is not defined` 才暴露出来（已修复，见第 2 节）；除被拦截的网络请求外，页面/脚本错误为 0。
 - 「无痕浏览器」用全新 Playwright context（无任何 localStorage / Cookie）等价验证。
 
-### 6.2 结果总表（`scripts/handoff/last-e2e-result.json`，23 PASS / 0 FAIL）
+### 6.2 结果总表（`scripts/handoff/last-e2e-result.json`，24 PASS / 0 FAIL）
 
 | # | 验收点 | 结果 | 实际现象 / 证据 |
 | --- | --- | --- | --- |
@@ -150,8 +150,9 @@
 | 19 | 过期链接 → 拒绝并提示 | PASS | 重新发布后旧链接 `404 invalid_link`；新链接把 `expires_at` 调到过去 → `410 expired`；游客页显示「分享链接已过期」 |
 | 20 | 原有功能回归（注册/验证/登录/项目同步/云备份） | PASS | 注册返回 `needVerification` 且发信记录存在；未验证登录 403 `email_not_confirmed`；重发验证 OK；验证后登录 OK；`projects-save/get`、`/api/projects-backup save/get` 正常；未登录调作者接口 401 |
 | 21 | 安全限流与输入边界 | PASS | 邀请码错 8 次后第 9 次 `429 rate_limited` + `Retry-After`（正确邀请码也暂时被挡），其它 IP 不受影响（正确 200 / 错误 403）；1501 字消息 `400 message_too_long`；空消息 400；关闭反馈后反馈 403；两接口 OPTIONS 预检 204 + `Access-Control-Allow-Origin: *` |
-| 22 | Agent 接口文档存在且可访问 | PASS | `/docs/project-handoff-agent-api.md` 200，含公共包/提问/轮询/总结/反馈与错误码 |
-| 23 | 浏览器控制台无报错 | PASS | 作者页（桌面+移动）、游客页（桌面+移动）`pageerror` 与同源 console error = 0 |
+| 22 | 新设备空本地数据保护：云端 3 条 + localStorage 为空 → `syncNow` / 点「交给羊毛同事」 | PASS | 先 GET 合并（`projects-save` 0 次、无空数组上传）→ 云端仍 3 条且内容完整 → `create_draft` 成功 `phase=ready`、不报 `project_not_found` → 本地回填 3 条 |
+| 23 | Agent 接口文档存在且可访问 | PASS | `/docs/project-handoff-agent-api.md` 200，含公共包/提问/轮询/总结/反馈与错误码 |
+| 24 | 浏览器控制台无报错 | PASS | 作者页（桌面+移动）、游客页（桌面+移动）、新设备页 `pageerror` 与同源 console error = 0 |
 
 另：独立的后端冒烟脚本 `node scripts/handoff/api-smoke.mjs` 覆盖了「发布→游客公开包→提问→待确认→回复→总结→反馈→通过→撤销」全链路，同样通过。
 
