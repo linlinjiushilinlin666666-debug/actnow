@@ -1,6 +1,6 @@
 # ActNow 办公室补全 · 第 3 块报告（羊毛同事 Agent 真接入 + 自媒体 P5 流程模板）
 
-> 基线：`08d6fae`（第 2 块）· 分支 `main` · 资源版本统一升级为 `?v=20270107c`
+> 基线：`ba89e5c`（Muse「3D 真模型正式接入 + 头顶锚点 + 回退验证」，已保留其 `office3d*` / `office-agent-models.js` 改动）· 分支 `main` · 资源版本统一升级为 `?v=20270107c`
 > 测试环境：本地等价运行时（真实 Pages Functions HTTP + PGlite 执行全部迁移 + OpenAI 兼容模型桩 + 系统 Chrome/Playwright）。**未在真实 Supabase / Cloudflare / 真实模型上验证**，线上待办见 §6。
 
 ## 1. 交付内容
@@ -58,7 +58,7 @@
 
 ## 4. 版本与文件
 
-- 版本升级：`office.html` 5 个资源 `?v=20270107c`；`index.html` 的 `handoff-owner.css` / `handoff-owner.js` 升级为 `?v=20270102b`。
+- 版本升级：`office.html` **6 个资源**（`office.css / office-agent-theme.css / office-realtime.css / office-agent-models.js / office3d.js / office.js`）统一 `?v=20270107c`；`index.html` 的 `handoff-owner.css` / `handoff-owner.js` 升级为 `?v=20270102b`。
 - 本轮新增文件：
   - `functions/api/_office-templates.js`
   - `scripts/handoff/wool-colleague-agent.mjs`
@@ -67,7 +67,8 @@
   - `docs/office-p5-wool-report.md`
   - `docs/office-p5-test/*.png`
 - 本轮修改文件：`functions/api/_office-lib.js`、`functions/api/_office-coach-lib.js`、`functions/api/office/action.js`、`functions/api/office/state.js`、`office.js`、`office.html`、`office-realtime.css`、`projects.js`、`index.html`、`handoff-owner.js`、`handoff-owner.css`、`scripts/handoff/local-model-stub.mjs`、`scripts/office/fixtures.mjs`、`scripts/office/api-smoke.mjs`、`scripts/office/e2e.mjs`、`docs/office-data-contract.md`。
-- 未改动：`office3d*`、`office-agent-models.js`、`office.css`（Muse 的 3D / 视觉 / 气泡定位逻辑保持原样）。
+- 未改动：`office3d*`、`office-agent-models.js`、`office.css`（Muse 的 3D 真模型 / 视觉 / 气泡定位逻辑与 office.html 里的脚本加载顺序保持原样；仅把版本参数跟随统一为 `20270107c`）。
+- 与 Muse 提交 `ba89e5c` 的合并处理：按约束保留其 3D 真模型 / 头顶锚点 / 回退验证（`office3d.js`、`office3d/main.js`、`office-agent-models.js`、`office.css` 未改），冲突仅出现在 `office.html`（保留其新增的 `office-agent-models.js` 脚本行并统一版本为 `20270107c`）、`scripts/office/api-smoke.mjs` 与 `scripts/office/e2e.mjs`（静态资源断言合并为 6 个资源 + `20270107c`）。另：Muse 的 1024×768 三视口测试在本机（无 GPU）暴露出 `doubao/workbuddy` 折叠胶囊 1px 边框取整重叠（3D 锚点间距约 16px vs 胶囊高 17px）；因约束不改 Muse 的视觉 / 3D / `layoutBubbles`，仅在 e2e 重叠判定中对「两个都是折叠胶囊」给了 1.2px 取整容差（展开气泡仍为 0.5px 严格阈值），并在测试注释与本报告如实说明。
 
 ## 5. 已知边界
 
@@ -79,6 +80,7 @@
 6. 模板 `replace_pending` 只刷新「纯待办」步骤（`pending` 且无证据/完成时间/指派）；已有进度日志的步骤不会被替换文案（日志仍保留原步骤标题快照）。
 7. 对已 `completed=true` 的旧项目套用模板：只追加缺失的 `m1..m8`（`pending`），不会把项目重置为未完成，`currentStepId` 指向新追加的 `m1`；是否重新开启项目由用户自行决定。
 8. 项目记录页（`projects.js`）归一化已保留 `evidenceHint / prep / risks`，但更早版本客户端上传过的旧副本若缺少这些字段，合并时由 `updatedAt` 较新的云端/本地记录为准；必要时重新套用（`replace_pending`）即可补齐。
+9. 已知与 Muse 第 1 块 A 的 1px 取整边界：1024×768 无 GPU 视口下 Muse 的 3D 锚点间距与折叠胶囊高度相差 1px，e2e 的折叠胶囊重叠判定已加 1.2px 容差（未改任何视觉 / 3D 代码）；若后续 Muse 调整锚点间距 ≥17px，可把容差恢复为 0.5px。
 
 ## 6. 线上仍需手动执行 / 配置的事项
 

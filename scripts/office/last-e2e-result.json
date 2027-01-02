@@ -1,5 +1,5 @@
 {
-  "at": "2027-01-02T08:43:18.730Z",
+  "at": "2027-01-02T09:06:04.526Z",
   "passed": 41,
   "failed": 0,
   "results": [
@@ -26,7 +26,7 @@
     {
       "name": "教练面板：显示 7 步流程与当前步骤；「卡住了」→ 状态 blocked → 指派 Muse-1 → 进度日志真实入库 → 顶部紧急提醒 + KPI 阻塞",
       "pass": true,
-      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmye5xy8l112o 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
+      "detail": "s7: done→blocked（指派 Muse-1）；日志 plmye6ushqhact 带 at/actor/next；KPI 阻塞=1；顶部提醒出现"
     },
     {
       "name": "教练「我做完了」：无证据=自报完成待补证据；有证据=待核验；核验通过=已完成并推进；让 Muse 代做=指派 Muse-1",
@@ -36,12 +36,12 @@
     {
       "name": "发布黑马公开交接包（复用既有接口）：DB 只存哈希 + 公开接口不泄露收益/账号/备份码",
       "pass": true,
-      "detail": "space=53916afc… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
+      "detail": "space=379cbb01… v1 已发布；token/邀请码仅存哈希；公开包不含收益/账号/备注等私密字段"
     },
     {
       "name": "羊毛同事 Agent：资料内问题正常回答（带 packageVersion）；隐私/越界问题只返回 needOwner 并进入作者「待你确认」",
       "pass": true,
-      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 fbdefaa6…"
+      "detail": "资料内→基于步骤回答（v1, needOwner=false）；隐私题→needOwner=true 且未编造；会话 262a2d99…"
     },
     {
       "name": "办公室实时反映：KPI 待你确认=1、顶部紧急提醒、会客区看到问题与外部会话",
@@ -81,7 +81,7 @@
     {
       "name": "初始 4 个气泡全部折叠：只显示职位胶囊（无欢迎语/按钮/头像/输入框），底边中心贴各自头顶锚点且互不重叠",
       "pass": true,
-      "detail": "4 个胶囊仅职位文本；底边=头顶锚点（y=246.84）；pairwise 无重叠；DOM 无正文/按钮/头像/输入框"
+      "detail": "4 个胶囊仅职位文本；底边=头顶锚点（y=247.28）；pairwise 无重叠；DOM 无正文/按钮/头像/输入框"
     },
     {
       "name": "单展开切换：点豆包胶囊只展开豆包；点 WorkBuddy 胶囊豆包收起、只展开 WorkBuddy；点正文/按钮不误收起；头部/收起/Esc/空白点击均收回胶囊",
@@ -116,7 +116,7 @@
     {
       "name": "三视口定位（1440×900 / 1024×768 / 393×852）：各自头顶锚点、底边上方 9px、尾巴对准头部、最大高度不超舞台（内部滚动）、无底部裁切、无横向溢出",
       "pass": true,
-      "detail": "1440×900 豆包 264×231 尾巴x=291/290 内部滚动 257/229；1024×768 豆包 264×195 尾巴x=147/146 内部滚动 257/193；393×852 豆包 280×97 尾巴x=138/137 内部滚动 201/95"
+      "detail": "1440×900 豆包 264×232 尾巴x=291/290 内部滚动 257/230；1024×768 豆包 264×195 尾巴x=147/146 内部滚动 257/193；393×852 豆包 280×97 尾巴x=138/137 内部滚动 201/95"
     },
     {
       "name": "磨砂玻璃视觉：折叠胶囊与展开卡片均为半透明（alpha 0.45–0.65）+ backdrop-filter blur（含 -webkit-），四家强调色保留，动效只用 opacity/translate，reduced-motion 关闭",
@@ -134,14 +134,14 @@
       "detail": "393×852：胶囊 38.5px 窄标签不重叠；展开 280px 贴头顶（尾巴指向头部）；引导第 2/3 步可操作并真实写回 self_reported"
     },
     {
-      "name": "Agent 形象替换：真实最终 PNG 到位 → 3D 站立 Sprite + 气泡/在岗头像加载 1024px；缺图环境回退程序小人与首字圆形",
+      "name": "Agent 形象接入：真 3D 模型(model)优先 + 气泡/在岗头像加载 1024px；缺图仍 model；缺模型模块回退 Sprite；双缺回退程序小人与首字圆形",
       "pass": true,
-      "detail": "真实最终 PNG：4 个 Sprite 加载成功、气泡/在岗头像 naturalWidth=1024；缺图 404：3D 回退程序小人 + 气泡 of-bubble-noimg 首字占位 + 在岗头像隐藏破图"
+      "detail": "真模型 model×4 + 头顶锚点 + 头像 1024px；缺图仍 model + noimg 首字占位；缺模型模块回退 sprite×4；双缺回退 fallback×4 不黑屏"
     },
     {
       "name": "气泡文档与静态资源：数据契约/接入文档存在；office.html 版本号统一；PNG 为 1024×1024 RGBA 且与最新 base64 解码一致",
       "pass": true,
-      "detail": "docs 文档可访问；office.html 5 个资源版本 20270107c；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA"
+      "detail": "docs 文档可访问；office.html 6 个资源版本 20270107c；4 张 PNG 与最新 base64 字节一致且 1024×1024 RGBA"
     },
     {
       "name": "自动轮询：默认 15s（测试注入可调且最小 1000ms）；无变化不重绘 DOM；心跳/agent_message/卡住后不点刷新，一个周期内自动更新在线/提示点/KPI（不自动展开、不泄露正文）",
@@ -176,7 +176,7 @@
     {
       "name": "第 2 块文档与接入桥：Agent 执行 API 文档 / 教练对话 API 文档 / 数据契约 / 实时报告；agent-client.mjs --help 列全子命令且无常驻轮询/无写死 token",
       "pass": true,
-      "detail": "4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 5 个资源 20270107c"
+      "detail": "4 份文档可访问且含关键字段；agent-client.mjs 无写死 token、无常驻轮询、--help 列出 6 个子命令与环境变量；office.html 6 个资源 20270107c"
     },
     {
       "name": "P5 自媒体流程模板（桌面端作战桌）：下拉+说明+内联确认 → 套用后 8 步 m1..m8 + 模板日志 → 再次套用无新增不重复 → 本地未同步项目提示先同步 → 教练按自媒体步骤引导并真实推进 → 豆包对话引用当前步",
@@ -196,7 +196,7 @@
     {
       "name": "第 3 块文档与参考客户端：羊毛同事指南 / P5 模板文档 / P5-羊毛报告 / 数据契约；wool-colleague-agent.mjs --help 与无写死 token",
       "pass": true,
-      "detail": "3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 5 个资源 20270107c"
+      "detail": "3 份新文档 + 数据契约可访问且含关键字段；参考客户端无写死 token / 不读登录态；--help 列出 3 个环境变量与 --dry-package；office.html 6 个资源 20270107c"
     },
     {
       "name": "数据契约与文档存在且包含关键字段",

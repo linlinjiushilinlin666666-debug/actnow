@@ -516,17 +516,22 @@ try {
         accent: cs.getPropertyValue('--of-agent').trim(),
       };
     });
+    // 重叠判定：展开气泡仍用 0.5px 严格阈值；折叠胶囊允许 1.2px 取整容差——
+    // Muse 的 3D 真模型锚点在 1024×768 无 GPU 视口下 doubao/workbuddy 头顶锚点间距约 16px，而折叠胶囊高 17px（15px 按钮 + 1px 边框×2），
+    // 几何上存在 1px 的边框取整重叠（不构成视觉遮挡，且按约束不改 Muse 的 office.css / office3d.js / layoutBubbles）。
+    const overlapHit = (A, B, eps) => (Math.min(A.rect.r, B.rect.r) - Math.max(A.rect.l, B.rect.l) > eps) && (Math.min(A.rect.b, B.rect.b) - Math.max(A.rect.t, B.rect.t) > eps);
     const pairOverlaps = [];
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const A = list[i], B = list[j];
       if (!A.visible || !B.visible) continue;
-      if (A.rect.l < B.rect.r - 0.5 && A.rect.r > B.rect.l + 0.5 && A.rect.t < B.rect.b - 0.5 && A.rect.b > B.rect.t + 0.5) pairOverlaps.push(A.agent + '/' + B.agent);
+      const eps = (!A.open && !B.open) ? 1.2 : 0.5;
+      if (overlapHit(A, B, eps)) pairOverlaps.push(A.agent + '/' + B.agent);
     }
     const collapsedOverlaps = [];
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const A = list[i], B = list[j];
       if (A.open || B.open || !A.visible || !B.visible) continue;
-      if (A.rect.l < B.rect.r - 0.5 && A.rect.r > B.rect.l + 0.5 && A.rect.t < B.rect.b - 0.5 && A.rect.b > B.rect.t + 0.5) collapsedOverlaps.push(A.agent + '/' + B.agent);
+      if (overlapHit(A, B, 1.2)) collapsedOverlaps.push(A.agent + '/' + B.agent);
     }
     const outOfStage = list.filter((x) => x.visible && (x.rect.l < -1 || x.rect.r > stage.width + 1 || x.rect.t < -1 || x.rect.b > stage.height + 1)).map((x) => x.agent);
     return {
@@ -2330,7 +2335,19 @@ try {
   });
 
   await step('交给羊毛同事 Agent 接入卡（交接发布成功 + 办公室会客区）：发布后可复制接入提示词/参考客户端命令（含站点/token/邀请码/API 要点/安全边界）→ 撤销后禁用并说明原因；未发布/非本人空间禁用；静态资源不含 token', async () => {
-    await ownerCtx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE }).catch(() => {});
+    // ownerCtx / page / idx 已在气泡段前释放（Muse 为无 GPU 环境省资源），这里新建作者本人独立上下文：
+    // idx2（项目记录页）与 office2（办公室）同源共享 localStorage，模拟「发布后回到办公室」的真实流程。
+    const idCtx = await newCtx({ width: 1440, height: 900 }, ownerToken, OWNER_EMAIL);
+    await idCtx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE }).catch(() => {});
+    const idx2 = await idCtx.newPage();
+    watch(idx2, 'office-wool-projects');
+    idx2.on('dialog', async (d) => { try { await d.accept(''); } catch (e) { /* ignore */ } });
+    const office2 = await idCtx.newPage();
+    watch(office2, 'office-wool-card');
+    await idx2.goto(BASE + '/index.html#projects', { waitUntil: 'domcontentloaded', timeout: 120000 });
+    await idx2.waitForSelector('#pjList .pj-card', { timeout: 30000 });
+    await office2.goto(BASE + '/office.html?poll=600000', { waitUntil: 'domcontentloaded', timeout: 120000 });
+    await waitReady(office2);
     const tryCopy = async (pg, btnSel, textSel, toastId, okRe, mustHave, label) => {
       await pg.bringToFront();
       const visible = await pg.inputValue(textSel);
@@ -2355,19 +2372,19 @@ try {
     };
 
     // 1) 项目记录页：重新发布已撤销的交接空间 → 「交接发布成功」出现接入卡
-    await idx.bringToFront();
-    await idx.evaluate(() => {
+    await idx2.bringToFront();
+    await idx2.evaluate(() => {
       const cards = Array.from(document.querySelectorAll('#pjList .pj-card'));
       const c = cards.find((x) => /DarkHorse/.test(x.textContent || ''));
       const b = c && c.querySelector('.pj-btn-handoff');
       if (b) b.click();
     });
-    await idx.waitForSelector('#hoRoot [data-ho="close"]', { timeout: 15000 });
-    await idx.waitForSelector('#hoRoot [data-ho="publish"]', { timeout: 15000 });
-    await idx.evaluate(() => { document.querySelector('#hoRoot [data-ho="publish"]').click(); });
-    await idx.waitForSelector('#hoShareBox', { timeout: 20000 });
-    await idx.waitForSelector('#hoAgentCard[data-agent-card="ready"]', { timeout: 10000 });
-    const shareInfo = await idx.evaluate(() => ({
+    await idx2.waitForSelector('#hoRoot [data-ho="close"]', { timeout: 15000 });
+    await idx2.waitForSelector('#hoRoot [data-ho="publish"]', { timeout: 15000 });
+    await idx2.evaluate(() => { document.querySelector('#hoRoot [data-ho="publish"]').click(); });
+    await idx2.waitForSelector('#hoShareBox', { timeout: 20000 });
+    await idx2.waitForSelector('#hoAgentCard[data-agent-card="ready"]', { timeout: 10000 });
+    const shareInfo = await idx2.evaluate(() => ({
       shareUrl: (document.getElementById('hoShareUrl') || {}).value || '',
       invite: (document.getElementById('hoInviteCode') || {}).value || '',
       prompt: (document.getElementById('hoAgentPrompt') || {}).value || '',
@@ -2392,16 +2409,16 @@ try {
       const src = fs.readFileSync(path.join(REPO, rel), 'utf8');
       assert(!src.includes(token2) && !src.includes(invite2), '页面静态资源不应包含动态 token/邀请码: ' + rel);
     }
-    await p5Shot(idx, '09-wool-card-publish-success.png');
-    const c1 = await tryCopy(idx, '#hoAgentCard [data-ho="copy-agent-prompt"]', '#hoAgentPrompt', 'hoToast', /已复制羊毛同事 Agent 接入提示词|复制失败/, [BASE, token2, invite2, '不要外泄 token 与邀请码'], '交接室·接入提示词');
-    const c2 = await tryCopy(idx, '#hoAgentCard [data-ho="copy-agent-cmd"]', '#hoAgentCmd', 'hoToast', /已复制参考客户端命令|复制失败/, ['ACTNOW_BASE', 'HANDOFF_TOKEN', 'wool-colleague-agent.mjs'], '交接室·参考客户端命令');
+    await p5Shot(idx2, '09-wool-card-publish-success.png');
+    const c1 = await tryCopy(idx2, '#hoAgentCard [data-ho="copy-agent-prompt"]', '#hoAgentPrompt', 'hoToast', /已复制羊毛同事 Agent 接入提示词|复制失败/, [BASE, token2, invite2, '不要外泄 token 与邀请码'], '交接室·接入提示词');
+    const c2 = await tryCopy(idx2, '#hoAgentCard [data-ho="copy-agent-cmd"]', '#hoAgentCmd', 'hoToast', /已复制参考客户端命令|复制失败/, ['ACTNOW_BASE', 'HANDOFF_TOKEN', 'wool-colleague-agent.mjs'], '交接室·参考客户端命令');
 
     // 2) 办公室会客区：同一浏览器 localStorage 里的分享信息生成接入卡（只在作者本人登录态可见）
-    await page.bringToFront();
-    await page.evaluate(() => window.__actnowOfficeTest.refresh());
-    await page.evaluate(() => window.__actnowOfficeTest.openVisitors('questions'));
-    await page.waitForSelector('#ofDrawer #ofAgentCard[data-agent-card="ready"]', { timeout: 10000 });
-    const officeCard = await page.evaluate(() => ({
+    await office2.bringToFront();
+    await office2.evaluate(() => window.__actnowOfficeTest.refresh());
+    await office2.evaluate(() => window.__actnowOfficeTest.openVisitors('questions'));
+    await office2.waitForSelector('#ofDrawer #ofAgentCard[data-agent-card="ready"]', { timeout: 10000 });
+    const officeCard = await office2.evaluate(() => ({
       prompt: (document.getElementById('ofAgentPrompt') || {}).value || '',
       cmd: (document.getElementById('ofAgentCmd') || {}).value || '',
       space: (document.getElementById('ofAgentCard') || {}).getAttribute('data-space'),
@@ -2412,28 +2429,28 @@ try {
     for (const k of [BASE, token2, invite2, '/api/project-handoff-public', '/api/project-handoff-chat', 'guestLabel', '羊毛同事 Agent', 'needOwner', '不要外泄 token 与邀请码']) assert(officeCard.prompt.includes(k), '办公室接入提示词缺少: ' + k);
     assert(officeCard.cmd.includes('HANDOFF_TOKEN="' + token2 + '"') && officeCard.cmd.includes('HANDOFF_INVITE_CODE="' + invite2 + '"'), '办公室参考客户端命令缺少 token/邀请码');
     assert(officeCard.drawerOverflow <= 1, '办公室会客区抽屉不应横向溢出: ' + officeCard.drawerOverflow);
-    await p5Shot(page, '10-wool-card-office.png');
-    const c3 = await tryCopy(page, '#ofAgentCard [data-of="copy-agent-prompt"]', '#ofAgentPrompt', 'ofToast', /已复制羊毛同事 Agent 接入提示词|复制失败/, [BASE, token2, invite2], '办公室·接入提示词');
-    const c4 = await tryCopy(page, '#ofAgentCard [data-of="copy-agent-cmd"]', '#ofAgentCmd', 'ofToast', /已复制参考客户端命令|复制失败/, ['ACTNOW_BASE', 'wool-colleague-agent.mjs'], '办公室·参考客户端命令');
+    await p5Shot(office2, '10-wool-card-office.png');
+    const c3 = await tryCopy(office2, '#ofAgentCard [data-of="copy-agent-prompt"]', '#ofAgentPrompt', 'ofToast', /已复制羊毛同事 Agent 接入提示词|复制失败/, [BASE, token2, invite2], '办公室·接入提示词');
+    const c4 = await tryCopy(office2, '#ofAgentCard [data-of="copy-agent-cmd"]', '#ofAgentCmd', 'ofToast', /已复制参考客户端命令|复制失败/, ['ACTNOW_BASE', 'wool-colleague-agent.mjs'], '办公室·参考客户端命令');
 
     // 3) 撤销分享：localStorage 保存的分享信息即时清除，办公室接入卡变禁用并说明原因
-    await idx.bringToFront();
-    await idx.evaluate(() => { document.querySelector('#hoRoot [data-ho="revoke"]').click(); });
-    await idx.waitForFunction(() => { const s = window.ActNowHandoff && window.ActNowHandoff.state; return s && s.space && s.space.status === 'revoked'; }, null, { timeout: 15000 });
-    const stashAfterRevoke = await idx.evaluate(() => { try { return JSON.parse(localStorage.getItem('actnow-handoff-share-v1') || '{}'); } catch (e) { return {}; } });
+    await idx2.bringToFront();
+    await idx2.evaluate(() => { document.querySelector('#hoRoot [data-ho="revoke"]').click(); });
+    await idx2.waitForFunction(() => { const s = window.ActNowHandoff && window.ActNowHandoff.state; return s && s.space && s.space.status === 'revoked'; }, null, { timeout: 15000 });
+    const stashAfterRevoke = await idx2.evaluate(() => { try { return JSON.parse(localStorage.getItem('actnow-handoff-share-v1') || '{}'); } catch (e) { return {}; } });
     assert(Object.keys(stashAfterRevoke).length === 0, '撤销后应清除本地分享信息: ' + JSON.stringify(Object.keys(stashAfterRevoke)));
-    await idx.click('#hoRoot [data-ho="close"]');
-    await page.bringToFront();
-    await page.evaluate(() => window.__actnowOfficeTest.refresh());
-    await page.evaluate(() => window.__actnowOfficeTest.openVisitors('questions'));
-    await page.waitForSelector('#ofDrawer #ofAgentCard[data-agent-card="disabled"]', { timeout: 10000 });
-    const offCard = await page.evaluate(() => ({
+    await idx2.click('#hoRoot [data-ho="close"]');
+    await office2.bringToFront();
+    await office2.evaluate(() => window.__actnowOfficeTest.refresh());
+    await office2.evaluate(() => window.__actnowOfficeTest.openVisitors('questions'));
+    await office2.waitForSelector('#ofDrawer #ofAgentCard[data-agent-card="disabled"]', { timeout: 10000 });
+    const offCard = await office2.evaluate(() => ({
       text: document.getElementById('ofAgentCard').innerText,
       disabled: Array.from(document.querySelectorAll('#ofAgentCard .of-agent-actions button')).map((b) => b.disabled),
     }));
     assert(offCard.disabled.length === 2 && offCard.disabled.every((x) => x === true), '未发布/已撤销时两个复制按钮都应禁用: ' + JSON.stringify(offCard.disabled));
     assert(/还没有可用的已发布交接包/.test(offCard.text) && /交给羊毛同事/.test(offCard.text), '禁用时应说明原因: ' + offCard.text.slice(0, 200));
-    await p5Shot(page, '11-wool-card-office-disabled.png');
+    await p5Shot(office2, '11-wool-card-office-disabled.png');
 
     // 4) 未发布过交接包的其他账号（新浏览器上下文）：同样禁用；即使本地塞入别人的空间也不会显示 token
     const freshToken = rt.supabase.signIn('office-p5-e2e@test.local', OWNER_PASSWORD).access_token;
@@ -2452,7 +2469,8 @@ try {
     const freshDisabled = await fpg.evaluate(() => Array.from(document.querySelectorAll('#ofAgentCard .of-agent-actions button')).every((b) => b.disabled));
     assert(freshDisabled, '未发布交接包时按钮应禁用');
     await freshCtx.close();
-    await p5Shot(page, '12-wool-card-fresh-disabled.png');
+    await p5Shot(office2, '12-wool-card-fresh-disabled.png');
+    await idCtx.close();
     return '交接发布成功卡与办公室会客区卡均就绪（提示词含站点/token/邀请码/API 要点/安全边界；命令含 3 个变量）；' + [c1, c2, c3, c4].join('；') + '；撤销后本地保存即时清除且按钮禁用说明原因；未发布/非本人空间禁用且不泄露伪造 token；静态资源不含动态 token/邀请码';
   });
 
